@@ -355,6 +355,19 @@ class Station(unittest.TestCase):
         self.assertNotIn(".jpg", text)
         self.assertIn("summary.json", done.stdout)
 
+    def test_the_summary_gives_each_attempts_time_as_recorded_its_day_and_the_true_utc_instant(self):
+        from datetime import datetime, timezone
+        self.run_it("record", said=self.finding(attempt="run-1", ended="2026-12-11T08:58:58"))     # this computer's own time, as a run log has it
+        self.run_it("record", said=self.finding(attempt="run-2", ended="2026-12-11"))              # a day and nothing more
+        self.run_it("record", said=self.finding(attempt="run-3", ended="unknown"))
+        self.run_it("summary")
+        answers = {a["attempt"]: a for a in json.loads((self.home / "summary.json").read_text(encoding="utf-8"))["attempts"]}
+        there = datetime(2026, 12, 11, 8, 58, 58).astimezone().astimezone(timezone.utc).isoformat(timespec="seconds")
+        self.assertEqual((answers["run-1"]["happened"], answers["run-1"]["day"], answers["run-1"]["happened_utc"]),
+                         ("2026-12-11T08:58:58", "2026-12-11", there))            # never a local time under a name that says UTC
+        self.assertEqual((answers["run-2"]["day"], answers["run-2"]["happened_utc"]), ("2026-12-11", None))    # no instant is known
+        self.assertEqual((answers["run-3"]["day"], answers["run-3"]["happened_utc"]), ("unknown day", None))
+
     def test_the_pack_for_the_site_has_the_page_the_answers_and_their_pictures(self):
         self.setup()
         self.run_it("record", said=self.finding(attempt="run-1"))

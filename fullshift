@@ -241,6 +241,15 @@ def happened(saved):
     return max(times or [""]) or saved.get("recorded_utc", "")
 
 
+def instant(saved):
+    """The moment the work was done, in UTC, or None when only its day is known or nothing is."""
+    text = happened(saved).strip()
+    try:
+        return moment(text).astimezone(timezone.utc).isoformat(timespec="seconds") if len(text) > 10 else None
+    except ValueError:
+        return None
+
+
 def day_of(saved):
     """The day the work was done, by this computer's clock."""
     try:
@@ -414,7 +423,8 @@ def summary():
            "attempts": [{"attempt": one.get("attempt"), "kind": kind_of(one), "job": (one.get("job") or {}).get("id"),
                          "outcome": outcome(one), "agent_said": one.get("verdict"),
                          "decided_by_a_person": bool(one.get("decision")), "source": one.get("source"),
-                         "happened_utc": happened(one), "checked_utc": one.get("recorded_utc"),
+                         "happened": happened(one), "day": day_of(one), "happened_utc": instant(one),
+                         "checked_utc": one.get("recorded_utc"),
                          "because": one.get("because") or [], "ask": asks(one.get("ask")), "notes": one.get("notes") or [],
                          "picture_sha256": [p["sha256"] for p in one.get("pictures") or []]}
                         for one in saved if one["id"] in counted]}
