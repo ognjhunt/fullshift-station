@@ -1,0 +1,402 @@
+#!/usr/bin/env python3
+"""Fullshift Station: save what an agent found and show it on one page.
+
+    ./fullshift station  [file.json]      what this station shows right now, and whether it is ready for a job
+    ./fullshift record   [file.json]      the answer for one attempt, with its pictures
+    ./fullshift decide   RECORD "delivered"|"not delivered" "why"     a person's final word
+    ./fullshift count                     units per day and job, as JSON
+    ./fullshift checked                   which attempts already have an answer
+    ./fullshift page                      rebuild index.html
+
+`station` and `record` read JSON from the file, or from standard input. SKILL.md shows the shape.
+Python standard library only. Nothing here can talk to a robot.
+"""
+import hashlib
+import html
+import json
+import os
+import re
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+HOME = Path(os.environ.get("FULLSHIFT_HOME") or Path(__file__).resolve().parent)
+RECORDS = HOME / "records"
+VERDICTS = {"delivered": "Delivered", "not delivered": "Not delivered", "cannot tell": "Can\u2019t tell"}
+
+
+def stop(message):
+    sys.exit("fullshift: " + message)
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+def slug(text):
+    return re.sub(r"[^A-Za-z0-9]+", "-", str(text)).strip("-") or "x"
+
+
+def fresh(path):
+    """The path itself, or the same name with -2, -3 … when it is taken."""
+    choice, count = path, 1
+    while choice.exists():
+        count += 1
+        choice = path.with_name(f"{path.stem}-{count}{path.suffix}")
+    return choice
+
+
+def said(words):
+    text = Path(words[0]).read_text() if words else sys.stdin.read()
+    try:
+        value = json.loads(text)
+    except ValueError as problem:
+        stop(f"that is not JSON ({problem})")
+    if not isinstance(value, dict):
+        stop("expected one JSON object")
+    return value
+
+
+def save(path, value):
+    path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n")
+
+
+def jobs():
+    return {path.stem: path for path in sorted((HOME / "jobs").glob("*.json"))}
+
+
+def job_called(name):
+    if name not in jobs():
+        stop(f"no job called {name!r}. Jobs here: {', '.join(jobs()) or 'none yet'}")
+    return json.loads(jobs()[name].read_text())
+
+
+def all_there(pictures):
+    absent = [str(p.get("path")) for p in pictures if not Path(str(p.get("path"))).is_file()]
+    if absent:
+        stop("these pictures are not there: " + ", ".join(absent))
+
+
+def keep(folder, pictures):
+    """Copy the pictures beside the record. Returns what was kept, and a note for any picture given twice."""
+    kept, first, notes = [], {}, []
+    for number, picture in enumerate(pictures, 1):
+        source = Path(picture["path"])
+        data = source.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        label = f"{picture.get('when', '')} {picture.get('view', '')}".strip()
+        if digest in first:
+            notes.append(f"The {label} picture is the same picture as the {first[digest]} one.")
+        first.setdefault(digest, label)
+        name = f"{number:02d}-{slug(label)}{source.suffix.lower() or '.jpg'}"
+        (folder / name).write_bytes(data)
+        kept.append({"when": picture.get("when"), "view": picture.get("view"), "file": name, "from": str(source),
+                     "sha256": digest, "file_time_utc": datetime.fromtimestamp(
+                         source.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")})
+    return kept, notes
+
+
+def station(look):
+    job = job_called(look["job"]) if look.get("job") else None
+    pictures = look.get("pictures") or []
+    all_there(pictures)
+    if look.get("ready") and not pictures:
+        stop('"ready" needs a fresh picture from each camera the job relies on. Without one, say what is missing.')
+    folder = fresh(RECORDS / f"station-{now():%Y%m%dT%H%M%SZ}")
+    folder.mkdir(parents=True)
+    kept, notes = keep(folder, pictures)
+    save(folder / "station.json", {**look, "id": folder.name, "recorded_utc": now().isoformat(timespec="milliseconds"),
+                                   "job": job, "pictures": kept, "notes": notes})
+    page()
+    print(f"Saved {folder.name}.")
+    for note in notes:
+        print("Note:", note)
+    print("Page:", HOME / "index.html")
+
+
+def record(finding):
+    job = job_called(finding.get("job"))
+    verdict = finding.get("verdict")
+    if verdict not in VERDICTS:
+        stop("verdict must be one of: " + ", ".join(VERDICTS))
+    pictures = finding.get("pictures") or []
+    all_there(pictures)
+    if verdict == "delivered" and not any(p.get("when") == "end" for p in pictures):
+        stop('"delivered" needs a picture of the end that shows it. Without one the honest answer is "cannot tell".')
+
+    folder = fresh(RECORDS / f"{now():%Y%m%dT%H%M%SZ}-{slug(finding.get('attempt') or 'attempt')}")
+    folder.mkdir(parents=True)
+    kept, notes = keep(folder, pictures)
+    save(folder / "record.json", {
+        "id": folder.name, "recorded_utc": now().isoformat(timespec="milliseconds"),
+        "job": job, "attempt": finding.get("attempt"),
+        "source": finding.get("source"), "verdict": verdict, "because": finding.get("because") or [],
+        "ask": finding.get("ask"), "facts": finding.get("facts") or {}, "claimed": finding.get("claimed"),
+        "checked_by": finding.get("checked_by"), "pictures": kept, "notes": notes, "decision": None})
+    page()
+    print(f"Saved {folder.name}: {verdict}.")
+    for note in notes:
+        print("Note:", note)
+    print("Page:", HOME / "index.html")
+
+
+def decide(words):
+    if len(words) < 2 or words[1] not in ("delivered", "not delivered"):
+        stop('use: ./fullshift decide RECORD "delivered"|"not delivered" "why"')
+    path = RECORDS / words[0] / "record.json"
+    if not path.is_file():
+        names = sorted(p.parent.name for p in RECORDS.glob("*/record.json"))
+        stop(f"no record called {words[0]!r}. Records here: {', '.join(names) or 'none yet'}")
+    saved = json.loads(path.read_text())
+    saved["decision"] = {"decision": words[1], "note": " ".join(words[2:]) or None, "by": "a person",
+                         "utc": now().isoformat(timespec="seconds")}
+    save(path, saved)
+    page()
+    print(f"{words[0]}: a person says {words[1]}. The agent's answer ({saved['verdict']}) stays in the record.")
+
+
+# ------------------------------------------------------------------------------------------------ counting
+
+def outcome(saved):
+    """What counts: a person's word when there is one, otherwise the agent's answer."""
+    return saved["decision"]["decision"] if saved.get("decision") else saved.get("verdict")
+
+
+def happened(saved):
+    """When the work was done: the newest picture's time, or failing that when it was checked."""
+    return max([p.get("file_time_utc") or "" for p in saved.get("pictures") or []] or [""]) or saved.get("recorded_utc", "")
+
+
+def everything():
+    """All records newest first, and the names of the ones that count: the newest answer per attempt and job."""
+    saved = sorted((json.loads(p.read_text()) for p in RECORDS.glob("*/record.json")),
+                   key=lambda r: (r.get("recorded_utc", ""), r.get("id", "")), reverse=True)
+    counts = {}
+    for one in saved:
+        counts.setdefault(((one.get("job") or {}).get("id"), one.get("attempt")), one["id"])
+    return saved, set(counts.values())
+
+
+def tally():
+    saved, counted = everything()
+    days = {}
+    for one in saved:
+        if one["id"] not in counted:
+            continue
+        try:
+            day = datetime.fromisoformat(happened(one)).astimezone().strftime("%Y-%m-%d")
+        except ValueError:
+            day = "unknown day"
+        job = one.get("job") or {}
+        row = days.setdefault((day, job.get("id")), {"day": day, "job": job.get("id"), "title": job.get("title"),
+                                                    "attempts": 0, "delivered": 0, "not delivered": 0,
+                                                    "waiting for a person": 0})
+        row["attempts"] += 1
+        row[outcome(one) if outcome(one) in ("delivered", "not delivered") else "waiting for a person"] += 1
+    return sorted(days.values(), key=lambda row: (row["day"], row["job"] or ""), reverse=True)
+
+
+def checked():
+    saved, counted = everything()
+    for one in saved:
+        if one["id"] in counted:
+            print(f"{one.get('attempt')}  |  {(one.get('job') or {}).get('id')}  |  {outcome(one)}"
+                  f"{' (a person decided)' if one.get('decision') else ''}  |  {one['id']}")
+    if not saved:
+        print("Nothing checked yet.")
+
+
+# ---------------------------------------------------------------------------------------------- the page
+
+def e(value):
+    return html.escape(str(value), quote=True)
+
+
+def clock(moment):
+    """Dec 20, 10:31 AM. Written out by hand because strftime's padding switches differ between systems."""
+    return f"{moment:%b} {moment.day}, {moment.hour % 12 or 12}:{moment:%M} {'AM' if moment.hour < 12 else 'PM'}"
+
+
+def when(utc):
+    try:
+        return clock(datetime.fromisoformat(utc).astimezone())
+    except (TypeError, ValueError):
+        return ""
+
+
+def pretty(day):
+    try:
+        moment = datetime.strptime(day, "%Y-%m-%d")
+        return f"{moment:%a %b} {moment.day}"
+    except ValueError:
+        return day
+
+
+def lines(items):
+    return "".join(f"<li>{e(item)}</li>" for item in items or [])
+
+
+def shots(folder, pictures):
+    if not pictures:
+        return ""
+    parts = ['<div class="shots">']
+    for picture in pictures:
+        link = f'records/{e(folder)}/{e(picture["file"])}'
+        label = " \u00b7 ".join(str(picture[key]) for key in ("when", "view") if picture.get(key))
+        taken = when(picture.get("file_time_utc"))
+        caption = label[:1].upper() + label[1:] + (" \u00b7 taken " + taken if taken else "")
+        parts.append(f'<figure><a href="{link}"><img loading="lazy" src="{link}" alt="{e(label)}"></a>'
+                     f'<figcaption>{e(caption)}</figcaption></figure>')
+    return "".join(parts) + "</div>"
+
+
+def station_card():
+    looks = [json.loads(path.read_text()) for path in RECORDS.glob("station-*/station.json")]
+    if not looks:
+        return '<section class="card"><h2>Station</h2><p class="quiet">Not looked at yet.</p></section>'
+    look = max(looks, key=lambda one: (one.get("recorded_utc", ""), one.get("id", "")))
+    job = look.get("job") or {}
+    state, tone = "", ""
+    if job and look.get("ready") is not None:
+        state, tone = (f'Ready for {job.get("title")}', " delivered") if look["ready"] else (f'Not ready yet for {job.get("title")}', " not-delivered")
+    parts = [f'<section class="card{tone}"><div class="row">' + (f'<span class="verdict">{e(state)}</span>' if state else "")
+             + f'<h2>{e(look.get("name") or "Station")}</h2><span class="quiet">looked at {e(when(look.get("recorded_utc")))}</span></div>']
+    if look.get("next"):
+        parts.append(f'<p class="next"><b>Next</b> {e(look["next"])}</p>')
+    if look.get("missing"):
+        parts.append(f'<div class="col bad"><h4>Missing</h4><ul>{lines(look["missing"])}</ul></div>')
+    parts.append(shots(look["id"], look.get("pictures")))
+    for note in look.get("notes") or []:
+        parts.append(f'<p class="note">{e(note)}</p>')
+    parts.append('<details><summary>What was seen</summary><div class="three">')
+    for title, key in (("Seen", "seen"), ("Inferred, not seen", "inferred")):
+        body = f"<ul>{lines(look.get(key))}</ul>" if look.get(key) else '<p class="quiet">Nothing.</p>'
+        parts.append(f'<div class="col"><h4>{title}</h4>{body}</div>')
+    parts.append("</div></details>")
+    parts.append("</section>")
+    return "".join(parts)
+
+
+def attempt_card(saved, counts=True):
+    job, verdict = saved.get("job") or {}, outcome(saved)
+    parts = [f'<article class="card {slug(verdict)}{"" if counts else " older"}"><div class="row"><span class="verdict">{e(VERDICTS.get(verdict, verdict))}</span>'
+             f'<h3>{e(job.get("title") or job.get("id"))}</h3><span class="tag">{e(saved.get("source") or "")}</span></div>'
+             f'<p class="quiet">\u201c{e(job.get("description", ""))}\u201d \u00b7 attempt <code>{e(saved.get("attempt"))}</code>'
+             f' \u00b7 checked {e(when(saved.get("recorded_utc")))}</p>']
+    if saved.get("ask"):
+        parts.append(f'<p class="next"><b>Needs you</b> {e(saved["ask"])}</p>')
+    if not counts:
+        parts.append('<p class="note">Checked again later. This answer is kept but no longer counts.</p>')
+    decision = saved.get("decision")
+    if decision:
+        note = f' \u2014 {e(decision["note"])}' if decision.get("note") else ""
+        parts.append(f'<p class="decided"><b>A person decided: {e(decision["decision"])}</b>{note}'
+                     f' <span class="quiet">The agent had said: {e(saved.get("verdict"))}.</span></p>')
+    parts.append(shots(saved["id"], saved.get("pictures")))
+    parts.append(f'<ul class="why">{lines(saved.get("because"))}</ul>')
+    for note in saved.get("notes") or []:
+        parts.append(f'<p class="note">{e(note)}</p>')
+    parts.append("<details><summary>Details</summary>")
+    if saved.get("facts"):
+        parts.append("<dl>" + "".join(f"<dt>{e(k)}</dt><dd>{e(v)}</dd>" for k, v in saved["facts"].items()) + "</dl>")
+    if saved.get("claimed"):
+        parts.append(f'<h4>What the robot\u2019s own software said (a claim, not evidence)</h4><blockquote>{e(saved["claimed"])}</blockquote>')
+    parts.append(f'<h4>What the job asks</h4><p>{e(job.get("proof", ""))}</p><p class="quiet">Does not count: {e(job.get("reject", ""))}</p>')
+    parts.append('<h4>Pictures used</h4><table>' + "".join(
+        f'<tr><td>{e(p.get("when"))} {e(p.get("view"))}</td><td><code>{e(p["sha256"][:12])}</code></td>'
+        f'<td>{e(when(p.get("file_time_utc")))}</td><td class="quiet">{e(p.get("from"))}</td></tr>'
+        for p in saved.get("pictures") or []) + "</table>")
+    parts.append(f'<p class="quiet">Checked by {e(saved.get("checked_by") or "unknown")} \u00b7 record <code>{e(saved["id"])}</code></p>')
+    parts.append("</details></article>")
+    return "".join(parts)
+
+
+def page():
+    saved, counted = everything()
+    days = tally()
+    total = {key: sum(row[key] for row in days) for key in ("delivered", "not delivered", "waiting for a person")}
+    summary = (f'{total["delivered"]} delivered \u00b7 {total["not delivered"]} not delivered'
+               + (f' \u00b7 {total["waiting for a person"]} waiting for you' if total["waiting for a person"] else ""))
+    table = ""
+    if days:
+        table = ('<table class="count"><tr><th>Day</th><th>Job</th><th>Attempts</th><th>Delivered</th><th>Not delivered</th>'
+                 '<th>Waiting for you</th></tr>' + "".join(
+                     f'<tr><td>{e(pretty(row["day"]))}</td><td>{e(row["title"] or row["job"])}</td><td>{row["attempts"]}</td>'
+                     f'<td><b>{row["delivered"]}</b></td><td>{row["not delivered"]}</td><td>{row["waiting for a person"]}</td></tr>'
+                     for row in days) + "</table>")
+    prompt = f'Use the Fullshift Station folder at {HOME}. Check my latest attempt against the job I am doing.'
+    cards = "".join(attempt_card(r, r["id"] in counted) for r in saved) or '<p class="quiet">Nothing checked yet.</p>'
+    (HOME / "index.html").write_text(PAGE.replace("{{STATION}}", station_card()).replace("{{CARDS}}", cards)
+                                     .replace("{{SUMMARY}}", e(summary)).replace("{{COUNT}}", table)
+                                     .replace("{{PROMPT}}", e(prompt))
+                                     .replace("{{WHEN}}", e(clock(now().astimezone()))))
+
+
+PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fullshift Station</title>
+<style>
+@font-face { font-family: Schibsted; src: url('assets/schibsted-grotesk-latin-wght-normal.woff2') format('woff2'); font-weight: 400 900; font-display: swap; }
+:root { --ink:#191b19; --muted:#60645f; --paper:#faf9f5; --tint:#f3f3ee; --line:#dedfd8; --accent:#ff582d; --green:#246447; --orange:#ad3913;
+  --mono:'SFMono-Regular',Consolas,'Liberation Mono',monospace; font-family:Schibsted,'Helvetica Neue',Arial,sans-serif; color:var(--ink); background:#fffefa; line-height:1.5; -webkit-font-smoothing:antialiased; }
+*,*::before,*::after { box-sizing:border-box; } body,h1,h2,h3,h4,p,ul,dl,dd,figure,blockquote { margin:0; } ul { padding-left:1.15em; }
+body { min-width:320px; } main { max-width:980px; margin:0 auto; padding:20px 20px 80px; display:grid; gap:18px; }
+header { display:flex; align-items:center; gap:12px; padding:18px 20px; border-bottom:1px solid var(--line); background:var(--paper); }
+header svg { height:20px; width:auto; } header .tag { margin-right:auto; }
+h2 { font-size:19px; } h3 { font-size:18px; } h4 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:14px 0 4px; }
+.quiet { color:var(--muted); font-size:14px; } code { font-family:var(--mono); font-size:.86em; overflow-wrap:anywhere; }
+.tag { font-size:12px; border:1px solid var(--line); border-radius:99px; padding:1px 9px; color:var(--muted); white-space:nowrap; }
+.card { border:1px solid var(--line); border-radius:12px; background:#fff; padding:18px; display:grid; gap:10px; }
+.row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; } .row h2, .row h3 { margin-right:auto; }
+.three { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:14px; margin-top:10px; } .col h4 { margin-top:0; } .col li { font-size:14px; } .col.bad li { color:var(--orange); }
+.next { background:var(--tint); border-left:3px solid var(--accent); padding:9px 12px; border-radius:0 8px 8px 0; } .next b { margin-right:8px; }
+.decided { font-size:14px; border:1px solid var(--line); border-radius:8px; padding:7px 11px; }
+.verdict { font-weight:700; font-size:14px; padding:3px 11px; border-radius:8px; color:#fff; background:var(--ink); white-space:nowrap; }
+.delivered .verdict { background:var(--green); } .not-delivered .verdict { background:var(--orange); } .cannot-tell .verdict { background:#fff; color:var(--ink); border:1px solid var(--ink); }
+.shots { display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:8px; } .shots img { width:100%; display:block; border-radius:8px; border:1px solid var(--line); }
+figcaption { font-size:12px; color:var(--muted); margin-top:3px; } .why li { margin:2px 0; } .note { font-size:14px; color:var(--orange); }
+details { border-top:1px solid var(--line); padding-top:8px; } summary { cursor:pointer; font-size:14px; color:var(--muted); } dl { display:grid; grid-template-columns:max-content 1fr; gap:2px 16px; font-size:14px; margin-top:10px; } dt { color:var(--muted); }
+blockquote { border-left:3px solid var(--line); padding-left:12px; font-size:14px; } table { border-collapse:collapse; font-size:13px; width:100%; } td { padding:3px 10px 3px 0; vertical-align:top; overflow-wrap:anywhere; }
+button { font:inherit; cursor:pointer; border:0; border-radius:9px; padding:10px 18px; font-weight:600; background:var(--accent); color:#fff; } button.plain { background:var(--tint); color:var(--ink); }
+.count th { text-align:left; font-weight:600; color:var(--muted); font-size:12px; padding:3px 10px 3px 0; } .older { opacity:.55; }
+#say { display:none; gap:8px; align-items:center; flex-wrap:wrap; } #say.open { display:flex; } #say code { background:var(--tint); padding:8px 10px; border-radius:8px; flex:1 1 300px; }
+</style></head>
+<body>
+<header><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -2 385 79" role="img" aria-label="Fullshift"><g fill="#181A19"><path fill-rule="evenodd" d="M0 76V0H57V16H19V31H51V47H19V76Z"/><path transform="translate(62 0) rotate(180 27 47)" fill-rule="evenodd" d="M0 76V18H18V25Q23 17 35 17Q54 17 54 40V76H36V43Q36 32 28 32Q18 32 18 44V76Z"/><path transform="translate(122 0)" fill-rule="evenodd" d="M0 0H18V76H0Z"/><path transform="translate(146 0)" fill-rule="evenodd" d="M0 0H18V76H0Z"/><path transform="translate(168.5 0)" fill-rule="evenodd" d="M51 36H34Q33 29 25 29Q18 29 18 34Q18 38 30 40Q52 43 52 58Q52 77 26 77Q1 77 0 57H17Q18 65 27 65Q35 65 35 60Q35 56 23 54Q1 51 1 36Q1 17 26 17Q49 17 51 36Z"/><path transform="translate(225 0)" fill-rule="evenodd" d="M0 76V0H18V25Q23 17 35 17Q54 17 54 40V76H36V43Q36 32 28 32Q18 32 18 44V76Z"/><path transform="translate(285 0)" fill-rule="evenodd" d="M0 18H18V76H0Z"/><path transform="translate(285 0)" fill="#FF572E" fill-rule="evenodd" d="M0 0H18V9L14 13H0Z"/><path transform="translate(307 0)" fill-rule="evenodd" d="M7 76V32H0V18H7Q7 -2 37 0V14Q25 13 25 18H38V32H25V76Z"/><path transform="translate(348 0)" fill-rule="evenodd" d="M7 6L25 2V18H37V32H25V55Q25 62 32 62H37V76H25Q7 76 7 58V32H0V18H7Z"/></g></svg>
+<span class="tag">Station</span><span class="quiet">Updated {{WHEN}}</span></header>
+<main>
+{{STATION}}
+<section class="card"><div class="row"><h2>Attempts</h2><span class="quiet">{{SUMMARY}}</span><button id="check">Check an attempt</button></div>
+{{COUNT}}
+<div id="say"><span class="quiet">Say this to your own agent:</span><code id="words">{{PROMPT}}</code><button class="plain" id="copy">Copy</button></div></section>
+{{CARDS}}
+</main>
+<script>
+document.getElementById('check').onclick = () => document.getElementById('say').classList.toggle('open');
+document.getElementById('copy').onclick = (event) => navigator.clipboard.writeText(document.getElementById('words').textContent).then(() => { event.target.textContent = 'Copied'; });
+</script>
+</body></html>
+"""
+
+
+def main():
+    words = sys.argv[1:]
+    command = words[0] if words else ""
+    if command == "station":
+        station(said(words[1:]))
+    elif command == "record":
+        record(said(words[1:]))
+    elif command == "decide":
+        decide(words[1:])
+    elif command == "count":
+        print(json.dumps(tally(), indent=1))
+    elif command == "checked":
+        checked()
+    elif command == "page":
+        page()
+        print("Page:", HOME / "index.html")
+    else:
+        print(__doc__)
+
+
+main()
