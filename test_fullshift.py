@@ -474,6 +474,35 @@ class Station(unittest.TestCase):
             self.assertIn("days/2026-12-10.html", pack.namelist())
             self.assertNotIn(str(self.home), pack.read("days/2026-12-10.html").decode())
 
+    def test_a_shift_line_can_be_for_one_shifts_hours_even_past_midnight(self):
+        ended = {"run-1": "2026-12-10T21:30:00",                               # the evening shift, before this one
+                 "run-2": "2026-12-10T22:10:00", "run-3": "2026-12-11T01:00:00", "run-4": "2026-12-11T05:59:00",
+                 "run-5": "2026-12-11T06:00:00"}                               # the morning shift, after it
+        for attempt, time in ended.items():
+            self.run_it("record", said=self.finding(attempt=attempt, ended=time, verdict="not delivered" if attempt == "run-3" else "delivered"))
+        done = self.run_it("shift", "2026-12-10", "22:00-06:00", "3")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        heading, row = done.stdout.strip().splitlines()
+        self.assertEqual(heading, "date,shift,minutes,accepted,rejects,test units,test passed")     # its length is known now
+        self.assertEqual(row, "2026-12-10,3,480,2,1,3,2")                      # dated by the day the shift began
+        day = self.run_it("shift", "2026-12-10", "06:00-14:00")
+        self.assertEqual((day.returncode, day.stdout), (0, ""))                # nothing ended in the morning shift of the 10th
+        whole = self.run_it("shift", "2026-12-11")                             # without hours it is still the whole day
+        self.assertEqual(whole.stdout.strip().splitlines()[1], "2026-12-11,1,2,1,3,2")
+
+    def test_a_shifts_hours_need_the_day_it_began(self):
+        self.run_it("record", said=self.finding(ended="2026-12-10T22:10:00"))
+        refused = self.run_it("shift", "22:00-06:00")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("2026-12-19 22:00-06:00", refused.stderr)                # shows the form
+
+    def test_a_unit_with_a_day_but_no_time_is_left_out_of_a_shifts_hours_and_said(self):
+        self.run_it("record", said=self.finding(attempt="run-1", ended="2026-12-10"))
+        self.run_it("record", said=self.finding(attempt="run-2", ended="2026-12-10T23:00:00"))
+        done = self.run_it("shift", "2026-12-10", "22:00-06:00")
+        self.assertEqual(done.stdout.strip().splitlines()[1], "2026-12-10,1,480,1,0,1,1")
+        self.assertIn("no time of day", done.stderr)
+
     def test_words_from_a_log_cannot_become_page_markup(self):
         self.run_it("record", said=self.finding(claimed="<script>alert(1)</script>", because=["<img src=x onerror=1>"]))
         page = (self.home / "index.html").read_text(encoding="utf-8")

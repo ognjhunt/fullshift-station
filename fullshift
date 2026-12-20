@@ -6,7 +6,7 @@
     ./fullshift decide   RECORD "delivered"|"not delivered" "why"     a person's final word
     ./fullshift count                     units per day and job, as JSON
     ./fullshift checked                   which attempts already have an answer
-    ./fullshift shift [DAY] [JOB]         one day's count as a shift summary the Fullshift site can import
+    ./fullshift shift [DAY] [JOB] [22:00-06:00] [N]    a day's count, or one shift's, as a summary the Fullshift site can import
     ./fullshift summary                   write summary.json for the site: answers and count, no pictures
     ./fullshift pack                      write pack.zip for the site: the page, the answers and their pictures
     ./fullshift page                      rebuild index.html (and days/, one page per earlier day)
@@ -24,7 +24,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HOME = Path(os.environ.get("FULLSHIFT_HOME") or Path(__file__).resolve().parent)
@@ -252,13 +252,15 @@ def everything():
     return saved, {one["id"] for one in counts.values()}
 
 
-def tally():
+def tally(only=None, under=None):
+    """Units of work per day and job. `only` picks the units; `under` files them all under one day, for a shift that
+    runs past midnight."""
     saved, counted = everything()
     days = {}
     for one in saved:
-        if one["id"] not in counted or kind_of(one) != "work":
+        if one["id"] not in counted or kind_of(one) != "work" or (only and not only(one)):
             continue
-        day, job = day_of(one), one.get("job") or {}
+        day, job = under or day_of(one), one.get("job") or {}
         row = days.setdefault((day, job.get("id")), {"day": day, "job": job.get("id"), "title": job.get("title"),
                                                     "attempts": 0, "delivered": 0, "not delivered": 0,
                                                     "waiting for a person": 0})
@@ -278,25 +280,55 @@ def checked():
 
 
 def shift(words):
-    """One day's work as the two-line summary the Fullshift site's shift report box reads.
+    """One day's work, or one shift's, as the two-line summary the Fullshift site's shift report box reads.
 
     Every unit here was checked, so "test units" is how many got an answer and "test passed" how many delivered.
-    The length of the shift is the operator's to add: the station does not know it.
+    With the shift's hours (22:00-06:00) the line holds only the units that ended in them, is dated by the day the
+    shift began, and carries its length. Without them it is the whole day, and the length is the operator's to add.
     """
-    rows = [row for row in tally() if (not words or row["day"] == words[0]) and (len(words) < 2 or row["job"] == words[1])]
+    hours = next((word for word in words if re.fullmatch(r"\d{1,2}:\d{2}-\d{1,2}:\d{2}", word)), None)
+    number = next((word for word in words if re.fullmatch(r"[1-6]", word)), None)
+    day, job = ([word for word in words if word not in (hours, number)] + [None, None])[:2]
+    minutes, no_time = None, []
+    if hours:
+        try:
+            start, end = (datetime.strptime(f"{day} {one}", "%Y-%m-%d %H:%M") for one in hours.split("-"))
+        except ValueError:
+            stop("with a shift's hours, give the day it began: ./fullshift shift 2026-12-19 22:00-06:00 3")
+        if end <= start:
+            end += timedelta(days=1)                         # the shift runs past midnight
+        last_day, start, end = f"{end:%Y-%m-%d}", start.astimezone(), end.astimezone()
+        minutes = int((end - start).total_seconds() // 60)
+
+        def in_hours(one):
+            ended = str(one.get("ended") or "").strip()
+            if 0 < len(ended) <= 10:                         # a day with no time of day, or "unknown"
+                if ended in (day, last_day):
+                    no_time.append(one)
+                return False
+            try:
+                return start <= moment(happened(one)).astimezone() < end
+            except ValueError:
+                return False
+        rows = [row for row in tally(in_hours, under=day) if not job or row["job"] == job]
+    else:
+        rows = [row for row in tally() if (not day or row["day"] == day) and (not job or row["job"] == job)]
+    no_time = [one for one in no_time if not job or (one.get("job") or {}).get("id") == job]
+    if no_time:
+        print(f"{len(no_time)} unit{'' if len(no_time) == 1 else 's'} dated {day} or {last_day} with no time of day in the record: "
+              "left out of these hours.", file=sys.stderr)
     if not rows:                                             # a quiet day: say so, print no line, and do not fail
         print("fullshift: no work counted" + (f" for {' '.join(words)}" if words else " yet") + ". Rehearsals and tests are not work.",
               file=sys.stderr)
         return
     newest = [row for row in rows if row["day"] == rows[0]["day"]]
     if len(newest) > 1:
-        stop("more than one job that day. Name one: " + ", ".join(row["job"] for row in newest))
+        stop("more than one job that day. Name one after the day: " + ", ".join(row["job"] for row in newest))
     row = newest[0]
-    job = job_called(row["job"]) if row["job"] in jobs() else {}
+    unit = [job_called(row["job"])["counted_as"]] if row["job"] in jobs() and job_called(row["job"]).get("counted_as") else []
     answered = row["delivered"] + row["not delivered"]
-    names = ["date", "shift", "accepted"] + (["unit"] if job.get("counted_as") else []) + ["rejects", "test units", "test passed"]
-    values = [row["day"], 1, row["delivered"]] + ([job["counted_as"]] if job.get("counted_as") else []) + [
-        row["not delivered"], answered, row["delivered"]]
+    names = ["date", "shift"] + ["minutes"] * bool(minutes) + ["accepted"] + ["unit"] * len(unit) + ["rejects", "test units", "test passed"]
+    values = [row["day"], number or 1] + [minutes] * bool(minutes) + [row["delivered"]] + unit + [row["not delivered"], answered, row["delivered"]]
     print(",".join(names))
     print(",".join(str(value) for value in values))
     if row["day"] == "unknown day":
