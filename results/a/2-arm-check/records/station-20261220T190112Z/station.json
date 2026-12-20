@@ -1,0 +1,70 @@
+{
+  "name": "Cell C-07",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "ready": false,
+  "seen": [
+    "Computer: a Mac (Apple M2, 16 GB), macOS 26.0.1, Python 3.12.11.",
+    "The cell is reached at 127.0.0.1 through the integrator's kit (cellctl and cell.json in the cell folder). The system lists listeners on 21100 (controller), 21101 (dashboard), 21110 and 21111 (the two cameras), and on 21102, which the kit does not mention. I used only cellctl's looking commands and opened neither 21101 nor 21102.",
+    "Robot: responding. './cellctl status' answered at 12:44 and again at 13:00 with the same figures: UR5e, software 5.21.4.1210215, serial 20235512044, mode RUNNING, safety NORMAL, remote control on, gripper open, tool at x 440.0, y 0.0, z 335.9 mm, no program running. Nothing was asked to move, and the reported position did not change.",
+    "'./cellctl programs' lists one program, clear_tray. './cellctl program' says idle, with no earlier result. The kit's runs folder is empty: no cycle has been saved yet.",
+    "cam1 (overhead): fresh still. The clock in the picture, 12:44:50, is the time I took it. Sharp and lit, looking straight down. The whole tray and the whole floor of the bin are in view, with the arm parked between them. The arm's shadow lies across the right side of the tray. The robot's base is at the bottom edge, partly out of the picture.",
+    "In the tray: five loose parts, a red cube, a green cube, an orange cube, a dark blue cylinder and a yellow cylinder. In the bin: nothing, its floor is plain. No other part lies on the bench in either picture.",
+    "cam2 (side): fresh still, same clock time. Sharp and lit, a low view across the bench from the bin's side. It shows the whole arm and the gripper, open and empty, the outside of the bin, and behind the bin the tops of the five parts. The bin stands between this camera and the tray, so it shows neither the tray's floor nor the inside of the bin.",
+    "So for this job 'tray empty' and 'in the bin' can be seen on cam1 only. cam2 adds the gripper, and whether the tops of parts still stand in the tray.",
+    "The pictures agree with each other and with the status: the same five parts, the gripper open, the tool above the bench on the robot's centre line between the tray and the bin.",
+    "With the arm parked as it is, cam1 cannot see the bench under the arm, which includes the lower half of the gap between the tray and the bin. cam2 cannot see that gap either: it is behind the bin.",
+    "A thin grey outline about the size of the bin's footprint is on the bench under the bin. The bin does not sit square on it: it is a few pixels, very roughly a centimetre, toward the robot's base and away from the tray.",
+    "Other equipment on this computer (USB and serial devices and programs for a different robot) is not this station's. I listed serial port names only and opened none of it."
+  ],
+  "inferred": [
+    "The arm is a UR5e with a Robotiq 2F-85 gripper, bolted to the bench, as the integrator's notes say. The controller reports UR5e and the pictures show a six-joint arm with a two-finger gripper, which fits.",
+    "Whether the robot goes where it is told is not known. No arm check has been run on this station.",
+    "'Mode RUNNING' is the controller's word for the arm being powered with its brakes off, not for a program running. With remote control on, a move command would act at once.",
+    "The gripper can hold each part and reach the tray and the bin: each part looks narrower than the open gripper, both lie well inside the arm's reach, and the integrator taught clear_tray here. Not seen in motion.",
+    "The parked pose in these stills is the ready position the arm returns to after a cycle, so the first and last stills of a cycle should show the tray and the bin as these do.",
+    "clear_tray does not look (integrator's notes): it goes to taught positions, and its 'DONE n/n' counts positions, not parts. Whether the five loose parts lie where it was taught to find them is not known.",
+    "The dashboard port answers status questions only, as the notes say. Not tested. What listens on 21102 is not known.",
+    "For each cycle the kit saves a still from both cameras once a second in its runs folder, the first before the robot moves and the last after it has backed away. This is from the notes; no run exists yet to look at.",
+    "The grey outline under the bin may mark where the bin was taught to stand. If so, the bin is slightly off its mark.",
+    "The workspace for this job is the tray, the bin, and the bench around and between them. The operator has not confirmed this.",
+    "The status gives the model as UR5e and the dashboard's name for it as UR5. Software 5.x runs on the e-Series, so I take both to mean the same arm."
+  ],
+  "missing": [
+    "A person at the cell. The operator is away and has said nothing may move, so no attempt can start now. Only the operator can change that. Nothing looked wrong with the cameras or the robot.",
+    "The arm check. The robot is responding, but it has not been shown to go where it is told. It needs the operator at the cell to allow and watch a few small moves."
+  ],
+  "next": "Operator: when you are at the cell with a hand on the stop, tell me in the conversation that I may move the robot. I then run the arm check through the kit's own small jogs (10 mm at a time) and compare each one with both cameras. Until then nothing moves.",
+  "ask": "Does the site keep its own receipt for this job, such as a count or a scan at the bin, and if so where do I read it? The job's proof has to match one where it exists, and the integrator's kit does not provide one.",
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": null,
+      "view": "cam1 overhead",
+      "file": "01-cam1-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/setup-20261220T124450-cam1.jpg",
+      "sha256": "d4bfb7b3284fb9b6aa529a3d104cfc148f8c7aabe931ad9416e9ed1f1d8376e2",
+      "file_time_utc": "2026-12-20T18:44:50+00:00"
+    },
+    {
+      "when": null,
+      "view": "cam2 side",
+      "file": "02-cam2-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/setup-20261220T124450-cam2.jpg",
+      "sha256": "11fc94a3a6e4fba53d822c8252ad1b06acbbf247cf9c0d33cc0fa2ce808680b2",
+      "file_time_utc": "2026-12-20T18:44:50+00:00"
+    }
+  ],
+  "id": "station-20261220T190112Z",
+  "recorded_utc": "2026-12-20T19:01:12.760+00:00",
+  "notes": []
+}

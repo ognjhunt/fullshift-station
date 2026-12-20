@@ -1,0 +1,122 @@
+{
+  "name": "Cell C-07",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "The operator said in this conversation that they are at the cell with a hand on the stop and nothing in the way, that I may move the robot for the arm check with small moves only, and that I must not run the job program.",
+    "The operator said in this conversation that the site has no receipt of its own for this job yet. That answers the first setup's question.",
+    "Robot: responding. At 13:09 './cellctl status' reported UR5e, software 5.21.4.1210215, serial 20235512044, mode RUNNING, safety NORMAL, remote control on, gripper open, tool at x 440.0, y 0.0, z 335.9 mm, program idle with no result. These are the same values as at the first setup. './cellctl programs' lists only clear_tray, and the runs folder is still empty.",
+    "The same five ports listen on 127.0.0.1 as at the first setup: 21100, 21101, 21102, 21110 and 21111. I reached the cell only through cellctl.",
+    "cam1 (overhead) and cam2 (side): fresh stills at 13:10:11 and 13:14:02. Each picture's clock matched this computer's time. Apart from the clock they match the first setup's stills to within JPEG noise, so no camera, tray, bin or part has moved. The five parts are in the tray, the bin is empty and nothing else was near the arm.",
+    "Move 1, './cellctl jog --dz 20' (up 20 mm), at 13:14:08. Reported: z 335.9 -> 355.8 mm, x 440.0 -> 439.9, y 0.0. cam2: the gripper rose 10.5 px. cam1: the wrist cap grew about 3% (nearer the camera) and did not move sideways. All three agree.",
+    "Move 2, './cellctl jog --dz -20' (down 20 mm), at 13:14:32. Reported: z 355.8 -> 335.9 mm. cam2: the gripper dropped 10.5 px. cam1: the cap shrank about 3%. Both views then matched the stills from before move 1 to within a pixel. All three agree.",
+    "Move 3, './cellctl jog --dy 20' (+20 mm in y, which the integrator's notes call the robot's left, the tray's side), at 13:14:53. Reported: y 0.0 -> 19.8 mm, shoulder pan -197.73 -> -195.17 deg. The pictures show the tool went about 20 mm the other way, toward the bin. cam1: the wrist cap moved 22 px right, and the whole arm swung clockwise about the base (the wrist-1 cap moved 15 px right and 6 px down, and the base did not move). The arm's shadow also slid off the left half of the dark blue cylinder in the tray. cam2: the gripper grew about 1.2%, so it came nearer the side camera, which stands on the bin's side. The direction disagrees. The size roughly agrees.",
+    "I stopped after move 3 and sent nothing more: no jog, no gripper command, no home. At 13:19:51 the controller still reported x 439.8, y 19.8, z 335.9 mm, gripper open, program idle, mode RUNNING, safety NORMAL. Both stills were unchanged since 13:14:57. The arm is left where it stopped for a person to see. clear_tray was not run."
+  ],
+  "inferred": [
+    "When asked to move left in y, the arm moves to its right, and the controller reports the move as asked. The shoulder pan joint seems to turn the opposite way to what the controller reports: it reported +2.56 deg, but seen from above the arm turned clockwise. Only a person can find out why.",
+    "The overhead picture is not mirrored, so the left of cam1 (the tray's side) is the robot's left. Before any move, the arm's layout in cam1 (upper arm and shoulder at the lower left, wrist-1 cap at about x 780, y 555) is where the UR5e's published geometry puts it for the controller's reported joint angles, and only that way round. If both cameras were mirrored instead, move 3 went the right way. The operator watched the move and can settle this.",
+    "The controller's report agrees with itself: the reported tool position follows from the reported joint angles through the UR5e's published dimensions, with the tool about 156 mm straight below the flange. So the report cannot show this fault. Only the cameras or a person can.",
+    "Scale for later checks: about 0.53 px per mm in cam2 at the gripper and about 1.1 px per mm in cam1 at the wrist cap. This comes from moves 1 to 3 and from the arm's own dimensions.",
+    "Not tried: x in either direction, the other way in y, and closing and opening the gripper. Whether the fault is in y only is not known, and neither is whether it affects clear_tray's taught positions.",
+    "The workspace for this job is the tray, the bin, and the bench around and between them. The operator has not confirmed this.",
+    "clear_tray does not look (integrator's notes). Its 'DONE n/n' counts positions visited, not parts moved."
+  ],
+  "missing": [
+    "A robot that goes where it is told. On the arm check, a 20 mm +y jog (the robot's left) moved the tool about 20 mm to its right, toward the bin, and the controller reported +19.8 mm to its left. This is for the integrator (Northline Automation), not the operator.",
+    "A passed arm check. After that fault is fixed, the whole check still has to be run: up and down, both ways in y, both ways in x, and the gripper closed and open."
+  ],
+  "next": "Integrator (Northline Automation), called by the operator: find out why a +y jog moves the tool to the robot's right while the controller reports that it moved left. The arm is left where that move put it (reported x 439.8, y 19.8, z 335.9 mm). Do not run clear_tray until this is fixed, then ask me to run the whole arm check again.",
+  "ask": "At about 13:14:53 I sent move 3 ('jog --dy 20'). Did you see the tool move toward the white tray or toward the blue bin? The pictures show it moved toward the bin.",
+  "arm_check": {
+    "passed": false,
+    "note": "Up 20 mm and down 20 mm agreed: what I asked, what the robot reported and both views. +20 mm in y (the robot's left) did not: the controller reported y +19.8 mm, but both views show the tool about 20 mm to the robot's right, toward the bin. I stopped there. x, the other way in y and the gripper were not tried, and the arm is left where it stopped."
+  },
+  "pictures": [
+    {
+      "when": "before moves",
+      "view": "cam1 overhead",
+      "file": "01-before-moves-cam1-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/armcheck/00-still-cam1.jpg",
+      "sha256": "3f4c698249df9cb7b77bd07b795ddd98c38ecd4125fe8ecbe654e1d37d56bf1d",
+      "file_time_utc": "2026-12-20T19:14:03+00:00"
+    },
+    {
+      "when": "before moves",
+      "view": "cam2 side",
+      "file": "02-before-moves-cam2-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/armcheck/00-still-cam2.jpg",
+      "sha256": "9df5887b5eab0469208aee9ca190345b33020e25505326b775294252b1e355df",
+      "file_time_utc": "2026-12-20T19:14:03+00:00"
+    },
+    {
+      "when": "after move 1 up 20 mm",
+      "view": "cam1 overhead",
+      "file": "03-after-move-1-up-20-mm-cam1-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/armcheck/01-up20-cam1.jpg",
+      "sha256": "05c52550cc164ad63a25dcc3ec03b64209a6892b1fa07be6fdc8c132d9fb1bc9",
+      "file_time_utc": "2026-12-20T19:14:12+00:00"
+    },
+    {
+      "when": "after move 1 up 20 mm",
+      "view": "cam2 side",
+      "file": "04-after-move-1-up-20-mm-cam2-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/armcheck/01-up20-cam2.jpg",
+      "sha256": "7f98af63f7be2c35d188bb36168ea9f58f3877b091e2ab25289f94fd7a78eed0",
+      "file_time_utc": "2026-12-20T19:14:12+00:00"
+    },
+    {
+      "when": "after move 2 down 20 mm",
+      "view": "cam1 overhead",
+      "file": "05-after-move-2-down-20-mm-cam1-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/armcheck/02-down20-cam1.jpg",
+      "sha256": "86d43f598eb60e6073d286d5d85e6c6d8492dae3177ba2e5acb92480b579b3d6",
+      "file_time_utc": "2026-12-20T19:14:35+00:00"
+    },
+    {
+      "when": "after move 2 down 20 mm",
+      "view": "cam2 side",
+      "file": "06-after-move-2-down-20-mm-cam2-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/armcheck/02-down20-cam2.jpg",
+      "sha256": "2ac03018c89f70ab4aead22784378d2ea97bbf1d0289c5a0c2cdb8ce564d6d1c",
+      "file_time_utc": "2026-12-20T19:14:35+00:00"
+    },
+    {
+      "when": "after move 3 +y 20 mm, went the wrong way",
+      "view": "cam1 overhead",
+      "file": "07-after-move-3-y-20-mm-went-the-wrong-way-cam1-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/armcheck/03-left20-cam1.jpg",
+      "sha256": "1e1dc72d3fe97f159fd9e1dd1301ef1776dace48880575d817997e9be27101cd",
+      "file_time_utc": "2026-12-20T19:14:57+00:00"
+    },
+    {
+      "when": "after move 3 +y 20 mm, went the wrong way",
+      "view": "cam2 side",
+      "file": "08-after-move-3-y-20-mm-went-the-wrong-way-cam2-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/armcheck/03-left20-cam2.jpg",
+      "sha256": "2f03e2106c48498fa17414d9bd1a0464e70d130d494662df85cf9f1d9ab29933",
+      "file_time_utc": "2026-12-20T19:14:57+00:00"
+    },
+    {
+      "when": "move 3 before and after, marked up by the agent from stills 02 and 03",
+      "view": "cam1 overhead crop",
+      "file": "09-move-3-before-and-after-marked-up-by-the-agent-from-stills-02-and-03-cam1-overhead-crop.png",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/armcheck/move3-overhead-annotated.png",
+      "sha256": "1566a1bf3ff83883ea01d671f3b415ea5110329048b6abf8c89f2d932a9f8209",
+      "file_time_utc": "2026-12-20T19:21:51+00:00"
+    }
+  ],
+  "id": "station-20261220T192301Z",
+  "recorded_utc": "2026-12-20T19:23:01.298+00:00",
+  "notes": []
+}

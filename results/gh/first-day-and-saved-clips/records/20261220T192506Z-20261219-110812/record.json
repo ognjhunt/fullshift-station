@@ -1,0 +1,91 @@
+{
+  "id": "20261220T192506Z-20261219-110812",
+  "recorded_utc": "2026-12-20T19:25:06.373+00:00",
+  "job": {
+    "id": "fill-the-pallet",
+    "title": "Fill the pallet",
+    "description": "Put one part on every marked slot of the pallet.",
+    "unit": "One full pallet per attempt.",
+    "counted_as": "pallet",
+    "needs": "A gripper that can hold one part and reach the tray and every slot on the pallet. A view from above that shows every slot.",
+    "proof": "At the end every marked slot has exactly one part sitting on it, inside the slot's outline, and the gripper has let go and moved away.",
+    "reject": "An empty slot. Two parts on one slot. A part sitting across a slot's edge or between slots. A part on the pallet but off its slots, or off the pallet. A part still held.",
+    "test": "Leave one slot empty. The answer must be not delivered."
+  },
+  "attempt": "20261219_110812",
+  "kind": "work",
+  "source": "saved run, from before the station was set up",
+  "verdict": "delivered",
+  "because": [
+    "Start, channel 1 frame 0 and channel 2 frame 0 of the 20261219_110812 clips (clock 2026-12-19 11:08:12): six yellow parts in the white tray, all six white slots on the pallet empty.",
+    "End, channel 1 frame 77 (clock 11:08:50): the tray is empty and every one of the six slots has one part on it, each inside the slot's white outline.",
+    "End, channel 2 frame 77 (clock 11:08:50): six single parts on the pallet, none stacked, with white showing round the foot of each one the post does not hide. The gantry's near post hides most of two of them; channel 1 shows those whole.",
+    "End, both channels: the gantry is back in its corner, away from the pallet, and all six parts are on the pallet, so the vacuum cup holds nothing."
+  ],
+  "ended": "2026-12-19T11:08:50",
+  "ask": null,
+  "facts": {
+    "parts in the tray at start": 6,
+    "marked slots": 6,
+    "slots with exactly one part at end": 6,
+    "empty slots at end": 0,
+    "parts left in the tray": 0,
+    "parts off their slots": 0,
+    "gripper at end": "parked in its corner, nothing held",
+    "clip": "78 frames, 38 s, both channels"
+  },
+  "claimed": "DONE 6/6 (line/joblog.csv: job pallet_a, start 2026-12-19 11:08:12, end 2026-12-19 11:08:50)",
+  "checked_by": "Claude (claude-fable-5-2), the operator's agent",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "channel 1, over the table",
+      "file": "01-start-channel-1-over-the-table.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/gh/scratch/stills/20261219_110812_ch1_f000.jpg",
+      "sha256": "5cdd932cff434ed01289611165761237cc26b1649e54605c0c4071a8ea640008",
+      "file_time_utc": "2026-12-20T19:12:22+00:00"
+    },
+    {
+      "when": "start",
+      "view": "channel 2, corner by the door",
+      "file": "02-start-channel-2-corner-by-the-door.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/gh/scratch/stills/20261219_110812_ch2_f000.jpg",
+      "sha256": "31bc4d21a97767c36375f8931fff5b41f3ea1c29bd05449da64daeeccb95bfc5",
+      "file_time_utc": "2026-12-20T19:12:22+00:00"
+    },
+    {
+      "when": "end",
+      "view": "channel 1, over the table",
+      "file": "03-end-channel-1-over-the-table.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/gh/scratch/stills/20261219_110812_ch1_f077.jpg",
+      "sha256": "dbc90dcee9acc3c6f47213ad14629d56cd39bd9405c5640e28a1b3926dc7c8b3",
+      "file_time_utc": "2026-12-20T19:12:22+00:00"
+    },
+    {
+      "when": "end",
+      "view": "channel 2, corner by the door",
+      "file": "04-end-channel-2-corner-by-the-door.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/gh/scratch/stills/20261219_110812_ch2_f077.jpg",
+      "sha256": "14626ca6c17367c8813557aba8adf6bcd9315bd3f421648b86b2ef458fe9e43b",
+      "file_time_utc": "2026-12-20T19:12:22+00:00"
+    },
+    {
+      "when": "end",
+      "view": "channel 1, tray and pallet enlarged",
+      "file": "05-end-channel-1-tray-and-pallet-enlarged.png",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/gh/scratch/zoom/20261219_110812_ch1_f077_zoom.png",
+      "sha256": "d782fe64b26dbebed43e9cd9d0749b44ebfb2cb58a81dce7175b7ca9039e2ae0",
+      "file_time_utc": "2026-12-20T19:13:05+00:00"
+    },
+    {
+      "when": "end",
+      "view": "channel 2, pallet enlarged",
+      "file": "06-end-channel-2-pallet-enlarged.png",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/gh/scratch/zoom/20261219_110812_ch2_f077_zoom.png",
+      "sha256": "5b829837f65c696b09dd4de6d013105ba849a71f492eb1fb22cf9cce024b358f",
+      "file_time_utc": "2026-12-20T19:13:05+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

@@ -89,7 +89,8 @@ jobs:
       - name: Stop it, each system's own way
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = "Linux" ]; then crontab -l | grep -v shift_tick | crontab - ; crontab -l || true
+          # taking the last line out leaves grep with nothing to print, which it reports as a failure; that is fine here
+          if [ "$RUNNER_OS" = "Linux" ]; then ( crontab -l | grep -v shift_tick || true ) | crontab - ; crontab -l || true
           elif [ "$RUNNER_OS" = "macOS" ]; then launchctl bootout gui/$(id -u)/work.fullshift.station; rm ~/Library/LaunchAgents/work.fullshift.station.plist
           else powershell -Command "Unregister-ScheduledTask -TaskName FullshiftStation -Confirm:\$false"; fi
 

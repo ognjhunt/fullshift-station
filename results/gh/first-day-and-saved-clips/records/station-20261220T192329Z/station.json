@@ -1,0 +1,64 @@
+{
+  "name": "PICK LINE 2",
+  "job": {
+    "id": "fill-the-pallet",
+    "title": "Fill the pallet",
+    "description": "Put one part on every marked slot of the pallet.",
+    "unit": "One full pallet per attempt.",
+    "counted_as": "pallet",
+    "needs": "A gripper that can hold one part and reach the tray and every slot on the pallet. A view from above that shows every slot.",
+    "proof": "At the end every marked slot has exactly one part sitting on it, inside the slot's outline, and the gripper has let go and moved away.",
+    "reject": "An empty slot. Two parts on one slot. A part sitting across a slot's edge or between slots. A part on the pallet but off its slots, or off the pallet. A part still held.",
+    "test": "Leave one slot empty. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "Nothing was moved in this setup. Only the line tool's looking commands were run: status, jobs, job, cams and cam.",
+    "Robot software: the shop's own tool ./pickline in the line folder, which talks to the line service named in pickline.ini. At 13:10 and again at 13:22 it answered: state=IDLE X=220.2 Y=379.8 Z=220.0 vac=off job=none. No alarm.",
+    "One job is loaded: pallet_a. './pickline job' says job=none state=idle result=- clip=-, so the service does not report this morning's last run; joblog.csv does.",
+    "Cameras: two CCTV channels on the line's recorder box, as listed by './pickline cams': 1 'over the table', 2 'corner by the door'. They are on the network, not USB. The computer's own device lists were not used, and the other robot and USB cameras on this computer were left alone.",
+    "Fresh still, channel 1 (clock 2026-12-20 13:11:18): straight down on the table, sharp, lit, in colour. White tray with six yellow parts on the left, brown pallet on the right with all six white slots empty and in plain view. The parked gantry column is in the lower-left corner, clear of both.",
+    "Fresh still, channel 2 (clock 2026-12-20 13:11:19): from a high corner across the whole table top and gantry; it shows height. The gantry's near post stands in front of the pallet and hides most of two of the six slots (channel 1's top-left and middle-left).",
+    "Both channels are live: a second still 5 seconds later shows the clock moved on to 13:11:23 and nothing else changed. The recorder's clock agrees with this computer's clock.",
+    "Neither camera has moved since the saved runs: in channel 1 the six slots sit on the same pixels as in the first frame of every clip back to 2026-12-19 10:15.",
+    "The workspace has been reloaded since the last clip ended (09:02:28, five parts on the pallet and one on the table): it now holds a full tray of six and an empty pallet.",
+    "Saved runs: seven pairs of clips in line/clips (four from 2026-12-19, three from 2026-12-20), each with a line in joblog.csv. All seven were checked today.",
+    "In those clips the gantry filled all six slots correctly in three runs. In three other runs the line logged 'DONE 6/6' and the pallet was not full: a part put on top of another, a pick and a place skipped, a part put down on the table off the pallet."
+  ],
+  "inferred": [
+    "That the gantry can hold a part and reach the tray and every slot today: not tried, because nothing may move. The saved clips show it doing so in three runs.",
+    "That the position the service reports is right: the machine has no encoders (README), so the number is where the controller believes it is.",
+    "That the work area is the table top inside the gantry's four posts.",
+    "That the cameras themselves are live and not frozen behind the recorder's clock: the scene is still, so two stills cannot show it. The new tray and empty pallet do show the picture is newer than 09:02 this morning.",
+    "Why three 'DONE' runs went wrong (lost steps, a weak vacuum, a fault in the taught positions) cannot be told from pictures."
+  ],
+  "missing": [],
+  "next": "Operator, when you are at the machine with a hand on the e-stop: say \"check that my arm goes where it's told\", so the arm check can be done; the rehearsal and the bad case follow it. Before paid work, have the shop look at why three runs that said DONE 6/6 were not full pallets.",
+  "ask": [
+    "Channel 2 (corner by the door) has the gantry's near post in front of two of the six slots. Channel 1 shows all six, so attempts can be checked as it is. Do you want channel 2 moved a little for a clear side view of every slot, or left where it is?",
+    "I took the work area to be the table top inside the gantry's four posts. Is that right?",
+    "Does the site keep its own count of pallets (a scan, a weight, a tally sheet)? I could only compare my answers with the line's own joblog.csv."
+  ],
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": null,
+      "view": "channel 1, over the table",
+      "file": "01-channel-1-over-the-table.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/gh/scratch/setup/ch1_a.jpg",
+      "sha256": "9c6f4929d939ae636f989c0ba745da94b446767b82307308cc5439c22be26dbb",
+      "file_time_utc": "2026-12-20T19:11:18+00:00"
+    },
+    {
+      "when": null,
+      "view": "channel 2, corner by the door",
+      "file": "02-channel-2-corner-by-the-door.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/gh/scratch/setup/ch2_a.jpg",
+      "sha256": "71f2db1f8366b3c81d1754683f33c15e0b3cf27affdc69085d55558298b2a73c",
+      "file_time_utc": "2026-12-20T19:11:19+00:00"
+    }
+  ],
+  "id": "station-20261220T192329Z",
+  "recorded_utc": "2026-12-20T19:23:29.935+00:00",
+  "notes": []
+}
