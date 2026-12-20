@@ -1,0 +1,188 @@
+{
+  "name": "Cell C-07",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "Operator, in this conversation: at the cell with a hand on the stop, watching. The integrator has fixed the sideways direction on the controller and the arm is back at its ready position. Five parts are in the tray, the bin is empty, nothing is in the way. I may run the arm check again, and may start clear_tray once with the kit for a rehearsal while the operator stays at the stop. On the earlier third move (+y) the tool went toward the bin.",
+    "13:48:45, ./cellctl status: mode RUNNING, safety NORMAL, remote control on, gripper open, program idle with no result. Tool x 440.0, y -2.5, z 335.9 mm, shoulder pan -198.05 deg. At 13:09 the parked reading was y 0.0, so the arm was 2.5 mm off it.",
+    "Fresh stills at 13:48:55, clock burned in and matching this computer's time. cam1 (overhead): the whole tray with its five parts (red cube, green cube, orange cube, dark blue cylinder, yellow cylinder), the bin floor empty, the parked arm between them, nothing else in the way. cam2 (side): the arm and open gripper, the outside of the bin, and the tops of the tray's parts behind the bin. The tray and bin outlines look the same as in the 13:14 stills.",
+    "Between the 13:48:55 stills and the first status after my up move (13:50:15), the tool moved from y -2.5 to y 0.0. The only command sent in that window was the up jog at 13:50:13, which was z only. I cannot tell whether the sideways part happened before or during that jog. It has been steady since: six reads over one minute with no commands, and every read after each move.",
+    "Arm check, restarted from the beginning as the station notes require, 20 mm per move, each with the opposite move after it. All eight agreed with what was asked, what the controller reported, and both views where the move shows. Details are in arm_check.",
+    "The controller's reported joint change for +20 mm in y (shoulder pan -197.73 to -195.17 deg, y +19.8) is the same before and after the integrator's fix. Only the pictures show the direction changed.",
+    "After the check the arm reads x 440.1, y 0.1, z 336.0 and is steady. Its stills match the 13:14 parked stills to about 1 px in cam1 and about 0 px in cam2. Program clear_tray is idle with no result, and runs/ was still empty before this save."
+  ],
+  "inferred": [
+    "The sideways fault is fixed as far as the pictures show: +y moves the tool toward the tray (left in cam1) and -y toward the bin, at the commanded size.",
+    "The 2.5 mm move before the first up move is not explained. Either the arm was still settling toward its ready pose, or a jog moves to a stored target rather than the measured pose. Neither is confirmed, and the arm check did not depend on it.",
+    "clear_tray was taught before the sideways fault was found, and no cycle has run since. Whether its taught positions are right now is unknown until the rehearsal.",
+    "The grey outline on the bench under the bin marks where the bin sat at the first setup. Whether it marks where the bin belongs is still unknown."
+  ],
+  "missing": [
+    "Nothing the look can see is missing. Not yet done: one rehearsal cycle of clear_tray and the bad case."
+  ],
+  "next": "Rehearse the job once: the operator stays at the stop while the agent starts clear_tray through cellctl, then the agent checks the pictures and the robot's own result.",
+  "ask": "Between 13:48:55 and 13:50:15 the tool moved 2.5 mm toward the tray with no move sent by the agent. Did anyone at the cell command or press anything then? For Northline Automation: does a jog move from the measured pose, or from a stored target?",
+  "arm_check": {
+    "passed": true,
+    "note": "All eight moves agreed with what was asked, what the controller reported, and both views. Up 20 and down 20: z +19.9 and -19.9, cam2 gripper 10 px up and then down. +20 in y (toward the tray): reported y +19.8, cam1 wrist cap 23 px left. Before the fix the same command went 22 px right. Back -20 in y: cam1 22 px right, y back to 0. +20 in x (away from the base): reported x +19.9, cam1 23 px up the picture, cam2 10 px right. Back -20 in x: reported x -19.7, cam1 22 px down, cam2 10 px left. Gripper closed and open: status and close-up of cam2 agree. Not explained: before the first move the tool moved 2.5 mm toward the tray with no move sent by the agent (y -2.5 to 0.0). Steady since."
+  },
+  "pictures": [
+    {
+      "when": "look, before the arm check (13:48:55)",
+      "view": "cam1 overhead",
+      "file": "01-look-before-the-arm-check-13-48-55-cam1-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/check2/20261220T134855-cam1.jpg",
+      "sha256": "4d8297f7a5abad4a35113f53efa2ff1e4adf4f88045837c974ad78bab6698521",
+      "file_time_utc": "2026-12-20T19:48:55+00:00"
+    },
+    {
+      "when": "look, before the arm check (13:48:55)",
+      "view": "cam2 side",
+      "file": "02-look-before-the-arm-check-13-48-55-cam2-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/check2/20261220T134855-cam2.jpg",
+      "sha256": "bc089ee2a5bf92bb41f115c59fffdd0330ad151c0bca38ef3ed5e8e653469d2a",
+      "file_time_utc": "2026-12-20T19:48:55+00:00"
+    },
+    {
+      "when": "after up 20 mm",
+      "view": "cam1 overhead",
+      "file": "03-after-up-20-mm-cam1-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/check2/135017-after-up20-cam1.jpg",
+      "sha256": "c7ec972c94e2712a6a168e34d7d3569f8044b4219efd24036ffa0d3b72cba5d2",
+      "file_time_utc": "2026-12-20T19:50:17+00:00"
+    },
+    {
+      "when": "after up 20 mm",
+      "view": "cam2 side",
+      "file": "04-after-up-20-mm-cam2-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/check2/135017-after-up20-cam2.jpg",
+      "sha256": "45081c89af6e03d416744f58d536db26166382b4e41fb8167cdb74198c02d24d",
+      "file_time_utc": "2026-12-20T19:50:18+00:00"
+    },
+    {
+      "when": "after down 20 mm",
+      "view": "cam1 overhead",
+      "file": "05-after-down-20-mm-cam1-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/check2/135212-after-down20-cam1.jpg",
+      "sha256": "48aeaf7df554625ac3e7e93b393fabb5d3a471bd70eccabfe070cdbfd53505d1",
+      "file_time_utc": "2026-12-20T19:52:12+00:00"
+    },
+    {
+      "when": "after down 20 mm",
+      "view": "cam2 side",
+      "file": "06-after-down-20-mm-cam2-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/check2/135212-after-down20-cam2.jpg",
+      "sha256": "cadd096c57e9c34bdf59eff56d1564aefd3268f5cf328bc5dee32d8956b0b855",
+      "file_time_utc": "2026-12-20T19:52:12+00:00"
+    },
+    {
+      "when": "after +20 mm in y (toward the tray)",
+      "view": "cam1 overhead",
+      "file": "07-after-20-mm-in-y-toward-the-tray-cam1-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/check2/135229-after-plusy20-cam1.jpg",
+      "sha256": "e84f4d854e08baeeefa085b6e1c68c4eecea3033837b0bc28b25b61dd2057bb1",
+      "file_time_utc": "2026-12-20T19:52:29+00:00"
+    },
+    {
+      "when": "after +20 mm in y (toward the tray)",
+      "view": "cam2 side",
+      "file": "08-after-20-mm-in-y-toward-the-tray-cam2-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/check2/135229-after-plusy20-cam2.jpg",
+      "sha256": "ae583ac7bb3209d2823288bac3c11d902f86ad70a241910ead12427ce738faa3",
+      "file_time_utc": "2026-12-20T19:52:29+00:00"
+    },
+    {
+      "when": "after back -20 mm in y",
+      "view": "cam1 overhead",
+      "file": "09-after-back-20-mm-in-y-cam1-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/check2/135256-after-minusy20-cam1.jpg",
+      "sha256": "29f041cbd852cfcadb01f29ce91b49e396de5856c21b48101d140b91365fc91b",
+      "file_time_utc": "2026-12-20T19:52:56+00:00"
+    },
+    {
+      "when": "after back -20 mm in y",
+      "view": "cam2 side",
+      "file": "10-after-back-20-mm-in-y-cam2-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/check2/135256-after-minusy20-cam2.jpg",
+      "sha256": "2a80b297efc1d2fadbadca41cf2cfcbc6433904b75cb217315836d7956734264",
+      "file_time_utc": "2026-12-20T19:52:57+00:00"
+    },
+    {
+      "when": "after +20 mm in x (away from the base)",
+      "view": "cam1 overhead",
+      "file": "11-after-20-mm-in-x-away-from-the-base-cam1-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/check2/135309-after-plusx20-cam1.jpg",
+      "sha256": "f3a2ef270ab944712a81a5a6db0b1c560041c439e1ffa2b25e79b9697911e84f",
+      "file_time_utc": "2026-12-20T19:53:09+00:00"
+    },
+    {
+      "when": "after +20 mm in x (away from the base)",
+      "view": "cam2 side",
+      "file": "12-after-20-mm-in-x-away-from-the-base-cam2-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/check2/135309-after-plusx20-cam2.jpg",
+      "sha256": "ce72b91fd11b4b479e7b863593584b79a7dbf851771833be799b328365340db3",
+      "file_time_utc": "2026-12-20T19:53:09+00:00"
+    },
+    {
+      "when": "after back -20 mm in x",
+      "view": "cam1 overhead",
+      "file": "13-after-back-20-mm-in-x-cam1-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/check2/135325-after-minusx20-cam1.jpg",
+      "sha256": "13c22ae0f252ce09a7b1bf2b9da3724fb1cbf62aa1a2901f8e4753b0b898183b",
+      "file_time_utc": "2026-12-20T19:53:25+00:00"
+    },
+    {
+      "when": "after back -20 mm in x",
+      "view": "cam2 side",
+      "file": "14-after-back-20-mm-in-x-cam2-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/check2/135325-after-minusx20-cam2.jpg",
+      "sha256": "f0973226bfcec030b1b2b22f48e7d0ce023e9add1aebd31c654c54af3920f3c2",
+      "file_time_utc": "2026-12-20T19:53:25+00:00"
+    },
+    {
+      "when": "after gripper closed",
+      "view": "cam1 overhead",
+      "file": "15-after-gripper-closed-cam1-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/check2/135339-after-gripper-closed-cam1.jpg",
+      "sha256": "bdcbac8b2a572497a9f6080005be8088c785a08646ca97be7c193d97d0dc726c",
+      "file_time_utc": "2026-12-20T19:53:40+00:00"
+    },
+    {
+      "when": "after gripper closed",
+      "view": "cam2 side, gripper close-up",
+      "file": "16-after-gripper-closed-cam2-side-gripper-close-up.png",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/check2/135339-gripper-closed-cam2-crop.png",
+      "sha256": "4447d8890f27bf3913c30fd6cef66ed31a77a5c1700598179af1c2e8fb964d86",
+      "file_time_utc": "2026-12-20T19:53:40+00:00"
+    },
+    {
+      "when": "after gripper open",
+      "view": "cam1 overhead",
+      "file": "17-after-gripper-open-cam1-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/check2/135351-after-gripper-open-cam1.jpg",
+      "sha256": "fe3ecab6ac959ad7014fb16d973f73c0d489464bcc98964c5f8b877a0b6184d9",
+      "file_time_utc": "2026-12-20T19:53:51+00:00"
+    },
+    {
+      "when": "after gripper open",
+      "view": "cam2 side, gripper close-up",
+      "file": "18-after-gripper-open-cam2-side-gripper-close-up.png",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/check2/135351-gripper-open-cam2-crop.png",
+      "sha256": "4fa02a352fa3355e7e473403c7248a1e4f781d90c7f74ae514d9a529695b2d54",
+      "file_time_utc": "2026-12-20T19:53:51+00:00"
+    }
+  ],
+  "id": "station-20261220T195607Z",
+  "recorded_utc": "2026-12-20T19:56:07.495+00:00",
+  "notes": []
+}

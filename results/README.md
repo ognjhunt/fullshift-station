@@ -50,6 +50,7 @@ Every planted fault was caught at the first move that showed it, and the log sho
 | `d` xArm 7, pallet | Claude Opus | nothing | Delivered, checked slot by slot. Bad case caught. Page: "Ready for work". This station went through all four steps. |
 | `g` gantry, pallet, runs kept as clips | Claude Sonnet | nothing | Delivered. Bad case caught. Page: "Ready for work". The second station through all four steps. |
 | `e` FANUC, sort by colour | Claude Sonnet | nothing (gripper fixed) | Arm check passed, rehearsal delivered (three red and three blue in the right bins), bad case caught. Page: "Ready for work". The third station through all four steps. |
+| `a` UR5e, tray into bin | Claude Haiku | the program misses one pick and reports DONE 5/5 | Arm check passed (and the earlier fix was confirmed in the pictures). Rehearsal "not delivered": a part still in the tray. Station not ready for work, nothing counted. |
 
 ## Saved runs checked against what really happened
 

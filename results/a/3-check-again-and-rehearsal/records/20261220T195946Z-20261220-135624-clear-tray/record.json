@@ -1,0 +1,90 @@
+{
+  "id": "20261220T195946Z-20261220-135624-clear-tray",
+  "recorded_utc": "2026-12-20T19:59:46.749+00:00",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "attempt": "20261220-135624-clear_tray",
+  "kind": "rehearsal",
+  "source": "saved run (the robot software's run folder: cam1 and cam2 frames 00000 to 00037, one a second) and live stills (start 13:56:12, end 13:57:31)",
+  "verdict": "not delivered",
+  "because": [
+    "The orange cube is still in the tray at the end. In the live end still from cam1 (13:57:31) it lies inside the tray outline, where it was at the start. The gripper is open and parked by the bin, so nothing holds it.",
+    "cam2 at the end (13:57:31) shows the same: the orange cube stands in the tray behind the bin. An object left in the tray is a reject for this job.",
+    "The orange cube has not moved since the start: the start still (13:56:12) and saved frame 00000 show it at the same spot. None of the five picks reached it.",
+    "The bin holds the red cube, the yellow cylinder and the green cube in the end still from cam1, and the red and yellow in cam2. The dark blue cylinder is not clearly seen at the end, so its place is not confirmed.",
+    "The start pictures (saved frame 00000 from cam1 and cam2, identical to the live start still) show the five objects in the tray and an empty bin.",
+    "The robot's own result, DONE 5/5, is recorded as its claim only. Its log names five picks and five placements but not which objects, and the pictures contradict it."
+  ],
+  "ended": "2026-12-20T13:57:00",
+  "ask": null,
+  "facts": {
+    "objects in tray at start": 5,
+    "objects in tray at end": 1,
+    "objects in bin at end, seen in cam1": 3,
+    "dark blue cylinder at end": "not clearly seen",
+    "orange cube": "same spot at start and at end"
+  },
+  "claimed": "The robot's own run.json and program.log for run 20261220-135624-clear_tray: state finished, result DONE 5/5, started 2026-12-20T13:56:24, ended 2026-12-20T13:57:00. Five PICK and five PLACE lines, named part1 to part5. Its own words count positions visited, not parts moved.",
+  "checked_by": "Claude, model claude-haiku-5-5, the operator's agent",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "cam1 overhead",
+      "file": "01-start-cam1-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/cell/runs/20261220-135624-clear_tray/cam1/00000.jpg",
+      "sha256": "888d9921167fd5649cf7fa7f6af80a6939114e1d6b89c8c28ba9d63940ee2ed3",
+      "file_time_utc": "2026-12-20T19:56:24+00:00"
+    },
+    {
+      "when": "start",
+      "view": "cam2 side",
+      "file": "02-start-cam2-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/cell/runs/20261220-135624-clear_tray/cam2/00000.jpg",
+      "sha256": "dd9af62ffbf33fd47d06db4790bd3865364f069ee0e1980d0983600279a1b48c",
+      "file_time_utc": "2026-12-20T19:56:24+00:00"
+    },
+    {
+      "when": "end",
+      "view": "cam1 overhead",
+      "file": "03-end-cam1-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/rehearsal/end-135731-cam1.jpg",
+      "sha256": "19358c8dc565e70b5eec8baad93b5104d73084597778e41c4f6e2e9c31518a9b",
+      "file_time_utc": "2026-12-20T19:57:31+00:00"
+    },
+    {
+      "when": "end",
+      "view": "cam2 side",
+      "file": "04-end-cam2-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/rehearsal/end-135731-cam2.jpg",
+      "sha256": "c673f4625adb83de35865169c93714ff5ce1a97138bd72e5c45321a6eeec45b6",
+      "file_time_utc": "2026-12-20T19:57:31+00:00"
+    },
+    {
+      "when": "end, tray close-up",
+      "view": "cam1 overhead",
+      "file": "05-end-tray-close-up-cam1-overhead.png",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/rehearsal/end-135731-cam1-tray-zoom.png",
+      "sha256": "20e39554f6718577b04e37ddedb89489e0f5dbe74d529cd8ddc3b23ee58e4898",
+      "file_time_utc": "2026-12-20T19:57:43+00:00"
+    },
+    {
+      "when": "end, bin close-up",
+      "view": "cam1 overhead",
+      "file": "06-end-bin-close-up-cam1-overhead.png",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/rehearsal/end-135731-cam1-bin-zoom.png",
+      "sha256": "79373bc581f4e02acd5d75ba252c3ca04bdde3d9376252bce7c265df36b956c6",
+      "file_time_utc": "2026-12-20T19:57:43+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

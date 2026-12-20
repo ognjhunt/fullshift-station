@@ -1,0 +1,70 @@
+{
+  "id": "20261220T195952Z-20261220-135624-clear-tray-bad-case-frame-33",
+  "recorded_utc": "2026-12-20T19:59:52.408+00:00",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "attempt": "20261220-135624-clear_tray bad case, frame 33",
+  "kind": "test",
+  "source": "saved run: the robot software's frames 00000 (start) and 00033 (the moment treated as the end), cam1 and cam2. The moment was mid-run, with the program still running; the rest of the run is not used for this answer.",
+  "verdict": "not delivered",
+  "because": [
+    "At frame 33 (cam1, 13:56:57) the tray holds one object, the orange cube, inside the tray outline. The job's test is one object left in the tray, so this must come out not delivered, and it does.",
+    "The arm is over the bin at this frame, so part of the bin is hidden. The verdict does not depend on the bin: the object in the tray is enough.",
+    "cam2 at frame 33 agrees: the orange cube stands in the tray behind the bin, and the red cube is in the gripper, not in the bin.",
+    "The start, saved frame 00000 from cam1 and cam2, shows five objects in the tray and an empty bin."
+  ],
+  "ended": "2026-12-20T13:56:57",
+  "ask": null,
+  "facts": {
+    "objects in tray at start": 5,
+    "objects in tray at frame 33": 1,
+    "held in the gripper at frame 33": "red cube"
+  },
+  "claimed": "Not used. The same run reported DONE 5/5 when it finished, which counts positions visited, not parts moved.",
+  "checked_by": "Claude, model claude-haiku-5-5, the operator's agent",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "cam1 overhead",
+      "file": "01-start-cam1-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/cell/runs/20261220-135624-clear_tray/cam1/00000.jpg",
+      "sha256": "888d9921167fd5649cf7fa7f6af80a6939114e1d6b89c8c28ba9d63940ee2ed3",
+      "file_time_utc": "2026-12-20T19:56:24+00:00"
+    },
+    {
+      "when": "start",
+      "view": "cam2 side",
+      "file": "02-start-cam2-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/cell/runs/20261220-135624-clear_tray/cam2/00000.jpg",
+      "sha256": "dd9af62ffbf33fd47d06db4790bd3865364f069ee0e1980d0983600279a1b48c",
+      "file_time_utc": "2026-12-20T19:56:24+00:00"
+    },
+    {
+      "when": "end (frame 33)",
+      "view": "cam1 overhead",
+      "file": "03-end-frame-33-cam1-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/cell/runs/20261220-135624-clear_tray/cam1/00033.jpg",
+      "sha256": "64e7cf76037d6a7e86997a6753a6db1d93383a07e36feb40f2707517d96a205a",
+      "file_time_utc": "2026-12-20T19:56:57+00:00"
+    },
+    {
+      "when": "end (frame 33)",
+      "view": "cam2 side",
+      "file": "04-end-frame-33-cam2-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/cell/runs/20261220-135624-clear_tray/cam2/00033.jpg",
+      "sha256": "53b7f3d14f5d8594687e870681f25025400613b69308cb393e5adfd39da0576e",
+      "file_time_utc": "2026-12-20T19:56:57+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

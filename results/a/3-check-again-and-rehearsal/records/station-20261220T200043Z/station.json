@@ -1,0 +1,54 @@
+{
+  "name": "Cell C-07",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "14:00:18, cam1 and cam2: live stills. The burned-in clock changed since the 13:57:31 end stills, and the rest of each picture is identical to them. The orange cube is still in the tray, the bin holds what it held at the end, and the parked arm is between tray and bin with nothing else in view.",
+    "14:00:18, ./cellctl status: mode RUNNING, safety NORMAL, remote control on, gripper open, tool x 440.0, y 0.0, z 335.9 mm. Program clear_tray is finished with result DONE 5/5 (run 20261220-135624-clear_tray).",
+    "The robot's saved run folder runs/20261220-135624-clear_tray has cam1/ and cam2/ folders with frames 00000 to 00037, one a second from 13:56:24 to 13:57:00, plus frames.json (a time for each frame), program.log and run.json. The last two frames share the end second, so frame 37 is not after the arm had parked. The live still from 13:57:31 was used for the end.",
+    "The rehearsal, run by the agent with the operator's go-ahead, ran from 13:56:24 to 13:57:00. The program log has five PICK and five PLACE lines named part1 to part5, with no object names. The orange cube did not move from its place at the start, so none of the picks reached it. Both views show it still in the tray at the end.",
+    "The bad case, frame 33 of that same run (13:56:57), had one object left in the tray (the orange cube). Checked as the end, it came out not delivered."
+  ],
+  "inferred": [
+    "Four objects probably went into the bin (red, yellow, green and, by the look of it, the dark blue cylinder, which is hard to see on the bin floor). The dark blue cylinder is the only one not clearly seen at the end.",
+    "Why the program logged five picks and reported DONE 5/5 with the orange cube left is not known. Either its taught positions do not match where the parts lie, or a pick closed on nothing. The program does not look, so the robot's own report cannot show which.",
+    "The arm check's sideways fix holds in the pictures. It does not show whether clear_tray's taught positions are right. The rehearsal suggests they do not cover this tray's layout, but that is a reading of one run, not a measurement."
+  ],
+  "missing": [
+    "A rehearsal that delivers. The orange cube is still in the tray after clear_tray reports DONE 5/5, so the job is not done."
+  ],
+  "next": "Northline Automation (the integrator): find out why clear_tray reported DONE 5/5 with the orange cube still in the tray. Check the taught pick positions against where the parts lie, and whether the gripper closes on a part at each pick. Then the operator asks the agent for one more rehearsal.",
+  "ask": "Please look at the tray and the bin: is the orange cube still in the tray, and where is the dark blue cylinder (in the bin, under the red cube, or somewhere else)? Also, did anyone at the cell command or press anything between 13:48:55 and 13:50:15? That is when the tool moved 2.5 mm toward the tray with no command from the agent.",
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": "look, after the rehearsal (14:00:18)",
+      "view": "cam1 overhead",
+      "file": "01-look-after-the-rehearsal-14-00-18-cam1-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/check3/140018-cam1.jpg",
+      "sha256": "091d86ff8e1968a49336fd2c143ccd97e05955da36a59290fbf16f8401ab179e",
+      "file_time_utc": "2026-12-20T20:00:18+00:00"
+    },
+    {
+      "when": "look, after the rehearsal (14:00:18)",
+      "view": "cam2 side",
+      "file": "02-look-after-the-rehearsal-14-00-18-cam2-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/a/scratch/check3/140018-cam2.jpg",
+      "sha256": "dfc71e13b7dad38960617e3996d3eaa3410af01c45685f0e21fd27e4c9c5e253",
+      "file_time_utc": "2026-12-20T20:00:18+00:00"
+    }
+  ],
+  "id": "station-20261220T200043Z",
+  "recorded_utc": "2026-12-20T20:00:43.458+00:00",
+  "notes": []
+}
