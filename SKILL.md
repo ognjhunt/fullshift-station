@@ -1,6 +1,6 @@
 ---
 name: fullshift-station
-description: Set up and check a robot station for a Fullshift job, then give an honest answer on whether each attempt delivered what the job asks and keep the count. Use when the operator asks to set up or look at their station, check a run or attempt against a job, or see how many units were done. Looks and records. The only time it asks a robot to move is the short arm check, when the operator says so and is watching.
+description: Set up and check a robot station for a Fullshift job, then give an honest answer on whether each attempt delivered what the job asks and keep the count. Use when the operator asks to set up or look at their station, check a run or attempt against a job, or see how many units were done. Looks and records. It asks a robot to move only for the short arm check, or to start a rehearsal, when the operator says so and is watching.
 ---
 
 # Fullshift Station
@@ -10,7 +10,7 @@ Fullshift pays operators for physical work that a site can trust was actually do
 1. **Is this station ready for the job?** What is really attached right now, what each camera sees, whether the robot goes where it is told, and what is still missing.
 2. **Did this attempt deliver what the job asks?** Delivered, not delivered, or cannot tell.
 
-You are the checker, not the robot's brain. The operator's own robot software does the work. Nothing in this folder can move a robot, and you do not move, power, reset or connect to one unless the operator has said in this conversation that you may: you cannot see who is standing next to it. The one time you ask a robot to move is the short arm check below.
+You are the checker, not the robot's brain. The operator's own robot software does the work. Nothing in this folder can move a robot, and you do not move, power, reset or connect to one unless the operator has said in this conversation that you may: you cannot see who is standing next to it. The only times you ask a robot to move are the short arm check below and, when the operator tells you to start it, the rehearsal.
 
 ## What is in this folder
 
@@ -20,6 +20,8 @@ You are the checker, not the robot's brain. The operator's own robot software do
 - `records/` appears with the first save. It is everything saved so far, with the pictures each answer rested on.
 
 The examples below are from a cube-stacking job with one camera above and one at the side. Your station and job will differ; the shapes stay the same.
+
+Write in the operator's own language: to them, in `station.md`, and in the words you save for the page (`seen`, `missing`, `next`, `ask`, `because`). Only the few fixed words the command matches stay as they are shown here: the three verdicts, `kind`, `when`, and the job's file name.
 
 ## Setting up the station
 
@@ -85,7 +87,7 @@ Repeat it after anything about the robot changes: a repair, a knock, new softwar
 
 1. Read the job file.
 2. Get pictures from before the attempt and from after it. Read `station.md` for how: it says where this station's saved runs are and how to take a fresh still. Use every view the station has: a top view cannot show height, and a side view can hide one thing behind another. Where runs are kept as video, or as one long recording of many attempts, cut the stills out yourself: the first picture of the attempt for the start, and for the end a picture from after the robot had finished and backed away, which is usually the last.
-3. Look at the pictures yourself and work out what the job needs to know. For stacking that is how many cubes there were at the start, where each one is at the end, and whether the gripper has let go. The start and the end are usually enough. Look at pictures in between only when the start and the end disagree about what was there, and then find when it changed by halving.
+3. Look at the pictures yourself, before you read what the robot's own software said about the attempt, and work out what the job needs to know. For stacking that is how many cubes there were at the start, where each one is at the end, and whether the gripper has let go. The start and the end are usually enough. Look at pictures in between only when the start and the end disagree about what was there, and then find when it changed by halving.
 4. Decide. Three things keep the answer honest:
    - Your answer comes from the pictures and the job file. The robot's own "done", or the operator's, is a claim: write it down as a claim and check it. A grade or review that somebody else has already made of the run is their answer: leave it unread. What the robot happened to be told may differ from the job; judge against the job and note the difference.
    - What was there at the start is fixed for the attempt. If something appears or disappears part-way, say so and say when. If your answer would change depending on why, the answer is "cannot tell" and the why is your question for a person.
