@@ -368,6 +368,35 @@ class Station(unittest.TestCase):
         self.assertEqual((answers["run-2"]["day"], answers["run-2"]["happened_utc"]), ("2026-12-11", None))    # no instant is known
         self.assertEqual((answers["run-3"]["day"], answers["run-3"]["happened_utc"]), ("unknown day", None))
 
+    def test_the_station_file_for_the_site_holds_only_the_makes_and_models_the_site_takes(self):
+        self.setup(ready=True, missing=[], pictures=self.both_views(),
+                   equipment={"robot": "UR5e", "tool": " Robotiq 2F-85 ", "overheadCamera": "Logitech C920", "sideCamera": "Logitech C920",
+                              "controller": "UR CB5", "computer": "Mac mini M2", "firmware": "5.21.4.1210215", "sdk": "cellctl 1.2",
+                              "serial": "20235512044"})
+        done = self.run_it("site-station")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        taken = {"robot": "UR5e", "tool": "Robotiq 2F-85", "overheadCamera": "Logitech C920", "sideCamera": "Logitech C920",
+                 "controller": "UR CB5", "computer": "Mac mini M2", "sdk": "cellctl 1.2"}
+        self.assertEqual(json.loads((self.home / "site-station.json").read_text(encoding="utf-8")), taken)
+        self.assertIn("firmware", done.stderr)          # 5.21.4.1210215 reads as an address and a long number: the site would refuse it
+        self.assertIn("serial", done.stderr)            # not something the site takes at all
+        self.assertIn("site-station.json", done.stdout)
+        self.run_it("summary")
+        self.assertEqual(json.loads((self.home / "summary.json").read_text(encoding="utf-8"))["station"]["equipment"], taken)
+
+    def test_the_station_file_comes_from_the_newest_look_that_named_the_equipment(self):
+        self.setup(ready=True, missing=[], pictures=self.both_views(), equipment={"robot": "UR5e"})
+        self.setup(ready=True, missing=[], pictures=self.both_views())          # a start-of-shift look that says nothing about it
+        self.assertEqual(self.run_it("site-station").returncode, 0)
+        self.assertEqual(json.loads((self.home / "site-station.json").read_text(encoding="utf-8")), {"robot": "UR5e"})
+
+    def test_without_a_robot_model_there_is_no_station_file(self):
+        self.setup(equipment={"tool": "Robotiq 2F-85", "robot": "192.168.0.12"})
+        refused = self.run_it("site-station")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("equipment", refused.stderr)
+        self.assertFalse((self.home / "site-station.json").exists())
+
     def test_the_pack_for_the_site_has_the_page_the_answers_and_their_pictures(self):
         self.setup()
         self.run_it("record", said=self.finding(attempt="run-1"))

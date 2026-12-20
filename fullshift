@@ -7,6 +7,7 @@
     ./fullshift count                     units per day and job, as JSON
     ./fullshift checked                   which attempts already have an answer
     ./fullshift shift [DAY] [JOB] [22:00-06:00] [N]    a day's count, or one shift's, as a summary the Fullshift site can import
+    ./fullshift site-station              write site-station.json: the station's makes and models, as the site's station page imports them
     ./fullshift summary                   write summary.json for the site: answers and count, no pictures
     ./fullshift pack                      write pack.zip for the site: the page, the answers and their pictures
     ./fullshift page                      rebuild index.html (and days/, one page per earlier day)
@@ -35,6 +36,11 @@ KINDS = ("work", "rehearsal", "test")       # only work is counted; a test is a 
 # The words the Fullshift site takes for one unit of work. Its import drops a line's counts when the unit is any other word.
 SITE_UNITS = ("order", "item", "box", "piece", "pallet", "part", "tray", "load", "package", "carton", "crate", "case", "tote",
               "bottle", "bag", "towel", "tile", "shipment", "pick", "other")
+# What the site's station page takes: makes, models and versions. Its import refuses anything that reads as a serial number,
+# an address or a host name, and so does this, so that nothing of that kind leaves the station by this door.
+SITE_STATION = ("robot", "tool", "overheadCamera", "sideCamera", "wristCamera", "controller", "computer", "firmware", "sdk", "policy")
+NOT_A_MODEL = re.compile(r"\b(?:serial(?:number)?|s-?n|ip|password|token|secret|key|id|uuid|host|credential)(?:\b|_|\d)|\d{7}|[a-z0-9]{22}"
+                         r"|\d+\.\d+\.\d+\.\d+|[a-z]{2,}\.[a-z]{2,}|\b(?:[a-f0-9]{2}[-. ]){5}[a-f0-9]{2}\b", re.I | re.A)
 
 
 def stop(message):
@@ -408,6 +414,35 @@ def steps(look):
             "bad case": {None: "not yet", "not delivered": "done", "delivered": "was not caught"}.get(newest("test"), "waiting for a person")}
 
 
+def equipment():
+    """The makes and models from the newest look that gave them: what the site takes, and what it would refuse and why."""
+    looks = sorted((one for one in all_stations() if isinstance(one.get("equipment"), dict)), key=lambda one: one.get("recorded_utc", ""))
+    taken, refused = {}, []
+    for key, value in (looks[-1]["equipment"] if looks else {}).items():
+        text = str(value).strip()
+        if key not in SITE_STATION:
+            refused.append(f"{key} (not one of the site's: {', '.join(SITE_STATION)})")
+        elif not (0 < len(text) <= 56 and re.fullmatch(r"[a-z0-9][a-z0-9 ._+()-]*", text, re.I | re.A) and not NOT_A_MODEL.search(text)
+                  and (key in ("firmware", "sdk", "policy") or re.search(r"[a-z]", text, re.I | re.A))):
+            refused.append(f"{key} ({text!r}: the site takes a short make, model or version in plain letters and digits, and nothing "
+                           "that reads as a serial number, an address or a host name)")
+        else:
+            taken[key] = text
+    return {key: taken[key] for key in SITE_STATION if key in taken}, refused
+
+
+def site_station():
+    """site-station.json: the station's makes and models as the Fullshift site's station page imports them."""
+    taken, refused = equipment()
+    if refused:
+        print("Left out: " + "; ".join(refused) + ".", file=sys.stderr)
+    if "robot" not in taken:
+        stop('the site needs at least the robot\'s make and model. Save the station with "equipment": {"robot": "...", ...}; '
+             "SKILL.md lists the rest.")
+    save(HOME / "site-station.json", taken)
+    print(f"Wrote {HOME / 'site-station.json'} ({', '.join(taken)}). The operator imports it on their station page on the Fullshift site.")
+
+
 def summary():
     """What the operator may choose to send to the site: answers, reasons and the count. No pictures, no paths."""
     saved, counted = everything()
@@ -416,6 +451,7 @@ def summary():
     out = {"made_utc": now().isoformat(timespec="seconds"),
            "station": {"name": look.get("name"), "job": (look.get("job") or {}).get("id"), "ready": look.get("ready"),
                        "steps": progress, "ready_for_work": all(state == "done" for state in progress.values()),
+                       "equipment": equipment()[0],
                        "missing": look.get("missing") or [], "next": look.get("next"), "ask": asks(look.get("ask")),
                        "looked_at_utc": look.get("recorded_utc"),
                        "picture_sha256": [p["sha256"] for p in look.get("pictures") or []]},
@@ -736,6 +772,8 @@ def main():
         checked()
     elif command == "shift":
         shift(words[1:])
+    elif command == "site-station":
+        site_station()
     elif command == "summary":
         summary()
     elif command == "pack":

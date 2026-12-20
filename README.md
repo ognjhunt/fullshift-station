@@ -2,6 +2,12 @@
 
 A small folder that your own AI agent uses, on the computer next to your robot, to get your station ready for a job and to give an honest answer on each attempt: delivered, not delivered, or cannot tell. It checks the work. It does not teach or drive your robot.
 
+**Never used an AI agent?** Follow [START-HERE.md](START-HERE.md) first. It takes you from nothing to a working station in plain steps.
+
+**Already have an agent on the computer next to your robot?** Say this to it, and it leads from there:
+
+> Get the Fullshift Station folder from https://github.com/ognjhunt/fullshift-station, read its AGENTS.md, and walk me through setting up my station.
+
 ## What you need
 
 - **A robot that can already attempt the job** with its own software. Your robot's software does the work; Fullshift checks the result.
@@ -13,7 +19,7 @@ No agent yet? Install one of those and sign in. That is the only thing to instal
 
 ## The first day
 
-Say each of these to your agent, in order. It tells you what it found and what it needs from you.
+The agent can lead you through these, or you can say each one yourself, in order. It tells you what it found and what it needs from you.
 
 1. **"Get the Fullshift Station folder from https://github.com/ognjhunt/fullshift-station and read its AGENTS.md."**
 2. **"Set up my station for the stack-all-cubes job."** It finds your cameras and your robot, takes a picture from each camera, and tells you what is missing. Expect to plug things in, to allow camera access once if your computer asks, and to say where your work area ends.
@@ -29,6 +35,7 @@ When all of that has passed, the page says **Ready**.
 - **As work gets done:** "Check every finished attempt that has no answer yet."
 - **Any time:** "How many did it do today?"
 - **For your shift report on the Fullshift site:** "Give me the shift line for today." or, for one shift of several, "for last night's shift, 10 pm to 6 am". You paste its two lines into the report box. It shows how many units the pictures themselves showed, apart from any you decided yourself.
+- **Once, for your station page on the Fullshift site:** "Give me the station file for the Fullshift site." You import it there. It holds the makes and models of your robot, cameras and computer, and nothing else.
 - **For the site:** "Pack up the results for the site." That makes one file with the page, the count and every answer with its pictures.
 - **You have the final word:** "I looked myself: that one is delivered." or "Not delivered, there were six cubes."
 
