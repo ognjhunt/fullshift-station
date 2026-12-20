@@ -266,9 +266,13 @@ def tally(only=None, under=None):
         day, job = under or day_of(one), one.get("job") or {}
         row = days.setdefault((day, job.get("id")), {"day": day, "job": job.get("id"), "title": job.get("title"),
                                                     "attempts": 0, "delivered": 0, "not delivered": 0,
-                                                    "waiting for a person": 0})
+                                                    "waiting for a person": 0,
+                                                    "checked from pictures": 0, "of those delivered": 0})
         row["attempts"] += 1
         row[outcome(one) if outcome(one) in ("delivered", "not delivered") else "waiting for a person"] += 1
+        if outcome(one) in ("delivered", "not delivered"):     # what the agent itself could answer, whatever a person said after
+            row["checked from pictures"] += one.get("verdict") in ("delivered", "not delivered")
+            row["of those delivered"] += one.get("verdict") == "delivered"
     return sorted(days.values(), key=lambda row: (row["day"], row["job"] or ""), reverse=True)
 
 
@@ -285,7 +289,9 @@ def checked():
 def shift(words):
     """One day's work, or one shift's, as the two-line summary the Fullshift site's shift report box reads.
 
-    Every unit here was checked, so "test units" is how many got an answer and "test passed" how many delivered.
+    "accepted" and "rejects" are how the units came out, a person's word included. "test units" is how many of them the
+    agent could answer from the pictures, and "test passed" how many of those it called delivered: a unit accepted on a
+    person's word alone is in the first number and not in the last.
     With the shift's hours (22:00-06:00) the line holds only the units that ended in them, is dated by the day the
     shift began, and carries its length. Without them it is the whole day, and the length is the operator's to add.
     """
@@ -333,9 +339,8 @@ def shift(words):
         print(f'The job\'s "counted_as" is {unit[0]!r}, which is not one of the site\'s words for a unit ({", ".join(SITE_UNITS)}), '
               "so the line leaves the unit out.", file=sys.stderr)
         unit = []
-    answered = row["delivered"] + row["not delivered"]
     names = ["date", "shift"] + ["minutes"] * bool(minutes) + ["accepted"] + ["unit"] * len(unit) + ["rejects", "test units", "test passed"]
-    values = [row["day"], number or 1] + [minutes] * bool(minutes) + [row["delivered"]] + unit + [row["not delivered"], answered, row["delivered"]]
+    values = [row["day"], number or 1] + [minutes] * bool(minutes) + [row["delivered"]] + unit + [row["not delivered"], row["checked from pictures"], row["of those delivered"]]
     print(",".join(names))
     print(",".join(str(value) for value in values))
     if row["day"] == "unknown day":

@@ -134,7 +134,7 @@ The station is ready for work when the setup is ready, the arm check passed, one
 
 ## When a person decides
 
-The operator, and later the site, has the final word on any answer: delivered or not delivered. Your answer stays in the record beside theirs.
+The operator, and later the site, has the final word on any answer: delivered or not delivered. Your answer stays in the record beside theirs, and you do not change it to match. `./fullshift checked` lists each record's name.
 
 ```bash
 ./fullshift decide RECORD-NAME "not delivered" "There were six cubes; one was behind the base."
@@ -167,6 +167,6 @@ When you run this way there is nobody to ask and nobody watching. Leave your que
 
 The site, and Fullshift, can only trust what they can see. `./fullshift pack` writes `pack.zip`: the page, the count, and every answer with the pictures it rests on. `./fullshift summary` writes only the answers and the count, as `summary.json`, for when a small file is enough. Send either wherever the operator or the site has asked for it.
 
-`./fullshift shift` prints one day's count as two lines that the operator can paste into the shift report box on their job's page on the Fullshift site. The column names are the site's: `shift` is which shift of the day it was, `accepted` and `rejects` are the units that came out delivered and not delivered, `test units` is how many units got an answer of delivered or not delivered, and `test passed` how many of those were delivered. Units still waiting for a person are not in the line: the command says how many there are, and you tell the operator.
+`./fullshift shift` prints one day's count as two lines that the operator can paste into the shift report box on their job's page on the Fullshift site. The column names are the site's: `shift` is which shift of the day it was, `accepted` and `rejects` are the units that came out delivered and not delivered, a person's word included. `test units` is how many of those you could answer from the pictures yourself, and `test passed` how many of them you called delivered. A unit accepted on a person's word alone is in `accepted` and not in `test passed`, so the site can see how much rests on pictures. Units still waiting for a person are not in the line: the command says how many there are, and you tell the operator.
 
 Where a station works more than one shift a day, or a shift runs past midnight, give the day the shift began, its hours and its number: `./fullshift shift 2026-12-19 22:00-06:00 3`. The line then holds only the units that ended in those hours, and the shift's length in minutes. Without the hours it is the whole day as shift 1, and the length is the operator's to add.

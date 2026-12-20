@@ -515,6 +515,20 @@ class Station(unittest.TestCase):
         (self.home / "jobs" / "stack-all-cubes.json").write_text(json.dumps(dict(JOB, counted_as="Boxes")), encoding="utf-8")
         self.assertIn(",Boxes,", self.run_it("shift").stdout)                  # the site reads plurals and capitals itself
 
+    def test_the_shift_line_keeps_what_the_pictures_showed_apart_from_a_persons_word(self):
+        self.run_it("record", said=self.finding(attempt="run-1"))                                           # the pictures show it delivered
+        self.run_it("record", said=self.finding(attempt="run-2", verdict="cannot tell", ask="No pictures."))  # nobody could check it
+        self.run_it("record", said=self.finding(attempt="run-3", verdict="not delivered"))                  # the pictures show a miss
+        names = {one["attempt"]: one["id"] for one in self.saved()}
+        self.run_it("decide", names["run-2"], "delivered", "I watched it.")
+        self.run_it("decide", names["run-3"], "delivered", "I watched it.")
+        day = self.count()[0]
+        done = self.run_it("shift")
+        # All three are accepted on the operator's word. Two could be checked from pictures, and one of those passed:
+        # the site can see that two units rest on a person's say-so.
+        self.assertEqual(done.stdout.strip().splitlines()[1], f"{day['day']},1,3,0,2,1")
+        self.assertEqual((day["delivered"], day["checked from pictures"], day["of those delivered"]), (3, 2, 1))
+
     def test_words_from_a_log_cannot_become_page_markup(self):
         self.run_it("record", said=self.finding(claimed="<script>alert(1)</script>", because=["<img src=x onerror=1>"]))
         page = (self.home / "index.html").read_text(encoding="utf-8")
