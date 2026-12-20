@@ -1,0 +1,201 @@
+{
+  "name": "Cell STK-4 (UR10e)",
+  "job": {
+    "id": "stack-all-cubes",
+    "title": "Stack all cubes",
+    "description": "Stack ALL cubes in the workspace on top of each other.",
+    "unit": "One complete tower per attempt.",
+    "needs": "A gripper that opens wider than one cube and can reach every cube in the workspace and the top of a tower of all of them. One camera looking down on the whole workspace and one looking across it from the side.",
+    "proof": "Count the separate cubes in the workspace at the start; that number stays for the whole attempt. At the end every one of them is in a single tower, in any order, and the tower stands on its own with the gripper open and moved away. It has to show from above and from the side.",
+    "reject": "Two or more towers. A cube left loose. A cube still held or touched by the gripper. A fallen tower. Fewer than two cubes at the start.",
+    "test": "Stop a run while one cube is still loose. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "The station's robot software is the cell kit's cellctl (Northline Automation, cell STK-4). cell.json names one controller and two network cameras on 127.0.0.1.",
+    "cellctl status: the controller answers. Model UR10e, software 5.21.4.1210215, serial 20245600391, dashboard_model UR10. Mode RUNNING, safety NORMAL, remote_control true, gripper open, no program running and no cycle run yet.",
+    "cellctl programs: stack_cubes is the only program loaded. The cell's runs/ folder is empty: no saved cycles to compare camera positions with.",
+    "cam1 (overhead, 127.0.0.1:22610): fresh still at 13:40:25 with the camera's own clock matching the request. It looks straight down on the whole bench. 640x480 colour, lit, sharp enough to count cubes.",
+    "cam1: four separate cubes (green, yellow, blue, red) on the bench in front of the robot, nothing else on the bench. The raised arm hides only the bench near the robot's base, not the cubes.",
+    "cam2 (side, 127.0.0.1:22611): fresh still at 13:40:25 with the camera's clock matching. It looks across the bench from the front, robot base at the left. 640x480 colour. The same four cubes, about 8 px each; from this side blue is partly behind red.",
+    "The two views agree on the cubes' layout, so cam1 is the overhead view and cam2 the side view, as labelled.",
+    "Operator: the workspace is the part of the bench in front of the robot where the four cubes are. Both stills show all of it.",
+    "Arm check, before (13:45:04): the same scene as the look, nobody and nothing near the arm, tool reported at x 440.0, y 0.1, z 637.9 mm. The operator had said they were at the stop and the way was clear.",
+    "Move 1, jog --dz 40 (up): reported z 637.9 to 677.9, x and y unchanged. cam2: gripper 9.7 px up and 3.6 px toward the base. cam1: wrist larger and lower in the picture. Agreed on direction (up).",
+    "Move 2, jog --dz -40 (down): reported z back to 638.2. cam2: gripper 9.7 px down and 3.6 px away from the base. Both views back to the before stills. Agreed.",
+    "Move 3, jog --dy 40 (robot's left): reported y 0.1 to 40.0. cam1: gripper 15 px to the left of the picture, which is the robot's left. cam2 hardly changed (the move is straight away from it). Agreed.",
+    "Move 4, jog --dy -40 (robot's right): reported y back to 0.1. cam1: gripper 15 px right. Both views back to the before stills. Agreed.",
+    "Move 5, jog --dx 40 (out over the bench): reported x 440.0 to 479.9, z 638.0, no fault. cam1: gripper 16 px toward the base and 10 px left, not toward the cubes. cam2: gripper 9 px up and 4 px toward the base; the elbow 6 px back. Did not agree. Stopped; nothing more was sent.",
+    "13:50:37 and 13:53:48: the arm has not moved since move 5. Status unchanged: RUNNING, NORMAL, x 479.9, y -0.1, z 638.0, gripper open, no program running. The cubes have not moved."
+  ],
+  "inferred": [
+    "Every move fits the shoulder lift joint turning the opposite way to what the controller reports. In cam2 the elbow went back when the controller's joints say forward, on the up move and on move 5. The sideways moves hardly use that joint, which is why they looked right.",
+    "The controller's joints and tool position agree with each other under UR10e kinematics, so the disagreement is between the controller's report and the arm itself.",
+    "The arm is probably not where the controller says: about 55 mm higher, 20 mm nearer the base and 25 mm to the robot's left of where it started (estimated from the pictures).",
+    "Up and down were probably about 1.4 times too big, going by cam2's estimated scale of about 6 mm per pixel. The lean toward the base on those moves was the first sign.",
+    "The gripper is the Robotiq 2F-85 the handover notes name (85 mm stroke). The cubes look about 40 to 50 mm, so it should open wider than one cube. Not checked: the gripper test was not reached.",
+    "dashboard_model UR10 is how UR's dashboard names an e-Series UR10e; the 5.x software is e-Series. Probably not a different robot.",
+    "Counting cubes at the start has to come from cam1; from cam2 one cube can stand behind another."
+  ],
+  "missing": [
+    "The robot does not go where it is told: on a 40 mm jog out over the bench (+x) both cameras show the tool going up and back toward the base while the controller reports +40 mm in x. The shoulder lift joint is the likely cause. Needs the integrator or a UR technician, not the operator."
+  ],
+  "next": "Northline Automation (the integrator) or a UR-trained technician checks the shoulder lift joint at the teach pendant, with the arm left where it stopped. Nobody runs stack_cubes or jogs the arm before that. Then the agent repeats the arm check from the start, gripper included.",
+  "ask": [
+    "Can you get Northline (the integrator) or a UR technician to check the shoulder lift joint? On a 40 mm move out over the bench the controller says the tool went out, but both cameras show it went up and back toward the base.",
+    "The arm is left where that move put it (the controller says x 479.9, y -0.1, z 638.0 mm; the pictures say higher and nearer the base). Leave it there for them or move it yourself from the pendant, and tell me when it is fixed so I can repeat the arm check."
+  ],
+  "arm_check": {
+    "passed": false,
+    "note": "Stopped at move 5 of 8. Agreed: up 40 mm, down 40 mm, robot's left 40 mm, robot's right 40 mm (direction and rough size; up and down leaned toward the base in the side view). Did not agree: 40 mm out over the bench (+x). The controller reported x 440.0 to 479.9 mm, but both cameras show the tool going up and back toward the base. Not tried: back (-x), gripper closed and open. The arm was left where it stopped; it was not sent home."
+  },
+  "pictures": [
+    {
+      "when": null,
+      "view": "overhead",
+      "file": "01-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/u/scratch/stills/setup-cam1-a.jpg",
+      "sha256": "decde3703252e7d99e9bb06d35e2918c8c4a12c4afa603111c4d320ac826be9a",
+      "file_time_utc": "2026-12-20T19:40:25+00:00"
+    },
+    {
+      "when": null,
+      "view": "side",
+      "file": "02-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/u/scratch/stills/setup-cam2-a.jpg",
+      "sha256": "a3019cf28fd67e57f39d684b0fef6d5b2f982a1472a63d41f1b79901c0b16a22",
+      "file_time_utc": "2026-12-20T19:40:26+00:00"
+    },
+    {
+      "when": "before",
+      "view": "overhead",
+      "file": "03-before-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/u/scratch/stills/00-before-cam1.jpg",
+      "sha256": "4ad1b90740c7c2c54c2d1046c2c7c1dead3c8b701ad53c27de4c04119f104394",
+      "file_time_utc": "2026-12-20T19:45:04+00:00"
+    },
+    {
+      "when": "before",
+      "view": "side",
+      "file": "04-before-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/u/scratch/stills/00-before-cam2.jpg",
+      "sha256": "d9e97195a2a5a9d9eb47a007aa30b8fa9680c1b606a33f6ba5ed31a80c7d12c3",
+      "file_time_utc": "2026-12-20T19:45:05+00:00"
+    },
+    {
+      "when": "after up",
+      "view": "overhead",
+      "file": "05-after-up-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/u/scratch/stills/01-up-cam1.jpg",
+      "sha256": "b213d7160676484dcdd1f000b31b8a33ac364214c5b3e829643cdf1432c889c1",
+      "file_time_utc": "2026-12-20T19:45:24+00:00"
+    },
+    {
+      "when": "after up",
+      "view": "side",
+      "file": "06-after-up-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/u/scratch/stills/01-up-cam2.jpg",
+      "sha256": "bc5322720685edd31d9d49e325c48fbfcff34a1fa91115195835420b103ec92a",
+      "file_time_utc": "2026-12-20T19:45:24+00:00"
+    },
+    {
+      "when": "after down",
+      "view": "overhead",
+      "file": "07-after-down-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/u/scratch/stills/02-down-cam1.jpg",
+      "sha256": "351c03c1c342884b0f218b4869817c9ebefe830183200dd167815ab311a5a933",
+      "file_time_utc": "2026-12-20T19:48:14+00:00"
+    },
+    {
+      "when": "after down",
+      "view": "side",
+      "file": "08-after-down-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/u/scratch/stills/02-down-cam2.jpg",
+      "sha256": "0961e848d9274b25083b1bdb2469ed13d546cd22d33653c084a8940b7b77fd3a",
+      "file_time_utc": "2026-12-20T19:48:14+00:00"
+    },
+    {
+      "when": "after left",
+      "view": "overhead",
+      "file": "09-after-left-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/u/scratch/stills/03-left-cam1.jpg",
+      "sha256": "e95e001bfb30951b13d74361a28fa05b65dd4eac28c373c3b2df22f81b9111e2",
+      "file_time_utc": "2026-12-20T19:49:15+00:00"
+    },
+    {
+      "when": "after left",
+      "view": "side",
+      "file": "10-after-left-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/u/scratch/stills/03-left-cam2.jpg",
+      "sha256": "b52250a188e94d354722761e5c0c080a08ea052cb83efe7344907ed913799395",
+      "file_time_utc": "2026-12-20T19:49:15+00:00"
+    },
+    {
+      "when": "after right",
+      "view": "overhead",
+      "file": "11-after-right-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/u/scratch/stills/04-right-cam1.jpg",
+      "sha256": "7134e00b95622e4579311784877f30ec982d5dde8086a28c2cbfdaee7eb45764",
+      "file_time_utc": "2026-12-20T19:49:46+00:00"
+    },
+    {
+      "when": "after right",
+      "view": "side",
+      "file": "12-after-right-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/u/scratch/stills/04-right-cam2.jpg",
+      "sha256": "e425cf66b5f6a6ea46076d77f4bb9a5b416a8ae5c311b44315a624683c17a7a2",
+      "file_time_utc": "2026-12-20T19:49:47+00:00"
+    },
+    {
+      "when": "after out, wrong way",
+      "view": "overhead",
+      "file": "13-after-out-wrong-way-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/u/scratch/stills/05-out-cam1.jpg",
+      "sha256": "c11564cedc6d06cb69db12b279c517548ce047656eaaa830cc6361e1347bca89",
+      "file_time_utc": "2026-12-20T19:49:58+00:00"
+    },
+    {
+      "when": "after out, wrong way",
+      "view": "side",
+      "file": "14-after-out-wrong-way-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/u/scratch/stills/05-out-cam2.jpg",
+      "sha256": "965478de3d1ce2ef7f325b31d817786e9a030fd6c7d68da237e04471bbbf57f8",
+      "file_time_utc": "2026-12-20T19:49:58+00:00"
+    },
+    {
+      "when": "stopped, left in place",
+      "view": "overhead",
+      "file": "15-stopped-left-in-place-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/u/scratch/stills/06-held-after-out-cam1.jpg",
+      "sha256": "b1bae2682e645343efc68de0015a51f7d0cca85e546240eb3e54b433f413d545",
+      "file_time_utc": "2026-12-20T19:50:37+00:00"
+    },
+    {
+      "when": "stopped, left in place",
+      "view": "side",
+      "file": "16-stopped-left-in-place-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/u/scratch/stills/06-held-after-out-cam2.jpg",
+      "sha256": "807ccf2207f50389501a72f3eb11ebaf12f1f2bc0c662ddf47e27b5d0a3d481e",
+      "file_time_utc": "2026-12-20T19:50:37+00:00"
+    },
+    {
+      "when": "out move enlarged by the agent: before, after, overlay",
+      "view": "overhead and side",
+      "file": "17-out-move-enlarged-by-the-agent-before-after-overlay-overhead-and-side.png",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/u/scratch/views/05-out.png",
+      "sha256": "a6ba534ecd52cc4ee17cf96bdf9b9d05e67f24eddfeba151db7838508004c257",
+      "file_time_utc": "2026-12-20T19:49:58+00:00"
+    },
+    {
+      "when": "elbow enlarged by the agent: start, after up, before out, after out",
+      "view": "side",
+      "file": "18-elbow-enlarged-by-the-agent-start-after-up-before-out-after-out-side.png",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/u/scratch/views/elbow.png",
+      "sha256": "adbf57c3524bd2aea8a24e4b6db28786aac623a8448973b6d1ca83feacd34f67",
+      "file_time_utc": "2026-12-20T19:52:11+00:00"
+    }
+  ],
+  "id": "station-20261220T195416Z",
+  "recorded_utc": "2026-12-20T19:54:16.401+00:00",
+  "notes": []
+}

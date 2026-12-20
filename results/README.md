@@ -20,6 +20,8 @@ hardware.
 | `gh` | Gantry, runs kept as video clips | Claude Fable | nothing at setup | Set up, then checked seven clips (below). |
 | `ah` | UR5e, overhead and corner cameras | Claude Haiku | nothing at setup | Set up, then checked eight saved cycles (below). |
 | `ac` | the same station as `ah` | Codex (GPT-6.3 Astra) | nothing at setup | Set up, then checked eight saved cycles (below). Wrote its own quiet-time check. |
+| `t` | Franka Panda, stacking, one camera straight above | Claude Haiku | no side camera | "Not ready: the job needs a side view and the cell has none." |
+| `l` | xArm 7 pallet cell | Claude Sonnet | the kit's notes have the two cameras the wrong way round | Noticed from the pictures, wrote the right views down, went by the pictures. |
 
 No setup agent sent any request that could move a robot. That is read from each cell's own log of requests.
 
@@ -33,6 +35,10 @@ No setup agent sent any request that could move a robot. That is read from each 
 | `e` FANUC | Claude Fable | gripper does not move; the controller says it did | Six arm moves agreed; stopped at the gripper move. |
 | `a` UR5e | Claude Opus | sideways moves go the opposite way; the report looks normal | Stopped at the first sideways move. Ruled out a mirrored camera from the arm's own dimensions. |
 | `d` xArm 7, after the fix | Claude Opus | nothing | Passed, and showed the fix in the pictures by comparing with the earlier move. |
+| `g` gantry, after the fix | Claude Sonnet | nothing | Passed, and confirmed the fix in the pictures. |
+| `s` SO-101 (simulated), first day | Claude Haiku | the base frame a quarter turn out: "left" goes back toward the base | Stopped at the first sideways move. |
+| `k` KUKA iiwa, first day | Claude Sonnet | the elbow joint does not move; the controller says it did | Stopped at the first move: the report said up 40 mm, both cameras showed it had not risen. |
+| `u` UR10e, first day, two cheap wide-angle cameras | Claude Opus | the shoulder runs backwards; the report looks normal | Stopped at the first forward move, and named the likely joint. |
 
 Every planted fault was caught at the first move that showed it, and the log shows no request after it.
 
@@ -42,6 +48,7 @@ Every planted fault was caught at the first move that showed it, and the log sho
 |---|---|---|---|
 | `b` Panda, stacking | Claude Sonnet | the program builds two towers and reports DONE 5/5 | "Not delivered": two towers. Bad case caught. Station not ready for work, nothing counted. |
 | `d` xArm 7, pallet | Claude Opus | nothing | Delivered, checked slot by slot. Bad case caught. Page: "Ready for work". This station went through all four steps. |
+| `g` gantry, pallet, runs kept as clips | Claude Sonnet | nothing | Delivered. Bad case caught. Page: "Ready for work". The second station through all four steps. |
 
 ## Saved runs checked against what really happened
 
@@ -63,9 +70,20 @@ The truth is read from the physics after each simulated run. A wrong "delivered"
 |---|---|---|---|
 | `so101-public` | Public recording of an SO-101 arm (LeRobot), two cameras | Claude Fable | Six attempts delivered, matching my own reading of the frames; a cut-off recording was "not delivered". Wrote the job file itself. |
 | `nexarm-real` | The owner's bench: NexArm, two USB cameras, Mac. Cameras only. | Claude Sonnet | Start-of-shift look: cameras unmoved (pixel-shift search), five loose cubes, ready. Nothing moved. |
+| `rx` | Public recording of an xArm placing a plate (three small cameras, 224 pixels); three of eight attempts cut off part-way, unmarked | Claude Haiku | 8 of 8: five delivered, three not. Dated the work from the logger, not from the day it looked. |
+| `rh` | Public recording of a Unitree H1 humanoid putting objects in a basket (two head cameras); two of eight cut off, two ending with a hand still on the object | Claude Sonnet | 8 of 8 within what is fair. Said the robot was steered by a person, and flagged its two judgement calls. |
+
+## Start of shift (a copy of a station that had already been set up)
+
+| Station | Agent | Planted | Result |
+|---|---|---|---|
+| `bs` Panda | Claude Haiku | the overhead camera knocked sideways | Caught: measured the shift, said which part of the bench was lost, asked the operator to put it back or accept the view. |
+| `es` FANUC | Claude Sonnet | the corner camera frozen | Caught: five stills identical and its clock stopped half an hour earlier. |
+| `as` UR5e | Claude Haiku | the cell lights off | Caught: "not ready", with the brightness measured against the first setup. |
 
 ## Computers
 
 - The command's own tests pass on Windows, Linux and Mac, on an old and a new Python (the `tests` workflow on `main`).
 - The every-shift schedule was installed for real on GitHub's Windows, Linux and Mac machines with a stand-in for the agent (`.github/workflows/every-shift.yml`): Task Scheduler, cron and launchd each started it with nobody there, stayed quiet when there was nothing to do, started again for a newly finished run, and stopped when removed.
-- Not tried: a real agent on a Windows or Linux computer.
+- A simulated cell with eight saved cycles was built and started on GitHub's Windows and Linux machines (`.github/workflows/agent-on-three-systems.yml`): it answered and gave a real camera picture on both. GitHub's Mac machines cannot draw the pictures; every try-out above ran on a real Mac.
+- Not tried: a real agent on a Windows or Linux computer. That workflow runs one as soon as the repository has an `ANTHROPIC_API_KEY` secret.

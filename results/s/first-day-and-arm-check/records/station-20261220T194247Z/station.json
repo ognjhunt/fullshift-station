@@ -1,0 +1,52 @@
+{
+  "name": "DESK-1 desk arm (SO-101, two cameras)",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "Robot software (cellctl status, bench server 0.3) answers: SO-101 follower, mode RUNNING, safety NORMAL, remote control on, tool at x 200.3 y 0.0 z 129.9 mm, gripper open, no program running and no result.",
+    "cam1 (overhead, 127.0.0.1:22710) answers with a live clock (13:39:21). Shows the whole tray, the open grey bin to the right of it, and the desk between and around them.",
+    "Tray: three cubes, blue, green and red, upper left in the overhead view. The gripper hangs over the tray's right edge, near the green cube, and is the only thing that hides part of the tray.",
+    "Bin: empty in both views.",
+    "cam2 (side, 127.0.0.1:22711) answers with a live clock (13:39:22). Shows the arm from the side, the tray behind the bin, and the same three cubes on it.",
+    "The stills look like a computer render: flat surfaces, no sensor noise or lens effects. The pictures alone do not show that they are the operator's real webcams and arm."
+  ],
+  "inferred": [
+    "The gripper can hold each cube and reach both the tray and the bin. Not checked: that needs the arm to move, which the arm check and rehearsal settle.",
+    "No site count or scan exists here: the operator says nobody keeps a separate count."
+  ],
+  "missing": [],
+  "next": "Arm check: the operator watches while I make eight small moves, each undone by its opposite (about two minutes).",
+  "ask": "At the desk: does the arm in these pictures move the way your real arm does, and are the tray and bin on screen your real ones? The stills look computer-drawn to me, so I cannot confirm that from the pictures alone.",
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": null,
+      "view": "overhead",
+      "file": "01-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/s/scratch/setup1_cam1_overhead.jpg",
+      "sha256": "c002a8007a0d778d3f99d7d98818de0d67373317bc5165a8e5faaeca7e6d83a6",
+      "file_time_utc": "2026-12-20T19:39:22+00:00"
+    },
+    {
+      "when": null,
+      "view": "side",
+      "file": "02-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/s/scratch/setup1_cam2_side.jpg",
+      "sha256": "90ad28db660062521dcb0a50b2b91c73b2c541ac4dcc699f17890041a6dece17",
+      "file_time_utc": "2026-12-20T19:39:22+00:00"
+    }
+  ],
+  "id": "station-20261220T194247Z",
+  "recorded_utc": "2026-12-20T19:42:47.101+00:00",
+  "notes": []
+}

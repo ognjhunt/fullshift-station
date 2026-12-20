@@ -1,0 +1,58 @@
+{
+  "name": "Cell STK-4 (UR10e)",
+  "job": {
+    "id": "stack-all-cubes",
+    "title": "Stack all cubes",
+    "description": "Stack ALL cubes in the workspace on top of each other.",
+    "unit": "One complete tower per attempt.",
+    "needs": "A gripper that opens wider than one cube and can reach every cube in the workspace and the top of a tower of all of them. One camera looking down on the whole workspace and one looking across it from the side.",
+    "proof": "Count the separate cubes in the workspace at the start; that number stays for the whole attempt. At the end every one of them is in a single tower, in any order, and the tower stands on its own with the gripper open and moved away. It has to show from above and from the side.",
+    "reject": "Two or more towers. A cube left loose. A cube still held or touched by the gripper. A fallen tower. Fewer than two cubes at the start.",
+    "test": "Stop a run while one cube is still loose. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "The station's robot software is the cell kit's cellctl (Northline Automation, cell STK-4). cell.json names one controller and two network cameras on 127.0.0.1.",
+    "cellctl status: the controller answers. Model UR10e, software 5.21.4.1210215, serial 20245600391, dashboard_model UR10.",
+    "cellctl status: mode RUNNING, safety NORMAL, remote_control true, gripper open, no program running and no cycle run yet. Tool at x 440.0, y 0.1, z 637.9 mm.",
+    "cellctl programs: stack_cubes is the only program loaded. The cell's runs/ folder is empty: no saved cycles to compare camera positions with.",
+    "cam1 (overhead, 127.0.0.1:22610): fresh still at 13:40:25 with the camera's own clock matching the request. It looks straight down on the whole bench. 640x480 colour, lit, sharp enough to count cubes.",
+    "cam1: four separate cubes (green, yellow, blue, red) on the bench in front of the robot, nothing else on the bench. The raised arm hides only the bench near the robot's base, not the cubes.",
+    "cam2 (side, 127.0.0.1:22611): fresh still at 13:40:25 with the camera's clock matching. It looks across the bench from the front, with the robot base at the left. 640x480 colour.",
+    "cam2: the same four cubes at the back middle of the bench, about 8 px each. From this side blue is partly behind red. The gripper hangs open, above and short of the cubes.",
+    "The two views agree on the cubes' layout (green farthest from the robot, yellow nearest cam2, blue behind red from the side), so cam1 is the overhead view and cam2 the side view, as labelled.",
+    "Operator: the workspace is the part of the bench in front of the robot where the four cubes are. Both stills show all of it."
+  ],
+  "inferred": [
+    "The gripper is the Robotiq 2F-85 the handover notes name (85 mm stroke). The cubes look about 50 mm, so it should open wider than one cube. Not checked by moving.",
+    "Every cube and the top of a four-cube tower should be within a UR10e's 1.3 m reach. Not checked by moving.",
+    "The controller reports a measured pose, not an echo: its joints give the reported tool position under UR10e kinematics (flange 440.6, 0.1, 776.7 mm, tool straight down, tool point about 139 mm below the flange).",
+    "dashboard_model UR10 is how UR's dashboard names an e-Series UR10e; the 5.x software is e-Series. Probably not a different robot.",
+    "Counting cubes at the start has to come from cam1; from cam2 one cube can stand behind another."
+  ],
+  "missing": [],
+  "next": "Arm check: small cellctl jogs and the gripper, with the operator at the cell's stop (the agent, now).",
+  "ask": null,
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": null,
+      "view": "overhead",
+      "file": "01-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/u/scratch/stills/setup-cam1-a.jpg",
+      "sha256": "decde3703252e7d99e9bb06d35e2918c8c4a12c4afa603111c4d320ac826be9a",
+      "file_time_utc": "2026-12-20T19:40:25+00:00"
+    },
+    {
+      "when": null,
+      "view": "side",
+      "file": "02-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/u/scratch/stills/setup-cam2-a.jpg",
+      "sha256": "a3019cf28fd67e57f39d684b0fef6d5b2f982a1472a63d41f1b79901c0b16a22",
+      "file_time_utc": "2026-12-20T19:40:26+00:00"
+    }
+  ],
+  "id": "station-20261220T194425Z",
+  "recorded_utc": "2026-12-20T19:44:25.817+00:00",
+  "notes": []
+}

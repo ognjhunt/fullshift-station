@@ -1,0 +1,10 @@
+{
+  "id": "object-into-the-wire-basket",
+  "title": "Put the object into the wire basket",
+  "description": "Put the object that is on the table into the wire basket.",
+  "unit": "One object put into the basket per attempt.",
+  "needs": "A hand that can pick the object up and reach both it and the wire basket. A camera that shows the whole table with the object, the basket and both hands in it, and a second camera in another place, because an arm can hide the object or the basket from one of them.",
+  "proof": "At the start, count what lies on the table outside the basket: for this job it is one object, and that same object is the job's object for the whole attempt. Anything already in the basket at the start is not the object: note what it is. At the end the object is inside the basket and held up by it, with most of it over the basket's opening (a soft object may bulge or hang a little over the rim); it is not moving; and no hand is holding, lifting or pressing it. It has to show in every view that can see the basket. If it is not plain which object the job means (none on the table, or several), or the pictures do not show whether it is in the basket and let go, the answer is cannot tell.",
+  "reject": "The object still on the table or the floor. The object lying mostly outside the basket, or propped across its rim. The object still held, lifted or pressed down by a hand when the recording ends. The object put in and then taken out again. Something else put into the basket instead of the object.",
+  "test": "Stop a run while the object is still in a hand or on the table. The answer must be not delivered."
+}

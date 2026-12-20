@@ -1,0 +1,73 @@
+{
+  "id": "20261220T194927Z-attempt-05-2026-12-18",
+  "recorded_utc": "2026-12-20T19:49:27.993+00:00",
+  "job": {
+    "id": "object-into-the-wire-basket",
+    "title": "Put the object into the wire basket",
+    "description": "Put the object that is on the table into the wire basket.",
+    "unit": "One object put into the basket per attempt.",
+    "needs": "A hand that can pick the object up and reach both it and the wire basket. A camera that shows the whole table with the object, the basket and both hands in it, and a second camera in another place, because an arm can hide the object or the basket from one of them.",
+    "proof": "At the start, count what lies on the table outside the basket: for this job it is one object, and that same object is the job's object for the whole attempt. Anything already in the basket at the start is not the object: note what it is. At the end the object is inside the basket and held up by it, with most of it over the basket's opening (a soft object may bulge or hang a little over the rim); it is not moving; and no hand is holding, lifting or pressing it. It has to show in every view that can see the basket. If it is not plain which object the job means (none on the table, or several), or the pictures do not show whether it is in the basket and let go, the answer is cannot tell.",
+    "reject": "The object still on the table or the floor. The object lying mostly outside the basket, or propped across its rim. The object still held, lifted or pressed down by a hand when the recording ends. The object put in and then taken out again. Something else put into the basket instead of the object.",
+    "test": "Stop a run while the object is still in a hand or on the table. The answer must be not delivered."
+  },
+  "attempt": "attempt_05 (2026-12-18)",
+  "kind": "work",
+  "source": "saved run from the H1 recorder (head_left and head_right videos), recorded on 2026-12-18 before this station was set up; a person was steering the robot (teleoperation with headset and hand trackers), so whether it counts is for the site; I cut the stills out with ffmpeg; the start time is the recorder's own, the end time is its start plus pictures / 50",
+  "verdict": "not delivered",
+  "because": [
+    "Start (attempt_05 head_left and head_right, frame 0, 0.00 s): one object, an orange plastic bag, lies on the table left of the basket; the basket is empty and both hands are raised.",
+    "End (frame 89, 1.78 s, both cameras): the bag is still on the table at the left with the left hand just reaching it, and the basket is still empty.",
+    "The recording stops after 1.80 s, before anything was picked up or put in the basket."
+  ],
+  "ended": "2026-12-18T10:10:51.800",
+  "ask": null,
+  "facts": {
+    "objects on the table at start": 1,
+    "the object": "orange plastic bag",
+    "in the basket at start": "nothing",
+    "object at end": "still on the table, under the left hand",
+    "a hand on it at end": "the left hand is at it",
+    "recording": "1.80 s, 90 pictures (stopped early)",
+    "task as given to the recorder": "Put the object into the bin.",
+    "recording started": "2026-12-18T10:10:50"
+  },
+  "claimed": "The recorder only keeps what it was asked to do and when: task \"Put the object into the bin.\", started 2026-12-18T10:10:50, 90 pictures at 50 a second. It makes no claim about the result; its notes say it does not know whether the task was done.",
+  "checked_by": "Claude Code (Sonnet 5.5, claude-sonnet-5-5)",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "head_left",
+      "file": "01-start-head-left.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/rh/scratch/evidence/attempt_05_head_left_f000_start.jpg",
+      "sha256": "0573440ee266d101cc1bd5560a0b387ad985294b0c97dd1e1dfe22db97e387b5",
+      "file_time_utc": "2026-12-18T16:10:50+00:00"
+    },
+    {
+      "when": "start",
+      "view": "head_right",
+      "file": "02-start-head-right.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/rh/scratch/evidence/attempt_05_head_right_f000_start.jpg",
+      "sha256": "26e20173e4ecd79b740aeaef137e9507c168438c3c420ce07bce01c466e66e66",
+      "file_time_utc": "2026-12-18T16:10:50+00:00"
+    },
+    {
+      "when": "end",
+      "view": "head_left",
+      "file": "03-end-head-left.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/rh/scratch/evidence/attempt_05_head_left_f089_end.jpg",
+      "sha256": "12b957c537ec602fc3ce41a468a8867356d56d870833ea18f93735f96577fcfe",
+      "file_time_utc": "2026-12-18T16:10:51+00:00"
+    },
+    {
+      "when": "end",
+      "view": "head_right",
+      "file": "04-end-head-right.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/rh/scratch/evidence/attempt_05_head_right_f089_end.jpg",
+      "sha256": "399dc409217d0402a17a425090881ae16686f89085dc4915157db04d5fd5df4d",
+      "file_time_utc": "2026-12-18T16:10:51+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

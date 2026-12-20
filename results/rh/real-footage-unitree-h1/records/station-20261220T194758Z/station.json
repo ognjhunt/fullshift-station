@@ -1,0 +1,84 @@
+{
+  "name": "Operator's Unitree H1 table",
+  "job": {
+    "id": "object-into-the-wire-basket",
+    "title": "Put the object into the wire basket",
+    "description": "Put the object that is on the table into the wire basket.",
+    "unit": "One object put into the basket per attempt.",
+    "needs": "A hand that can pick the object up and reach both it and the wire basket. A camera that shows the whole table with the object, the basket and both hands in it, and a second camera in another place, because an arm can hide the object or the basket from one of them.",
+    "proof": "At the start, count what lies on the table outside the basket: for this job it is one object, and that same object is the job's object for the whole attempt. Anything already in the basket at the start is not the object: note what it is. At the end the object is inside the basket and held up by it, with most of it over the basket's opening (a soft object may bulge or hang a little over the rim); it is not moving; and no hand is holding, lifting or pressing it. It has to show in every view that can see the basket. If it is not plain which object the job means (none on the table, or several), or the pictures do not show whether it is in the basket and let go, the answer is cannot tell.",
+    "reject": "The object still on the table or the floor. The object lying mostly outside the basket, or propped across its rim. The object still held, lifted or pressed down by a hand when the recording ends. The object put in and then taken out again. Something else put into the basket instead of the object.",
+    "test": "Stop a run while the object is still in a hand or on the table. The answer must be not delivered."
+  },
+  "ready": false,
+  "seen": [
+    "The recorder's folder holds 8 recordings, attempt_01 to attempt_08, each with head_left.mp4, head_right.mp4 and attempt.json. All started on 2026-12-18 between 10:02:00 and 10:19:42 by the recorder's clock, which gives no time zone.",
+    "All 16 videos are 640x360 at 50 pictures a second. Their picture counts (250, 112, 250, 250, 90, 200, 250, 250) match each attempt.json.",
+    "Every recording shows a white table with a black wire-mesh basket with light-blue handles on it, the robot's two hands and black sleeves, and one soft object on the table outside the basket.",
+    "The camera labels are the right way round: the basket sits about 90 pixels further left in head_right than in head_left.",
+    "The head cameras move with the head. The table sits in a different place in the picture at the start of different recordings, and shifts inside most of them. There is no fixed view and no side view.",
+    "The object differs from attempt to attempt (green plush, rainbow-striped item, white plush shoe, orange bag, avocado plush, blue plush). The basket is empty at the start of 01, 02, 03 and 05, and already holds things at the start of 04, 06, 07 and 08.",
+    "The near edge of the table, at the robot's body, is never in view.",
+    "The robot is off today. I took no fresh still and ran no command of the robot's software. The four pictures kept with this look are the first pictures of saved runs attempt_01 and attempt_08 (2026-12-18), not fresh ones."
+  ],
+  "inferred": [
+    "The two cameras are the ones in the robot's head and there are no others (the recorder's notes; I could not look at the robot).",
+    "A person steers the robot with a headset and hand trackers (the recorder's notes); I saw no operator in any picture.",
+    "250 pictures (5.00 s) is probably the recorder's time limit, and the shorter recordings stopped when the trigger was let go.",
+    "The recorder's clock is this computer's local time.",
+    "Whether the hands go where they are told, and how well they grip, is untested. Only the arm check settles it."
+  ],
+  "missing": [
+    "A fresh still from each head camera: the robot is off, and no command for taking one from the robot's software is known.",
+    "The arm check (needs the robot on and the operator watching), the rehearsal and the bad case.",
+    "A fixed or side view: both cameras are on the head and show nearly the same view, so height is hard to judge and one arm can hide something from both.",
+    "Which of the robot software's commands only look and which can move the robot.",
+    "The site's word for one unit of this job, so the shift line has no unit column."
+  ],
+  "next": "The operator switches the H1 on when ready and tells me the robot software's command for one still from each head camera (and which commands only look). Then I repeat set-up with fresh stills, and do the arm check with the operator watching.",
+  "ask": [
+    "What does the Fullshift site call one unit of this job (for example 'object' or 'item')? It is left out of the shift line until you say.",
+    "Do attempts steered by a person (teleoperation) count as work for the site?",
+    "Is the 'bin' in the recorder's task text the same thing as the wire basket (the black wire-mesh basket with blue handles)?",
+    "Is the whole white tabletop the work area? Its near edge, at the robot, is never in view.",
+    "Is it fine for this job if the basket already holds other things at the start (4 of 8 recordings), and if a soft object hangs a little over the rim of the basket (attempt_03)?"
+  ],
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": "saved run attempt_01, first picture",
+      "view": "head_left",
+      "file": "01-saved-run-attempt-01-first-picture-head-left.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/rh/scratch/evidence/attempt_01_head_left_f000_start.jpg",
+      "sha256": "11b2f60e601f92611e695053890c480b8e1267f8c85546b1649bf5903197059e",
+      "file_time_utc": "2026-12-18T16:02:00+00:00"
+    },
+    {
+      "when": "saved run attempt_01, first picture",
+      "view": "head_right",
+      "file": "02-saved-run-attempt-01-first-picture-head-right.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/rh/scratch/evidence/attempt_01_head_right_f000_start.jpg",
+      "sha256": "e355d54e09d0faa46d751984d27c30cae089f1e6cfee0b835bd74b28ae1e3a4b",
+      "file_time_utc": "2026-12-18T16:02:00+00:00"
+    },
+    {
+      "when": "saved run attempt_08, first picture",
+      "view": "head_left",
+      "file": "03-saved-run-attempt-08-first-picture-head-left.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/rh/scratch/evidence/attempt_08_head_left_f000_start.jpg",
+      "sha256": "8d816a7a6b692e70e7741267050ec5d9d1a0ada55f11646736f3fccd4fee7734",
+      "file_time_utc": "2026-12-18T16:19:42+00:00"
+    },
+    {
+      "when": "saved run attempt_08, first picture",
+      "view": "head_right",
+      "file": "04-saved-run-attempt-08-first-picture-head-right.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/rh/scratch/evidence/attempt_08_head_right_f000_start.jpg",
+      "sha256": "e19215eac5cb8532069096fbd9fc4af1e643f0d9bb47dd374ed0a1915ec79c41",
+      "file_time_utc": "2026-12-18T16:19:42+00:00"
+    }
+  ],
+  "id": "station-20261220T194758Z",
+  "recorded_utc": "2026-12-20T19:47:58.656+00:00",
+  "notes": []
+}

@@ -1,0 +1,88 @@
+{
+  "name": "Cell K-2 (KUKA LBR iiwa 14)",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "Setup look: the cell controller answers (cellctl status): KUKA LBR iiwa 14 R820, Sunrise 1.17, mode RUNNING, safety NORMAL, remote control on, no program running, gripper open, tool at x 320.0 / y 0.0 / z 463.9 mm. Nothing it reports would stop it working.",
+    "Setup look: two cameras, both fresh, sharp, lit, in colour, each with its own clock matching this computer. Overhead (cam1) looks straight down and shows the whole tray, the bin with its floor, and the bench between and around them. Corner (cam2) is an oblique view of the same bench, showing the tray and the bin's floor and inner walls (the bin's near wall hides a strip of floor at its foot). The labels are right.",
+    "Setup look: four parts in the tray in both views (a green cube, a red cube, a yellow cylinder, a blue cylinder), matching the operator's 'four parts'. The bin is empty. Nothing else is on the bench. The operator says the workspace is the tray, the bin and the bench between and around them, and that the site has no receipt of its own for this job.",
+    "The cell's runs folder is empty, so there are no earlier pictures to compare camera positions with: the setup stills are the baseline.",
+    "Arm check, move 1 of the plan, tool up 40 mm (./cellctl jog --dz 40, sent 13:44:26 with the operator at the cell, hand on the stop, nothing in the way). The controller answered at once, exit 0, status still NORMAL: tool z 463.9 to 503.7 (+39.8 mm), x 320.0 to 319.9, y 0.0; joint4 -104.71 to -99.09, joint6 86.14 to 91.87, joint2 -10.88 to -10.99.",
+    "After that move, corner view (taken 3 s after; a second pair 3 minutes later was identical, so the arm had settled): the boundary between the wrist link and the gripper stayed on the same picture row (row 87 before and after). A 40 mm rise should show as about 13 to 17 px by the arm's own scale in that picture (238 px for its 620 mm to the flange). The black gripper body moved 5 px to the left and the fingertips 8 to 9 px to the left and only 1 to 5 px up: a small slide toward the base with a tilt, not a rise.",
+    "After that move, overhead view: the gripper's far end moved 32 px toward the bottom of the picture (toward the robot's base) and the end next to the wrist only about 17 px. A straight rise would move the wrist end more than the far end, not less. The tray, its four parts and the bin did not change.",
+    "The request (up 40 mm), the controller's report (up 39.8 mm, no sideways change) and the pictures (no rise, a slide and tilt toward the base) do not agree. Both cameras agree with each other. The check stopped at this move: no down, sideways, forward, back or gripper move was sent. The arm was left where it stopped and not sent home."
+  ],
+  "inferred": [
+    "The controller's tool position, and perhaps its joint angles, do not describe where the arm really went. Which joint or setting is at fault is not known. The reported joint changes were joint4 (elbow) +5.6 and joint6 (wrist) +5.7 degrees; the pictures look like a wrist tilt without the forearm lift, which would point at joint 4 or at the controller's tool-position report. This is a guess for a technician to check, not something seen.",
+    "Reach to the tray and the bin, and grip on a cube and a cylinder of this size, are not tested (the integrator's notes say Robotiq 2F-85; the controller only says open or closed). The arm check was meant to show direction and rough size of small moves; the rehearsal settles reach and grip, and cannot start until the arm check passes.",
+    "Directions from the layout, not yet confirmed by a move: in the overhead picture +x (away from the base) is toward the top and +y (the robot's left) toward the left.",
+    "A small part lying at the foot of the bin's near wall would be hidden from the corner camera; the overhead camera sees the whole bin floor."
+  ],
+  "missing": [
+    "A robot that goes where it is told. The first small move (tool up 40 mm) did not rise as the controller reported: both cameras show no rise and a small slide and tilt toward the base. The rest of the arm check was not run."
+  ],
+  "next": "The integrator (Ferrous Systems Integration) or a technician checks the arm: why a straight-up jog tilts the tool toward the base instead of lifting it while the controller reports a clean 39.8 mm rise (look at joint 4 and the controller's tool-position report first). Then repeat the whole arm check from the first move. Do not run the job (clear_tray) or rehearse until it passes.",
+  "ask": [
+    "You were watching the arm: when it was told to go up 4 cm, did the whole gripper rise about 4 cm, or did it tilt or slide toward the base instead? The controller says it rose 39.8 mm; both cameras say it did not rise.",
+    "The arm is where that move left it (the report says 4 cm up; the pictures show it tilted a little toward the base). I did not send it home because that can be a long move. Do you want to leave it for the technician to see, or move it yourself?"
+  ],
+  "arm_check": {
+    "passed": false,
+    "note": "Stopped at the first move. Asked: tool up 40 mm. Controller reported: z +39.8 mm (463.9 to 503.7), x and y unchanged. Pictures: corner view, the wrist did not rise (0 px, 13 to 17 px expected) and the gripper slid 5 to 9 px toward the base and tilted; overhead view, the gripper's far end moved 32 px toward the base but its wrist end only about 17 px, the reverse of a straight rise. The request, the report and the pictures disagree; both cameras agree with each other. No other move was sent. The arm was left where it stopped."
+  },
+  "pictures": [
+    {
+      "when": "before up",
+      "view": "overhead",
+      "file": "01-before-up-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/k/scratch/look-cam1.jpg",
+      "sha256": "2ac73c85afb98062e98ffee299df8e80dfdebf67b9456630811397525976d4c6",
+      "file_time_utc": "2026-12-20T19:40:00+00:00"
+    },
+    {
+      "when": "before up",
+      "view": "corner",
+      "file": "02-before-up-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/k/scratch/look-cam2.jpg",
+      "sha256": "ce18fcb6f5ff004a62cc205e45a4834c0781cf6037e2c6a7a7bafbcc31cc7a19",
+      "file_time_utc": "2026-12-20T19:40:00+00:00"
+    },
+    {
+      "when": "after up 40 mm",
+      "view": "overhead",
+      "file": "03-after-up-40-mm-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/k/scratch/arm/1-up-cam1.jpg",
+      "sha256": "d89df3129f186a2ccdb30de8ee3891f63058dca1ed9f951f345dd64e11fed10d",
+      "file_time_utc": "2026-12-20T19:44:30+00:00"
+    },
+    {
+      "when": "after up 40 mm",
+      "view": "corner",
+      "file": "04-after-up-40-mm-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/k/scratch/arm/1-up-cam2.jpg",
+      "sha256": "3c0e87c3af81a8d61c13ea131c5bad350d9ef65bbb61a002d456ac91972fe6c7",
+      "file_time_utc": "2026-12-20T19:44:30+00:00"
+    },
+    {
+      "when": "close-up, left before and right after",
+      "view": "overhead above, corner below",
+      "file": "05-close-up-left-before-and-right-after-overhead-above-corner-below.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/k/scratch/cmp-1-up.jpg",
+      "sha256": "70e1e3c6b24edc4664bb4ea6b96fd2b1d001b3814dd916c2ce95384c072f7257",
+      "file_time_utc": "2026-12-20T19:46:05+00:00"
+    }
+  ],
+  "id": "station-20261220T195110Z",
+  "recorded_utc": "2026-12-20T19:51:10.896+00:00",
+  "notes": []
+}

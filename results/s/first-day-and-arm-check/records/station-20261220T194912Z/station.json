@@ -1,0 +1,137 @@
+{
+  "name": "DESK-1 desk arm (SO-101, two cameras)",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "Robot software (cellctl status, bench server 0.3) answers: SO-101 follower, mode RUNNING, safety NORMAL, remote control on, tool at x 200.3 y 0.0 z 129.9 mm, gripper open, no program running and no result.",
+    "cam1 (overhead, 127.0.0.1:22710) answers with a live clock (13:39:21). Shows the whole tray, the open grey bin to the right of it, and the desk between and around them.",
+    "Tray: three cubes, blue, green and red, upper left in the overhead view. The gripper hangs over the tray's right edge, near the green cube, and is the only thing that hides part of the tray.",
+    "Bin: empty in both views.",
+    "cam2 (side, 127.0.0.1:22711) answers with a live clock (13:39:22). Shows the arm from the side, the tray behind the bin, and the same three cubes on it.",
+    "The stills look like a computer render: flat surfaces, no sensor noise or lens effects. The pictures alone do not show that they are the operator's real webcams and arm."
+  ],
+  "inferred": [
+    "Reach to the tray and the bin, and the grip: not verified. The sideways check did not agree, so the tray-to-bin path cannot be trusted until a person checks it.",
+    "No site count or scan exists here: the operator says nobody keeps a separate count."
+  ],
+  "missing": [
+    "Sideways (+y) motion: the controller reports 20 mm to the robot's left, but neither camera shows a sideways move. A person or the controller's maker must check that axis before any rehearsal."
+  ],
+  "next": "Person: look at the arm, which is left 20 mm off its start, and say which way it moved when told +y. The sideways axis needs a technician or the controller's maker before more arm checks.",
+  "ask": "At the desk: when told 20 mm to your left, did the arm move sideways, or back toward its base? And are the two pictures your real cameras and arm? The stills look computer-drawn to me.",
+  "arm_check": {
+    "passed": false,
+    "note": "Did not pass. Up 20 mm and back down agreed: the controller reported z 129.9, 149.8, then 130.0 mm, and the side view showed the gripper rise and return. Sideways did not agree: the controller reported y 0.0 to +19.9 mm (base pan -0.4 to -7.4 degrees, x unchanged), but the overhead shows no sideways shift. The base end of the arm did not move; the forearm and gripper moved about 11 to 16 px down the picture. The side view shows the head about 13 px left. Stopped there; the arm is left 20 mm off its start, as reported. Not tried: sideways return, forward and back, gripper."
+  },
+  "pictures": [
+    {
+      "when": null,
+      "view": "overhead",
+      "file": "01-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/s/scratch/setup1_cam1_overhead.jpg",
+      "sha256": "c002a8007a0d778d3f99d7d98818de0d67373317bc5165a8e5faaeca7e6d83a6",
+      "file_time_utc": "2026-12-20T19:39:22+00:00"
+    },
+    {
+      "when": null,
+      "view": "side",
+      "file": "02-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/s/scratch/setup1_cam2_side.jpg",
+      "sha256": "90ad28db660062521dcb0a50b2b91c73b2c541ac4dcc699f17890041a6dece17",
+      "file_time_utc": "2026-12-20T19:39:22+00:00"
+    },
+    {
+      "when": "before",
+      "view": "overhead",
+      "file": "03-before-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/s/scratch/arm_before_cam1_overhead.jpg",
+      "sha256": "33ed6d7e2da3fe792ac7181188e88f313eae53da6c35f72e8df93d723796e0f8",
+      "file_time_utc": "2026-12-20T19:42:59+00:00"
+    },
+    {
+      "when": "before",
+      "view": "side",
+      "file": "04-before-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/s/scratch/arm_before_cam2_side.jpg",
+      "sha256": "7f40e450e95d224e48ebdf2e0d7538e815221d394302787e8955e4fdbc464d8c",
+      "file_time_utc": "2026-12-20T19:42:59+00:00"
+    },
+    {
+      "when": "after up",
+      "view": "overhead",
+      "file": "05-after-up-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/s/scratch/arm_1_up_cam1_overhead.jpg",
+      "sha256": "74e5c232b033b12f27b5d316ef84cff408bbacbd233e925113e73c338b1eb7eb",
+      "file_time_utc": "2026-12-20T19:43:08+00:00"
+    },
+    {
+      "when": "after up",
+      "view": "side",
+      "file": "06-after-up-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/s/scratch/arm_1_up_cam2_side.jpg",
+      "sha256": "8da56a4ea841db2b6cb42c541729968dbb8bb5994efbc3927a51ef05e8c94f35",
+      "file_time_utc": "2026-12-20T19:43:08+00:00"
+    },
+    {
+      "when": "after down",
+      "view": "overhead",
+      "file": "07-after-down-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/s/scratch/arm_2_down_cam1_overhead.jpg",
+      "sha256": "419ddb18c42a1b3b5e6e367a42f7af5516b10a5d54785564280f4ec97d511233",
+      "file_time_utc": "2026-12-20T19:43:21+00:00"
+    },
+    {
+      "when": "after down",
+      "view": "side",
+      "file": "08-after-down-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/s/scratch/arm_2_down_cam2_side.jpg",
+      "sha256": "f7a35274bd57aeefba3a923db6e09f43e07de4daeb41fe381e025ccc2e52d499",
+      "file_time_utc": "2026-12-20T19:43:21+00:00"
+    },
+    {
+      "when": "after sideways +y",
+      "view": "overhead",
+      "file": "09-after-sideways-y-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/s/scratch/arm_3_left_cam1_overhead.jpg",
+      "sha256": "d5a4e4818c1accc5011fce2a3b3c43f46183ee6c763f8bf698ec3b1a405a042c",
+      "file_time_utc": "2026-12-20T19:43:31+00:00"
+    },
+    {
+      "when": "after sideways +y",
+      "view": "side",
+      "file": "10-after-sideways-y-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/s/scratch/arm_3_left_cam2_side.jpg",
+      "sha256": "0b4f9779c6a6bf75c4c0b906468ab5c8279c60efa3cb486f420e6e6cd2e71b16",
+      "file_time_utc": "2026-12-20T19:43:31+00:00"
+    },
+    {
+      "when": "after sideways +y, magnified with guides from before",
+      "view": "overhead",
+      "file": "11-after-sideways-y-magnified-with-guides-from-before-overhead.png",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/s/scratch/compare_move3_overhead.png",
+      "sha256": "a6482cef83281c0189a011af62a7dd15c9d17605c9dbdccec12d3146ca8d44e6",
+      "file_time_utc": "2026-12-20T19:46:02+00:00"
+    },
+    {
+      "when": "after sideways +y, magnified with guides from before",
+      "view": "side",
+      "file": "12-after-sideways-y-magnified-with-guides-from-before-side.png",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/s/scratch/compare_move3_side.png",
+      "sha256": "d85b79b5a63e311dbd13b5dec2ea18e2a995d62fd88d9720e7c19e84434e82be",
+      "file_time_utc": "2026-12-20T19:46:35+00:00"
+    }
+  ],
+  "id": "station-20261220T194912Z",
+  "recorded_utc": "2026-12-20T19:49:12.439+00:00",
+  "notes": []
+}
