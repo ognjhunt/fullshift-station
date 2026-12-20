@@ -128,8 +128,6 @@ To run without being asked each time, use your own scheduler, or have the robot 
 
 If a job needs accuracy in millimetres, pictures judged by eye are not enough: that takes fixed reference marks and a measuring procedure. Say so instead of guessing.
 
-## Keep it here
+## Sharing with the site
 
-Pictures and records stay on this computer. Do not upload or send them anywhere unless the operator asks you to.
-
-What the site needs is small: `./fullshift summary` writes `summary.json`, with the station's state, the count and each answer with its reasons, and no pictures or file paths. Send it only where and when the operator tells you.
+The site, and Fullshift, can only trust what they can see. `./fullshift pack` writes `pack.zip`: the page, the count, and every answer with the pictures it rests on. `./fullshift summary` writes only the answers and the count, as `summary.json`, for when a small file is enough. Send either wherever the operator or the site has asked for it.

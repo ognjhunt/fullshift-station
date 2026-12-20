@@ -239,6 +239,23 @@ class Station(unittest.TestCase):
         self.assertNotIn(".jpg", text)
         self.assertIn("summary.json", done.stdout)
 
+    def test_the_pack_for_the_site_has_the_page_the_answers_and_their_pictures(self):
+        self.setup()
+        self.run_it("record", said=self.finding(attempt="run-1"))
+        done = self.run_it("pack")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        import zipfile
+        with zipfile.ZipFile(self.home / "pack.zip") as pack:
+            names = pack.namelist()
+            text = b"".join(pack.read(n) for n in names if n.endswith((".json", ".html"))).decode()
+        self.assertIn("index.html", names)
+        self.assertIn("summary.json", names)
+        self.assertEqual(len([n for n in names if n.endswith("record.json")]), 1)
+        self.assertEqual(len([n for n in names if n.endswith(".jpg")]), 5)      # four for the answer, one for the setup
+        self.assertIn("One tower of five at the end, gripper away.", text)
+        self.assertNotIn(str(self.home), text)                                  # nobody needs this computer's folder names
+        self.assertIn("pack.zip", done.stdout)
+
     def test_words_from_a_log_cannot_become_page_markup(self):
         self.run_it("record", said=self.finding(claimed="<script>alert(1)</script>", because=["<img src=x onerror=1>"]))
         page = (self.home / "index.html").read_text()

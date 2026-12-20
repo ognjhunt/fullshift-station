@@ -7,6 +7,7 @@
     ./fullshift count                     units per day and job, as JSON
     ./fullshift checked                   which attempts already have an answer
     ./fullshift summary                   write summary.json for the site: answers and count, no pictures
+    ./fullshift pack                      write pack.zip for the site: the page, the answers and their pictures
     ./fullshift page                      rebuild index.html
 
 `station` and `record` read JSON from the file, or from standard input. SKILL.md shows the shape.
@@ -17,12 +18,17 @@ import html
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
 HOME = Path(os.environ.get("FULLSHIFT_HOME") or Path(__file__).resolve().parent)
 RECORDS = HOME / "records"
+SHARED = bool(os.environ.get("FULLSHIFT_SHARED"))     # building a copy to hand to someone else
 VERDICTS = {"delivered": "Delivered", "not delivered": "Not delivered", "cannot tell": "Can\u2019t tell"}
 KINDS = ("work", "rehearsal", "test")       # only work is counted; a test is a deliberately bad case
 
@@ -366,7 +372,7 @@ def attempt_card(saved, counts=True):
     parts.append(f'<h4>What the job asks</h4><p>{e(job.get("proof", ""))}</p><p class="quiet">Does not count: {e(job.get("reject", ""))}</p>')
     parts.append('<h4>Pictures used</h4><table>' + "".join(
         f'<tr><td>{e(p.get("when"))} {e(p.get("view"))}</td><td><code>{e(p["sha256"][:12])}</code></td>'
-        f'<td>{e(when(p.get("file_time_utc")))}</td><td class="quiet">{e(p.get("from"))}</td></tr>'
+        f'<td>{e(when(p.get("file_time_utc")))}</td><td class="quiet">{e(p.get("from") or "")}</td></tr>'
         for p in saved.get("pictures") or []) + "</table>")
     parts.append(f'<p class="quiet">Checked by {e(saved.get("checked_by") or "unknown")} \u00b7 record <code>{e(saved["id"])}</code></p>')
     parts.append("</details></article>")
@@ -386,9 +392,10 @@ def page():
                      f'<tr><td>{e(pretty(row["day"]))}</td><td>{e(row["title"] or row["job"])}</td><td>{row["attempts"]}</td>'
                      f'<td><b>{row["delivered"]}</b></td><td>{row["not delivered"]}</td><td>{row["waiting for a person"]}</td></tr>'
                      for row in days) + "</table>")
-    prompt = f'Use the Fullshift Station folder at {HOME}. Check my latest attempt against the job I am doing.'
+    prompt = "" if SHARED else f'Use the Fullshift Station folder at {HOME}. Check my latest attempt against the job I am doing.'
     cards = "".join(attempt_card(r, r["id"] in counted) for r in saved) or '<p class="quiet">Nothing checked yet.</p>'
-    (HOME / "index.html").write_text(PAGE.replace("{{STATION}}", station_card()).replace("{{CARDS}}", cards)
+    body = PAGE.replace(ASK_BUTTON, "").replace(ASK_BOX, "") if SHARED else PAGE
+    (HOME / "index.html").write_text(body.replace("{{STATION}}", station_card()).replace("{{CARDS}}", cards)
                                      .replace("{{SUMMARY}}", e(summary)).replace("{{COUNT}}", table)
                                      .replace("{{PROMPT}}", e(prompt))
                                      .replace("{{WHEN}}", e(clock(now().astimezone()))))
@@ -428,17 +435,57 @@ button { font:inherit; cursor:pointer; border:0; border-radius:9px; padding:10px
 <span class="tag">Station</span><span class="quiet">Updated {{WHEN}}</span></header>
 <main>
 {{STATION}}
-<section class="card"><div class="row"><h2>Attempts</h2><span class="quiet">{{SUMMARY}}</span><button id="check">Check an attempt</button></div>
+<section class="card"><div class="row"><h2>Attempts</h2><span class="quiet">{{SUMMARY}}</span>{{ASK_BUTTON}}</div>
 {{COUNT}}
-<div id="say"><span class="quiet">Say this to your own agent:</span><code id="words">{{PROMPT}}</code><button class="plain" id="copy">Copy</button></div></section>
+{{ASK_BOX}}</section>
 {{CARDS}}
 </main>
 <script>
-document.getElementById('check').onclick = () => document.getElementById('say').classList.toggle('open');
-document.getElementById('copy').onclick = (event) => navigator.clipboard.writeText(document.getElementById('words').textContent).then(() => { event.target.textContent = 'Copied'; });
+if (document.getElementById('check')) {
+  document.getElementById('check').onclick = () => document.getElementById('say').classList.toggle('open');
+  document.getElementById('copy').onclick = (event) => navigator.clipboard.writeText(document.getElementById('words').textContent).then(() => { event.target.textContent = 'Copied'; });
+}
 </script>
 </body></html>
 """
+
+
+ASK_BUTTON = '<button id="check">Check an attempt</button>'
+ASK_BOX = ('<div id="say"><span class="quiet">Say this to your own agent:</span><code id="words">{{PROMPT}}</code>'
+           '<button class="plain" id="copy">Copy</button></div>')
+PAGE = PAGE.replace("{{ASK_BUTTON}}", ASK_BUTTON).replace("{{ASK_BOX}}", ASK_BOX)
+
+
+def pack():
+    """One file to hand to the site: the page, the summary, and every answer with its pictures.
+
+    It is built from a copy that leaves out where the pictures came from on this computer.
+    """
+    summary()
+    with tempfile.TemporaryDirectory() as folder:
+        copy = Path(folder)
+        for path in sorted(RECORDS.glob("*/*")):
+            target = copy / "records" / path.parent.name / path.name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if path.suffix == ".json":
+                value = json.loads(path.read_text())
+                for picture in value.get("pictures") or []:
+                    picture.pop("from", None)
+                save(target, value)
+            else:
+                shutil.copy(path, target)
+        if (HOME / "assets").is_dir():
+            shutil.copytree(HOME / "assets", copy / "assets")
+        shutil.copytree(HOME / "jobs", copy / "jobs")
+        shutil.copy(HOME / "summary.json", copy / "summary.json")
+        subprocess.run([sys.executable, str(Path(__file__).resolve()), "page"], check=True, capture_output=True,
+                       env={**os.environ, "FULLSHIFT_HOME": str(copy), "FULLSHIFT_SHARED": "1"})
+        with zipfile.ZipFile(HOME / "pack.zip", "w", zipfile.ZIP_DEFLATED) as out:
+            for path in sorted(copy.rglob("*")):
+                if path.is_file():
+                    out.write(path, path.relative_to(copy).as_posix())
+            count = len(out.namelist())
+    print(f"Wrote {HOME / 'pack.zip'}: {count} files, the page with every answer and its pictures.")
 
 
 def main():
@@ -456,6 +503,8 @@ def main():
         checked()
     elif command == "summary":
         summary()
+    elif command == "pack":
+        pack()
     elif command == "page":
         page()
         print("Page:", HOME / "index.html")

@@ -1,5 +1,6 @@
-# What the station saves stays on the station's computer.
+# What a station saves belongs to that station, not to this folder's code.
 records/
 index.html
 summary.json
+pack.zip
 __pycache__/
