@@ -6,8 +6,8 @@
     ./fullshift decide   RECORD "delivered"|"not delivered" "why"     a person's final word
     ./fullshift count                     units per day and job, as JSON
     ./fullshift checked                   which attempts already have an answer
-    ./fullshift shift [DAY] [JOB] [22:00-06:00] [N]    a day's count, or one shift's, as a summary the Fullshift site can import
-    ./fullshift site-station              write site-station.json: the station's makes and models, as the site's station page imports them
+    ./fullshift shift [DAY] [JOB] [22:00-06:00] [N]    a day's count, or one shift's, as a summary the Fullshift website can import
+    ./fullshift site-station              write site-station.json: the station's makes and models, as the website's station page imports them
     ./fullshift summary                   write summary.json for the site: answers and count, no pictures
     ./fullshift pack                      write pack.zip for the site: the page, the answers and their pictures
     ./fullshift page                      rebuild index.html (and days/, one page per earlier day)
@@ -33,7 +33,7 @@ RECORDS = HOME / "records"
 SHARED = bool(os.environ.get("FULLSHIFT_SHARED"))     # building a copy to hand to someone else
 VERDICTS = {"delivered": "Delivered", "not delivered": "Not delivered", "cannot tell": "Can\u2019t tell"}
 KINDS = ("work", "rehearsal", "test")       # only work is counted; a test is a deliberately bad case
-# The words the Fullshift site takes for one unit of work. Its import drops a line's counts when the unit is any other word.
+# The words the Fullshift website takes for one unit of work. Its import drops a line's counts when the unit is any other word.
 SITE_UNITS = ("order", "item", "box", "piece", "pallet", "part", "tray", "load", "package", "carton", "crate", "case", "tote",
               "bottle", "bag", "towel", "tile", "shipment", "pick", "other")
 # What the site's station page takes: makes, models and versions. Its import refuses anything that reads as a serial number,
@@ -312,7 +312,7 @@ def checked():
 
 
 def shift(words):
-    """One day's work, or one shift's, as the two-line summary the Fullshift site's shift report box reads.
+    """One day's work, or one shift's, as the two-line summary the Fullshift website's shift report box reads.
 
     "accepted" and "rejects" are how the units came out, a person's word included. "test units" is how many of them the
     agent could answer from the pictures, and "test passed" how many of those it called delivered: a unit accepted on a
@@ -361,7 +361,7 @@ def shift(words):
     row = newest[0]
     unit = [job_called(row["job"])["counted_as"]] if row["job"] in jobs() and job_called(row["job"]).get("counted_as") else []
     if unit and not {str(unit[0]).strip().lower()[:-n or None] for n in (0, 1, 2)} & set(SITE_UNITS):
-        print(f'The job\'s "counted_as" is {unit[0]!r}, which is not one of the site\'s words for a unit ({", ".join(SITE_UNITS)}), '
+        print(f'The job\'s "counted_as" is {unit[0]!r}, which is not one of the website\'s words for a unit ({", ".join(SITE_UNITS)}), '
               "so the line leaves the unit out.", file=sys.stderr)
         unit = []
     names = ["date", "shift"] + ["minutes"] * bool(minutes) + ["accepted"] + ["unit"] * len(unit) + ["rejects", "test units", "test passed"]
@@ -421,10 +421,10 @@ def equipment():
     for key, value in (looks[-1]["equipment"] if looks else {}).items():
         text = str(value).strip()
         if key not in SITE_STATION:
-            refused.append(f"{key} (not one of the site's: {', '.join(SITE_STATION)})")
+            refused.append(f"{key} (not one of the website's: {', '.join(SITE_STATION)})")
         elif not (0 < len(text) <= 56 and re.fullmatch(r"[a-z0-9][a-z0-9 ._+()-]*", text, re.I | re.A) and not NOT_A_MODEL.search(text)
                   and (key in ("firmware", "sdk", "policy") or re.search(r"[a-z]", text, re.I | re.A))):
-            refused.append(f"{key} ({text!r}: the site takes a short make, model or version in plain letters and digits, and nothing "
+            refused.append(f"{key} ({text!r}: the website takes a short make, model or version in plain letters and digits, and nothing "
                            "that reads as a serial number, an address or a host name)")
         else:
             taken[key] = text
@@ -432,15 +432,15 @@ def equipment():
 
 
 def site_station():
-    """site-station.json: the station's makes and models as the Fullshift site's station page imports them."""
+    """site-station.json: the station's makes and models as the Fullshift website's station page imports them."""
     taken, refused = equipment()
     if refused:
         print("Left out: " + "; ".join(refused) + ".", file=sys.stderr)
     if "robot" not in taken:
-        stop('the site needs at least the robot\'s make and model. Save the station with "equipment": {"robot": "...", ...}; '
+        stop('the website needs at least the robot\'s make and model. Save the station with "equipment": {"robot": "...", ...}; '
              "SKILL.md lists the rest.")
     save(HOME / "site-station.json", taken)
-    print(f"Wrote {HOME / 'site-station.json'} ({', '.join(taken)}). The operator imports it on their station page on the Fullshift site.")
+    print(f"Wrote {HOME / 'site-station.json'} ({', '.join(taken)}). The operator imports it on their station page on the Fullshift website.")
 
 
 def summary():

@@ -76,7 +76,7 @@ That is all you have to know. From here the agent tells you what it found and wh
 ## What to expect next
 
 - **It asks before it acts.** It shows each command and waits for your yes. Fetching the folder, looking through your cameras and saving files are what you should see.
-- **It asks what only you know:** which job you are doing, where your robot's own software is, where your work area ends. Answer in your own words. If you have the job's description from the Fullshift site, paste it.
+- **It asks what only you know:** which job you are doing, where your robot's own software is, where your work area ends. Answer in your own words. If you have the job's description from the Fullshift website, paste it.
 - **A Mac asks about the camera.** The first time the agent takes a picture, a box asks whether Terminal may use the camera. Allow it.
 - **It tells you when something is missing**, such as a cable, a camera that sees nothing, or a program it needs, and who can fix it.
 
@@ -113,7 +113,7 @@ On Windows:
 cd $HOME\fullshift\fullshift-station; claude
 ```
 
-If your agent put the folder somewhere else, it told you where; go there instead. Then say what you want, such as "Set up my station." The [README](README.md) lists the things operators say most: how many it did today, the shift line for your report on the Fullshift site, the station file for your station page, a pack of the results.
+If your agent put the folder somewhere else, it told you where; go there instead. Then say what you want, such as "Set up my station." The [README](README.md) lists the things operators say most: how many it did today, the shift line for your report on the Fullshift website, the station file for your station page, a pack of the results.
 
 ## Good to know
 
