@@ -88,6 +88,21 @@ class Station(unittest.TestCase):
         self.assertIn("same picture", self.saved()[0]["notes"][0])
         self.assertIn("same picture", done.stdout)
 
+    def test_an_end_picture_already_saved_for_another_attempt_is_pointed_out(self):
+        self.run_it("record", said=self.finding(attempt="run-1"))
+        again = self.run_it("record", said=self.finding(attempt="run-1"))       # checking the same attempt again is not a reuse
+        self.assertNotIn("run-1", "".join(max(self.saved(), key=lambda one: one["recorded_utc"])["notes"]))
+        self.assertEqual(again.returncode, 0, again.stderr)
+        done = self.run_it("record", said=self.finding(attempt="run-2"))        # another attempt, the very same four files
+        self.assertEqual(done.returncode, 0, done.stderr)                       # said, not refused: a person decides what it means
+        second, = [one for one in self.saved() if one["attempt"] == "run-2"]
+        self.assertEqual(len([note for note in second["notes"] if "end of attempt run-1" in note]), 2, second["notes"])
+        self.assertIn("end of attempt run-1", done.stdout)
+        self.assertIn("end of attempt run-1", self.page())
+        self.run_it("summary")
+        summary = json.loads((self.home / "summary.json").read_text(encoding="utf-8"))
+        self.assertIn("end of attempt run-1", " ".join({a["attempt"]: a for a in summary["attempts"]}["run-2"]["notes"]))
+
     def test_an_unknown_job_or_verdict_says_what_is_allowed(self):
         self.assertIn("stack-all-cubes", self.run_it("record", said=self.finding(job="fold-towels")).stderr)
         self.assertIn("cannot tell", self.run_it("record", said=self.finding(verdict="probably")).stderr)

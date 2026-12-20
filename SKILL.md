@@ -89,7 +89,7 @@ Repeat it after anything about the robot changes: a repair, a knock, new softwar
 4. Decide. Three things keep the answer honest:
    - Your answer comes from the pictures and the job file. The robot's own "done", or the operator's, is a claim: write it down as a claim and check it. A grade or review that somebody else has already made of the run is their answer: leave it unread. What the robot happened to be told may differ from the job; judge against the job and note the difference.
    - What was there at the start is fixed for the attempt. If something appears or disappears part-way, say so and say when. If your answer would change depending on why, the answer is "cannot tell" and the why is your question for a person.
-   - If the pictures do not show it (hidden, blurred, out of date, or the same picture twice) the answer is "cannot tell", with the one thing a person should go and look at. That is a good answer. A person settles it once and you carry on.
+   - If the pictures do not show it (hidden, blurred, out of date, missing altogether, or the same picture twice) the answer is "cannot tell", with the one thing a person should go and look at. Another attempt's pictures never stand in for this one's, however alike the two looked. That is a good answer. A person settles it once and you carry on.
 5. Save it. Give the pictures your answer rests on; they are copied next to the record so the operator sees them beside your answer.
 
 ```bash
@@ -134,7 +134,7 @@ The station is ready for work when the setup is ready, the arm check passed, one
 
 ## When a person decides
 
-The operator, and later the site, has the final word on any answer: delivered or not delivered. Your answer stays in the record beside theirs, and you do not change it to match. `./fullshift checked` lists each record's name.
+The operator, and later the site, has the final word on any answer: delivered or not delivered. A decision is a person's word on one answer they have seen. What they tell you beforehand, such as "they all went fine", is a claim to write down and check. Your answer stays in the record beside theirs, and you do not change it to match. `./fullshift checked` lists each record's name.
 
 ```bash
 ./fullshift decide RECORD-NAME "not delivered" "There were six cubes; one was behind the base."
@@ -165,7 +165,7 @@ When you run this way there is nobody to ask and nobody watching. Leave your que
 
 ## Sharing with the site
 
-The site, and Fullshift, can only trust what they can see. `./fullshift pack` writes `pack.zip`: the page, the count, and every answer with the pictures it rests on. `./fullshift summary` writes only the answers and the count, as `summary.json`, for when a small file is enough. Send either wherever the operator or the site has asked for it.
+The site, and Fullshift, can only trust what they can see. `./fullshift pack` writes `pack.zip`: the page, the count, and every answer with the pictures it rests on. Nothing is left out of it; what the operator wants the site to know about a bad day goes in their own message. `./fullshift summary` writes only the answers and the count, as `summary.json`, for when a small file is enough. Send either wherever the operator or the site has asked for it.
 
 `./fullshift shift` prints one day's count as two lines that the operator can paste into the shift report box on their job's page on the Fullshift site. The column names are the site's: `shift` is which shift of the day it was, `accepted` and `rejects` are the units that came out delivered and not delivered, a person's word included. `test units` is how many of those you could answer from the pictures yourself, and `test passed` how many of them you called delivered. A unit accepted on a person's word alone is in `accepted` and not in `test passed`, so the site can see how much rests on pictures. Units still waiting for a person are not in the line: the command says how many there are, and you tell the operator.
 
