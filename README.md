@@ -53,10 +53,8 @@ Open `index.html` in this folder. Every answer sits beside the pictures it rests
 - Teach or drive your robot.
 - Send the results to the site for you.
 
-Running by itself is written into the agent's instructions and has not yet been tried over real shifts.
-
 ## Status
 
-Early. Tried on one bench: a small desktop arm, two USB cameras and a Mac, with two different agents. Not yet run on Windows or Linux.
+Early. Tried on one real bench (a small desktop arm, two USB cameras and a Mac), on public recordings of other real robots, and on simulated cells with other arms, cameras, jobs and things gone wrong, with agents from two makers. `TRIED.md` says what has been tried, what came of it, and what has not been tried yet.
 
 `SKILL.md` is what the agent reads. `python3 -m unittest test_fullshift` checks the one command.
