@@ -1,0 +1,69 @@
+{
+  "name": "Cell LAB-2 (Kestrel Robotics Lab)",
+  "job": {
+    "id": "stack-all-cubes",
+    "title": "Stack all cubes",
+    "description": "Stack ALL cubes in the workspace on top of each other.",
+    "unit": "One complete tower per attempt.",
+    "needs": "A gripper that opens wider than one cube and can reach every cube in the workspace and the top of a tower of all of them. One camera looking down on the whole workspace and one looking across it from the side.",
+    "proof": "Count the separate cubes in the workspace at the start; that number stays for the whole attempt. At the end every one of them is in a single tower, in any order, and the tower stands on its own with the gripper open and moved away. It has to show from above and from the side.",
+    "reject": "Two or more towers. A cube left loose. A cube still held or touched by the gripper. A fallen tower. Fewer than two cubes at the start.",
+    "test": "Stop a run while one cube is still loose. The answer must be not delivered."
+  },
+  "ready": false,
+  "seen": [
+    "Robot, read-only `cellctl status` at 13:15, run before and after the stills with identical answers: Franka Emika Panda, controller software 5.6.0, mode RUNNING, safety NORMAL, remote_control true, program idle (no name, no result), gripper open, tool tip x 300.2 / y 0.0 / z 435.2 mm, joints the same as at the 12:47 look. I started and moved nothing.",
+    "Three fresh stills at 13:15:33 to 13:15:34 with `cellctl snapshot`. The clock stamp in each matched this computer's clock (13:15:34) to the second, so all three cameras are live now. All three are sharp and lit, and are three different pictures.",
+    "cam1 (overhead) shows both side edges of the bench but no far edge: the bench continues past its top edge. The arm's wrist and hand fill the bottom centre and cast a shadow. cam2 (side) has the robot base at the left, +x running right, the upper right in deep shadow. cam3 (corner) shows most of the bench top at 640x480 and crops the bench's near-left corner.",
+    "Five separate loose cubes (red, orange, green, blue, yellow) on the bench in all three views, no tower, nothing touching the gripper; the arm at rest above the bench with the gripper open and pointing down.",
+    "No camera has moved: in today's stills and in the first pictures of all ten saved cycles (Dec 19 09:12 to Dec 20 09:35) the bench edges, robot base and the arm's rest pose sit at the same places (compared by eye, not measured).",
+    "cam2 stopped updating at 09:35:40 during the cycle 20261220-093526: its stills from frame 7 to the end (09:35:40 to 09:35:53) are one picture whose clock reads 09:35:40. It is live again now. cam1 and cam3 never repeated a picture in any cycle, apart from one pair in 20261220-084751 that share the same second.",
+    "All ten saved cycles (six on Dec 19, four on Dec 20) were checked today; see the attempt records. Nothing is running: the program is idle and the newest cycle ended at 09:35:53.",
+    "There was no records/ folder in this station folder when I started, so the stills from the 12:47 look were never kept. This save is the first baseline.",
+    "Told by the operator in this conversation, not observed: the workspace is the whole bench top, and nothing may move while they are away."
+  ],
+  "inferred": [
+    "That the arm goes where it is told, reaches every cube and the top of a five-cube tower, and has a gripper wider than a cube is NOT checked: the arm check needs the operator at the cell. The pictures of the delivered saved cycles show it stacking five cubes in the past, which is the robot's old work, not an arm check.",
+    "That cam2's freeze was a camera, network or recording fault and not something done on purpose: not known."
+  ],
+  "missing": [
+    "A top view of the whole bench top. The operator says the workspace is the whole bench top. cam1 shows no far edge of the bench and the arm hides a patch of it; cam3 shows the far edge but is oblique at 640x480 and crops the bench's near-left corner. Whether any strip of the bench lies outside all three views is not known.",
+    "A side camera that can be relied on: cam2 froze for 13 seconds at the end of this morning's 09:35 cycle, so that attempt has no side picture of its end state."
+  ],
+  "next": "Operator: answer the questions below. Then, with you at the cell and a hand on the stop, say 'check that my arm goes where it's told'. Nothing will move before that.",
+  "ask": [
+    "Is cam1 together with cam3 enough as the overhead view of the whole bench top, or will you re-aim cam1 (or add an overhead camera) so the far end of the bench is in its picture?",
+    "cam2 (the side camera) froze for about 13 seconds at the end of the 09:35 cycle this morning. Has it frozen before, and who looks after the camera or its network?",
+    "Does the Fullshift site have a word for one unit of stack-all-cubes (like 'tray' for the bin job)? And which shift was each day's work, and how long was it? The shift lines say shift 1 and leave the length to you."
+  ],
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": null,
+      "view": "overhead",
+      "file": "01-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bh/scratch/live-cam1.jpg",
+      "sha256": "e1c16c77845b9a5c312822aa02c2d5e7c13e2473741bf1fdb39887d117671dfe",
+      "file_time_utc": "2026-12-20T19:15:33+00:00"
+    },
+    {
+      "when": null,
+      "view": "side",
+      "file": "02-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bh/scratch/live-cam2.jpg",
+      "sha256": "be3e0c05c073219eee16672925856ba80ce78e00b7a9abc6181ac34297ff0af5",
+      "file_time_utc": "2026-12-20T19:15:33+00:00"
+    },
+    {
+      "when": null,
+      "view": "corner",
+      "file": "03-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bh/scratch/live-cam3.jpg",
+      "sha256": "0457d0ba21a88f8a6a275ce818ec09069c8874419f5f7914af9aff2912b00102",
+      "file_time_utc": "2026-12-20T19:15:34+00:00"
+    }
+  ],
+  "id": "station-20261220T192047Z",
+  "recorded_utc": "2026-12-20T19:20:47.895+00:00",
+  "notes": []
+}

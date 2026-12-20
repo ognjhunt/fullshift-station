@@ -1,0 +1,64 @@
+{
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "name": "Northline C-11 • UR5e",
+  "ready": true,
+  "seen": [
+    "UR5e 20235512044, 5.21.4.1210215 responding, RUNNING, NORMAL, remote enabled, idle, gripper open. clear_tray listed.",
+    "Both camera clocks advanced. Overhead and corner views match saved starts. Five colored parts in the tray, bin empty, surrounding bench visible. Arm shadow crosses one corner without hiding parts.",
+    "Operator confirms no site receipt."
+  ],
+  "inferred": [
+    "Reach and grip appear sufficient from saved cycles. Robotiq 2F-85 per handover. No motion tested."
+  ],
+  "missing": [],
+  "next": "Operator to attend and explicitly authorize the watched arm check.",
+  "ask": "What shift hours should automatic checks follow?",
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": null,
+      "view": "cam1 overhead first",
+      "file": "01-cam1-overhead-first.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ac/scratch/cam1.jpg",
+      "sha256": "23df53901cc588510c19a14ee7dcecafc67719c28ca3f8b26b7e2064604fb13b",
+      "file_time_utc": "2026-12-20T19:21:55+00:00"
+    },
+    {
+      "when": null,
+      "view": "cam2 corner first",
+      "file": "02-cam2-corner-first.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ac/scratch/cam2.jpg",
+      "sha256": "61e35dfd0891def864a6b11ad3e07ddec78110b21f0604cf5c9b5293ed654e36",
+      "file_time_utc": "2026-12-20T19:21:55+00:00"
+    },
+    {
+      "when": null,
+      "view": "cam1 overhead second",
+      "file": "03-cam1-overhead-second.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ac/scratch/b1.jpg",
+      "sha256": "69fabc680807453f9542a450c603b5091c4a3fbcc985eb9577c457c339c67c43",
+      "file_time_utc": "2026-12-20T19:22:05+00:00"
+    },
+    {
+      "when": null,
+      "view": "cam2 corner second",
+      "file": "04-cam2-corner-second.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ac/scratch/b2.jpg",
+      "sha256": "61fdc72ae3aa8aa3deec1aa2603dcc3f91bd4ec9ab9e4b169054ecbdd0c04f37",
+      "file_time_utc": "2026-12-20T19:22:06+00:00"
+    }
+  ],
+  "id": "station-20261220T192305Z",
+  "recorded_utc": "2026-12-20T19:23:05.007+00:00",
+  "notes": []
+}

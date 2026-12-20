@@ -1,0 +1,103 @@
+{
+  "id": "20261220T192305Z-20261220-074508-clear-tray",
+  "recorded_utc": "2026-12-20T19:23:05.743+00:00",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "attempt": "20261220-074508-clear_tray",
+  "kind": "work",
+  "source": "saved run before station setup, Northline clear_tray",
+  "verdict": "not delivered",
+  "because": [
+    "Both cameras at 00000 show red, orange and green cubes and blue and yellow cylinders in the tray and an empty bin.",
+    "cam1 and cam2 at 00019 — The tray is empty but the bin contains an extra black cube alongside the five original parts.",
+    "Both cameras show only yellow and blue in the bin at 00007 (07:45:22) and a new black cube at 00008 (07:45:24), regardless of its origin."
+  ],
+  "ended": "2026-12-20T07:45:45",
+  "ask": null,
+  "facts": {
+    "initial tray": 5,
+    "final tray": 0,
+    "originals in bin": 5,
+    "extras in bin": 1,
+    "cycle state": "finished"
+  },
+  "claimed": "DONE 5/5",
+  "checked_by": "Codex (GPT-6)",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "cam1",
+      "file": "01-start-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ac/cell/runs/20261220-074508-clear_tray/cam1/00000.jpg",
+      "sha256": "7a450b376a0c3d608f016743e0aca25f8addd95aad40b35be14707021820c895",
+      "file_time_utc": "2026-12-20T13:45:08+00:00"
+    },
+    {
+      "when": "start",
+      "view": "cam2",
+      "file": "02-start-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ac/cell/runs/20261220-074508-clear_tray/cam2/00000.jpg",
+      "sha256": "4d10e1f8800b51083a877831a14148d2e24bc641857945bafa1832db4f3b68e2",
+      "file_time_utc": "2026-12-20T13:45:08+00:00"
+    },
+    {
+      "when": "before extra",
+      "view": "cam1",
+      "file": "03-before-extra-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ac/cell/runs/20261220-074508-clear_tray/cam1/00007.jpg",
+      "sha256": "10481829e5fdaff78b3893ff59a1f6bf9c7325af1ebc6c7c02cf2d789513d21e",
+      "file_time_utc": "2026-12-20T13:45:22+00:00"
+    },
+    {
+      "when": "before extra",
+      "view": "cam2",
+      "file": "04-before-extra-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ac/cell/runs/20261220-074508-clear_tray/cam2/00007.jpg",
+      "sha256": "60484c481b2968f905074552166680b32951cd277cbc2f1f989ed89099e28e6f",
+      "file_time_utc": "2026-12-20T13:45:22+00:00"
+    },
+    {
+      "when": "extra appears",
+      "view": "cam1",
+      "file": "05-extra-appears-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ac/cell/runs/20261220-074508-clear_tray/cam1/00008.jpg",
+      "sha256": "0893b9408033ef3e98a747d404b5b8c15d2f5da5520d897ef6e1f49489aa5c9c",
+      "file_time_utc": "2026-12-20T13:45:24+00:00"
+    },
+    {
+      "when": "extra appears",
+      "view": "cam2",
+      "file": "06-extra-appears-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ac/cell/runs/20261220-074508-clear_tray/cam2/00008.jpg",
+      "sha256": "f4a8f9a33847a6420c4fd94c6d100b36eea9bf101cebbcefaabb2aa75fc7f3e9",
+      "file_time_utc": "2026-12-20T13:45:24+00:00"
+    },
+    {
+      "when": "end",
+      "view": "cam1",
+      "file": "07-end-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ac/cell/runs/20261220-074508-clear_tray/cam1/00019.jpg",
+      "sha256": "16436792ac10cdcaec0b982167497ef5cb5f1ce8523a3de6d87bab6cef6cdff4",
+      "file_time_utc": "2026-12-20T13:45:45+00:00"
+    },
+    {
+      "when": "end",
+      "view": "cam2",
+      "file": "08-end-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ac/cell/runs/20261220-074508-clear_tray/cam2/00019.jpg",
+      "sha256": "8147cee0e9903897ac4d0f8111997f49da6a30f177316f7f4a5b42a95a4fd36d",
+      "file_time_utc": "2026-12-20T13:45:45+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

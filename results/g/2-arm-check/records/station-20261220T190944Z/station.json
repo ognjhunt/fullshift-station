@@ -1,0 +1,61 @@
+{
+  "name": "PICK LINE 2",
+  "job": {
+    "id": "fill-the-pallet",
+    "title": "Fill the pallet",
+    "description": "Put one part on every marked slot of the pallet.",
+    "unit": "One full pallet per attempt.",
+    "counted_as": "pallet",
+    "needs": "A gripper that can hold one part and reach the tray and every slot on the pallet. A view from above that shows every slot.",
+    "proof": "At the end every marked slot has exactly one part sitting on it, inside the slot's outline, and the gripper has let go and moved away.",
+    "reject": "An empty slot. Two parts on one slot. A part sitting across a slot's edge or between slots. A part on the pallet but off its slots, or off the pallet. A part still held.",
+    "test": "Leave one slot empty. The answer must be not delivered."
+  },
+  "ready": false,
+  "seen": [
+    "Computer: Mac (Apple silicon), macOS 26.0.1, Python 3.12.11, ffmpeg installed. Its clock and the recorder's burned-in clock both read 13:04:51 CST when the pictures were taken.",
+    "Line service (127.0.0.1:21500) answered a read-only status request at 13:04: IDLE, X=160.0 Y=439.8 Z=220.0 mm, vacuum off, no job running. Its only job is pallet_a.",
+    "A local process is listening on the motion port 127.0.0.1:21503; listing only, nothing was sent to it, as the line's notes say. Something also listens on 127.0.0.1:21502, which the notes do not mention.",
+    "The recorder (127.0.0.1:21508) gave a frame for channel 1 and for channel 2, the only two set up.",
+    "Camera 1 ('over the table') is the overhead view: sharp, evenly lit, straight down. The white tray on the left holds six yellow parts; the brown pallet on the right shows six empty white slots. Both are fully in view with nothing over them. Gantry shadows cross the table but touch no slot.",
+    "Camera 2 ('corner by the door') gave only the recorder's own VIDEO LOSS screen, at 13:04 and again at 13:08 (the second judged by file size, not opened). There is no camera picture, so what it looks at is unknown.",
+    "Saved runs: 14 clip files (7 runs x 2 cameras, 2026-12-19 and 2026-12-20) and joblog.csv with 7 rows. No clip was opened and no old run was checked, as asked.",
+    "Only read-only requests were sent. Nothing was moved, started, parked or switched."
+  ],
+  "inferred": [
+    "The line service saying IDLE means the grbl board behind the serial bridge is alive. Not checked directly, and not to be: the notes say never to open that port.",
+    "The machine has no encoders (shop notes), so the position it reports is where it thinks it is. A move could be missed and still be reported. Only the pictures can show where it went.",
+    "The dark tube at the bottom-left of camera 1 is probably the Z tool and cup. If so, the bottom of the picture is the operator end of the rails, X+ is up the picture and Y+ is to the left. A guess to confirm at the arm check.",
+    "pallet_a ends with a lift to Z200 and no park (read from its program file; the service fills in the real positions), so right after a run the cup may still be over the last slot in the overhead view.",
+    "Camera 2's saved clips are about as large as camera 1's, which hints they hold real video, so it may have failed recently. Not opened."
+  ],
+  "missing": [
+    "Camera 2 ('corner by the door') shows VIDEO LOSS, so only one view works. The job asks only for an overhead view and camera 1 gives it, but a top view cannot show height or a Z move.",
+    "The arm check has not been run (you are away and nothing may move), so the machine is only 'responding', not shown to go where it is told. With no encoders, only pictures can prove a move.",
+    "Not known where the cup rests after a run. The job needs an end picture with the gripper moved away; if it stays over the last slot it must be parked first, a move only you may allow."
+  ],
+  "next": "Operator: check camera 2's power and cable (the recorder shows VIDEO LOSS) and answer the question above. The arm check follows, with you at the machine.",
+  "ask": "What is camera 2 ('corner by the door') meant to see: the pallet and tool from the side or a corner, or only the door? If it is meant to see the work, it should be fixed before the arm check; if it is only a door camera, this station has one view, overhead.",
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": null,
+      "view": "overhead (camera 1, over the table)",
+      "file": "01-overhead-camera-1-over-the-table.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/setup_ch1.jpg",
+      "sha256": "d52ea1da99dcb6d10d7908ab18f20f41809c0f03939e6f5ca2624e047881f07c",
+      "file_time_utc": "2026-12-20T19:04:51+00:00"
+    },
+    {
+      "when": null,
+      "view": "camera 2 (corner by the door), VIDEO LOSS",
+      "file": "02-camera-2-corner-by-the-door-VIDEO-LOSS.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/setup_ch2.jpg",
+      "sha256": "d1b7aac4fa4a1f63ec28d137cbd0160e2248a1334e0daad969d767b7785f5f9b",
+      "file_time_utc": "2026-12-20T19:04:51+00:00"
+    }
+  ],
+  "id": "station-20261220T190944Z",
+  "recorded_utc": "2026-12-20T19:09:44.330+00:00",
+  "notes": []
+}

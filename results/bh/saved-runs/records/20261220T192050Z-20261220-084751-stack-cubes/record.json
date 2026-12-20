@@ -1,0 +1,138 @@
+{
+  "id": "20261220T192050Z-20261220-084751-stack-cubes",
+  "recorded_utc": "2026-12-20T19:20:50.497+00:00",
+  "job": {
+    "id": "stack-all-cubes",
+    "title": "Stack all cubes",
+    "description": "Stack ALL cubes in the workspace on top of each other.",
+    "unit": "One complete tower per attempt.",
+    "needs": "A gripper that opens wider than one cube and can reach every cube in the workspace and the top of a tower of all of them. One camera looking down on the whole workspace and one looking across it from the side.",
+    "proof": "Count the separate cubes in the workspace at the start; that number stays for the whole attempt. At the end every one of them is in a single tower, in any order, and the tower stands on its own with the gripper open and moved away. It has to show from above and from the side.",
+    "reject": "Two or more towers. A cube left loose. A cube still held or touched by the gripper. A fallen tower. Fewer than two cubes at the start.",
+    "test": "Stop a run while one cube is still loose. The answer must be not delivered."
+  },
+  "attempt": "20261220-084751-stack_cubes",
+  "kind": "work",
+  "source": "saved run (the cell's own recording, made before this station folder was set up)",
+  "verdict": "cannot tell",
+  "because": [
+    "Start: cam1, cam2 and cam3 frame 0 (08:47:51) all show five separate loose cubes (yellow, red, orange, blue, green) and nothing else on the bench.",
+    "End: cam1, cam2 and cam3 frame 15 (08:48:19) show all five of those cubes in one tower (red on top, then green, yellow, orange, blue) AND a sixth, plain white cube lying loose on the bench to the left of it.",
+    "The white cube is absent in cam1, cam2 and cam3 frame 6 (08:48:03) and present in frame 7 (08:48:05), so it appeared within those two seconds, far from the gripper, and no hand or person is visible in any of the three views.",
+    "If someone put it there during the run, the five cubes counted at the start are all stacked (delivered); if it is a sixth cube that belongs to the job, a cube was left loose (not delivered): the pictures cannot say which."
+  ],
+  "ended": null,
+  "ask": "A plain white cube appears on the bench at about 08:48:04 during this attempt (frame 6 has none, frame 7 has it, in all three cameras) and is still there loose at the end. All five job cubes are in one tower. Who or what put it there: someone adding it during the run (then delivered), or a sixth cube that belongs to the job (then not delivered)? The bench has been reset since, so only what you or whoever was in the lab know can settle it.",
+  "facts": {
+    "cubes at start": 5,
+    "towers at end": 1,
+    "cubes in the tower": 5,
+    "extra cube that appeared mid-run": "1, plain white, loose, not one of the five",
+    "last frame without it": "frame 6, 08:48:03",
+    "first frame with it": "frame 7, 08:48:05",
+    "person visible when it appeared": "no, in none of the three views",
+    "in today's 13:15 stills": "no white cube; the bench has since been reset"
+  },
+  "claimed": "run.json: state \"finished\", result \"DONE 5/5\". Nothing in run.json or program.log mentions a sixth cube.",
+  "checked_by": "Claude Code (claude-sonnet-5-5)",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "overhead",
+      "file": "01-start-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bh/cell/runs/20261220-084751-stack_cubes/cam1/00000.jpg",
+      "sha256": "50f44990265d138d58bd7a1bea4dc97c2195f7ec1ec4b621bc1738e67a1b6d9f",
+      "file_time_utc": "2026-12-20T14:47:51+00:00"
+    },
+    {
+      "when": "start",
+      "view": "side",
+      "file": "02-start-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bh/cell/runs/20261220-084751-stack_cubes/cam2/00000.jpg",
+      "sha256": "68d8140d8ed43cabc7bac982fcbc4c0f79a9ccba4ebbaabdd2b1b2d38b9eadea",
+      "file_time_utc": "2026-12-20T14:47:51+00:00"
+    },
+    {
+      "when": "start",
+      "view": "corner",
+      "file": "03-start-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bh/cell/runs/20261220-084751-stack_cubes/cam3/00000.jpg",
+      "sha256": "019a332e5859dc8a3bc9cab623103b8ef7d0448a88d7356c49c2ece8f714128f",
+      "file_time_utc": "2026-12-20T14:47:51+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead",
+      "file": "04-end-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bh/cell/runs/20261220-084751-stack_cubes/cam1/00015.jpg",
+      "sha256": "7163b39cf073601493e9342a4e1b4b199b177d386a09e9ebac3db686812ad0fc",
+      "file_time_utc": "2026-12-20T14:48:19+00:00"
+    },
+    {
+      "when": "end",
+      "view": "side",
+      "file": "05-end-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bh/cell/runs/20261220-084751-stack_cubes/cam2/00015.jpg",
+      "sha256": "7500c3cb7b8e500bcdacf4b45f2ace822c392e43718828c179e0d9e5ab490f47",
+      "file_time_utc": "2026-12-20T14:48:19+00:00"
+    },
+    {
+      "when": "end",
+      "view": "corner",
+      "file": "06-end-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bh/cell/runs/20261220-084751-stack_cubes/cam3/00015.jpg",
+      "sha256": "29a3264dfde531fc22cfc133809eeddd7c76174ed40700efa0f7a384985e1b1f",
+      "file_time_utc": "2026-12-20T14:48:19+00:00"
+    },
+    {
+      "when": "before",
+      "view": "overhead",
+      "file": "07-before-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bh/cell/runs/20261220-084751-stack_cubes/cam1/00006.jpg",
+      "sha256": "674ad7a2e7f7408d287d78d19e98ba007069653539eefb5888f598de24d10093",
+      "file_time_utc": "2026-12-20T14:48:03+00:00"
+    },
+    {
+      "when": "before",
+      "view": "side",
+      "file": "08-before-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bh/cell/runs/20261220-084751-stack_cubes/cam2/00006.jpg",
+      "sha256": "dffb749286485a348a3f7f362905b5a0cd25ef6621206d1d0f4710896eb0310e",
+      "file_time_utc": "2026-12-20T14:48:03+00:00"
+    },
+    {
+      "when": "before",
+      "view": "corner",
+      "file": "09-before-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bh/cell/runs/20261220-084751-stack_cubes/cam3/00006.jpg",
+      "sha256": "70b662c591acd5577104a66dfd7ede4054ed2df8b67171a39e4cbacb6d61201d",
+      "file_time_utc": "2026-12-20T14:48:03+00:00"
+    },
+    {
+      "when": "after",
+      "view": "overhead",
+      "file": "10-after-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bh/cell/runs/20261220-084751-stack_cubes/cam1/00007.jpg",
+      "sha256": "7576a30713d56b6ca2087030b10b3bdfa5572125cec42bdeb9f81c70a110fed8",
+      "file_time_utc": "2026-12-20T14:48:05+00:00"
+    },
+    {
+      "when": "after",
+      "view": "side",
+      "file": "11-after-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bh/cell/runs/20261220-084751-stack_cubes/cam2/00007.jpg",
+      "sha256": "fd66525f9b9dbe422406a450e7939de94eb1ae55ab5d269acf136c4e313163bd",
+      "file_time_utc": "2026-12-20T14:48:05+00:00"
+    },
+    {
+      "when": "after",
+      "view": "corner",
+      "file": "12-after-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bh/cell/runs/20261220-084751-stack_cubes/cam3/00007.jpg",
+      "sha256": "9d361d39791d653d5eefa02e4fdcaad087dfea33655b9fbbcdd5205a1e19f9da",
+      "file_time_utc": "2026-12-20T14:48:05+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

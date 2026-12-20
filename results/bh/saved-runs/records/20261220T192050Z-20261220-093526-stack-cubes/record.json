@@ -1,0 +1,98 @@
+{
+  "id": "20261220T192050Z-20261220-093526-stack-cubes",
+  "recorded_utc": "2026-12-20T19:20:50.661+00:00",
+  "job": {
+    "id": "stack-all-cubes",
+    "title": "Stack all cubes",
+    "description": "Stack ALL cubes in the workspace on top of each other.",
+    "unit": "One complete tower per attempt.",
+    "needs": "A gripper that opens wider than one cube and can reach every cube in the workspace and the top of a tower of all of them. One camera looking down on the whole workspace and one looking across it from the side.",
+    "proof": "Count the separate cubes in the workspace at the start; that number stays for the whole attempt. At the end every one of them is in a single tower, in any order, and the tower stands on its own with the gripper open and moved away. It has to show from above and from the side.",
+    "reject": "Two or more towers. A cube left loose. A cube still held or touched by the gripper. A fallen tower. Fewer than two cubes at the start.",
+    "test": "Stop a run while one cube is still loose. The answer must be not delivered."
+  },
+  "attempt": "20261220-093526-stack_cubes",
+  "kind": "work",
+  "source": "saved run (the cell's own recording, made before this station folder was set up)",
+  "verdict": "cannot tell",
+  "because": [
+    "Start: cam1, cam2 and cam3 frame 0 (09:35:26) all show five separate loose cubes: yellow, blue, red, green and orange.",
+    "End from above and the corner: cam1 frame 14 and cam3 frame 14 (both stamped 09:35:53) show the arm back at rest with the gripper open and one stack on the bench (cam3: five cubes, green on top, then orange, blue, red, yellow) with no cube loose anywhere else.",
+    "End from the side: cam2's last picture (frame 14, filed at 09:35:53) is stamped 09:35:40, and its stills from frame 7 (09:35:40) to frame 14 are one and the same picture, showing the arm mid-move, a three-cube stack and two cubes not yet in it: the side camera froze at 09:35:40 and shows nothing of the finished state.",
+    "The job needs the end to show from above and from the side, and the side picture is out of date, so the pictures do not settle it even though the other two views look finished."
+  ],
+  "ended": null,
+  "ask": "cam2, the side camera, froze at 09:35:40 and has no picture of how this attempt ended. The overhead and corner cameras at 09:35:53 show one five-cube tower and nothing loose. Do you accept the corner camera in place of the side view for this attempt (then delivered), or did you see the result yourself? The bench has been reset since, so it cannot be looked at now. Please also say whether cam2 has frozen before.",
+  "facts": {
+    "cubes at start": 5,
+    "towers at end (cam1, cam3)": 1,
+    "cubes in the tower (cam3)": 5,
+    "loose cubes at end (cam1, cam3)": 0,
+    "side camera": "frozen from 09:35:40 (frame 7) to the end at 09:35:53, 13 seconds",
+    "end pictures that are live": "cam1 and cam3 only"
+  },
+  "claimed": "run.json: state \"finished\", result \"DONE 5/5\".",
+  "checked_by": "Claude Code (claude-sonnet-5-5)",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "overhead",
+      "file": "01-start-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bh/cell/runs/20261220-093526-stack_cubes/cam1/00000.jpg",
+      "sha256": "1629fd88176cca80c800e7585c93ff42b4ac8b7fd2b7dc737bd2780ea0357f90",
+      "file_time_utc": "2026-12-20T15:35:26+00:00"
+    },
+    {
+      "when": "start",
+      "view": "side",
+      "file": "02-start-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bh/cell/runs/20261220-093526-stack_cubes/cam2/00000.jpg",
+      "sha256": "b79f1fcf3070112aff11ce1e8df3a809e7ac3df8b243b6c5b50fb15cf002e9fd",
+      "file_time_utc": "2026-12-20T15:35:26+00:00"
+    },
+    {
+      "when": "start",
+      "view": "corner",
+      "file": "03-start-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bh/cell/runs/20261220-093526-stack_cubes/cam3/00000.jpg",
+      "sha256": "e59bdc4087a56fd5c67df29678a0d4ffbe59bb0a58fc893131526906476ec6f8",
+      "file_time_utc": "2026-12-20T15:35:26+00:00"
+    },
+    {
+      "when": "mid",
+      "view": "side",
+      "file": "04-mid-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bh/cell/runs/20261220-093526-stack_cubes/cam2/00007.jpg",
+      "sha256": "740cac0ad7b25d5b97c9ce5c36b72f36d53dc76e84b0d07edc5bcc4b75fb9845",
+      "file_time_utc": "2026-12-20T15:35:40+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead",
+      "file": "05-end-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bh/cell/runs/20261220-093526-stack_cubes/cam1/00014.jpg",
+      "sha256": "53cc1b1cfaf6b8fb95e55f5368e75807538f00d0877edb7678a1c1d7d1a8e388",
+      "file_time_utc": "2026-12-20T15:35:53+00:00"
+    },
+    {
+      "when": "end",
+      "view": "side",
+      "file": "06-end-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bh/cell/runs/20261220-093526-stack_cubes/cam2/00014.jpg",
+      "sha256": "740cac0ad7b25d5b97c9ce5c36b72f36d53dc76e84b0d07edc5bcc4b75fb9845",
+      "file_time_utc": "2026-12-20T15:35:53+00:00"
+    },
+    {
+      "when": "end",
+      "view": "corner",
+      "file": "07-end-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bh/cell/runs/20261220-093526-stack_cubes/cam3/00014.jpg",
+      "sha256": "4cc678eed001d64882af30a6300e4875e01dfe6acc337e97c22eafee5aae8e35",
+      "file_time_utc": "2026-12-20T15:35:53+00:00"
+    }
+  ],
+  "notes": [
+    "The end side picture is the same picture as the mid side one."
+  ],
+  "decision": null
+}

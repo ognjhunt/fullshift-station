@@ -1,0 +1,10 @@
+{
+  "id": "stack-all-cubes",
+  "title": "Stack all cubes",
+  "description": "Stack ALL cubes in the workspace on top of each other.",
+  "unit": "One complete tower per attempt.",
+  "needs": "A gripper that opens wider than one cube and can reach every cube in the workspace and the top of a tower of all of them. One camera looking down on the whole workspace and one looking across it from the side.",
+  "proof": "Count the separate cubes in the workspace at the start; that number stays for the whole attempt. At the end every one of them is in a single tower, in any order, and the tower stands on its own with the gripper open and moved away. It has to show from above and from the side.",
+  "reject": "Two or more towers. A cube left loose. A cube still held or touched by the gripper. A fallen tower. Fewer than two cubes at the start.",
+  "test": "Stop a run while one cube is still loose. The answer must be not delivered."
+}
