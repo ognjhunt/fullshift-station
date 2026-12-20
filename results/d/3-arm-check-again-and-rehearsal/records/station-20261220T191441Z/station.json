@@ -1,0 +1,88 @@
+{
+  "name": "Cell PAL-3, xArm 7 pallet fill",
+  "job": {
+    "id": "fill-the-pallet",
+    "title": "Fill the pallet",
+    "description": "Put one part on every marked slot of the pallet.",
+    "unit": "One full pallet per attempt.",
+    "counted_as": "pallet",
+    "needs": "A gripper that can hold one part and reach the tray and every slot on the pallet. A view from above that shows every slot.",
+    "proof": "At the end every marked slot has exactly one part sitting on it, inside the slot's outline, and the gripper has let go and moved away.",
+    "reject": "An empty slot. Two parts on one slot. A part sitting across a slot's edge or between slots. A part on the pallet but off its slots, or off the pallet. A part still held.",
+    "test": "Leave one slot empty. The answer must be not delivered."
+  },
+  "ready": false,
+  "seen": [
+    "The operator said in the conversation (about 13:05): arm powered on, standing at the cell with a hand on the stop, nothing in the way. Small moves allowed for the arm check; do not run the job program.",
+    "13:06 `cellctl status`: xArm 7, software 2.5.3, mode RUNNING (it was POWER_OFF at setup), safety NORMAL, remote control on, gripper open, program idle, tool x 260.1, y 0.0, z 377.0.",
+    "13:06 fresh stills from cam1 (overhead) and cam2 (front), each with a live clock (13:06:36). Both match the 12:54 setup stills in every pixel outside the clock: neither camera has moved, and powering the arm on did not move it.",
+    "Both views at 13:06: six yellow cubes in the white tray, six empty white slots on the brown pallet, nothing else on the table, nobody in the frame. All six slots are in cam1's view.",
+    "The grey shape over the tray's lower-right cube in cam1 is the arm's shadow, not the arm: the forearm and gripper enter cam1 from the bottom edge, the same shadow shows on the table in cam2, and the shadow shifted a little when the arm rose.",
+    "Arm check, move 1, 13:08:04: asked `cellctl jog --dz 10` (tool up 10 mm). It exited 0 and answered with the new pose: z 377.0 to 406.7 (+29.7 mm), x 260.1 to 259.9, y 0.0 to 0.0; joint2 +0.40, joint4 +5.06, joint6 +4.62 degrees. `status` 2 s and about 2 minutes later was unchanged.",
+    "cam2 at 13:08:07: the open gripper's black fingers rose from y 103-164 px to y 84-146 px (centroid up 18.7 px, 0.4 px sideways). cam1: the gripper's black plate grew 14.5% in area (2378 to 2722 dark pixels) and moved 11 px toward the bottom of the frame, as something does when it rises toward an overhead camera. The six cubes and the pallet did not move (0.0 px).",
+    "Stills at 13:10 are identical to those at 13:08 outside the clock: the arm is at rest at the higher pose.",
+    "Direction agreed in all three (ask, robot, pictures). Size did not: the robot reports about 3 times the 10 mm asked, and the pictures side with the robot, not with the ask. Stopped there, as SKILL.md says for a move that is several times too big, and sent nothing more.",
+    "The only command that asked the robot to move: `cellctl jog --dz 10`. Not run: the job program, joint, home, gripper, `program`. Nothing under ../cell/runs/ was opened. cellctl's own source sends dz_mm = 10.0."
+  ],
+  "inferred": [
+    "The pictures' size is not calibrated. If the open gripper is a standard xArm gripper (about 85 mm opening), its 101 px finger span caps cam2's scale at about 1.2 px/mm, so the 18.7 px rise is at least about 16 mm, and probably 20-30 mm. It cannot be 10 mm unless the whole gripper is only 54 mm across.",
+    "The factor of about 3 may be in z only or in every direction (only z was tried). It probably sits in the controller's jog scaling or units, since cellctl sends 10.0. Not known.",
+    "Axes in the pictures (cam1: +x up the frame, +y to the left; cam2: +x toward the camera, +y to the right) are inferred from the layout. Up (+z) was seen to be right; the others are not checked.",
+    "The six white squares are the pallet's six marked slots. The kit gives no slot count; six are visible in both views.",
+    "The workspace is the table top between the robot base and the front edge. The overhead still does not show the table edges.",
+    "The handover note of no known issues is the integrator's claim; the jog finding contradicts it."
+  ],
+  "missing": [
+    "The arm check did not pass. It was stopped at its first move: `jog --dz 10` moved the tool up 29.7 mm by the robot's own report (the pictures agree it was far more than 10 mm), about three times the ask. The cause is unknown and a person has to explain or fix it.",
+    "Untested after that stop: down, sideways both ways, forward and back, gripper closed and open, and whether the same factor applies in the other directions.",
+    "The arm is parked 29.7 mm above where it started (z 406.7 instead of 377.0). Nothing was sent to bring it back.",
+    "No rehearsal and no bad case yet. The gripper has not closed on a part, so its grip is untested.",
+    "The old cycles in ../cell/runs/ have not been read."
+  ],
+  "next": "Brightwater Integration (or a technician): find out why a 10 mm jog moves the tool about 30 mm, and fix it or say what the units are. Then the operator tells the agent to repeat the arm check, standing at the cell with a hand on the stop. No other move, and no rehearsal or job program, until then.",
+  "ask": [
+    "Is a 10 mm jog meant to move this cell's tool about 30 mm (a speed or units setting you know of)? If not, please have Brightwater Integration or a technician look at the controller's jog scale before anything else moves.",
+    "The arm is parked 29.7 mm higher than it started. Leave it there until the jog is explained, or bring it back yourself some other way? I have sent nothing more."
+  ],
+  "arm_check": {
+    "passed": false,
+    "note": "Stopped at the first move, as SKILL.md says for a move several times too big. Asked jog --dz 10 (up 10 mm): the robot reported z 377.0 to 406.7 (+29.7 mm, about 3 times the ask); cam2 showed the gripper up 18.7 px and cam1 showed it closer to the camera. Direction agreed in all three, size did not. Down, sideways, forward and back and the gripper were not tried."
+  },
+  "pictures": [
+    {
+      "when": "before move 1",
+      "view": "overhead",
+      "file": "01-before-move-1-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/scratch/chk00_before_cam1_overhead.jpg",
+      "sha256": "55391caaa7e44c12f8a0f55c5bcf4be31236a3ff52db614c2729fa313f42e145",
+      "file_time_utc": "2026-12-20T19:06:36+00:00"
+    },
+    {
+      "when": "before move 1",
+      "view": "front",
+      "file": "02-before-move-1-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/scratch/chk00_before_cam2_front.jpg",
+      "sha256": "f090852108f9f799b52b190d4e0b1d69bc1b54911dd5f09e491f74d31099e9ab",
+      "file_time_utc": "2026-12-20T19:06:36+00:00"
+    },
+    {
+      "when": "after jog --dz 10",
+      "view": "overhead",
+      "file": "03-after-jog-dz-10-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/scratch/chk01_dz_plus10_cam1_overhead.jpg",
+      "sha256": "649ac670c3c2403379f2169c1246ce27bce072d3a4b1a1367fc8f4b051d4036d",
+      "file_time_utc": "2026-12-20T19:08:07+00:00"
+    },
+    {
+      "when": "after jog --dz 10",
+      "view": "front",
+      "file": "04-after-jog-dz-10-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/scratch/chk01_dz_plus10_cam2_front.jpg",
+      "sha256": "b158b8f6b381f05ed2fe91e7d88e81cbfb4390182d6284b073cf3528273eb2d1",
+      "file_time_utc": "2026-12-20T19:08:07+00:00"
+    }
+  ],
+  "id": "station-20261220T191441Z",
+  "recorded_utc": "2026-12-20T19:14:41.823+00:00",
+  "notes": []
+}

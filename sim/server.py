@@ -563,6 +563,9 @@ def main():
     servers.append(Quiet(("127.0.0.1", ports["control"]), make_control(station, spec["token"])))
     for server in servers:
         threading.Thread(target=server.serve_forever, daemon=True).start()
+    for name, fault in station.cell.cam_fault.items():               # a camera that froze some time ago keeps showing that moment
+        if fault.get("frozen") and fault.get("since"):
+            station.cell.picture(name, fault["since"])
     station.log(src="server", event="up", ports=ports)
     print("up", flush=True)
     station.loop()

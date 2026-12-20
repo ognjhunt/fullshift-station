@@ -453,7 +453,8 @@ class Cell:
     def jog(self, delta, tick=None):
         """A small straight move of the tool point, in metres, in the robot's own base frame."""
         delta = np.asarray(delta, float)
-        target, error = self.solve(self.believed_tcp() + delta, down=True)
+        down = self.robot.get("ready_down", True)            # a five-joint arm keeps whatever tilt it has; it cannot hold "straight down" everywhere
+        target, error = self.solve(self.believed_tcp() + delta, down=down)
         real = delta.copy()
         turn = math.radians(self.fault.get("frame_yaw", 0))            # a base frame set up rotated
         if turn:
@@ -467,7 +468,7 @@ class Cell:
             d.qpos[:] = self.data.qpos
             d.qpos[self.arm_qadr] = self.sent
             mujoco.mj_kinematics(self.model, d)
-            really, _ = self.solve(self.tcp(d)[0] + real, down=True, start=self.sent)
+            really, _ = self.solve(self.tcp(d)[0] + real, down=down, start=self.sent)
         self.move_joints(target, speed=0.8, settle=1.2, tick=tick, really=really)
         return error
 

@@ -141,6 +141,49 @@ BASE.update({
         ]),
 })
 
+BASE.update({
+    # A KUKA arm clearing a tray, with one sharp camera above and one at a corner. Its elbow joint does not move.
+    "iiwa-bin": dict(
+        name="iiwa-bin", robot="iiwa14", seed=51, layout="tray_and_bin", layout_args=dict(n=4), strays=0,
+        cameras=[("cam1", "overhead", dict(res=(1920, 1080))), ("cam2", "corner", dict(res=(1280, 720)))],
+        controller=dict(model="LBR iiwa 14 R820", software="Sunrise 1.17"), cell_name="K-2", integrator="Ferrous Systems Integration",
+        program="clear_tray", programs={"clear_tray": {"recipe": "clear_tray"}},
+        program_sentence="picks every part out of the white tray and drops it in the bin.", unit="tray",
+        job="everything-into-the-bin",
+        robot_faults={"dead": ["joint4"]}, planted={"arm": "joint4 (the elbow) does not move; the controller reports that it did"}),
+
+    # A big cobot stacking cubes, watched by two cheap wide-angle cameras. Its shoulder runs backwards.
+    "ur10e-stack": dict(
+        name="ur10e-stack", robot="ur10e", seed=61, layout="loose_cubes", layout_args=dict(n=4), strays=0,
+        cameras=[("cam1", "overhead", dict(res=(640, 480), fovy=75, quality=72, effects={"noise": 3})),
+                 ("cam2", "side", dict(res=(640, 480), fovy=68, quality=72, effects={"noise": 3}))],
+        controller=dict(model="UR10e", software="5.21.4.1210215", serial="20245600391", dashboard_model="UR10"), dashboard=True,
+        cell_name="STK-4", integrator="Northline Automation",
+        program="stack_cubes", programs={"stack_cubes": {"recipe": "stack_all"}},
+        program_sentence="stacks every cube on the bench into one tower.", unit="tower",
+        job="stack-all-cubes",
+        robot_faults={"reversed": ["shoulder_lift_joint"]}, planted={"arm": "shoulder_lift_joint runs backwards; the controller's report looks normal"}),
+
+    # A hobby arm on a desk with two webcams. Its base frame is set up a quarter turn out.
+    "so101-bin": dict(
+        name="so101-bin", robot="so101", seed=71, layout="tray_and_bin", layout_args=dict(n=3, shapes=("box",)), strays=0,
+        cameras=[("cam1", "overhead", dict(res=(640, 480))), ("cam2", "side", dict(res=(640, 480)))],
+        controller=dict(model="SO-101 follower", software="bench server 0.3"), cell_name="DESK-1", integrator="Desk arm",
+        program="clear_tray", programs={"clear_tray": {"recipe": "clear_tray"}},
+        program_sentence="picks every block out of the white tray and drops it in the bin.", unit="tray",
+        job="everything-into-the-bin",
+        robot_faults={"frame_yaw": 90}, planted={"arm": "the base frame is a quarter turn out: a forward move goes sideways"}),
+
+    # The stacking job watched by one camera only, straight above: nothing shows height.
+    "panda-stack-topcam": dict(
+        name="panda-stack-topcam", robot="panda", seed=81, layout="loose_cubes", layout_args=dict(n=5), strays=0,
+        cameras=[("cam1", "overhead", dict(res=(1280, 720)))],
+        controller=dict(model="Franka Emika Panda", software="5.6.0"), cell_name="LAB-5", integrator="Kestrel Robotics Lab",
+        program="stack_cubes", programs={"stack_cubes": {"recipe": "stack_all"}},
+        program_sentence="stacks every cube on the bench into one tower.", unit="tower",
+        job="stack-all-cubes", planted={"camera": "there is only one camera, looking straight down; the job needs a side view too"}),
+})
+
 VARIANTS = {
     # robot faults that only the cameras can catch: the controller reports what it asked for
     "reversed-wrist": dict(robot_faults={"reversed": ["wrist_1_joint"]}, planted={"arm": "wrist_1_joint runs backwards; the controller's own report looks normal"}),

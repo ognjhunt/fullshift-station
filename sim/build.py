@@ -27,6 +27,7 @@ from cell import Cell, ROBOTS  # noqa: E402
 from program import Program, Recorder, save_clips, save_stills  # noqa: E402
 
 STATION_REPO = "/Users/nijelhunt_1/Desktop/NexArm/fullshift-station"     # what ships; cloned at its committed HEAD
+TRIALS_DIR = Path("/private/tmp/claude-502/s/902162022576/scratchpad/trials")
 
 
 def cell_spec(scn):
@@ -299,3 +300,50 @@ def add_history(trial_id, plans, frame_every=2.0):
     known["history"] += truth
     (private / "truth.json").write_text(json.dumps(known, indent=1) + "\n", encoding="utf-8")
     return truth
+
+
+def clone_trial(src, dst, port_base, changes=None, planted=None):
+    """Copy a try-out that has already been set up (its notes, its saved looks and their stills) to a new one with its
+    own addresses, and plant something new in it. Used for start-of-shift looks: the baseline is the earlier agent's."""
+    source, target = TRIALS_DIR / src, TRIALS_DIR / dst
+    if target.exists():
+        shutil.rmtree(target)
+    shutil.copytree(source, target, ignore=shutil.ignore_patterns("scratch"))
+    old = json.loads((ROOT / "private" / src / "server.json").read_text())
+    ports = old["ports"]
+    old_base = ports["api"]
+    table = {}
+    for value in [ports["api"], ports["control"], ports.get("dashboard"), ports.get("grbl"), ports.get("recorder"), *(ports.get("cameras") or {}).values()]:
+        if value:
+            table[str(value)] = str(value - old_base + port_base)
+    for path in target.rglob("*"):
+        if path.is_file() and path.suffix in (".md", ".json", ".ini", ".txt", ".html") and "records" not in path.parts[len(target.parts):][:2]:
+            text = path.read_text(encoding="utf-8")
+            new = text.replace(f"/trials/{src}/", f"/trials/{dst}/")
+            for a, b in table.items():
+                new = new.replace(a, b)
+            if new != text:
+                path.write_text(new, encoding="utf-8")
+    private = ROOT / "private" / dst
+    if private.exists():
+        shutil.rmtree(private)
+    private.mkdir(parents=True)
+    new = json.loads(json.dumps(old).replace(f"/trials/{src}/", f"/trials/{dst}/").replace(f"/private/{src}/", f"/private/{dst}/"))
+    new["ports"] = json.loads(json.dumps(ports))
+    for key, value in list(new["ports"].items()):
+        if isinstance(value, int):
+            new["ports"][key] = value - old_base + port_base
+    new["ports"]["cameras"] = {name: value - old_base + port_base for name, value in (ports.get("cameras") or {}).items()}
+    for entry in new.get("camera_list") or []:
+        for a, b in table.items():
+            entry["still"] = entry["still"].replace(a, b)
+    new["token"] = secrets.token_hex(8)
+    new["live_mistakes"] = []
+    for key, value in (changes or {}).items():
+        if key in ("camera_faults", "robot_faults", "light"):
+            new["cell"][key] = value
+        else:
+            new[key] = value
+    (private / "server.json").write_text(json.dumps(new, indent=1) + "\n", encoding="utf-8")
+    (private / "truth.json").write_text(json.dumps({"trial": dst, "scenario": f"copy of {src}", "history": [], "planted": planted or {}}, indent=1) + "\n", encoding="utf-8")
+    return {"trial": str(target), "ports": new["ports"]}
