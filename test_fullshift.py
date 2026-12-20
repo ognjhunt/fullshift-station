@@ -18,7 +18,7 @@ class Station(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp())
         (self.home / "jobs").mkdir()
-        (self.home / "jobs" / "stack-all-cubes.json").write_text(json.dumps(JOB))
+        (self.home / "jobs" / "stack-all-cubes.json").write_text(json.dumps(JOB), encoding="utf-8")
         self.shots = self.home / "camera"
         self.shots.mkdir()
         for name in ("start-top", "start-side", "end-top", "end-side"):
@@ -27,7 +27,7 @@ class Station(unittest.TestCase):
     def run_it(self, *words, said=None):
         return subprocess.run([sys.executable, str(HERE / "fullshift"), *words],
                               input=json.dumps(said) if said is not None else None,
-                              capture_output=True, text=True, env={**os.environ, "FULLSHIFT_HOME": str(self.home)})
+                              capture_output=True, encoding="utf-8", env={**os.environ, "FULLSHIFT_HOME": str(self.home)})
 
     def finding(self, **change):
         finding = {"job": "stack-all-cubes", "attempt": "run-7", "source": "saved run", "verdict": "delivered",
@@ -40,7 +40,7 @@ class Station(unittest.TestCase):
         return finding
 
     def saved(self):
-        return [json.loads(p.read_text()) for p in sorted((self.home / "records").glob("*/record.json"))]
+        return [json.loads(p.read_text(encoding="utf-8")) for p in sorted((self.home / "records").glob("*/record.json"))]
 
     def test_a_finding_is_saved_with_its_pictures_and_shown_on_the_page(self):
         done = self.run_it("record", said=self.finding())
@@ -54,7 +54,7 @@ class Station(unittest.TestCase):
             copy = folder / picture["file"]
             self.assertEqual(hashlib.sha256(copy.read_bytes()).hexdigest(), picture["sha256"])
             self.assertTrue(Path(picture["from"]).exists())                     # the original stays where it was
-        page = (self.home / "index.html").read_text()
+        page = (self.home / "index.html").read_text(encoding="utf-8")
         self.assertIn("Delivered", page)
         self.assertIn("One tower of five at the end, gripper away.", page)
         self.assertIn(record["id"], done.stdout)
@@ -78,7 +78,7 @@ class Station(unittest.TestCase):
                                                        ask="Is the gripper clear of the tower?"))
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.saved()[0]["ask"], "Is the gripper clear of the tower?")
-        self.assertIn("Is the gripper clear of the tower?", (self.home / "index.html").read_text())
+        self.assertIn("Is the gripper clear of the tower?", (self.home / "index.html").read_text(encoding="utf-8"))
 
     def test_the_same_picture_twice_is_pointed_out_not_refused(self):
         pictures = self.finding()["pictures"]
@@ -100,7 +100,7 @@ class Station(unittest.TestCase):
         record, = self.saved()
         self.assertEqual(record["verdict"], "delivered")                       # what the agent said stays
         self.assertEqual(record["decision"]["decision"], "not delivered")
-        self.assertIn("There were six cubes", (self.home / "index.html").read_text())
+        self.assertIn("There were six cubes", (self.home / "index.html").read_text(encoding="utf-8"))
         self.assertIn("delivered", self.run_it("decide", name, "maybe").stderr)
 
     def count(self):
@@ -126,7 +126,7 @@ class Station(unittest.TestCase):
         day, = self.count()
         self.assertEqual((day["attempts"], day["delivered"], day["not delivered"]), (1, 1, 0))
         self.assertEqual(len(self.saved()), 2)                                  # both answers are kept
-        self.assertIn("checked again", (self.home / "index.html").read_text().lower())
+        self.assertIn("checked again", (self.home / "index.html").read_text(encoding="utf-8").lower())
 
     def test_rehearsals_and_tests_are_kept_but_never_counted_as_work(self):
         self.run_it("record", said=self.finding(attempt="run-1"))
@@ -138,14 +138,14 @@ class Station(unittest.TestCase):
         listed = self.run_it("checked").stdout
         self.assertIn("rehearsal", listed)                       # the same name as a test did not replace the rehearsal
         self.assertIn("test", listed)
-        page = (self.home / "index.html").read_text()
+        page = (self.home / "index.html").read_text(encoding="utf-8")
         self.assertIn("Rehearsal", page)
         self.assertIn("Bad case caught", page)
         self.assertIn("work", self.run_it("record", said=self.finding(kind="practice")).stderr)
 
     def test_a_bad_case_that_passes_is_called_out(self):
         self.run_it("record", said=self.finding(attempt="run-0", kind="test"))
-        self.assertIn("count nothing", (self.home / "index.html").read_text().lower())
+        self.assertIn("count nothing", (self.home / "index.html").read_text(encoding="utf-8").lower())
 
     def test_the_day_of_a_unit_is_when_it_ended_not_when_a_later_still_was_taken(self):
         ended = self.shots / "end-side.jpg"
@@ -161,7 +161,7 @@ class Station(unittest.TestCase):
     def test_the_page_shows_the_count(self):
         self.run_it("record", said=self.finding(attempt="run-1"))
         self.run_it("record", said=self.finding(attempt="run-2"))
-        self.assertIn("2 delivered", (self.home / "index.html").read_text())
+        self.assertIn("2 delivered", (self.home / "index.html").read_text(encoding="utf-8"))
 
     def test_what_has_been_checked_can_be_listed(self):
         self.run_it("record", said=self.finding(attempt="run-1"))
@@ -181,11 +181,11 @@ class Station(unittest.TestCase):
         done = self.setup()
         self.assertEqual(done.returncode, 0, done.stderr)
         folder, = (self.home / "records").glob("station-*")
-        look = json.loads((folder / "station.json").read_text())
+        look = json.loads((folder / "station.json").read_text(encoding="utf-8"))
         self.assertEqual(look["job"]["title"], "Stack all cubes")
         picture, = look["pictures"]
         self.assertEqual(hashlib.sha256((folder / picture["file"]).read_bytes()).hexdigest(), picture["sha256"])
-        page = (self.home / "index.html").read_text()
+        page = (self.home / "index.html").read_text(encoding="utf-8")
         self.assertIn("Not ready yet for Stack all cubes", page)
         self.assertIn("Overhead \u00b7 taken ", page)                             # when the still was taken, not when it was saved
         self.assertIn("Plug in the side camera.", page)
@@ -198,14 +198,14 @@ class Station(unittest.TestCase):
                                     for view, short in (("overhead", "top"), ("side", "side"))])
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(len(list((self.home / "records").glob("station-*/station.json"))), 2)    # both are kept
-        page = (self.home / "index.html").read_text()
+        page = (self.home / "index.html").read_text(encoding="utf-8")
         self.assertIn("Ready for Stack all cubes", page)
         self.assertNotIn("Plug in the side camera.", page)
 
     def test_the_arm_check_and_a_question_for_the_operator_show_on_the_page(self):
         self.setup(arm_check={"passed": True, "note": "Lift and all eight directions agreed with both cameras."})
         self.setup(ask="Accept the overhead camera's new view, or put it back?")           # a later look without a new arm check
-        page = (self.home / "index.html").read_text()
+        page = (self.home / "index.html").read_text(encoding="utf-8")
         self.assertIn("Arm check passed", page)
         self.assertIn("all eight directions", page)
         self.assertIn("Accept the overhead camera", page)
@@ -219,7 +219,7 @@ class Station(unittest.TestCase):
         done = self.run_it("station", said={"name": "Bench", "seen": ["Mac"], "missing": ["both cameras"],
                                              "next": "Plug in the cameras."})
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("both cameras", (self.home / "index.html").read_text())
+        self.assertIn("both cameras", (self.home / "index.html").read_text(encoding="utf-8"))
 
     def test_the_summary_for_the_site_has_the_answers_but_no_pictures_or_paths(self):
         self.setup()
@@ -227,7 +227,7 @@ class Station(unittest.TestCase):
         self.run_it("record", said=self.finding(attempt="run-2", verdict="not delivered"))
         done = self.run_it("summary")
         self.assertEqual(done.returncode, 0, done.stderr)
-        text = (self.home / "summary.json").read_text()
+        text = (self.home / "summary.json").read_text(encoding="utf-8")
         summary = json.loads(text)
         self.assertEqual(summary["station"]["ready"], False)
         self.assertEqual(summary["station"]["job"], "stack-all-cubes")
@@ -256,9 +256,24 @@ class Station(unittest.TestCase):
         self.assertNotIn(str(self.home), text)                                  # nobody needs this computer's folder names
         self.assertIn("pack.zip", done.stdout)
 
+    def test_the_days_count_comes_out_as_a_shift_summary_the_site_can_import(self):
+        self.run_it("record", said=self.finding(attempt="run-1"))
+        self.run_it("record", said=self.finding(attempt="run-2"))
+        self.run_it("record", said=self.finding(attempt="run-3", verdict="not delivered"))
+        self.run_it("record", said=self.finding(attempt="run-4", verdict="cannot tell", ask="Is it clear?"))
+        self.run_it("record", said=self.finding(attempt="run-0", kind="rehearsal"))
+        done = self.run_it("shift")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        heading, row = done.stdout.strip().splitlines()
+        day = self.count()[0]["day"]
+        self.assertEqual(heading, "date,shift,accepted,rejects,test units,test passed")
+        self.assertEqual(row, f"{day},1,2,1,3,2")
+        self.assertIn("1 attempt is waiting for a person", done.stderr)
+        self.assertIn("no work", self.run_it("shift", "2001-01-01").stderr)
+
     def test_words_from_a_log_cannot_become_page_markup(self):
         self.run_it("record", said=self.finding(claimed="<script>alert(1)</script>", because=["<img src=x onerror=1>"]))
-        page = (self.home / "index.html").read_text()
+        page = (self.home / "index.html").read_text(encoding="utf-8")
         self.assertNotIn("<script>alert(1)", page)
         self.assertNotIn("<img src=x", page)
 

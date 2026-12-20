@@ -14,7 +14,7 @@ You are the checker, not the robot's brain. The operator's own robot software do
 
 ## What is in this folder
 
-- `jobs/` has one small file per job, in plain words: what to do, what counts as one (`unit`), what it needs from a station (`needs`), what proves it (`proof`), what does not count (`reject`), and a deliberately bad case worth trying once to see that a miss is caught (`test`). A new job is a new file. No code changes.
+- `jobs/` has one small file per job, in plain words: what to do, what counts as one (`unit`, and `counted_as` when the Fullshift site has a word for it, such as "tray" or "order"), what it needs from a station (`needs`), what proves it (`proof`), what does not count (`reject`), and a deliberately bad case worth trying once to see that a miss is caught (`test`). A new job is a new file. No code changes.
 - `station.md` is what is already known about this station: its cameras, where its saved runs are, anything broken. Read it first, and correct it when you find it wrong. On a different computer or robot, this is the one file to rewrite.
 - `./fullshift` saves what you found, keeps the count, and rebuilds `index.html`, the page the operator looks at. Run it with no arguments for help. It needs only Python 3. On Windows run it as `python fullshift`, and instead of the `<<'JSON'` form below, write the JSON to a file and give its name.
 - `records/` appears with the first save. It is everything saved so far, with the pictures each answer rested on.
@@ -139,4 +139,4 @@ When you run this way there is nobody to ask and nobody watching. Leave your que
 
 ## Sharing with the site
 
-The site, and Fullshift, can only trust what they can see. `./fullshift pack` writes `pack.zip`: the page, the count, and every answer with the pictures it rests on. `./fullshift summary` writes only the answers and the count, as `summary.json`, for when a small file is enough. Send either wherever the operator or the site has asked for it.
+The site, and Fullshift, can only trust what they can see. `./fullshift pack` writes `pack.zip`: the page, the count, and every answer with the pictures it rests on. `./fullshift summary` writes only the answers and the count, as `summary.json`, for when a small file is enough. `./fullshift shift` prints one day's count as two lines that the operator can paste into the shift report box on their job's page on the Fullshift site; the length of the shift is theirs to add. Send either wherever the operator or the site has asked for it.

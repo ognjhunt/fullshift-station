@@ -6,6 +6,7 @@
     ./fullshift decide   RECORD "delivered"|"not delivered" "why"     a person's final word
     ./fullshift count                     units per day and job, as JSON
     ./fullshift checked                   which attempts already have an answer
+    ./fullshift shift [DAY] [JOB]         one day's count as a shift summary the Fullshift site can import
     ./fullshift summary                   write summary.json for the site: answers and count, no pictures
     ./fullshift pack                      write pack.zip for the site: the page, the answers and their pictures
     ./fullshift page                      rebuild index.html
@@ -55,7 +56,8 @@ def fresh(path):
 
 
 def said(words):
-    text = Path(words[0]).read_text() if words else sys.stdin.read()
+    # Read as UTF-8 whatever this computer's own text encoding is.
+    text = Path(words[0]).read_text(encoding="utf-8") if words else sys.stdin.buffer.read().decode("utf-8")
     try:
         value = json.loads(text)
     except ValueError as problem:
@@ -66,7 +68,7 @@ def said(words):
 
 
 def save(path, value):
-    path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n")
+    path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def jobs():
@@ -76,7 +78,7 @@ def jobs():
 def job_called(name):
     if name not in jobs():
         stop(f"no job called {name!r}. Jobs here: {', '.join(jobs()) or 'none yet'}")
-    return json.loads(jobs()[name].read_text())
+    return json.loads(jobs()[name].read_text(encoding="utf-8"))
 
 
 def all_there(pictures):
@@ -158,7 +160,7 @@ def decide(words):
     if not path.is_file():
         names = sorted(p.parent.name for p in RECORDS.glob("*/record.json"))
         stop(f"no record called {words[0]!r}. Records here: {', '.join(names) or 'none yet'}")
-    saved = json.loads(path.read_text())
+    saved = json.loads(path.read_text(encoding="utf-8"))
     saved["decision"] = {"decision": words[1], "note": " ".join(words[2:]) or None, "by": "a person",
                          "utc": now().isoformat(timespec="seconds")}
     save(path, saved)
@@ -187,7 +189,7 @@ def happened(saved):
 
 def everything():
     """All records newest first, and the names of the ones that stand: the newest answer per attempt, job and kind."""
-    saved = sorted((json.loads(p.read_text()) for p in RECORDS.glob("*/record.json")),
+    saved = sorted((json.loads(p.read_text(encoding="utf-8")) for p in RECORDS.glob("*/record.json")),
                    key=lambda r: (r.get("recorded_utc", ""), r.get("id", "")), reverse=True)
     counts = {}
     for one in saved:
@@ -224,8 +226,33 @@ def checked():
         print("Nothing checked yet.")
 
 
+def shift(words):
+    """One day's work as the two-line summary the Fullshift site's shift report box reads.
+
+    Every unit here was checked, so "test units" is how many got an answer and "test passed" how many delivered.
+    The length of the shift is the operator's to add: the station does not know it.
+    """
+    rows = [row for row in tally() if (not words or row["day"] == words[0]) and (len(words) < 2 or row["job"] == words[1])]
+    if not rows:
+        stop("no work counted" + (f" for {' '.join(words)}" if words else " yet") + ". Rehearsals and tests are not work.")
+    newest = [row for row in rows if row["day"] == rows[0]["day"]]
+    if len(newest) > 1:
+        stop("more than one job that day. Name one: " + ", ".join(row["job"] for row in newest))
+    row = newest[0]
+    job = job_called(row["job"]) if row["job"] in jobs() else {}
+    answered = row["delivered"] + row["not delivered"]
+    names = ["date", "shift", "accepted"] + (["unit"] if job.get("counted_as") else []) + ["rejects", "test units", "test passed"]
+    values = [row["day"], 1, row["delivered"]] + ([job["counted_as"]] if job.get("counted_as") else []) + [
+        row["not delivered"], answered, row["delivered"]]
+    print(",".join(names))
+    print(",".join(str(value) for value in values))
+    waiting = row["waiting for a person"]
+    if waiting:
+        print(f"{waiting} attempt{' is' if waiting == 1 else 's are'} waiting for a person and left out.", file=sys.stderr)
+
+
 def all_stations():
-    return [json.loads(path.read_text()) for path in RECORDS.glob("station-*/station.json")]
+    return [json.loads(path.read_text(encoding="utf-8")) for path in RECORDS.glob("station-*/station.json")]
 
 
 def latest_station():
@@ -398,7 +425,7 @@ def page():
     (HOME / "index.html").write_text(body.replace("{{STATION}}", station_card()).replace("{{CARDS}}", cards)
                                      .replace("{{SUMMARY}}", e(summary)).replace("{{COUNT}}", table)
                                      .replace("{{PROMPT}}", e(prompt))
-                                     .replace("{{WHEN}}", e(clock(now().astimezone()))))
+                                     .replace("{{WHEN}}", e(clock(now().astimezone()))), encoding="utf-8")
 
 
 PAGE = """<!doctype html>
@@ -468,7 +495,7 @@ def pack():
             target = copy / "records" / path.parent.name / path.name
             target.parent.mkdir(parents=True, exist_ok=True)
             if path.suffix == ".json":
-                value = json.loads(path.read_text())
+                value = json.loads(path.read_text(encoding="utf-8"))
                 for picture in value.get("pictures") or []:
                     picture.pop("from", None)
                 save(target, value)
@@ -489,6 +516,9 @@ def pack():
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):                  # the same output on every computer
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     words = sys.argv[1:]
     command = words[0] if words else ""
     if command == "station":
@@ -501,6 +531,8 @@ def main():
         print(json.dumps(tally(), indent=1))
     elif command == "checked":
         checked()
+    elif command == "shift":
+        shift(words[1:])
     elif command == "summary":
         summary()
     elif command == "pack":
