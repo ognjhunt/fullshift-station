@@ -4,7 +4,7 @@ Updated 2026-12-20.
 
 Each try-out is the same: a fresh AI agent that has never seen the station is given this folder and one plain request an operator would make, such as "Set up my station for this job". What it saves is then compared with what was really there. The stations, the agents' own reports and the scoring are on the `tryouts` branch of this repository.
 
-Agents used: Claude (Fable, Opus, Sonnet and Haiku) and Codex (GPT-6.3 Astra).
+Agents used: Claude (Fable, Opus, Sonnet and Haiku) and Codex (GPT-6.3 Astra). Codex was given a first-time setup with saved runs, a faulty arm check, and a station whose runs are video; it gave the same answers as Claude on each.
 
 ## One real bench
 
@@ -39,6 +39,8 @@ Robots: UR5e and UR10e with a Robotiq gripper, Franka Panda, xArm 7, FANUC CRX, 
 | Rehearsal and bad case | 5 stations | Three stations went through all four steps to "Ready for work". Two programs that failed while reporting success (two towers; a missed pick) were called "not delivered", and nothing was counted. |
 | Saved runs checked | 53 answers on 7 stations | 53 right, none wrongly "delivered". With black-and-white pictures of a colour job the answer was an honest "cannot tell". Codex and Claude gave the same answers on the same eight runs. |
 | Start of shift | 3 stations | A knocked camera, a frozen camera and the lights being off were each caught. |
+| A person's word, the site's tally, the pack | 1 station | The operator's decision was recorded beside the agent's answer, the count was set against the site's totals with the units that could explain each difference, and the pack held no folder names or addresses from the computer. |
+| Running by itself | 1 station | Asked to set it up with nothing installed, the agent wrote a check with no AI in it, a schedule with on, off and status, and a status page, tried them with a stand-in, and named what would stop it on that computer. The schedule itself was not turned on. |
 
 ## Computers
 
