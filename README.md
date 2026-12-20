@@ -46,6 +46,7 @@ Open `index.html` in this folder. Every answer sits beside the pictures it rests
 - **The agent says the cameras are missing, but they are plugged in.** Some agents run in a sandbox that hides devices. Let it run that one step outside the sandbox.
 - **The page says "not ready".** It also says the one next step, and who does it.
 - **A camera got knocked.** The next setup notices and asks whether to accept the new view or put the camera back.
+- **Getting a newer version of this folder.** Ask your agent to update the folder where it is (`git pull`). Your station's notes, answers and pictures stay. Do not replace the folder with a fresh copy: the answers live in it.
 
 ## What it does not do yet
 

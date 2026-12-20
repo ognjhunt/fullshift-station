@@ -72,12 +72,12 @@ A camera that has moved since the last setup matters only when part of the works
 This is the calibration check: does the robot go where it is told? Do it only when the operator has said in this conversation that you may move the robot, and is there to watch. Use the robot software's own way of asking for a move, as `station.md` describes; never talk to the robot's port yourself.
 
 1. Read what the robot's software reports about it: the model and version if it says, and that it is answering.
-2. Look at a fresh still. Tell the operator what is about to move and wait until nobody and nothing is in the way.
+2. Look at a fresh still. Tell the operator what is about to move and wait until nobody and nothing is in the way. If they have already told you the way is clear and that they are watching, say what will move and go on.
 3. Ask for one small move at a time, a few centimetres and within any limit the robot software's notes give: up first, so nothing is pushed into the table, then down, each sideways direction, forward and back, and the gripper closed and open. The robot software's notes say which way each direction is. With two arms, check one and then the other.
 4. After each move compare three things: what you asked for, what the robot reports, and what a fresh still from each camera shows. They should agree on direction and roughly on size. Some robots have no way to measure where they are and only repeat what they were asked; then the pictures are the only real check, so say that.
 5. Stop at the first move that goes the wrong way, does not happen, is several times too big or too small, or cannot be seen, and send nothing more. That joint or direction is your finding, and it is usually a job for a person.
 6. If every move agreed, put the robot back where it started, with its own ready or home command if it has one. After a move that went wrong, leave it where it is for the person to see.
-7. Save the result with the station setup, in `arm_check`: whether it passed, and which moves agreed and which did not, with the stills.
+7. Save the result with the station setup, in `arm_check`: whether it passed, and which moves agreed and which did not. Put the stills in that setup's `pictures`. The setup's `ready` stays what the look itself found; a failed arm check shows on the page as its own step.
 
 Repeat it after anything about the robot changes: a repair, a knock, new software. Pictures show direction and rough size, which is what this check is for.
 
@@ -115,7 +115,7 @@ JSON
 - `attempt` is the run's own name where it has one. It must be one of a kind at this station, because checking the same attempt again replaces its earlier answer: add the recording's name or the date when the robot software numbers its runs from zero each time.
 - `kind` is `"work"`, `"rehearsal"` or `"test"`; only work is counted.
 - `source` says where the pictures came from: `"saved run"`, `"live"`, or both in your own words. If the records show a person was steering the robot, say so here; whether that counts is for the site.
-- `ended` is when the attempt ended, as the station's own records give it: a run log, a file name, a clock in the picture. Leave it out when the pictures are files the station saved at the time, since their own times are used. When you cut the pictures out of a recording yourself and nothing dates the recording, write `"unknown"`; never let the day you happened to look stand in for the day the work was done.
+- `ended` is when the attempt ended, as the station's own records give it: a run log, a file name, a clock in the picture. Give it whenever they say. Without it the time of the end picture's own file is used, which is right only when the station saved that file as the attempt ended. When you cut the pictures out of a recording yourself and nothing dates the recording, write `"unknown"`; never let the day you happened to look stand in for the day the work was done.
 - `verdict` is `"delivered"`, `"not delivered"` or `"cannot tell"`. With `"cannot tell"`, put your question for a person in `ask`.
 - `when` is `"start"` or `"end"`; use another short word, such as `"after"`, for any later picture you also relied on. In `because`, name each picture the way the station does: its file, frame number or time.
 - `facts` is yours to fill with whatever the job turns on.
@@ -145,7 +145,7 @@ The operator, and later the site, has the final word on any answer: delivered or
 The station is set up, checked and rehearsed once. After that:
 
 - **At the start of a shift**, set up the station again in its short form: what is attached, one fresh still per camera, saved. If a camera is missing, or no longer shows the same place as the stills kept with the last setup, say so before any work is counted. Recalibrating is for when this look finds a change. It is not a morning ritual: redoing it every day would hide a loose mount.
-- **After each attempt, or on a schedule**, check every finished attempt that has no answer yet. `./fullshift checked` lists the ones that have. One attempt is one unit: checking it again replaces its earlier answer in the count and never adds a second unit.
+- **After each attempt, or on a schedule**, check every finished attempt that has no answer yet. `./fullshift checked` lists the ones that have; the robot software's own list of runs has the rest. A run that stopped part-way is finished too. One attempt is one unit: checking it again replaces its earlier answer in the count and never adds a second unit.
 - **The count** is `./fullshift count` and the table at the top of the page: attempts, delivered, not delivered and waiting for a person, per day and job. Where the site keeps its own record of the work, such as a scan, a weight or a tally sheet, compare the two at the end of the shift and report any difference unit by unit.
 
 Attempts the robot recorded before this folder arrived can be checked and counted too. Say in `source` that they are from before the station was set up.
@@ -155,10 +155,10 @@ Attempts the robot recorded before this folder arrived can be checked and counte
 A station should not depend on the operator remembering to ask. Set this up once, at the end of the first day, and fit it to this computer and to whatever you are. No two stations will do it the same way.
 
 1. **Find out when work happens.** Ask the operator when shifts start and end, or read it from the job if it says.
-2. **Find a way to be started with nobody there.** Use your own scheduler if you have one. Otherwise use the computer's: Task Scheduler on Windows, cron or a systemd timer on Linux, launchd on a Mac. It starts you in this folder, without a window, with one plain request.
+2. **Find a way to be started with nobody there.** Use your own scheduler if you have one. Otherwise use the computer's: Task Scheduler on Windows, cron or a systemd timer on Linux, launchd on a Mac. It starts you in this folder, without a window, with one plain request. A scheduler starts things with almost nothing set: no folder, no window, and few of the settings your own terminal has. Give it the full path to everything, yourself included.
 3. **Schedule two requests.** "Start of shift: set up my station" at the start of each shift, and "Check every finished attempt that has no answer yet" through the shift. If the robot's software can signal that an attempt has finished, start from that signal; otherwise every few minutes is fine.
-4. **Make quiet times free.** Put a small check with no AI in it in front of yourself, so you are only started when there is something to do, such as a finished attempt that `./fullshift checked` does not list. Write that check for this station and keep it beside the station notes.
-5. **Try it once, now,** the same way the schedule will run it, and look at what it saved.
+4. **Make quiet times free.** Put a small check with no AI in it in front of yourself, so you are only started when there is something to do, such as a finished attempt that `./fullshift checked` does not list. Write that check for this station and keep it beside the station notes. It must tell "nothing to do" apart from "the check itself failed", and a failure must leave a line where the operator will see it: a broken check that looks like a quiet shift is the one thing this must never do.
+5. **Try it once, now,** the same way the schedule will run it, and look at what it saved. Make sure it was really you that answered: the same agent, signed in the same way, as when the operator talks to you. Then let the schedule itself start it once, and try the way of stopping it.
 6. **Write down what you set up** in `station.md`: what runs, when, where it lives, and how to stop it. Tell the operator the same.
 
 When you run this way there is nobody to ask and nobody watching. Leave your questions on the page for the operator to find, as "cannot tell" answers or as the station's `ask`, and never ask a robot to move.
@@ -167,4 +167,4 @@ When you run this way there is nobody to ask and nobody watching. Leave your que
 
 The site, and Fullshift, can only trust what they can see. `./fullshift pack` writes `pack.zip`: the page, the count, and every answer with the pictures it rests on. `./fullshift summary` writes only the answers and the count, as `summary.json`, for when a small file is enough. Send either wherever the operator or the site has asked for it.
 
-`./fullshift shift` prints one day's count as two lines that the operator can paste into the shift report box on their job's page on the Fullshift site. The column names are the site's: `shift` is which shift of the day it was (1 unless the operator says otherwise), `accepted` and `rejects` are the units that came out delivered and not delivered, `test units` is how many units were checked and `test passed` how many of those were delivered. The length of the shift is the operator's to add.
+`./fullshift shift` prints one day's count as two lines that the operator can paste into the shift report box on their job's page on the Fullshift site. The column names are the site's: `shift` is which shift of the day it was (1 unless the operator says otherwise), `accepted` and `rejects` are the units that came out delivered and not delivered, `test units` is how many units got an answer of delivered or not delivered, and `test passed` how many of those were delivered. Units still waiting for a person are not in the line: the command says how many there are, and you tell the operator. The length of the shift is the operator's to add.
