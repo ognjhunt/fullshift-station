@@ -35,7 +35,7 @@ This is the main event the first time an operator plugs everything in, on site o
 3. **Take one fresh still from each camera that belongs to the station** and look at every one. A laptop's built-in camera or a phone is not a station camera; never use one.
    - Use the robot software's own camera tool if it has one that leaves the robot alone and opens only the station's cameras, otherwise any ordinary capture tool.
    - If the operating system refuses your app the camera, that is a permission only the operator can give: tell them exactly which app needs it and where to allow it, and carry on with everything else. An empty camera list while the cameras show up on USB usually means your own sandbox or permissions, not a missing camera; say which.
-   - Is it the right camera for that view, whatever its label says? Is the workspace in it, sharp, lit, with nothing in the way? Does the picture carry what the job's proof needs, such as colour? A camera that answers can still show nothing useful: a blank or "no signal" picture, or an old picture. A clock in the picture, or two stills a moment apart, tells you it is live.
+   - Is it the right camera for that view, whatever its label says? Is the workspace in it, sharp, lit, with nothing in the way? Does the picture carry what the job's proof needs, such as colour? A camera that answers can still show nothing useful: a blank or "no signal" picture, or an old picture. A clock the camera itself puts in the picture, or something in view that changes from one still to the next, tells you it is live.
    - The robot's own arm in a view is normal. Say what it hides, and remember that the pictures which decide an attempt should be taken once it has backed away.
    - Is anything already in the workspace? The job's own objects waiting to be worked on belong there.
    - These stills are kept with the setup, so that later looks can tell whether a camera has moved. Where the station has saved runs, their first pictures show where each camera pointed before.
@@ -115,7 +115,7 @@ JSON
 - `attempt` is the run's own name where it has one. It must be one of a kind at this station, because checking the same attempt again replaces its earlier answer: add the recording's name or the date when the robot software numbers its runs from zero each time.
 - `kind` is `"work"`, `"rehearsal"` or `"test"`; only work is counted.
 - `source` says where the pictures came from: `"saved run"`, `"live"`, or both in your own words. If the records show a person was steering the robot, say so here; whether that counts is for the site.
-- `ended` is when the attempt ended, as the station's own records give it: a run log, a file name, a clock in the picture. Give it whenever they say. Without it the time of the end picture's own file is used, which is right only when the station saved that file as the attempt ended. When you cut the pictures out of a recording yourself and nothing dates the recording, write `"unknown"`; never let the day you happened to look stand in for the day the work was done.
+- `ended` is when the attempt ended, as the station's own records give it: a run log, a file name, a clock in the picture. Give it whenever they say, written like `2026-12-19T10:15:38`. Without it the time of the end picture's own file is used, which is right only when the station saved that file as the attempt ended. When you cut the pictures out of a recording yourself and nothing dates the recording, write `"unknown"`; never let the day you happened to look stand in for the day the work was done.
 - `verdict` is `"delivered"`, `"not delivered"` or `"cannot tell"`. With `"cannot tell"`, put your question for a person in `ask`.
 - `when` is `"start"` or `"end"`; use another short word, such as `"after"`, for any later picture you also relied on. In `because`, name each picture the way the station does: its file, frame number or time.
 - `facts` is yours to fill with whatever the job turns on.
@@ -126,11 +126,11 @@ JSON
 Before the first real work at a site, and again after anything about the station changes, run the job for real once and check it. A station that is set up but has never done the job is not proven.
 
 1. Set up the station, and pass the arm check. If the setup says "not ready", stop there and give the operator the next step: an attempt made through a blocked camera proves nothing.
-2. The operator's robot software attempts one unit of the job. You do not drive it. You watch for it to finish.
+2. The operator's robot software attempts one unit of the job. The operator starts it, or tells you that you may start it with the robot software's own command. You never steer it. Its own state tells you when it has finished.
 3. Check that attempt like any other and save the answer with `kind` set to `"rehearsal"`, so it is kept apart from paid work.
 4. Try the job's `test` once: the deliberately bad case. If nobody can stage it, use a moment from the rehearsal itself when the job was plainly unfinished, and check those pictures as if the attempt had ended there. Save it with `kind` set to `"test"`. The answer has to be "not delivered". If a bad case comes out as delivered, say so plainly, and count nothing until that is understood.
 
-The station is ready for work when the setup is ready, the arm check passed, one real unit was delivered, and the bad case was caught.
+The station is ready for work when the setup is ready, the arm check passed, one real unit was delivered, and the bad case was caught. If the rehearsal was not delivered, say so plainly with the one next step, and rehearse again once that is done.
 
 ## When a person decides
 

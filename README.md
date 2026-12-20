@@ -6,7 +6,7 @@ A small folder that your own AI agent uses, on the computer next to your robot, 
 
 - **A robot that can already attempt the job** with its own software. Your robot's software does the work; Fullshift checks the result.
 - **Cameras that see the work area.** Most jobs need two views, such as one from above and one from the side.
-- **A computer next to the robot** (Mac, Windows or Linux) with Python 3.
+- **A computer next to the robot** (Mac, Windows or Linux) with Python 3. If your robot's software saves its runs as video, your agent also needs a tool that cuts pictures out of video, such as ffmpeg.
 - **An AI agent on that computer** that can run commands and look at pictures, such as [Claude Code](https://claude.com/claude-code) or [Codex](https://openai.com/codex). The agent does the looking and the judging, so you do need one, and it runs on your own plan with its maker.
 
 No agent yet? Install one of those and sign in. That is the only thing to install.

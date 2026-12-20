@@ -165,6 +165,13 @@ class Station(unittest.TestCase):
         self.assertEqual(day["day"], "2026-12-11")
         self.assertIn("Dec 11", (self.home / "index.html").read_text(encoding="utf-8"))
 
+    def test_the_card_says_when_the_attempt_ended_and_does_not_date_cut_stills_by_when_they_were_cut(self):
+        self.run_it("record", said=self.finding(ended="2026-12-11T15:04:00"))
+        page = (self.home / "index.html").read_text(encoding="utf-8")
+        self.assertIn("ended Dec 11, 3:04 PM", page)
+        self.assertNotIn("Start \u00b7 overhead \u00b7 taken", page)          # that would be the time the still was cut out
+        self.assertIn("Start \u00b7 overhead", page)
+
     def test_a_unit_whose_day_nobody_knows_is_counted_under_unknown_day(self):
         self.run_it("record", said=self.finding(ended="unknown"))
         day, = self.count()

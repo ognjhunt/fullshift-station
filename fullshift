@@ -349,14 +349,15 @@ def lines(items):
     return "".join(f"<li>{e(item)}</li>" for item in items or [])
 
 
-def shots(folder, pictures):
+def shots(folder, pictures, dated=True):
+    """The pictures of one save. dated=False leaves out each file's own time: for stills cut out of a recording it is only when they were cut."""
     if not pictures:
         return ""
     parts = ['<div class="shots">']
     for picture in pictures:
         link = f'records/{e(folder)}/{e(picture["file"])}'
         label = " \u00b7 ".join(str(picture[key]) for key in ("when", "view") if picture.get(key))
-        taken = when(picture.get("file_time_utc"))
+        taken = when(picture.get("file_time_utc")) if dated else ""
         caption = label[:1].upper() + label[1:] + (" \u00b7 taken " + taken if taken else "")
         parts.append(f'<figure><a href="{link}"><img loading="lazy" src="{link}" alt="{e(label)}"></a>'
                      f'<figcaption>{e(caption)}</figcaption></figure>')
@@ -423,7 +424,8 @@ def attempt_card(saved, counts=True):
     parts = [f'<article class="card {tone}{older}"><div class="row"><span class="verdict">{e(shown)}</span>'
              f'<h3>{e(job.get("title") or job.get("id"))}</h3>{label}<span class="tag">{e(saved.get("source") or "")}</span></div>'
              f'<p class="quiet">\u201c{e(job.get("description", ""))}\u201d \u00b7 attempt <code>{e(saved.get("attempt"))}</code>'
-             f' \u00b7 checked {e(when(saved.get("recorded_utc")))}</p>']
+             + (f' \u00b7 ended {e(when(saved.get("ended")) or saved.get("ended"))}' if saved.get("ended") else "")
+             + f' \u00b7 checked {e(when(saved.get("recorded_utc")))}</p>']
     for question in asks(saved.get("ask")):
         parts.append(f'<p class="next"><b>Needs you</b> {e(question)}</p>')
     if kind == "test" and verdict == "delivered":
@@ -435,7 +437,7 @@ def attempt_card(saved, counts=True):
         note = f' \u2014 {e(decision["note"])}' if decision.get("note") else ""
         parts.append(f'<p class="decided"><b>A person decided: {e(decision["decision"])}</b>{note}'
                      f' <span class="quiet">The agent had said: {e(saved.get("verdict"))}.</span></p>')
-    parts.append(shots(saved["id"], saved.get("pictures")))
+    parts.append(shots(saved["id"], saved.get("pictures"), dated=not saved.get("ended")))
     parts.append(f'<ul class="why">{lines(saved.get("because"))}</ul>')
     for note in saved.get("notes") or []:
         parts.append(f'<p class="note">{e(note)}</p>')
