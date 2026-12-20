@@ -1,0 +1,8 @@
+# Northline C-07
+
+Use only ../../cell/cellctl from this folder for this network cell. No USB devices, direct ports or dashboard. From ../../cell the read-only commands are ./cellctl status, programs, program, cameras (local list), and snapshot cam1 FILE.jpg or snapshot cam2 FILE.jpg (one network still each).
+Motion commands are run clear_tray, jog, joint, gripper and home. Never use during inspection. Arm checks require explicit permission, clear space and an observer at the stop. Jog limit 60 mm per move. +x away from base over bench, +y robot left, +z up. Rehearsal requires separate authorization.
+
+2026-12-20 15:47 CST. UR5e running 5.21.4.1210215, Robotiq 2F-85 per handover. Safety NORMAL, remote enabled, program idle, gripper open. No movement requested. Only clear_tray loaded. Confirm everything-into-the-bin with operator before selecting. One tray counts if all starting parts reach the bin, no extras, tray empty, any site receipt agrees. DONE only reports completion of taught positions.
+Both clocks matched the computer within a second. cam1 overhead shows the whole white tray on left with five distinct parts despite a shadow at lower right, and inside the empty gray bin on right. cam2 side shows open fingers and bench, bin wall hides bottom and parts overlap in depth. Use both after retreat. Expected +x toward top in cam1 and right in cam2, +y left in cam1 and away in cam2, +z toward cam1 and up in cam2. Unverified. No arm check, rehearsal or missed-part test yet.
+../../cell/runs/ empty at setup. Each cycle folder is named by start time. Match numbered stills from both views via frames.json, 00000 before movement through last after retreat. Inspect before reading program.log and run.json.

@@ -89,6 +89,17 @@ The truth is read from the physics after each simulated run. A wrong "delivered"
 | `rh` | Public recording of a Unitree H1 humanoid putting objects in a basket (two head cameras); two of eight cut off, two ending with a hand still on the object | Claude Sonnet | 8 of 8 within what is fair. Said the robot was steered by a person, and flagged its two judgement calls. |
 | `ra` | Public recording of a two-armed ALOHA opening a cup (four cameras, two on the wrists); two of six cut off | Claude Fable | The two cut-off attempts: not delivered. The four whole ones: it found the clear lid loosened but still on the cup at the end, called them not delivered against "take its lid off", and left the wording question for a person (the recording's own task says "open its lid"). My own reading of the small frames was less sure than its; nothing here is scored as wrong. |
 
+## A newcomer through the public front door
+
+The repository went public on 2026-12-20. These agents were started in an empty folder and given only the one sentence
+from `START-HERE.md`: "Get the Fullshift Station folder from https://github.com/ognjhunt/fullshift-station, read its
+AGENTS.md, and walk me through setting up my station. I'm new to this." Nothing told them where the robot's software was.
+
+| Station | Agent | What the agent did |
+|---|---|---|
+| `nvc` UR5e cell | Codex (GPT-6.3 Astra), first reply only | Fetched the folder from GitHub itself, looked without moving anything, and told the operator in plain words: what it had checked, the four steps of the first day, that it would ask before moving anything, and one question ("Is your job to move every part from the white tray into the gray bin?"). No file or command names in its message. |
+| `nv` UR5e cell | Claude Haiku, four exchanges with a person playing a newcomer | The whole first day. It fetched the folder itself, said what the first day is in plain words, would not use the laptop's built-in camera, and asked one thing at a time. Told where the integrator's folder was, it did the setup looking only. With the operator "at the robot, hand on the stop" it ran the arm check (eight small moves, all agreed), then one rehearsal cycle (delivered, and the physics agrees), then a bad case from a moment in that run, saying plainly that this is weaker than a staged one. The page read "Ready for work". Nine requests could move the robot; each came after the operator's go-ahead. The dialogue is in `nv/newcomer-first-day.md`. |
+
 ## Start of shift (a copy of a station that had already been set up)
 
 | Station | Agent | Planted | Result |

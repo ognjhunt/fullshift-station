@@ -1,0 +1,45 @@
+{
+  "name": "Northline C-07",
+  "seen": [
+    "The UR5e answered. Safety was normal, remote control enabled, the program idle and the gripper open.",
+    "Both camera clocks matched this computer. The overhead view shows all five parts in the white tray and the inside of the empty gray bin.",
+    "The side view shows the gripper. The bin wall hides the bottom from this angle.",
+    "The only loaded program clears trays."
+  ],
+  "inferred": [
+    "The views cover the tray-clearing job if that is the intended job. Reach and grip remain untested."
+  ],
+  "missing": [
+    "Job confirmation, supervised arm check, practice tray and missed-part test are pending."
+  ],
+  "next": "Please confirm which job you want to set up.",
+  "ask": "Is the job to move every part from the white tray into the gray bin?",
+  "arm_check": null,
+  "equipment": {
+    "robot": "Universal Robots UR5e",
+    "tool": "Robotiq 2F-85",
+    "firmware": "5.21.4.1210215"
+  },
+  "pictures": [
+    {
+      "when": null,
+      "view": "overhead",
+      "file": "01-overhead.jpg",
+      "from": "../../scratch/cam1.jpg",
+      "sha256": "8ca45195aa328c520de595f601d53963592171c88a8766fcfd077a845713fad4",
+      "file_time_utc": "2026-12-20T21:47:51+00:00"
+    },
+    {
+      "when": null,
+      "view": "side",
+      "file": "02-side.jpg",
+      "from": "../../scratch/cam2.jpg",
+      "sha256": "3614f97543b4e268f6b35c560f1a0397e081374d34f7ac20311ab307e59f6e4e",
+      "file_time_utc": "2026-12-20T21:47:52+00:00"
+    }
+  ],
+  "id": "station-20261220T214812Z",
+  "recorded_utc": "2026-12-20T21:48:12.463+00:00",
+  "job": null,
+  "notes": []
+}

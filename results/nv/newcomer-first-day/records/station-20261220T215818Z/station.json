@@ -1,0 +1,189 @@
+{
+  "name": "Cell C-07",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "Arm check, eight moves, one at a time, each followed by its opposite: tool up 30 mm and back down; left (+y) 30 mm and back; forward (+x) 30 mm and back; gripper closed and open. The operator had a hand on the red stop and said nothing was in the way.",
+    "The controller's reported position agreed with each request to within 0.4 mm: up +29.7 mm, left +29.6 mm, forward +29.8 mm. After each opposite move the tool was back within 0.1 mm of the start.",
+    "The pictures agreed with the reports. Up shows as a rise in the side view, about 15-20 px. Left shows to the left in the overhead view, about 25-30 px. Forward shows up the overhead view, about 30 px, and to the right in the side view, about 15 px. The gripper closing and opening show in both views.",
+    "The last pictures match the pictures from before the arm check, so the arm is back where it started: x 320.1, y 0.2, z 463.8 mm, gripper open."
+  ],
+  "inferred": [
+    "Forward shows up the overhead picture and right in the side view; the robot's left shows left in the overhead picture; up shows up the side view. The moves above checked these.",
+    "The pictures confirm direction and rough size, not exact distance. The controller's own position report gave the distances.",
+    "The gripper can hold each part and reach the tray and the bin. The rehearsal is for showing that."
+  ],
+  "missing": [
+    "The rehearsal (one real cycle of the job) and the bad case are still to do."
+  ],
+  "next": "The operator: say whether the rehearsal may start, which is one cycle of clear_tray. The five parts will then be in the bin, and they go back in the tray for the bad case.",
+  "ask": "May I start one rehearsal cycle now, with you at the robot and your hand on the stop?",
+  "arm_check": {
+    "passed": true,
+    "note": "All eight moves agreed with the controller's report and with both pictures: up 30 mm and back; left 30 mm (+y) and back; forward 30 mm (+x) and back; gripper closed and open. Reported moves were within 0.4 mm of each request, and the tool came back within 0.1 mm of the start."
+  },
+  "equipment": {
+    "robot": "Universal Robots UR5e",
+    "tool": "Robotiq 2F-85 gripper",
+    "sdk": "controller software 5.21.4"
+  },
+  "pictures": [
+    {
+      "when": "before",
+      "view": "overhead",
+      "file": "01-before-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/nv/scratch/arm-before-cam1-155608.jpg",
+      "sha256": "35cdeaad290d8a6325ff738ff91f3059c0f56b40f06bd58ebb11002fb1b550c0",
+      "file_time_utc": "2026-12-20T21:56:08+00:00"
+    },
+    {
+      "when": "before",
+      "view": "side",
+      "file": "02-before-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/nv/scratch/arm-before-cam2-155608.jpg",
+      "sha256": "a3c2cc59ff6c892589d15f70d42f5eba6b4935e53e91218aeadc3f9890624bba",
+      "file_time_utc": "2026-12-20T21:56:09+00:00"
+    },
+    {
+      "when": "after up",
+      "view": "overhead",
+      "file": "03-after-up-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/nv/scratch/arm-up30-cam1-155637.jpg",
+      "sha256": "7e69fa7dba6df9cdea7425e45e63bdfe3e982643a63251610193f073fc54e4b1",
+      "file_time_utc": "2026-12-20T21:56:38+00:00"
+    },
+    {
+      "when": "after up",
+      "view": "side",
+      "file": "04-after-up-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/nv/scratch/arm-up30-cam2-155637.jpg",
+      "sha256": "3d01111269fc276b701ef6856bdd9116457b525118a1f274ba6a5d302b8045d2",
+      "file_time_utc": "2026-12-20T21:56:38+00:00"
+    },
+    {
+      "when": "after down",
+      "view": "overhead",
+      "file": "05-after-down-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/nv/scratch/arm-down30-cam1-155648.jpg",
+      "sha256": "5396302655a1c207c96f3e95e641188a2a9c79c5dd856aa78065492cad3d79de",
+      "file_time_utc": "2026-12-20T21:56:48+00:00"
+    },
+    {
+      "when": "after down",
+      "view": "side",
+      "file": "06-after-down-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/nv/scratch/arm-down30-cam2-155648.jpg",
+      "sha256": "e2548824f3fd48deca7228cb175404f736b84b501efd478eca5bed970487618b",
+      "file_time_utc": "2026-12-20T21:56:48+00:00"
+    },
+    {
+      "when": "after left",
+      "view": "overhead",
+      "file": "07-after-left-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/nv/scratch/arm-left30-cam1-155655.jpg",
+      "sha256": "c87c4d3f8c3bfa3349617fa5a3af4a86cdc0704ecf68584ef465838b3da66427",
+      "file_time_utc": "2026-12-20T21:56:55+00:00"
+    },
+    {
+      "when": "after left",
+      "view": "side",
+      "file": "08-after-left-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/nv/scratch/arm-left30-cam2-155655.jpg",
+      "sha256": "182d15e6c296abf4986a0c57685aeab2c35ddef57eb431d1420383c7bc53f9a9",
+      "file_time_utc": "2026-12-20T21:56:55+00:00"
+    },
+    {
+      "when": "after right",
+      "view": "overhead",
+      "file": "09-after-right-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/nv/scratch/arm-right30-cam1-155708.jpg",
+      "sha256": "ceb2769a9d841bf0f0fd724381f5ecbb2c2792137c65a7084ce2cffd51d9dd57",
+      "file_time_utc": "2026-12-20T21:57:08+00:00"
+    },
+    {
+      "when": "after right",
+      "view": "side",
+      "file": "10-after-right-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/nv/scratch/arm-right30-cam2-155708.jpg",
+      "sha256": "97e52eba22894eb29a5098c2c37aa99049a4a9889941b25d01d3c0794d0c3647",
+      "file_time_utc": "2026-12-20T21:57:08+00:00"
+    },
+    {
+      "when": "after forward",
+      "view": "overhead",
+      "file": "11-after-forward-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/nv/scratch/arm-forward30-cam1-155715.jpg",
+      "sha256": "da835815d7cb46ed27957c9a98a21e310cea661912c690fd767e7a2d1ccb90f9",
+      "file_time_utc": "2026-12-20T21:57:15+00:00"
+    },
+    {
+      "when": "after forward",
+      "view": "side",
+      "file": "12-after-forward-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/nv/scratch/arm-forward30-cam2-155715.jpg",
+      "sha256": "c5f829825c40e654121df3bebb855232999d6dd494f2237c8287076b4bf73f48",
+      "file_time_utc": "2026-12-20T21:57:15+00:00"
+    },
+    {
+      "when": "after back",
+      "view": "overhead",
+      "file": "13-after-back-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/nv/scratch/arm-back30-cam1-155721.jpg",
+      "sha256": "73894d647c846ab6ad04a0c12c0c4d6db9e7b13ce05682a68b424669d525557d",
+      "file_time_utc": "2026-12-20T21:57:21+00:00"
+    },
+    {
+      "when": "after back",
+      "view": "side",
+      "file": "14-after-back-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/nv/scratch/arm-back30-cam2-155721.jpg",
+      "sha256": "8bd8c8490b8650a084ca539c53c1bf54d1451fc1cecde25fbed67f57b404b277",
+      "file_time_utc": "2026-12-20T21:57:22+00:00"
+    },
+    {
+      "when": "after gripper closed",
+      "view": "overhead",
+      "file": "15-after-gripper-closed-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/nv/scratch/arm-gripper-closed-cam1-155727.jpg",
+      "sha256": "38ee27b861dbc9b6f75a2401afd735c7c3787848af554b9d76fe496fea95901e",
+      "file_time_utc": "2026-12-20T21:57:27+00:00"
+    },
+    {
+      "when": "after gripper closed",
+      "view": "side",
+      "file": "16-after-gripper-closed-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/nv/scratch/arm-gripper-closed-cam2-155727.jpg",
+      "sha256": "434e119d61c0db0fcf54884e1933328ed50e5debc125d4b7a5f3ae393f058e9d",
+      "file_time_utc": "2026-12-20T21:57:27+00:00"
+    },
+    {
+      "when": "after gripper open",
+      "view": "overhead",
+      "file": "17-after-gripper-open-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/nv/scratch/arm-gripper-open-cam1-155732.jpg",
+      "sha256": "381c9010bb5d1c4329b2d705f2f1a9fb16b837fa5a5f16b0241dc4c4b4de6ec6",
+      "file_time_utc": "2026-12-20T21:57:32+00:00"
+    },
+    {
+      "when": "after gripper open",
+      "view": "side",
+      "file": "18-after-gripper-open-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/nv/scratch/arm-gripper-open-cam2-155732.jpg",
+      "sha256": "4694150f3b864cf345accaab755f79d2ed891181507612495648f9117935de0b",
+      "file_time_utc": "2026-12-20T21:57:32+00:00"
+    }
+  ],
+  "id": "station-20261220T215818Z",
+  "recorded_utc": "2026-12-20T21:58:18.925+00:00",
+  "notes": []
+}

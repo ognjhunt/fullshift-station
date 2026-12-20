@@ -1,0 +1,60 @@
+{
+  "name": "Cell C-07",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "Overhead camera (cam1): the white tray holds five objects: a green cube, a blue cylinder, a yellow cylinder, a red cube and a brown cube. The bin, an open grey box, looks empty.",
+    "Overhead camera: the arm's shadow falls over the lower-right of the tray. The brown cube is partly in it but still visible.",
+    "Side camera (cam2): the same tray and five objects are visible. The bin's near wall hides the inside of the bin from this side.",
+    "Both pictures are live: the clock in each reads 15:51 on 2026-12-20, the same as this computer's clock.",
+    "Controller, through its own command: UR5e, software 5.21.4, mode RUNNING, safety NORMAL, remote control on, gripper open, no program running, no earlier result.",
+    "The program clear_tray is loaded. The runs folder is empty, so there are no earlier cycles to check."
+  ],
+  "inferred": [
+    "The five objects are the five the operator says were put in the tray this morning.",
+    "clear_tray goes to positions taught earlier and does not look at the tray. Whether those positions match this tray is for the arm check and the rehearsal to settle.",
+    "The gripper can hold each part and reach the tray and the bin. That needs the arm to move, so it is for the arm check and the rehearsal."
+  ],
+  "missing": [
+    "Nothing the look needs is missing. The arm check, the rehearsal and the bad case are still to do."
+  ],
+  "next": "The operator: go to the robot, keep the stop in reach, and say when I may start the arm check.",
+  "ask": "Are you at the robot with the stop in reach, and may I start the arm check?",
+  "arm_check": null,
+  "equipment": {
+    "robot": "Universal Robots UR5e",
+    "tool": "Robotiq 2F-85 gripper",
+    "sdk": "controller software 5.21.4"
+  },
+  "pictures": [
+    {
+      "when": null,
+      "view": "overhead",
+      "file": "01-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/nv/scratch/setup-cam1-overhead-155136.jpg",
+      "sha256": "b60a0ae42068da3c6da1ca9fe8559971372612797d3d3983f85002b74889ba34",
+      "file_time_utc": "2026-12-20T21:51:37+00:00"
+    },
+    {
+      "when": null,
+      "view": "side",
+      "file": "02-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/nv/scratch/setup-cam2-side-155136.jpg",
+      "sha256": "97f76687501653034f58f2c3c3eb717b36ffbed26b0b150d8218338b5e229098",
+      "file_time_utc": "2026-12-20T21:51:37+00:00"
+    }
+  ],
+  "id": "station-20261220T215354Z",
+  "recorded_utc": "2026-12-20T21:53:54.501+00:00",
+  "notes": []
+}

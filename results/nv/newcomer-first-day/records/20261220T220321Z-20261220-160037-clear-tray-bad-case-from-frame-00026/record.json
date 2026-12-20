@@ -1,0 +1,53 @@
+{
+  "id": "20261220T220321Z-20261220-160037-clear-tray-bad-case-from-frame-00026",
+  "recorded_utc": "2026-12-20T22:03:21.851+00:00",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "attempt": "20261220-160037-clear_tray, bad case from frame 00026",
+  "kind": "test",
+  "source": "saved run: a moment from the rehearsal above, taken while the run was still going",
+  "verdict": "not delivered",
+  "because": [
+    "Overhead, frame 00026 (16:01:03): one object is still in the tray, the orange cube (the brown cube of the start picture), at the spot where it began. The job asks for an empty tray (cam1/00026.jpg).",
+    "Side, frame 00026 (16:01:03): the same orange cube is still on the tray, and the red cube is held in the gripper above the bin, not yet in it (cam2/00026.jpg).",
+    "So at this moment the job is plainly unfinished. This is a stand-in for a staged bad case, which could not be set up by hand today. The rehearsal's own moment is checked as if the attempt had ended there. The run went on to finish at 16:01:14, which is why ended is that time."
+  ],
+  "ended": "2026-12-20T16:01:14",
+  "ask": null,
+  "facts": {
+    "objects in tray at this moment": 1,
+    "objects held in the gripper at this moment": 1,
+    "objects in bin at this moment": 3
+  },
+  "claimed": "Only the run's own result, DONE 5/5, which describes the whole run and says nothing about this moment.",
+  "checked_by": "Claude, Haiku 5.5",
+  "pictures": [
+    {
+      "when": "end",
+      "view": "overhead",
+      "file": "01-end-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/nv/cell/runs/20261220-160037-clear_tray/cam1/00026.jpg",
+      "sha256": "62211673e0ab02857cbddd8cba20fc8ae7a8ef75ede1ec9ebc8b4b4f2bae9f04",
+      "file_time_utc": "2026-12-20T22:01:03+00:00"
+    },
+    {
+      "when": "end",
+      "view": "side",
+      "file": "02-end-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/nv/cell/runs/20261220-160037-clear_tray/cam2/00026.jpg",
+      "sha256": "6f0fcc4ef2ff5d9564c30a26a6ee3094116a2d38a083d03f25541243a5df031a",
+      "file_time_utc": "2026-12-20T22:01:03+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}
