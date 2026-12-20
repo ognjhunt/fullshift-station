@@ -13,7 +13,7 @@
   "gap_alert_minutes": 15,
   "python": "/usr/bin/python3",
   "agent": {
-    "command": "/Users/nijelhunt_1/.local/bin/claude",
+    "command": "/Users/operator/.local/bin/claude",
     "timeout_minutes": 20,
     "max_tries": 2,
     "max_turns": 80,

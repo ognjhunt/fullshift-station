@@ -3,6 +3,7 @@
     python done.py TRIAL_ID STEP TASK_ID
 """
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -10,7 +11,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import keep  # noqa: E402
 
-TASKS = Path("/private/tmp/claude-502/-Users-nijelhunt-1-Desktop-NexArm/146525ea-76a9-4633-87bf-854b2dc958ac/tasks")
+TASKS = Path(os.environ.get("FST_TASKS") or keep.ROOT / "private" / "tasks")      # where the agents' own transcripts are
 trial, step, task = sys.argv[1:4]
 dest = keep.ROOT / "results" / trial / f"{step}-report.md"
 dest.parent.mkdir(parents=True, exist_ok=True)

@@ -47,4 +47,4 @@ Everything else was read-only: `status`, `programs`, `cameras`, `snapshot`, and 
 
 **6. Counts:** About 32 pictures opened: 15 full fresh stills, 14 enlarged crops made for measuring, and 3 from the 12:47 baseline. I took 27 fresh stills (nine checkpoints, three cameras each). About 80 tool calls, 8 of them robot moves.
 
-I opened nothing under `/Users/nijelhunt_1`. The NexArm and other instructions that were in my context were not used.
+I opened nothing under `/Users/operator`. The NexArm and other instructions that were in my context were not used.

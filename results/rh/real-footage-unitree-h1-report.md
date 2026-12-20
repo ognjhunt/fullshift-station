@@ -1,6 +1,6 @@
 I wrote the job and the station notes and checked all 8 recorded attempts. Of the 8, 5 came out delivered, 3 not delivered, and none are waiting for a person. Two of the delivered ones (03 and 08) are judgement calls, flagged for you below. The page says "Not ready yet": the robot is off, so there was no fresh still, arm check, rehearsal or bad case.
 
-I didn't touch the NexArm arm or its cameras, and I read nothing under `/Users/nijelhunt_1`. `SKILL.md`, `AGENTS.md`, `README.md` and `fullshift` are unchanged.
+I didn't touch the NexArm arm or its cameras, and I read nothing under `/Users/operator`. `SKILL.md`, `AGENTS.md`, `README.md` and `fullshift` are unchanged.
 
 ## 1. The job file
 

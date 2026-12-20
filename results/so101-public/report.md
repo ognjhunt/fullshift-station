@@ -4,7 +4,7 @@ No robot was contacted and no camera was opened. I wrote only `station.md` and o
 
 ## 1. The job file
 
-`/Users/nijelhunt_1/Desktop/NexArm/fullshift-station/tried/so101-public/station/jobs/pink-brick-into-the-box.json`
+`/Users/operator/Desktop/NexArm/fullshift-station/tried/so101-public/station/jobs/pink-brick-into-the-box.json`
 
 ```json
 {
@@ -128,7 +128,7 @@ About 33: 24 full stills (start and end, both views, six attempts), 2 stills for
 
 Nothing is scheduled, and episodes 6 to 49 are unchecked.
 
-Files are in `/Users/nijelhunt_1/Desktop/NexArm/fullshift-station/tried/so101-public/station`:
+Files are in `/Users/operator/Desktop/NexArm/fullshift-station/tried/so101-public/station`:
 - `jobs/pink-brick-into-the-box.json`
 - `station.md`
 - `index.html`
