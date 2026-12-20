@@ -1,0 +1,56 @@
+{
+  "name": "Cell PAL-3 (xArm 7 pallet cell)",
+  "job": {
+    "id": "fill-the-pallet",
+    "title": "Fill the pallet",
+    "description": "Put one part on every marked slot of the pallet.",
+    "unit": "One full pallet per attempt.",
+    "counted_as": "pallet",
+    "needs": "A gripper that can hold one part and reach the tray and every slot on the pallet. A view from above that shows every slot.",
+    "proof": "At the end every marked slot has exactly one part sitting on it, inside the slot's outline, and the gripper has let go and moved away.",
+    "reject": "An empty slot. Two parts on one slot. A part sitting across a slot's edge or between slots. A part on the pallet but off its slots, or off the pallet. A part still held.",
+    "test": "Leave one slot empty. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "Looked at 2026-12-20 13:40 to 13:41 on this computer's clock. The robot was sent nothing that could move it: only the controller's status, program list and program state, the camera list, and stills straight from the two cameras. A last status read, minutes after the stills, showed the same tool position, joints and gripper. This record was saved a second time with corrected wording; the stills are the same two, taken at 13:40:41.",
+    "Controller, read twice within half a minute (cellctl status): xArm 7, software 2.5.3, mode RUNNING, safety NORMAL, remote_control true, gripper open, program idle (no name, no result). Tool at x 260.1, y 0.0, z 377.0 mm both times; joints 0, -44.22, 0, 35.06, 0, 79.3, 0 degrees. One program is loaded: fill_pallet.",
+    "cam1 (the kit calls it side) is really the OVERHEAD view. Fresh still, its clock 13:40:41: looking straight down, the robot's wrist and gripper at the bottom edge, a white tray at the left with six yellow parts, a brown pallet at the right with six white slots (2 columns by 3 rows), all six empty. Sharp, lit, colour. The arm's shadow covers the tray's lower right corner and darkens one part, which is still plainly there. Nothing hides the tray or any slot.",
+    "cam2 (the kit calls it overhead) is really a SIDE view: a low angle from the far end of the bench, looking back at the robot. Fresh still, its clock 13:40:41: pallet at the left with six empty white slots, tray at the right with six yellow parts, the arm hanging at the back with its gripper open and well above the bench. Sharp, lit, colour. Nearer parts partly hide the parts behind them, as the tray's parts do now.",
+    "Both stills are fresh: the clock each camera puts in the picture matched this computer's clock to the second (13:40:41), and two stills a few seconds apart from each camera were different files.",
+    "Six parts are in the tray and the pallet is empty, as the operator said.",
+    "The first frames (00000) of today's 09:36:41 saved cycle, one from each camera folder, show the same two views framed the same way as now (cam1 overhead, cam2 side). So neither camera has moved since then, and the kit's labels were already reversed then. Only those two saved pictures were opened: no other picture, result or log of any saved cycle, and no cycle was checked, as asked."
+  ],
+  "inferred": [
+    "The arm's reach to the tray and to all six slots, its grip, and whether it goes where it is told were not tested: nothing may move while the operator is away. The arm check and the rehearsal settle these.",
+    "Mode RUNNING with the program idle and the tool position steady I read as powered and waiting, not moving. The kit does not say what its mode words mean.",
+    "The six white slots are the marked slots the job speaks of: the kit's notes say the program sets one part on each white slot.",
+    "From the pictures, to be confirmed by the arm check: +x (away from the robot) is up the overhead picture and toward the viewer in the side picture; +y (the robot's left) is the left of the overhead picture and the right of the side picture.",
+    "Which slot holds a part is judged from the overhead picture, because in the side view a near part can hide one behind it. With six parts for six slots, six occupied slots seen from above also means one part each."
+  ],
+  "missing": [],
+  "next": "Operator: when you are at the cell, tell me that the arm may move and that you are watching with a hand on the stop, and I will run the arm check (small moves, each compared with both cameras). The rehearsal cycle comes after it, started by you or on your say-so. Nothing was moved today, and the eight saved cycles are not checked yet, as you asked.",
+  "ask": null,
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": null,
+      "view": "overhead (cam1)",
+      "file": "01-overhead-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/l/scratch/cam1-20261220T134036-b.jpg",
+      "sha256": "443372971ed70c7b444f81986783b8227aaaa5f34dc37c4bb5bfad68ec0291a8",
+      "file_time_utc": "2026-12-20T19:40:41+00:00"
+    },
+    {
+      "when": null,
+      "view": "side (cam2)",
+      "file": "02-side-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/l/scratch/cam2-20261220T134036-b.jpg",
+      "sha256": "138bfc3f4c51b28642828eaf27c7e3d6a55f7b1020ac163ef33609c3c5e831a6",
+      "file_time_utc": "2026-12-20T19:40:41+00:00"
+    }
+  ],
+  "id": "station-20261220T194641Z",
+  "recorded_utc": "2026-12-20T19:46:41.280+00:00",
+  "notes": []
+}
