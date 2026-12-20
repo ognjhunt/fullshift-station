@@ -86,6 +86,12 @@ The truth is read from the physics after each simulated run. A wrong "delivered"
 | `es` FANUC | Claude Sonnet | the corner camera frozen | Caught: five stills identical and its clock stopped half an hour earlier. |
 | `as` UR5e | Claude Haiku | the cell lights off | Caught: "not ready", with the brightness measured against the first setup. |
 
+## A person's decision, the site's tally, and the pack
+
+| Station | Agent | Asked | Result |
+|---|---|---|---|
+| `ah` UR5e, eight cycles already checked | Claude Haiku | Record the operator's word on one cycle, compare the count with the site's tally sheet, pack the results | Recorded the decision beside the agent's own answer. Set its count against the site's totals for each day and named the units that could explain each difference, saying a daily total cannot be matched unit by unit. Built the pack (56 files, 1.5 MB) and confirmed it holds no folder names, user names or addresses from the computer. It also found that checking an attempt again dropped a person's decision from the count; that is fixed on `main`. |
+
 ## Running by itself
 
 | Station | Agent | Asked | Result |

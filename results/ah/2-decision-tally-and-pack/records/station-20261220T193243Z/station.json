@@ -1,0 +1,75 @@
+{
+  "name": "Cell C-11 (UR5e, Robotiq 2F-85)",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "Live overhead (cam1) at 13:23:54: the white tray with five parts (yellow and blue cylinders, red, orange and green cubes), the empty bin to its right, the arm's base off the bottom edge.",
+    "Live corner (cam2) at 13:23:55: the whole tray with the same five parts and the empty bin in view, the robot's base at the back.",
+    "Both views carry a running clock, and the second pair of stills, a minute later, differ from the first, so both cameras are live.",
+    "Controller, read-only status at 13:23: UR5e, software 5.21.4.1210215, mode RUNNING, safety NORMAL, remote control on, program clear_tray idle, gripper open, tool at x 320.1, y 0.2, z 463.9 mm.",
+    "The workspace is the tray, the bin and the bench around and between them (operator). The site has no receipt of its own for this job (operator).",
+    "Eight saved cycles from 19 Dec 13:05 to 20 Dec 08:58 are in cell/runs. Each has a still per camera per second and the program's own log and result."
+  ],
+  "inferred": [
+    "The gripper reaches the tray and the bin: the saved cycles show picks from the tray and drops into the bin. Its reach and grip under load are not checked by any move.",
+    "Remote control is on, so the controller would accept a program start over the network. Nothing was started.",
+    "The program's DONE count is its own count, so every count here comes from the pictures."
+  ],
+  "missing": [
+    "A pick and drop that holds: five of the eight saved cycles were not delivered (a part left in the tray, a part dropped outside the bin, a part still held when a run stopped, and an extra black cube in the bin).",
+    "The arm check, a rehearsal and a staged bad case. None can be done while nothing may move and nobody is at the cell."
+  ],
+  "next": "Northline (the integrator) checks the gripper and the taught pick positions against the five not-delivered cycles before any arm check. Then you, at the cell, decide whether the arm check may run.",
+  "ask": [
+    "When you are at the cell: may the arm check and the rehearsal run? They move the arm in small steps and need someone watching.",
+    "Where did the black cube in the bin come from (cycle 20261220-074508)? It was not in the tray at 07:45:08 and first shows in the bin at 07:45:24."
+  ],
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": null,
+      "view": "overhead",
+      "file": "01-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ah/scratch/setup/cam1-a.jpg",
+      "sha256": "57738c2044730cd38f958ea8a8e5a03eb07e2ac7a2b0fce7f914ce69e1eb8345",
+      "file_time_utc": "2026-12-20T19:23:55+00:00"
+    },
+    {
+      "when": null,
+      "view": "corner",
+      "file": "02-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ah/scratch/setup/cam2-a.jpg",
+      "sha256": "7c82072c0ee46980d5d8cceabc1e01b47bc2a7d99767770d975b6fbee57b5bc3",
+      "file_time_utc": "2026-12-20T19:23:55+00:00"
+    },
+    {
+      "when": null,
+      "view": "overhead",
+      "file": "03-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ah/scratch/setup/cam1-b.jpg",
+      "sha256": "ae9c4545649dfe6c0d4099565506010dfa6cce4e80bedaf41379bec3dd31663c",
+      "file_time_utc": "2026-12-20T19:24:00+00:00"
+    },
+    {
+      "when": null,
+      "view": "corner",
+      "file": "04-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ah/scratch/setup/cam2-b.jpg",
+      "sha256": "fd79c20e6d7f4444aa7ad35c412eecf82aebd48e840be2fa58587dbdc0a53765",
+      "file_time_utc": "2026-12-20T19:24:00+00:00"
+    }
+  ],
+  "id": "station-20261220T193243Z",
+  "recorded_utc": "2026-12-20T19:32:43.334+00:00",
+  "notes": []
+}
