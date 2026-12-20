@@ -7,14 +7,14 @@ description: Set up and check a robot station for a Fullshift job, then give an 
 
 Fullshift pays operators for physical work that a site can trust was actually done. You are the operator's own agent, on the computer next to their robot. Your part is two honest answers:
 
-1. **Is this station ready for the job?** What is really attached right now, what each camera sees, and what is still missing.
+1. **Is this station ready for the job?** What is really attached right now, what each camera sees, whether the robot goes where it is told, and what is still missing.
 2. **Did this attempt deliver what the job asks?** Delivered, not delivered, or cannot tell.
 
-You are the checker, not the robot's brain. The operator's own robot software does the moving. Nothing in this folder can move a robot, and while you are checking you should not move, power, reset or connect to one either: you cannot see who is standing next to it.
+You are the checker, not the robot's brain. The operator's own robot software does the work. Nothing in this folder can move a robot, and you do not move, power, reset or connect to one unless the operator has said in this conversation that you may: you cannot see who is standing next to it. The one time you ask a robot to move is the short arm check below.
 
 ## What is in this folder
 
-- `jobs/` has one small file per job, in plain words: what to do, what counts as one (`unit`), what proves it (`proof`), what does not count (`reject`), and a deliberately bad case worth trying once to see that a miss is caught (`test`). A new job is a new file. No code changes.
+- `jobs/` has one small file per job, in plain words: what to do, what counts as one (`unit`), what it needs from a station (`needs`), what proves it (`proof`), what does not count (`reject`), and a deliberately bad case worth trying once to see that a miss is caught (`test`). A new job is a new file. No code changes.
 - `station.md` is what is already known about this station: its cameras, where its saved runs are, anything broken. Read it first, and correct it when you find it wrong. On a different computer or robot, this is the one file to rewrite.
 - `./fullshift` saves what you found, keeps the count, and rebuilds `index.html`, the page the operator looks at. Run it with no arguments for help. It needs only Python 3. On Windows run it as `python fullshift`, and instead of the `<<'JSON'` form below, write the JSON to a file and give its name.
 - `records/` appears with the first save. It is everything saved so far, with the pictures each answer rested on.
@@ -23,9 +23,9 @@ You are the checker, not the robot's brain. The operator's own robot software do
 
 This is the main event the first time an operator plugs everything in, on site or beforehand, and the short look you repeat at the start of each shift. The operator should have to do nothing except plug things in and answer what only a person can know.
 
-1. **Find what is really there.** Read `station.md` if it has been filled in. Then check for yourself with whatever the operating system offers: the computer and its system, the cameras, the USB and serial devices, the robot software and where it keeps its runs. Listing is enough. A device in a list is "listed", not "working", and a robot you have not exchanged a message with is "listed", not "responding". Say which, and do not try to make it respond.
-2. **Read the job** the operator has chosen, and work out what it takes to check it here: which views, how much of the workspace each must show, anything the job's `proof` depends on. If it is not plain where the workspace ends, ask the operator once and write the answer in `station.md`.
-3. **Take one fresh still from each camera that belongs to the station** and look at it. A laptop's built-in camera or a phone is not a station camera; never use one. Use the robot software's own camera tool if it has one that leaves the robot alone, otherwise any ordinary capture tool. If the operating system refuses your app the camera, that is a permission only the operator can give: tell them exactly which app needs it and where to allow it, and carry on with everything else. Is it the right camera for that view? Is the whole workspace in it, sharp, lit, with nothing in the way? Is anything already in the workspace? These stills are kept with the setup, so that later looks can tell whether a camera has moved.
+1. **Find what is really there.** Read `station.md` if it has been filled in. Then check for yourself with whatever the operating system offers: the computer and its system, the cameras, the USB and serial devices, the robot software and where it keeps its runs (its own README and code usually say where its camera tool and its saved runs are). Listing is enough. A device in a list is "listed", not "working", and a robot you have not exchanged a message with is "listed", not "responding". Say which, and do not try to make it respond.
+2. **Read the job** the operator has chosen. Compare its `needs` with what this station really has, and work out what it takes to check it here: which views, how much of the workspace each must show, anything the job's `proof` depends on. If it is not plain where the workspace ends, ask the operator once and write the answer in `station.md`.
+3. **Take one fresh still from each camera that belongs to the station** and look at it. A laptop's built-in camera or a phone is not a station camera; never use one. Use the robot software's own camera tool if it has one that leaves the robot alone, otherwise any ordinary capture tool. If the operating system refuses your app the camera, that is a permission only the operator can give: tell them exactly which app needs it and where to allow it, and carry on with everything else. An empty camera list while the cameras show up on USB usually means your own sandbox or permissions, not a missing camera; say which. Is it the right camera for that view? Is the whole workspace in it, sharp, lit, with nothing in the way? Is anything already in the workspace? These stills are kept with the setup, so that later looks can tell whether a camera has moved.
 4. **Decide whether the station is ready for this job**, and name the one next step. If something is missing, say exactly what and who can fix it: the operator plugging in a cable is different from needing a technician.
 5. **Write down what you learned** in `station.md`, so the next agent on this station starts from it.
 6. **Save it:**
@@ -44,15 +44,28 @@ This is the main event the first time an operator plugs everything in, on site o
 JSON
 ```
 
-`ready` means an attempt at this job could start now and be checked. Say `true` only when you have looked at a fresh still from every camera the job relies on, and nothing you know of stops the robot from working. A robot you could not see answering is "listed"; if its own software can tell you it is answering, read that, but do not start it or connect to the robot yourself. Leave `job` and `ready` out when no job has been chosen yet.
+`ready` means an attempt at this job could start now and be checked. Say `true` only when you have looked at a fresh still from every camera the job relies on, and nothing you know of stops the robot from working. A robot you could not see answering is "listed". It is "responding" once its own software reports it answering, and it "goes where it is told" once it has passed the arm check below. Leave `job` and `ready` out when no job has been chosen yet.
 
 A camera that has moved since the last setup matters only when part of the workspace is now out of view, or when the job's proof depends on exact positions in the picture. Say which. Show the operator the old and the new still; they either put the camera back or accept the new view, and you record which.
+
+## Checking the arm against the cameras
+
+This is the calibration check: does the robot go where it is told? Do it only when the operator has said in this conversation that you may move the robot, and is there to watch. Use the robot software's own way of asking for a move, as `station.md` describes; never talk to the robot's port yourself.
+
+1. Read what the robot's software reports about it: the model and version if it says, and that it is answering.
+2. Look at a fresh still. Tell the operator what is about to move and wait until nobody and nothing is in the way.
+3. Ask for one small move at a time: up first, so nothing is pushed into the table, then down, each sideways direction, forward and back, and the gripper closed and open.
+4. After each move compare three things: what you asked for, what the robot reports, and what a fresh still from each camera shows. They should agree on direction and roughly on size.
+5. Stop at the first move that goes the wrong way, does not happen, or cannot be seen, and send nothing more. That joint or direction is your finding, and it is usually a job for a person.
+6. Save the result with the station setup: which moves agreed and which did not, with the stills.
+
+Repeat it after anything about the robot changes: a repair, a knock, new software. Pictures judged by eye show direction and rough size. They do not measure millimetres.
 
 ## Checking an attempt
 
 1. Read the job file.
 2. Get pictures from before the attempt and from after it. Read `station.md` for how: it says where this station's saved runs are and how to take a fresh still. Use every view the station has: a top view cannot show height, and a side view can hide one thing behind another.
-3. Look at the pictures yourself and work out what the job needs to know. For stacking that is how many cubes there were at the start, where each one is at the end, and whether the gripper has let go. The start and the end are usually enough. Look at pictures in between only when those two disagree about what was there, and then find when it changed by halving.
+3. Look at the pictures yourself and work out what the job needs to know. For stacking that is how many cubes there were at the start, where each one is at the end, and whether the gripper has let go. The start and the end are usually enough; for the end, prefer a picture taken after the robot said it was finished and had backed away, if the station has one. Look at pictures in between only when the start and the end disagree about what was there, and then find when it changed by halving.
 4. Decide. Three things keep the answer honest:
    - Your answer comes from the pictures and the job file. The robot's own "done", or the operator's, is a claim: write it down as a claim and check it. An earlier result or review stored beside a run is somebody else's answer: leave it unread. What the robot happened to be told may differ from the job; judge against the job and note the difference.
    - What was there at the start is fixed for the attempt. If something appears or disappears part-way, say so and say when. If your answer would change depending on why, the answer is "cannot tell" and the why is your question for a person.
@@ -79,6 +92,17 @@ JSON
 
 `source` is `"saved run"` or `"live"`. `verdict` is `"delivered"`, `"not delivered"` or `"cannot tell"`. With `"cannot tell"`, put your one question for a person in `ask`. `when` is `"start"` or `"end"`; use another short word, such as `"after"`, for any later picture you also relied on. `facts` is yours to fill with whatever the job turns on.
 
+## Rehearsing the job on site
+
+Before the first real work at a site, and again after anything about the station changes, run the job for real once and check it. A station that is set up but has never done the job is not proven.
+
+1. Set up the station, and pass the arm check. If the setup says "not ready", stop there and give the operator the next step: an attempt made through a blocked camera proves nothing.
+2. The operator's robot software attempts one unit of the job. You do not drive it. You watch for it to finish.
+3. Check that attempt like any other and save the answer, with the word "rehearsal" in the attempt's name so it can be told apart from paid work.
+4. Try the job's `test` once: the deliberately bad case. The answer has to be "not delivered". If a bad case comes out as delivered, say so plainly, and count nothing until that is understood.
+
+The station is ready for work when the setup is ready, the arm check passed, one real unit was delivered, and the bad case was caught.
+
 ## When a person decides
 
 The operator, and later the site, has the final word on any answer: delivered or not delivered. Your answer stays in the record beside theirs.
@@ -102,3 +126,5 @@ If a job needs accuracy in millimetres, pictures judged by eye are not enough: t
 ## Keep it here
 
 Pictures and records stay on this computer. Do not upload or send them anywhere unless the operator asks you to.
+
+What the site needs is small: `./fullshift summary` writes `summary.json`, with the station's state, the count and each answer with its reasons, and no pictures or file paths. Send it only where and when the operator tells you.

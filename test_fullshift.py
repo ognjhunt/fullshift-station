@@ -183,6 +183,24 @@ class Station(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("both cameras", (self.home / "index.html").read_text())
 
+    def test_the_summary_for_the_site_has_the_answers_but_no_pictures_or_paths(self):
+        self.setup()
+        self.run_it("record", said=self.finding(attempt="run-1"))
+        self.run_it("record", said=self.finding(attempt="run-2", verdict="not delivered"))
+        done = self.run_it("summary")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        text = (self.home / "summary.json").read_text()
+        summary = json.loads(text)
+        self.assertEqual(summary["station"]["ready"], False)
+        self.assertEqual(summary["station"]["job"], "stack-all-cubes")
+        self.assertEqual(summary["count"][0]["delivered"], 1)
+        answers = {a["attempt"]: a for a in summary["attempts"]}
+        self.assertEqual(answers["run-2"]["outcome"], "not delivered")
+        self.assertEqual(len(answers["run-1"]["picture_sha256"]), 4)
+        self.assertNotIn(str(self.shots), text)                                # where the pictures live stays here
+        self.assertNotIn(".jpg", text)
+        self.assertIn("summary.json", done.stdout)
+
     def test_words_from_a_log_cannot_become_page_markup(self):
         self.run_it("record", said=self.finding(claimed="<script>alert(1)</script>", because=["<img src=x onerror=1>"]))
         page = (self.home / "index.html").read_text()

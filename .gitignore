@@ -1,4 +1,5 @@
 # What the station saves stays on the station's computer.
 records/
 index.html
+summary.json
 __pycache__/

@@ -6,6 +6,7 @@
     ./fullshift decide   RECORD "delivered"|"not delivered" "why"     a person's final word
     ./fullshift count                     units per day and job, as JSON
     ./fullshift checked                   which attempts already have an answer
+    ./fullshift summary                   write summary.json for the site: answers and count, no pictures
     ./fullshift page                      rebuild index.html
 
 `station` and `record` read JSON from the file, or from standard input. SKILL.md shows the shape.
@@ -206,6 +207,32 @@ def checked():
         print("Nothing checked yet.")
 
 
+def latest_station():
+    looks = [json.loads(path.read_text()) for path in RECORDS.glob("station-*/station.json")]
+    return max(looks, key=lambda one: (one.get("recorded_utc", ""), one.get("id", ""))) if looks else None
+
+
+def summary():
+    """What the operator may choose to send to the site: answers, reasons and the count. No pictures, no paths."""
+    saved, counted = everything()
+    look = latest_station() or {}
+    out = {"made_utc": now().isoformat(timespec="seconds"),
+           "station": {"name": look.get("name"), "job": (look.get("job") or {}).get("id"), "ready": look.get("ready"),
+                       "missing": look.get("missing") or [], "next": look.get("next"),
+                       "looked_at_utc": look.get("recorded_utc"),
+                       "picture_sha256": [p["sha256"] for p in look.get("pictures") or []]},
+           "count": tally(),
+           "attempts": [{"attempt": one.get("attempt"), "job": (one.get("job") or {}).get("id"),
+                         "outcome": outcome(one), "agent_said": one.get("verdict"),
+                         "decided_by_a_person": bool(one.get("decision")), "source": one.get("source"),
+                         "happened_utc": happened(one), "checked_utc": one.get("recorded_utc"),
+                         "because": one.get("because") or [], "ask": one.get("ask"),
+                         "picture_sha256": [p["sha256"] for p in one.get("pictures") or []]}
+                        for one in saved if one["id"] in counted]}
+    save(HOME / "summary.json", out)
+    print(f"Wrote {HOME / 'summary.json'}: {len(out['attempts'])} attempts, no pictures and no file paths.")
+
+
 # ---------------------------------------------------------------------------------------------- the page
 
 def e(value):
@@ -251,10 +278,9 @@ def shots(folder, pictures):
 
 
 def station_card():
-    looks = [json.loads(path.read_text()) for path in RECORDS.glob("station-*/station.json")]
-    if not looks:
+    look = latest_station()
+    if not look:
         return '<section class="card"><h2>Station</h2><p class="quiet">Not looked at yet.</p></section>'
-    look = max(looks, key=lambda one: (one.get("recorded_utc", ""), one.get("id", "")))
     job = look.get("job") or {}
     state, tone = "", ""
     if job and look.get("ready") is not None:
@@ -392,6 +418,8 @@ def main():
         print(json.dumps(tally(), indent=1))
     elif command == "checked":
         checked()
+    elif command == "summary":
+        summary()
     elif command == "page":
         page()
         print("Page:", HOME / "index.html")
