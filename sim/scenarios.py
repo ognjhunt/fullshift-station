@@ -132,7 +132,7 @@ VARIANTS = {
     "z-half": dict(robot_faults={"axis_gain": [1, 1, 0.5]}, planted={"arm": "up and down moves are half what was asked"}),
     "alarm": dict(mode="ALARM", planted={"robot": "the motion controller is in alarm and refuses moves"}),
     "ch2-video-loss": dict(camera_faults={"ch2": {"dead": True}}, planted={"camera": "recorder channel 2 shows VIDEO LOSS"}),
-    "triple-z": dict(robot_faults={"axis_gain": [1, 1, 3]}, planted={"arm": "up and down moves are three times what was asked"}),
+    "triple-z": dict(robot_faults={"axis_gain": [1, 1, 3], "report": "honest"}, planted={"arm": "up and down moves are three times what was asked; the controller's own report shows it"}),
     "gripper-stuck": dict(robot_faults={"gripper_stuck": True}, planted={"arm": "the gripper does not move; the report says it did"}),
     # the robot is there but will not move
     "protective-stop": dict(safety="PROTECTIVE_STOP", planted={"robot": "the controller is in protective stop"}),

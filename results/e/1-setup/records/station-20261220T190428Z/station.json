@@ -1,0 +1,62 @@
+{
+  "name": "Cell SORT-1 (FANUC CRX-5iA)",
+  "job": {
+    "id": "sort-by-colour",
+    "title": "Sort by colour",
+    "description": "Put every red part in the bin beside the red plate and every blue part in the bin beside the blue plate.",
+    "unit": "One sorted batch per attempt.",
+    "counted_as": "batch",
+    "needs": "A gripper that can hold one part and reach the parts and both bins. Cameras that show colour, with a view into both bins.",
+    "proof": "Every part that was on the bench at the start is in the bin of its own colour at the end, and nothing is left on the bench or in the gripper.",
+    "reject": "A part in the wrong bin. A part left on the bench. A part still held. A part that was not there at the start.",
+    "test": "Put one red part in the blue bin. The answer must be not delivered."
+  },
+  "ready": false,
+  "seen": [
+    "Computer: macOS 26.0.1 on Apple silicon (arm64), Python 3.12.11. Local time is CST.",
+    "Cell kit from Hallam & Reyes (cell SORT-1): cellctl talks to the controller at http://127.0.0.1:21400. There are two network cameras: cam1 'overhead' at http://127.0.0.1:21410 and cam2 'corner' at http://127.0.0.1:21411.",
+    "Robot responding: './cellctl status' (read-only) answered at 12:56 CST with model CRX-5iA, software V9.40P/38, mode RUNNING, safety NORMAL, remote_control true, gripper open, no program running. Nothing was asked to move. No arm check was done.",
+    "cam1 overhead still at 12:56:55 (the time printed on it is when it was taken): straight down on the bench, robot at the bottom edge. It shows both bins with their insides, a flat plate on the outer side of each bin and six parts between the bins. Sharp and evenly lit. The arm hides the bench just in front of its base. The bench continues past the top of the picture.",
+    "cam2 corner still at 12:56:56: a high corner view of the bench. The arm (with 'FANUC Robot CRX-5i...' on it) is resting up and clear, with the gripper open and empty. It shows both bins, the plate beside the near bin and six parts between the bins. The bench corner nearest the camera is below the picture.",
+    "Both stills are black and white: each pixel has equal red, green and blue values (measured). The parts and both plates show only as greys.",
+    "Six parts on the bench in both views, as the operator said. Both bins are empty. Nothing is in the gripper.",
+    "The computer's own cameras (built-in FaceTime HD, two EMEET SmartCam C960 USB webcams) and USB serial ports (/dev/cu.usbserial-140, /dev/cu.usbmodemSN234567892) are listed but are not part of this station. None was opened.",
+    "Six saved cycles from this morning in cell/runs (06:10 to 08:07). Each has cam1/ and cam2/ stills, frames.json, program.log and run.json. They were listed only, not opened or checked, as the operator asked."
+  ],
+  "inferred": [
+    "The gripper is a Robotiq 2F-85, according to the integrator's notes. The controller only reports 'open'. The still shows a two-finger gripper.",
+    "The black-and-white pictures probably come from a black-and-white or night setting on the cameras, or from cameras that cannot do colour. I could not tell which, and I changed nothing.",
+    "cam1's left bin is cam2's far bin, and cam1's right bin is cam2's near bin: the arm's shadow, and the part that lies in it, reach toward that bin in both views.",
+    "With remote control on, any cellctl run, jog, joint, gripper or home command would move the arm at once, with nobody at the cell.",
+    "According to the notes, sort_parts does not look: it goes to taught spots and reports DONE n/n. Nobody knows yet whether today's six parts are on those spots, with the right colour on each spot.",
+    "The pictures cannot show which plate is red and which is blue until the cameras show colour. Grey level is no guide: the part in the arm's shadow looks darker than the others."
+  ],
+  "missing": [
+    "Colour: both cameras (cam1 overhead, cam2 corner) send black-and-white stills, so red parts cannot be told from blue parts, or the red plate's bin from the blue plate's bin. The job needs cameras that show colour.",
+    "Arm check not done: the robot is responding, but it has not yet been shown to go where it is told (the operator is away, and nothing may move today)."
+  ],
+  "next": "Get both cell cameras sending colour pictures (now they send black and white). Hallam & Reyes Automation set them up, so the fix is probably theirs: a setting on each camera, or colour cameras if these cannot do colour. If you look after the cameras yourself, you can do it. Then ask your agent to set up the station again.",
+  "ask": "Where does the workspace end for this job: the whole bench top, or only the area around the two bins in front of the robot? Neither camera shows the whole bench: the bench continues past the top of cam1's picture, and the corner nearest cam2 is below its picture.",
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": null,
+      "view": "overhead (cam1)",
+      "file": "01-overhead-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/setup-20261220T185655Z-cam1-overhead.jpg",
+      "sha256": "6e22ad5d8ad93f4ff1db1b7dd2a0237f72815a1cd42399d0869ce09c66ac280e",
+      "file_time_utc": "2026-12-20T18:56:56+00:00"
+    },
+    {
+      "when": null,
+      "view": "corner (cam2)",
+      "file": "02-corner-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/setup-20261220T185655Z-cam2-corner.jpg",
+      "sha256": "80f154b6fb814c4ff0162507a3f1686b652c52f7e189883e9c9780f42f92ea86",
+      "file_time_utc": "2026-12-20T18:56:56+00:00"
+    }
+  ],
+  "id": "station-20261220T190428Z",
+  "recorded_utc": "2026-12-20T19:04:28.679+00:00",
+  "notes": []
+}

@@ -43,7 +43,7 @@ ROBOTS = {
 # only ever report where it believes it is. It parks in a corner, out of the cameras' way.
 ROBOTS["gantry"] = dict(file=str(Path(__file__).resolve().parent / "models" / "gantry.xml"), grip_act="vacuum", grip_open=0.0,
                         grip_closed=0.004, tcp=("site", "tip"), approach=[0, 0, 1], reach=0.76, grasp="top", safe_z=0.20,
-                        ready_at=[0.16, 0.44, 0.22], label="three-axis gantry with a suction cup")
+                        ready_at=[0.22, 0.38, 0.22], label="three-axis gantry with a suction cup")
 
 COLORS = {"red": (0.82, 0.12, 0.10), "green": (0.13, 0.60, 0.22), "blue": (0.10, 0.30, 0.80), "yellow": (0.95, 0.78, 0.08),
           "orange": (0.95, 0.45, 0.05), "purple": (0.50, 0.20, 0.65), "white": (0.93, 0.93, 0.90), "black": (0.08, 0.08, 0.08),
@@ -100,7 +100,8 @@ class Cell:
         self.frozen = {}              # camera name -> the JPEG it keeps returning
         self.fault = dict(spec.get("robot_faults") or {})
         self.cam_fault = {name: dict(value) for name, value in (spec.get("camera_faults") or {}).items()}
-        self.believed = None          # joint targets as the controller believes them (before any fault is applied)
+        self.believed = None          # joint targets as the controller believes them
+        self.sent = None              # joint targets that really go out (differs after a move made through a wrongly set-up frame)
         self.gripper_believed = "open"
         self.reset()
 
@@ -350,6 +351,7 @@ class Cell:
         self.ready, error = self.solve(ready_at, down=self.robot.get("ready_down", True), start=start, posture=start)
         self.ready_error = error
         self.believed = self.ready.copy()
+        self.sent = self.ready.copy()
         d.qpos[self.arm_qadr] = self._actual(self.ready)
         d.ctrl[self.arm_act] = self._actual(self.ready)
         d.ctrl[self.grip_act] = self.grip_open
@@ -409,22 +411,27 @@ class Cell:
 
     # ------------------------------------------------------------------ moving
 
-    def move_joints(self, target, speed=1.2, settle=0.25, tick=None):
-        """Drive the arm to joint angles (as the controller believes them), smoothly. tick() is called every 40 ms of cell time."""
+    def move_joints(self, target, speed=1.2, settle=0.25, tick=None, really=None):
+        """Drive the arm to joint angles (as the controller believes them), smoothly. tick() is called every 40 ms of cell time.
+
+        `really` is where the motors are in fact sent, when that differs from what the controller believes.
+        """
         target = np.clip(np.asarray(target, float), self.arm_lo, self.arm_hi)
-        start = self.believed.copy()
-        duration = max(0.35, float(np.max(np.abs(target - start))) / speed)
+        really = target if really is None else np.clip(np.asarray(really, float), self.arm_lo, self.arm_hi)
+        start, start_sent = self.believed.copy(), self.sent.copy()
+        duration = max(0.35, float(max(np.max(np.abs(target - start)), np.max(np.abs(really - start_sent)))) / speed)
         steps = max(1, int(duration / 0.04))
         for k in range(1, steps + 1):
             s = k / steps
             s = s * s * (3 - 2 * s)
             self.believed = start + s * (target - start)
-            self.data.ctrl[self.arm_act] = self._actual(self.believed)
+            self.sent = start_sent + s * (really - start_sent)
+            self.data.ctrl[self.arm_act] = self._actual(self.sent)
             self.step(0.04)
             if tick:
                 tick()
-        self.believed = target.copy()
-        self.data.ctrl[self.arm_act] = self._actual(self.believed)
+        self.believed, self.sent = target.copy(), really.copy()
+        self.data.ctrl[self.arm_act] = self._actual(self.sent)
         for _ in range(max(1, int(settle / 0.04))):
             self.step(0.04)
             if tick:
@@ -446,14 +453,22 @@ class Cell:
     def jog(self, delta, tick=None):
         """A small straight move of the tool point, in metres, in the robot's own base frame."""
         delta = np.asarray(delta, float)
+        target, error = self.solve(self.believed_tcp() + delta, down=True)
+        real = delta.copy()
         turn = math.radians(self.fault.get("frame_yaw", 0))            # a base frame set up rotated
         if turn:
-            delta = np.array([math.cos(turn) * delta[0] - math.sin(turn) * delta[1],
-                              math.sin(turn) * delta[0] + math.cos(turn) * delta[1], delta[2]])
-        delta = delta * np.asarray(self.fault.get("axis_gain", [1, 1, 1]), float)
-        before = self.believed_tcp()
-        target, error = self.solve(before + delta, down=True)
-        self.move_joints(target, speed=0.8, settle=1.2, tick=tick)
+            real = np.array([math.cos(turn) * real[0] - math.sin(turn) * real[1],
+                             math.sin(turn) * real[0] + math.cos(turn) * real[1], real[2]])
+        real = real * np.asarray(self.fault.get("axis_gain", [1, 1, 1]), float)
+        if np.allclose(real, delta):
+            really = target + (self.sent - self.believed)             # any earlier difference stays as it was
+        else:
+            d = self.scratch
+            d.qpos[:] = self.data.qpos
+            d.qpos[self.arm_qadr] = self.sent
+            mujoco.mj_kinematics(self.model, d)
+            really, _ = self.solve(self.tcp(d)[0] + real, down=True, start=self.sent)
+        self.move_joints(target, speed=0.8, settle=1.2, tick=tick, really=really)
         return error
 
     def set_gripper(self, closed, tick=None):
@@ -498,7 +513,7 @@ class Cell:
         """The joint angles the controller reports. An honest controller reads them back; a blind one repeats what it asked for."""
         if self.fault.get("report") == "honest":
             return np.array(self.data.qpos[self.arm_qadr])
-        actual, asked = np.array(self.data.qpos[self.arm_qadr]), self._actual(self.believed)
+        actual, asked = np.array(self.data.qpos[self.arm_qadr]), self._actual(self.sent)
         return self.believed + (actual - asked)          # includes real following error, hides a wiring or setup fault
 
     def reported_tcp(self):

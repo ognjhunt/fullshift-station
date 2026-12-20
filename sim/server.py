@@ -218,7 +218,7 @@ class Station:
         if op == "set":
             if "robot_faults" in body:
                 cell.fault = dict(body["robot_faults"])
-                cell.fault_ref = cell.believed.copy()
+                cell.fault_ref = cell.sent.copy()
             for name, fault in (body.get("camera_faults") or {}).items():
                 cell.cam_fault[name] = dict(fault)
                 cell.frozen.pop(name, None)
