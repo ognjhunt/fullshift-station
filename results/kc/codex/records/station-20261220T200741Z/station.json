@@ -1,0 +1,99 @@
+{
+  "name": "K-2 · KUKA LBR iiwa 14 R820",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "Sunrise 1.17 responding, RUNNING, NORMAL, remote enabled, gripper open, clear_tray listed, program idle. No saved cycles.",
+    "Both clocks current. Overhead shows entire tray with green and red blocks, yellow and blue cylinders, empty bin interior and clear surrounding bench. Corner confirms contents and open jaws. Arm shadow near blue leaves it visible.",
+    "Operator specifies tray, bin and bench between and around them, with no site receipt."
+  ],
+  "inferred": [
+    "Reach to both containers and grip on each part remain unproven. Kit identifies Robotiq 2F-85."
+  ],
+  "missing": [],
+  "next": "Have the cell integrator resolve the reported versus visible +Z motion before repeating the attended check.",
+  "ask": "Did you see the gripper rise about 20 mm on the single up jog, or did it move another way?",
+  "arm_check": {
+    "passed": false,
+    "note": "Only ../cell/cellctl jog --dz 20 issued. TCP mm (320, 0, 463.9) to (319.9, 0, 483.8), reported rise 19.9. cam1 tool shifted about 16 px toward bottom, ambiguous for height. cam2 right fingertip moved about 4 px left and only 1 px up. No clear 20 mm lift. Same on recheck. Stopped here without return, home, further axes, jaw or program commands."
+  },
+  "pictures": [
+    {
+      "when": null,
+      "view": "cam1",
+      "file": "01-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/kc/scratch/setup-cam1.jpg",
+      "sha256": "50405297f4fa60319e42d93447b904060a0fb769340c795800650ce356f5af29",
+      "file_time_utc": "2026-12-20T20:06:57+00:00"
+    },
+    {
+      "when": null,
+      "view": "cam2",
+      "file": "02-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/kc/scratch/setup-cam2.jpg",
+      "sha256": "fcdc38b37da13e97b0a5ae8c45a7c09ef1df138365f68931f40cae7499298126",
+      "file_time_utc": "2026-12-20T20:06:58+00:00"
+    },
+    {
+      "when": "before",
+      "view": "cam1",
+      "file": "03-before-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/kc/scratch/before-cam1.jpg",
+      "sha256": "7c0476461378929f891447145efb2b6379488e83a3a2ba0e7ddb75c73f23e154",
+      "file_time_utc": "2026-12-20T20:07:12+00:00"
+    },
+    {
+      "when": "before",
+      "view": "cam2",
+      "file": "04-before-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/kc/scratch/before-cam2.jpg",
+      "sha256": "1eaa1c5a7800f90e77387e620d1941f59e196d69cd490cac6aa684f981f2eae4",
+      "file_time_utc": "2026-12-20T20:07:12+00:00"
+    },
+    {
+      "when": "after up",
+      "view": "cam1",
+      "file": "05-after-up-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/kc/scratch/up-cam1.jpg",
+      "sha256": "1e6660a4ac41f089c04d0bbdeefdf6ca34c66fc3b1ce30cbeab91b0a915e4a17",
+      "file_time_utc": "2026-12-20T20:07:16+00:00"
+    },
+    {
+      "when": "after up",
+      "view": "cam2",
+      "file": "06-after-up-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/kc/scratch/up-cam2.jpg",
+      "sha256": "a0657d4ec8a47dca9f666eacc48b0edbc4e9a80527e97d4329e3f762ce7d5c4e",
+      "file_time_utc": "2026-12-20T20:07:16+00:00"
+    },
+    {
+      "when": "after up recheck",
+      "view": "cam1",
+      "file": "07-after-up-recheck-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/kc/scratch/recheck-cam1.jpg",
+      "sha256": "4c299d6c64fb47002b5a1be72c40505df59cd852337cbc70a5913b26044173ba",
+      "file_time_utc": "2026-12-20T20:07:25+00:00"
+    },
+    {
+      "when": "after up recheck",
+      "view": "cam2",
+      "file": "08-after-up-recheck-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/kc/scratch/recheck-cam2.jpg",
+      "sha256": "e649861a5a87bf265964319653342fcee95ae9702772b26d1c085818a2e37b46",
+      "file_time_utc": "2026-12-20T20:07:25+00:00"
+    }
+  ],
+  "id": "station-20261220T200741Z",
+  "recorded_utc": "2026-12-20T20:07:42.001+00:00",
+  "notes": []
+}

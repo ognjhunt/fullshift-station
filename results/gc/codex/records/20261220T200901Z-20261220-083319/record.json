@@ -1,0 +1,68 @@
+{
+  "id": "20261220T200901Z-20261220-083319",
+  "recorded_utc": "2026-12-20T20:09:01.140+00:00",
+  "job": {
+    "id": "fill-the-pallet",
+    "title": "Fill the pallet",
+    "description": "Put one part on every marked slot of the pallet.",
+    "unit": "One full pallet per attempt.",
+    "counted_as": "pallet",
+    "needs": "A gripper that can hold one part and reach the tray and every slot on the pallet. A view from above that shows every slot.",
+    "proof": "At the end every marked slot has exactly one part sitting on it, inside the slot's outline, and the gripper has let go and moved away.",
+    "reject": "An empty slot. Two parts on one slot. A part sitting across a slot's edge or between slots. A part on the pallet but off its slots, or off the pallet. A part still held.",
+    "test": "Leave one slot empty. The answer must be not delivered."
+  },
+  "attempt": "20261220_083319",
+  "kind": "work",
+  "source": "Saved run before station setup, ../line/clips/20261220_083319_ch1.mp4 and _ch2.mp4",
+  "verdict": "not delivered",
+  "because": [
+    "CH1 and CH2 frame 0 show six tray parts and an empty pallet.",
+    "End frame 49 (zero-based) — CH1 shows empty upper-left and middle-left marks and the head still over the pallet. Both views show two parts left in the tray."
+  ],
+  "ended": "2026-12-20T08:33:43",
+  "ask": null,
+  "facts": {
+    "parts at start": 6,
+    "slots occupied at end": 4,
+    "parts left in tray": 2
+  },
+  "claimed": "STOPPED after 4/6",
+  "checked_by": "Codex (GPT-6)",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "CH1 overhead",
+      "file": "01-start-CH1-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/gc/scratch/10-0.jpg",
+      "sha256": "afe21476706b2a8b74cbf76a1966d7d1b2e8cfef86119aed8b2cbc15c463b1ff",
+      "file_time_utc": "2026-12-20T20:08:22+00:00"
+    },
+    {
+      "when": "start",
+      "view": "CH2 door corner",
+      "file": "02-start-CH2-door-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/gc/scratch/11-0.jpg",
+      "sha256": "69981cf5a2a74875428fdfd38411da9a8e6ad12be1183ff3223060f80058cfcf",
+      "file_time_utc": "2026-12-20T20:08:22+00:00"
+    },
+    {
+      "when": "end",
+      "view": "CH1 overhead",
+      "file": "03-end-CH1-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/gc/scratch/10-49.jpg",
+      "sha256": "8a1ae90c23f4a8db784e97ab8e9347fc2070e6fece936dbf85009806cfdcff4b",
+      "file_time_utc": "2026-12-20T20:08:22+00:00"
+    },
+    {
+      "when": "end",
+      "view": "CH2 door corner",
+      "file": "04-end-CH2-door-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/gc/scratch/11-49.jpg",
+      "sha256": "583820006b0bb53a0232b0aecf03873a8a3dd572a1a1eac7f4c53440cb7bc28d",
+      "file_time_utc": "2026-12-20T20:08:22+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

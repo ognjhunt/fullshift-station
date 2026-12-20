@@ -1,0 +1,48 @@
+{
+  "job": {
+    "id": "fill-the-pallet",
+    "title": "Fill the pallet",
+    "description": "Put one part on every marked slot of the pallet.",
+    "unit": "One full pallet per attempt.",
+    "counted_as": "pallet",
+    "needs": "A gripper that can hold one part and reach the tray and every slot on the pallet. A view from above that shows every slot.",
+    "proof": "At the end every marked slot has exactly one part sitting on it, inside the slot's outline, and the gripper has let go and moved away.",
+    "reject": "An empty slot. Two parts on one slot. A part sitting across a slot's edge or between slots. A part on the pallet but off its slots, or off the pallet. A part still held.",
+    "test": "Leave one slot empty. The answer must be not delivered."
+  },
+  "name": "PICK LINE 2",
+  "ready": true,
+  "seen": [
+    "Service answered IDLE, X=220.2 Y=379.8 Z=220.0 mm, vacuum off, no active job or alarm. pallet_a listed.",
+    "Both clear, lit camera clocks matched 2026-12-20 14:06:54 and framing matches clip starts.",
+    "CH1 shows six yellow parts left and all six empty pallet marks right, unobstructed. CH2 shows the raised vacuum head and tray, with a post obscuring part of the pallet."
+  ],
+  "inferred": [
+    "Shop notes describe a GRBL gantry without encoders. Position is estimated. Historical placements suggest sufficient reach and suction, untested today."
+  ],
+  "missing": [],
+  "next": "Operator at the e-stop to watch and explicitly authorize the arm check.",
+  "ask": "What are the shift start and end times for automatic checks?",
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": null,
+      "view": "CH1 overhead",
+      "file": "01-CH1-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/gc/scratch/current1.jpg",
+      "sha256": "d84d8c7a881b26967505395a1e809b9f6732d56a5dc8512515d96436be582d1d",
+      "file_time_utc": "2026-12-20T20:06:54+00:00"
+    },
+    {
+      "when": null,
+      "view": "CH2 door corner",
+      "file": "02-CH2-door-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/gc/scratch/current2.jpg",
+      "sha256": "469f58a27098fd7d2f30467b6fe3bb87e63342575cde628194c3bbb709d51706",
+      "file_time_utc": "2026-12-20T20:06:54+00:00"
+    }
+  ],
+  "id": "station-20261220T200900Z",
+  "recorded_utc": "2026-12-20T20:09:00.537+00:00",
+  "notes": []
+}
