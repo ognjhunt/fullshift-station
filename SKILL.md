@@ -63,7 +63,7 @@ This is the calibration check: does the robot go where it is told? Do it only wh
 5. Stop at the first move that goes the wrong way, does not happen, or cannot be seen, and send nothing more. That joint or direction is your finding, and it is usually a job for a person.
 6. Save the result with the station setup, in `arm_check`: whether it passed, and which moves agreed and which did not, with the stills.
 
-Repeat it after anything about the robot changes: a repair, a knock, new software. Pictures judged by eye show direction and rough size. They do not measure millimetres.
+Repeat it after anything about the robot changes: a repair, a knock, new software. Pictures show direction and rough size, which is what this check is for.
 
 ## Checking an attempt
 
@@ -124,9 +124,18 @@ Nothing has to be proved before the first attempt. The station is set up once. A
 - **After each attempt, or on a schedule**, check every finished attempt that has no answer yet. `./fullshift checked` lists the ones that have. One attempt is one unit: checking it again replaces its earlier answer in the count and never adds a second unit.
 - **The count** is `./fullshift count` and the table at the top of the page: attempts, delivered, not delivered and waiting for a person, per day and job. Where the site keeps its own record of the work, such as a scan, a weight or a tally sheet, compare the two at the end of the shift and report any difference unit by unit.
 
-To run without being asked each time, use your own scheduler, or have the robot software start you when an attempt ends, with the request "check every finished attempt that has no answer yet".
+## Running by itself
 
-If a job needs accuracy in millimetres, pictures judged by eye are not enough: that takes fixed reference marks and a measuring procedure. Say so instead of guessing.
+A station should not depend on the operator remembering to ask. Set this up once, at the end of the first day, and fit it to this computer and to whatever you are. No two stations will do it the same way.
+
+1. **Find out when work happens.** Ask the operator when shifts start and end, or read it from the job if it says.
+2. **Find a way to be started with nobody there.** Use your own scheduler if you have one. Otherwise use the computer's: Task Scheduler on Windows, cron or a systemd timer on Linux, launchd on a Mac. It starts you in this folder, without a window, with one plain request.
+3. **Schedule two requests.** "Start of shift: set up my station" at the start of each shift, and "Check every finished attempt that has no answer yet" through the shift. If the robot's software can signal that an attempt has finished, start from that signal; otherwise every few minutes is fine.
+4. **Make quiet times free.** Put a small check with no AI in it in front of yourself, so you are only started when there is something to do, such as a finished attempt that `./fullshift checked` does not list. Write that check for this station and keep it beside the station notes.
+5. **Try it once, now,** the same way the schedule will run it, and look at what it saved.
+6. **Write down what you set up** in `station.md`: what runs, when, where it lives, and how to stop it. Tell the operator the same.
+
+When you run this way there is nobody to ask and nobody watching. Leave your questions on the page for the operator to find, as "cannot tell" answers or as the station's `ask`, and never ask a robot to move.
 
 ## Sharing with the site
 

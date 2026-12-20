@@ -24,6 +24,7 @@ When all of that has passed, the page says **Ready**.
 
 ## Every day
 
+- **Once, at the end of the first day:** "Set this up to run by itself every shift." Your agent asks when you work, then schedules itself with whatever your computer offers, and tells you how to stop it. After that the next two happen without you.
 - **Start of the shift:** "Set up my station." This is the short version: what is attached, one fresh picture per camera, and whether anything has moved.
 - **As work gets done:** "Check every finished attempt that has no answer yet."
 - **Any time:** "How many did it do today?"
@@ -49,9 +50,9 @@ Open `index.html` in this folder. Every answer sits beside the pictures it rests
 ## What it does not do yet
 
 - Teach or drive your robot.
-- Measure accuracy in millimetres. The arm check shows direction and rough size.
-- Run by itself all day without being asked.
 - Send the results to the site for you.
+
+Running by itself is written into the agent's instructions and has not yet been tried over real shifts.
 
 ## Status
 
