@@ -237,8 +237,10 @@ def shift(words):
     The length of the shift is the operator's to add: the station does not know it.
     """
     rows = [row for row in tally() if (not words or row["day"] == words[0]) and (len(words) < 2 or row["job"] == words[1])]
-    if not rows:
-        stop("no work counted" + (f" for {' '.join(words)}" if words else " yet") + ". Rehearsals and tests are not work.")
+    if not rows:                                             # a quiet day: say so, print no line, and do not fail
+        print("fullshift: no work counted" + (f" for {' '.join(words)}" if words else " yet") + ". Rehearsals and tests are not work.",
+              file=sys.stderr)
+        return
     newest = [row for row in rows if row["day"] == rows[0]["day"]]
     if len(newest) > 1:
         stop("more than one job that day. Name one: " + ", ".join(row["job"] for row in newest))

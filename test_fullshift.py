@@ -360,7 +360,9 @@ class Station(unittest.TestCase):
         self.assertEqual(heading, "date,shift,accepted,rejects,test units,test passed")
         self.assertEqual(row, f"{day},1,2,1,3,2")
         self.assertIn("1 attempt is waiting for a person", done.stderr)
-        self.assertIn("no work", self.run_it("shift", "2001-01-01").stderr)
+        quiet = self.run_it("shift", "2001-01-01")
+        self.assertIn("no work", quiet.stderr)
+        self.assertEqual((quiet.returncode, quiet.stdout), (0, ""))           # a quiet day is not a failure: a schedule must not take it for one
 
     def test_words_from_a_log_cannot_become_page_markup(self):
         self.run_it("record", said=self.finding(claimed="<script>alert(1)</script>", because=["<img src=x onerror=1>"]))
