@@ -371,9 +371,10 @@ def station_card():
     state, tone, progress = "", "", None
     if job and look.get("ready") is not None:
         progress = steps(look)
+        failed = any(value not in ("done", "not yet", "waiting for a person") for value in progress.values())
         if all(value == "done" for value in progress.values()):
             state, tone = f'Ready for work: {job.get("title")}', " delivered"
-        elif look["ready"]:
+        elif look["ready"] and not failed:                       # steps still to do, none gone wrong
             state = f'Set up for {job.get("title")}'
         else:
             state, tone = f'Not ready yet for {job.get("title")}', " not-delivered"

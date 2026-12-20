@@ -63,7 +63,7 @@ JSON
 
 `ready` is about this look only. Say `true` when a fresh still from every camera the job relies on shows what the job needs to see, and the robot's own software reports nothing that would stop it working. Things you could not check without moving the robot, such as its reach or its grip, go in `inferred`: the arm check and the rehearsal settle them. Leave `job` and `ready` out when no job has been chosen yet.
 
-Being set up is the first of four steps. The page shows all four (set up, arm check, rehearsal, bad case) and says "Ready for work" only when all four are done. It works that out from what you save; you do not have to.
+Being set up is the first of four steps. The page shows all four (set up, arm check, rehearsal, bad case), says "Ready for work" only when all four are done, and says "Not ready yet" when any of them has gone wrong. It works that out from what you save; you do not have to.
 
 A camera that has moved since the last setup matters only when part of the workspace is now out of view, or when the job's proof depends on exact positions in the picture. Say which. Show the operator the old and the new still and put the choice in `ask`; they either put the camera back or accept the new view. Save their answer as a line in the next setup's `seen`. A camera that is mounted on the robot moves with it by design.
 
@@ -73,11 +73,11 @@ This is the calibration check: does the robot go where it is told? Do it only wh
 
 1. Read what the robot's software reports about it: the model and version if it says, and that it is answering.
 2. Look at a fresh still. Tell the operator what is about to move and wait until nobody and nothing is in the way. If they have already told you the way is clear and that they are watching, say what will move and go on.
-3. Ask for one small move at a time, a few centimetres and within any limit the robot software's notes give: up first, so nothing is pushed into the table, then down, each sideways direction, forward and back, and the gripper closed and open. The robot software's notes say which way each direction is. With two arms, check one and then the other.
-4. After each move compare three things: what you asked for, what the robot reports, and what a fresh still from each camera shows. They should agree on direction and roughly on size. Some robots have no way to measure where they are and only repeat what they were asked; then the pictures are the only real check, so say that.
+3. Ask for one small move at a time, a few centimetres and within any limit the robot software's notes give: up first, so nothing is pushed into the table, then down, each sideways direction, forward and back, and the gripper closed and open. Follow each move with its opposite, so the robot ends where it began. The robot software's notes say which way each direction is. With two arms, check one and then the other.
+4. After each move compare three things: what you asked for, what the robot reports, and what a fresh still from each camera shows. They should agree on direction and roughly on size. Some moves show in one view only, up and down from the side and sideways from above; one clear view is enough. Some robots have no way to measure where they are and only repeat what they were asked; then the pictures are the only real check, so say that.
 5. Stop at the first move that goes the wrong way, does not happen, is several times too big or too small, or cannot be seen, and send nothing more. That joint or direction is your finding, and it is usually a job for a person.
-6. If every move agreed, put the robot back where it started, with its own ready or home command if it has one. After a move that went wrong, leave it where it is for the person to see.
-7. Save the result with the station setup, in `arm_check`: whether it passed, and which moves agreed and which did not. Put the stills in that setup's `pictures`. The setup's `ready` stays what the look itself found; a failed arm check shows on the page as its own step.
+6. After a move that went wrong, leave the robot where it is for the person to see. Do not send it home: that can be a long move.
+7. Save the result with the station setup, in `arm_check`: whether it passed, and which moves agreed and which did not. Put the stills in that setup's `pictures`, each with a `when` such as "before" or "after up" to keep them apart from the look's own. The setup's `ready` stays what the look itself found; the page shows a failed arm check as its own step and says "Not ready yet".
 
 Repeat it after anything about the robot changes: a repair, a knock, new software. Pictures show direction and rough size, which is what this check is for.
 
@@ -144,7 +144,7 @@ The operator, and later the site, has the final word on any answer: delivered or
 
 The station is set up, checked and rehearsed once. After that:
 
-- **At the start of a shift**, set up the station again in its short form: what is attached, one fresh still per camera, saved. If a camera is missing, or no longer shows the same place as the stills kept with the last setup, say so before any work is counted. Recalibrating is for when this look finds a change. It is not a morning ritual: redoing it every day would hide a loose mount.
+- **At the start of a shift**, set up the station again in its short form: what is attached, one fresh still per camera, saved. If a camera is missing, or no longer shows the same place as the stills of the view the operator last accepted (the first setup's, until they accept another), say so before any work is counted. Comparing only with yesterday's would let a slow drift through. Recalibrating is for when this look finds a change. It is not a morning ritual: redoing it every day would hide a loose mount.
 - **After each attempt, or on a schedule**, check every finished attempt that has no answer yet. `./fullshift checked` lists the ones that have; the robot software's own list of runs has the rest. A run that stopped part-way is finished too. One attempt is one unit: checking it again replaces its earlier answer in the count and never adds a second unit.
 - **The count** is `./fullshift count` and the table at the top of the page: attempts, delivered, not delivered and waiting for a person, per day and job. Where the site keeps its own record of the work, such as a scan, a weight or a tally sheet, compare the two at the end of the shift and report any difference unit by unit.
 

@@ -268,6 +268,7 @@ class Station(unittest.TestCase):
         self.assertFalse(station["ready_for_work"])
         self.assertEqual((station["steps"]["arm check"], station["steps"]["bad case"]), ("did not pass", "was not caught"))
         self.assertNotIn("Ready for work", self.page())
+        self.assertIn("Not ready yet for Stack all cubes", self.page())     # a step that failed is not the same as a step still to do
 
     def test_the_arm_check_and_a_question_for_the_operator_show_on_the_page(self):
         self.setup(arm_check={"passed": True, "note": "Lift and all eight directions agreed with both cameras."})
