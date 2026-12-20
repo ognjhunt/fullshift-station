@@ -432,6 +432,48 @@ class Station(unittest.TestCase):
         self.assertIn("Plug in the side camera.", self.page())
         self.assertIn(newest.parent.name, self.page())
 
+    def two_days(self, **first):
+        self.run_it("record", said=self.finding(attempt="run-1", ended="2026-12-10T09:00:00", because=["Tenth: one tower."], **first))
+        self.run_it("record", said=self.finding(attempt="run-2", ended="2026-12-11T09:00:00", because=["Eleventh: one tower."]))
+
+    def test_the_front_page_keeps_the_newest_day_and_gives_each_earlier_day_its_own_page(self):
+        self.two_days()
+        front = self.page()
+        self.assertIn("Eleventh: one tower.", front)
+        self.assertNotIn("Tenth: one tower.", front)                           # months of work must not all land on one page
+        self.assertIn('href="days/2026-12-10.html"', front)
+        self.assertIn("2 delivered", front)                                    # the count is still of every day
+        earlier = (self.home / "days" / "2026-12-10.html").read_text(encoding="utf-8")
+        self.assertIn("Tenth: one tower.", earlier)
+        self.assertNotIn("Eleventh: one tower.", earlier)
+        self.assertIn('src="../records/', earlier)                             # its pictures still open from there
+        self.assertIn('href="../index.html"', earlier)
+        self.assertFalse((self.home / "days" / "2026-12-11.html").exists())    # the newest day is the front page
+
+    def test_an_earlier_day_with_only_a_rehearsal_can_still_be_opened_from_the_front_page(self):
+        self.run_it("record", said=self.finding(attempt="run-0", kind="rehearsal", ended="2026-12-09T09:00:00", because=["Ninth: rehearsed."]))
+        self.two_days()
+        front = self.page()
+        self.assertEqual(front.count('href="days/2026-12-09.html"'), 1)        # it has no row in the count, so it is listed beside it
+        self.assertEqual(front.count('href="days/2026-12-10.html"'), 1)        # a counted day is opened from its row
+        self.assertIn("Ninth: rehearsed.", (self.home / "days" / "2026-12-09.html").read_text(encoding="utf-8"))
+
+    def test_a_question_from_an_earlier_day_stays_on_the_front_page_until_a_person_answers(self):
+        self.two_days(verdict="cannot tell", ask="Is the fifth cube behind the base?")
+        self.assertIn("Is the fifth cube behind the base?", self.page())
+        waiting, = [one["id"] for one in self.saved() if one["attempt"] == "run-1"]
+        self.run_it("decide", waiting, "delivered", "I looked.")
+        self.assertNotIn("Is the fifth cube behind the base?", self.page())
+        self.assertIn("I looked.", (self.home / "days" / "2026-12-10.html").read_text(encoding="utf-8"))
+
+    def test_the_pack_carries_the_earlier_days_too(self):
+        self.two_days()
+        self.assertEqual(self.run_it("pack").returncode, 0)
+        import zipfile
+        with zipfile.ZipFile(self.home / "pack.zip") as pack:
+            self.assertIn("days/2026-12-10.html", pack.namelist())
+            self.assertNotIn(str(self.home), pack.read("days/2026-12-10.html").decode())
+
     def test_words_from_a_log_cannot_become_page_markup(self):
         self.run_it("record", said=self.finding(claimed="<script>alert(1)</script>", because=["<img src=x onerror=1>"]))
         page = (self.home / "index.html").read_text(encoding="utf-8")

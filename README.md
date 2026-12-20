@@ -33,7 +33,7 @@ When all of that has passed, the page says **Ready**.
 
 ## Seeing the results
 
-Open `index.html` in this folder. Every answer sits beside the pictures it rests on. Rehearsals and tests are shown and labelled, and only real work is counted.
+Open `index.html` in this folder. Every answer sits beside the pictures it rests on. Rehearsals and tests are shown and labelled, and only real work is counted. The page shows the newest day's answers and the count of every day; an earlier day opens from its row in the count, so the page stays quick after months of work.
 
 ## A different job, robot or computer
 

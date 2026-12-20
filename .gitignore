@@ -1,6 +1,7 @@
 # What a station saves belongs to that station, not to this folder's code.
 records/
 index.html
+days/
 summary.json
 pack.zip
 __pycache__/

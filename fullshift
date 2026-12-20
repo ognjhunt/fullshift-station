@@ -9,7 +9,7 @@
     ./fullshift shift [DAY] [JOB]         one day's count as a shift summary the Fullshift site can import
     ./fullshift summary                   write summary.json for the site: answers and count, no pictures
     ./fullshift pack                      write pack.zip for the site: the page, the answers and their pictures
-    ./fullshift page                      rebuild index.html
+    ./fullshift page                      rebuild index.html (and days/, one page per earlier day)
 
 `station` and `record` read JSON from the file, or from standard input. SKILL.md shows the shape.
 Python standard library only. Nothing here can talk to a robot.
@@ -228,6 +228,14 @@ def happened(saved):
     return max(times or [""]) or saved.get("recorded_utc", "")
 
 
+def day_of(saved):
+    """The day the work was done, by this computer's clock."""
+    try:
+        return moment(happened(saved)).astimezone().strftime("%Y-%m-%d")
+    except ValueError:
+        return "unknown day"
+
+
 def everything():
     """All records newest first, and the names of the ones that stand: the newest answer per attempt, job and kind."""
     saved = sorted((one for one in map(read, RECORDS.glob("*/record.json")) if one),
@@ -250,11 +258,7 @@ def tally():
     for one in saved:
         if one["id"] not in counted or kind_of(one) != "work":
             continue
-        try:
-            day = moment(happened(one)).astimezone().strftime("%Y-%m-%d")
-        except ValueError:
-            day = "unknown day"
-        job = one.get("job") or {}
+        day, job = day_of(one), one.get("job") or {}
         row = days.setdefault((day, job.get("id")), {"day": day, "job": job.get("id"), "title": job.get("title"),
                                                     "attempts": 0, "delivered": 0, "not delivered": 0,
                                                     "waiting for a person": 0})
@@ -394,13 +398,13 @@ def lines(items):
     return "".join(f"<li>{e(item)}</li>" for item in items or [])
 
 
-def shots(folder, pictures, dated=True):
+def shots(folder, pictures, dated=True, up=""):
     """The pictures of one save. dated=False leaves out each file's own time: for stills cut out of a recording it is only when they were cut."""
     if not pictures:
         return ""
     parts = ['<div class="shots">']
     for picture in pictures:
-        link = f'records/{e(folder)}/{e(picture["file"])}'
+        link = f'{up}records/{e(folder)}/{e(picture["file"])}'
         label = " \u00b7 ".join(str(picture[key]) for key in ("when", "view") if picture.get(key))
         taken = when(picture.get("file_time_utc")) if dated else ""
         caption = label[:1].upper() + label[1:] + (" \u00b7 taken " + taken if taken else "")
@@ -454,7 +458,7 @@ def station_card():
     return "".join(parts)
 
 
-def attempt_card(saved, counts=True):
+def attempt_card(saved, counts=True, up=""):
     job, verdict, kind = saved.get("job") or {}, outcome(saved), kind_of(saved)
     shown, tone, label = VERDICTS.get(verdict, verdict), slug(verdict), ""
     if kind == "rehearsal":
@@ -482,7 +486,7 @@ def attempt_card(saved, counts=True):
         note = f' \u2014 {e(decision["note"])}' if decision.get("note") else ""
         parts.append(f'<p class="decided"><b>A person decided: {e(decision["decision"])}</b>{note}'
                      f' <span class="quiet">The agent had said: {e(saved.get("verdict"))}.</span></p>')
-    parts.append(shots(saved["id"], saved.get("pictures"), dated=not saved.get("ended")))
+    parts.append(shots(saved["id"], saved.get("pictures"), dated=not saved.get("ended"), up=up))
     parts.append(f'<ul class="why">{lines(saved.get("because"))}</ul>')
     for note in saved.get("notes") or []:
         parts.append(f'<p class="note">{e(note)}</p>')
@@ -501,36 +505,72 @@ def attempt_card(saved, counts=True):
     return "".join(parts)
 
 
+def count_table(days, pages=()):
+    """The count, one row per day and job. A day that has a page of its own opens from its row."""
+    if not days:
+        return ""
+
+    def name(day):
+        return f'<a href="days/{e(slug(day))}.html">{e(pretty(day))}</a>' if day in pages else e(pretty(day))
+    return ('<table class="count"><tr><th>Day</th><th>Job</th><th>Attempts</th><th>Delivered</th><th>Not delivered</th>'
+            '<th>Waiting for you</th></tr>' + "".join(
+                f'<tr><td>{name(row["day"])}</td><td>{e(row["title"] or row["job"])}</td><td>{row["attempts"]}</td>'
+                f'<td><b>{row["delivered"]}</b></td><td>{row["not delivered"]}</td><td>{row["waiting for a person"]}</td></tr>'
+                for row in days) + "</table>")
+
+
+def totals(days):
+    total = {key: sum(row[key] for row in days) for key in ("delivered", "not delivered", "waiting for a person")}
+    return (f'{total["delivered"]} delivered \u00b7 {total["not delivered"]} not delivered'
+            + (f' \u00b7 {total["waiting for a person"]} waiting for you' if total["waiting for a person"] else ""))
+
+
+def filled(up, top, summary, table, cards, ask):
+    prompt = f'Use the Fullshift Station folder at {HOME}. Check my latest attempt against the job I am doing.' if ask else ""
+    body = PAGE if ask else PAGE.replace(ASK_BUTTON, "").replace(ASK_BOX, "")
+    return (body.replace("{{UP}}", up).replace("{{STATION}}", top).replace("{{CARDS}}", cards)
+            .replace("{{SUMMARY}}", e(summary)).replace("{{COUNT}}", table).replace("{{PROMPT}}", e(prompt))
+            .replace("{{WHEN}}", e(clock(now().astimezone()))))
+
+
 def page():
+    """index.html: the station, the count of every day, and the newest day's answers. Each earlier day gets a page of
+    its own under days/, so that months of work stay quick to open. A question nobody has answered stays in front."""
     top = station_card()
     saved, counted = everything()
     days = tally()
-    total = {key: sum(row[key] for row in days) for key in ("delivered", "not delivered", "waiting for a person")}
-    summary = (f'{total["delivered"]} delivered \u00b7 {total["not delivered"]} not delivered'
-               + (f' \u00b7 {total["waiting for a person"]} waiting for you' if total["waiting for a person"] else ""))
-    table = ""
-    if days:
-        table = ('<table class="count"><tr><th>Day</th><th>Job</th><th>Attempts</th><th>Delivered</th><th>Not delivered</th>'
-                 '<th>Waiting for you</th></tr>' + "".join(
-                     f'<tr><td>{e(pretty(row["day"]))}</td><td>{e(row["title"] or row["job"])}</td><td>{row["attempts"]}</td>'
-                     f'<td><b>{row["delivered"]}</b></td><td>{row["not delivered"]}</td><td>{row["waiting for a person"]}</td></tr>'
-                     for row in days) + "</table>")
+    by_day = {}
+    for one in saved:
+        by_day.setdefault(day_of(one), []).append(one)
+    order = sorted(by_day, key=lambda day: (day != "unknown day", day), reverse=True)        # newest first, undated last
+    front, earlier = (order[0] if order else None), order[1:]
+    open_questions = [one for day in earlier for one in by_day[day]
+                      if one["id"] in counted and outcome(one) not in ("delivered", "not delivered")]
+    table = count_table(days, earlier)
+    uncounted = [day for day in earlier if day not in {row["day"] for row in days}]       # rehearsals and tests only
+    if uncounted:
+        table += '<p class="quiet">Earlier days with nothing counted: ' + " \u00b7 ".join(
+            f'<a href="days/{e(slug(day))}.html">{e(pretty(day))}</a>' for day in uncounted) + "</p>"
     if UNREADABLE:                                           # every saved file has been read by now
         table += f'<p class="note">{e(left_out())}</p>'
-    prompt = "" if SHARED else f'Use the Fullshift Station folder at {HOME}. Check my latest attempt against the job I am doing.'
-    cards = "".join(attempt_card(r, r["id"] in counted) for r in saved) or '<p class="quiet">Nothing checked yet.</p>'
-    body = PAGE.replace(ASK_BUTTON, "").replace(ASK_BOX, "") if SHARED else PAGE
-    (HOME / "index.html").write_text(body.replace("{{STATION}}", top).replace("{{CARDS}}", cards)
-                                     .replace("{{SUMMARY}}", e(summary)).replace("{{COUNT}}", table)
-                                     .replace("{{PROMPT}}", e(prompt))
-                                     .replace("{{WHEN}}", e(clock(now().astimezone()))), encoding="utf-8")
+    cards = "".join(attempt_card(r, r["id"] in counted) for r in open_questions + by_day.get(front, []))
+    (HOME / "index.html").write_text(filled("", top, totals(days), table, cards or '<p class="quiet">Nothing checked yet.</p>',
+                                            ask=not SHARED), encoding="utf-8")
+    for day in earlier:
+        (HOME / "days").mkdir(exist_ok=True)
+        back = (f'<section class="card"><div class="row"><h2>{e(pretty(day))}</h2>'
+                '<a href="../index.html">Back to the station</a></div></section>')
+        rows = [row for row in days if row["day"] == day]
+        (HOME / "days" / f"{slug(day)}.html").write_text(
+            filled("../", back, totals(rows), count_table(rows),
+                   "".join(attempt_card(r, r["id"] in counted, up="../") for r in by_day[day]), ask=False), encoding="utf-8")
 
 
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fullshift Station</title>
 <style>
-@font-face { font-family: Schibsted; src: url('assets/schibsted-grotesk-latin-wght-normal.woff2') format('woff2'); font-weight: 400 900; font-display: swap; }
+@font-face { font-family: Schibsted; src: url('{{UP}}assets/schibsted-grotesk-latin-wght-normal.woff2') format('woff2'); font-weight: 400 900; font-display: swap; }
 :root { --ink:#191b19; --muted:#60645f; --paper:#faf9f5; --tint:#f3f3ee; --line:#dedfd8; --accent:#ff582d; --green:#246447; --orange:#ad3913;
   --mono:'SFMono-Regular',Consolas,'Liberation Mono',monospace; font-family:Schibsted,'Helvetica Neue',Arial,sans-serif; color:var(--ink); background:#fffefa; line-height:1.5; -webkit-font-smoothing:antialiased; }
 *,*::before,*::after { box-sizing:border-box; } body,h1,h2,h3,h4,p,ul,dl,dd,figure,blockquote { margin:0; } ul { padding-left:1.15em; }
