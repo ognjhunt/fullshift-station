@@ -192,14 +192,14 @@ class Station(unittest.TestCase):
         self.assertIn("day is not known", done.stderr)
 
     def test_a_jobs_file_name_is_its_id_whatever_the_file_says_inside(self):
-        job = dict(JOB, id="Stack All The Cubes", counted_as="tower")
+        job = dict(JOB, id="Stack All The Cubes", counted_as="pallet")
         (self.home / "jobs" / "stack-all-cubes.json").write_text(json.dumps(job), encoding="utf-8")
         self.run_it("record", said=self.finding())
         day, = self.count()
         self.assertEqual(day["job"], "stack-all-cubes")
         done = self.run_it("shift")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn(",tower,", done.stdout.strip().splitlines()[1])          # the site's word for one unit is not lost
+        self.assertIn(",pallet,", done.stdout.strip().splitlines()[1])         # the site's word for one unit is not lost
 
     def test_the_page_shows_the_count(self):
         self.run_it("record", said=self.finding(attempt="run-1"))
@@ -502,6 +502,18 @@ class Station(unittest.TestCase):
         done = self.run_it("shift", "2026-12-10", "22:00-06:00")
         self.assertEqual(done.stdout.strip().splitlines()[1], "2026-12-10,1,480,1,0,1,1")
         self.assertIn("no time of day", done.stderr)
+
+    def test_a_unit_word_the_site_does_not_take_is_left_out_of_the_shift_line_and_said(self):
+        # The site's import drops the accepted and rejected counts of a line whose unit it does not know.
+        (self.home / "jobs" / "stack-all-cubes.json").write_text(json.dumps(dict(JOB, counted_as="tower")), encoding="utf-8")
+        self.run_it("record", said=self.finding())
+        done = self.run_it("shift")
+        heading, row = done.stdout.strip().splitlines()
+        self.assertEqual(heading, "date,shift,accepted,rejects,test units,test passed")
+        self.assertIn("tower", done.stderr)
+        self.assertIn("tray", done.stderr)                                     # and names the words the site does take
+        (self.home / "jobs" / "stack-all-cubes.json").write_text(json.dumps(dict(JOB, counted_as="Boxes")), encoding="utf-8")
+        self.assertIn(",Boxes,", self.run_it("shift").stdout)                  # the site reads plurals and capitals itself
 
     def test_words_from_a_log_cannot_become_page_markup(self):
         self.run_it("record", said=self.finding(claimed="<script>alert(1)</script>", because=["<img src=x onerror=1>"]))

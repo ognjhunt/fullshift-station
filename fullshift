@@ -32,6 +32,9 @@ RECORDS = HOME / "records"
 SHARED = bool(os.environ.get("FULLSHIFT_SHARED"))     # building a copy to hand to someone else
 VERDICTS = {"delivered": "Delivered", "not delivered": "Not delivered", "cannot tell": "Can\u2019t tell"}
 KINDS = ("work", "rehearsal", "test")       # only work is counted; a test is a deliberately bad case
+# The words the Fullshift site takes for one unit of work. Its import drops a line's counts when the unit is any other word.
+SITE_UNITS = ("order", "item", "box", "piece", "pallet", "part", "tray", "load", "package", "carton", "crate", "case", "tote",
+              "bottle", "bag", "towel", "tile", "shipment", "pick", "other")
 
 
 def stop(message):
@@ -326,6 +329,10 @@ def shift(words):
         stop("more than one job that day. Name one after the day: " + ", ".join(row["job"] for row in newest))
     row = newest[0]
     unit = [job_called(row["job"])["counted_as"]] if row["job"] in jobs() and job_called(row["job"]).get("counted_as") else []
+    if unit and not {str(unit[0]).strip().lower()[:-n or None] for n in (0, 1, 2)} & set(SITE_UNITS):
+        print(f'The job\'s "counted_as" is {unit[0]!r}, which is not one of the site\'s words for a unit ({", ".join(SITE_UNITS)}), '
+              "so the line leaves the unit out.", file=sys.stderr)
+        unit = []
     answered = row["delivered"] + row["not delivered"]
     names = ["date", "shift"] + ["minutes"] * bool(minutes) + ["accepted"] + ["unit"] * len(unit) + ["rejects", "test units", "test passed"]
     values = [row["day"], number or 1] + [minutes] * bool(minutes) + [row["delivered"]] + unit + [row["not delivered"], answered, row["delivered"]]
