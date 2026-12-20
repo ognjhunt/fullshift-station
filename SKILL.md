@@ -130,7 +130,7 @@ Before the first real work at a site, and again after anything about the station
 3. Check that attempt like any other and save the answer with `kind` set to `"rehearsal"`, so it is kept apart from paid work.
 4. Try the job's `test` once: the deliberately bad case. If nobody can stage it, use a moment from the rehearsal itself when the job was plainly unfinished, and check those pictures as if the attempt had ended there. Save it with `kind` set to `"test"`. The answer has to be "not delivered". If a bad case comes out as delivered, say so plainly, and count nothing until that is understood.
 
-The station is ready for work when the setup is ready, the arm check passed, one real unit was delivered, and the bad case was caught. If the rehearsal was not delivered, say so plainly with the one next step, and rehearse again once that is done.
+The station is ready for work when the setup is ready, the arm check passed, one real unit was delivered, and the bad case was caught. If the rehearsal was not delivered, say so plainly with the one next step, and rehearse again once that is done. Either way, finish by saving the station once more, so that the page's next step is the real one: after a rehearsal that is usually "put the parts back where they start".
 
 ## When a person decides
 
