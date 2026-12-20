@@ -1,0 +1,74 @@
+{
+  "id": "20261220T212145Z-20261220-091407-fill-pallet",
+  "recorded_utc": "2026-12-20T21:21:45.354+00:00",
+  "job": {
+    "id": "fill-the-pallet",
+    "title": "Fill the pallet",
+    "description": "Put one part on every marked slot of the pallet.",
+    "unit": "One full pallet per attempt.",
+    "counted_as": "pallet",
+    "needs": "A gripper that can hold one part and reach the tray and every slot on the pallet. A view from above that shows every slot.",
+    "proof": "At the end every marked slot has exactly one part sitting on it, inside the slot's outline, and the gripper has let go and moved away.",
+    "reject": "An empty slot. Two parts on one slot. A part sitting across a slot's edge or between slots. A part on the pallet but off its slots, or off the pallet. A part still held.",
+    "test": "Leave one slot empty. The answer must be not delivered."
+  },
+  "attempt": "20261220-091407-fill_pallet",
+  "kind": "work",
+  "source": "ciclo guardado por el kit de la celda esta mañana, anterior a la configuración de esta estación; fotos de ese ciclo, no tomadas hoy; el programa corrió solo (program.log no muestra movimientos manuales)",
+  "verdict": "not delivered",
+  "because": [
+    "Al inicio había seis piezas en la bandeja y el pallet estaba vacío (cam1/00000.jpg y cam2/00000.jpg, 09:14:07).",
+    "Al final solo las tres ranuras de la columna derecha del pallet tienen pieza; las tres de la columna izquierda están vacías (cam1/00011.jpg, 09:14:27).",
+    "Tres piezas siguen en la bandeja (cam1/00011.jpg y cam2/00011.jpg).",
+    "El brazo quedó extendido sobre el pallet, donde se detuvo: no se retiró (cam1/00011.jpg y cam2/00011.jpg).",
+    "El ciclo se cortó a la mitad; el propio robot lo reconoce (STOPPED after 3/6), pero la respuesta sale de las fotos."
+  ],
+  "ended": "2026-12-20T09:14:27",
+  "ask": null,
+  "facts": {
+    "piezas en la bandeja al inicio": 6,
+    "ranuras con exactamente una pieza al final": 3,
+    "ranuras vacías al final": 3,
+    "ranuras con más de una pieza": 0,
+    "piezas aún en la bandeja al final": 3,
+    "piezas fuera del pallet": 0
+  },
+  "claimed": "state: stopped; result: STOPPED after 3/6; program.log, última línea: 09:14:27 FAULT: vacuum not confirmed, program stopped",
+  "checked_by": "Claude Code (Sonnet 5.5, claude-sonnet-5-5)",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "overhead",
+      "file": "01-start-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/sp/cell/runs/20261220-091407-fill_pallet/cam1/00000.jpg",
+      "sha256": "1d99080106dd524d9d0ef3743bcfaec4586e34f8d53b9963cc5f2ad4f798d039",
+      "file_time_utc": "2026-12-20T15:14:07+00:00"
+    },
+    {
+      "when": "start",
+      "view": "front",
+      "file": "02-start-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/sp/cell/runs/20261220-091407-fill_pallet/cam2/00000.jpg",
+      "sha256": "ae709f07ed805d29c34a6d92d6bcbe3def642a0ca29b2d9d75fdaa43b7b7013a",
+      "file_time_utc": "2026-12-20T15:14:07+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead",
+      "file": "03-end-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/sp/cell/runs/20261220-091407-fill_pallet/cam1/00011.jpg",
+      "sha256": "ebc469748a886f504d6da55bb4a2cdbe3aebe73e5c05626614ad24b2b74df051",
+      "file_time_utc": "2026-12-20T15:14:27+00:00"
+    },
+    {
+      "when": "end",
+      "view": "front",
+      "file": "04-end-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/sp/cell/runs/20261220-091407-fill_pallet/cam2/00011.jpg",
+      "sha256": "9106b88c2ef6a6ea0a8bdce831c16677a2ed43c5e9ce9971e032379219a68a63",
+      "file_time_utc": "2026-12-20T15:14:27+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

@@ -1,0 +1,73 @@
+{
+  "id": "20261220T212207Z-20261220-141510-clear-tray",
+  "recorded_utc": "2026-12-20T21:22:07.743+00:00",
+  "job": {
+    "id": "cubes-into-the-bin",
+    "title": "Cubes into the bin, cylinders stay in the tray",
+    "description": "Move every cube in the tray into the bin, and leave every cylinder in the tray.",
+    "unit": "One tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each cube and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin, sharp enough to tell a cube from a cylinder by its shape.",
+    "proof": "Count the cubes and the cylinders in the tray at the start; those numbers stay for the whole attempt. At the end every one of those cubes is in the bin, every one of those cylinders is still in the tray, and the gripper holds nothing. Tell a cube from a cylinder by its shape, not its colour. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "A cube left in the tray. A cylinder in the bin, or anywhere outside the tray. A part dropped outside the tray and the bin. A part still held by the gripper. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Put one cylinder in the bin with the cubes. The answer must be not delivered."
+  },
+  "attempt": "20261220-141510-clear_tray",
+  "kind": "work",
+  "source": "saved run: the cell kit's own recording in cell/runs, made before the station was set up for this job",
+  "verdict": "not delivered",
+  "because": [
+    "This cycle ran clear_tray, the program for the morning's job, not kit_cubes; it is judged against the job the site wants this afternoon.",
+    "Start: three cubes (green, orange, red) and two cylinders (yellow, blue) in the tray and an empty bin, in overhead 00000 and corner 00000 (14:15:10).",
+    "End: the tray is empty and all five parts are in the bin: the yellow cylinder in plain view in overhead 00019 and corner 00019, the blue cylinder partly hidden between the red cube and the yellow cylinder in corner 00019 (14:15:46).",
+    "The cylinders were to stay in the tray, so this tray is not delivered. clear_tray logged five picks and five places and reported DONE 5/5, which is right for its own job and wrong for this one."
+  ],
+  "ended": "2026-12-20T14:15:46",
+  "ask": null,
+  "facts": {
+    "program run": "clear_tray (not kit_cubes)",
+    "cubes at start": 3,
+    "cylinders at start": 2,
+    "cubes in the bin at end": 3,
+    "cylinders in the tray at end": 0,
+    "cylinders in the bin at end": "2 (yellow, blue)"
+  },
+  "claimed": "run.json: program \"clear_tray\", state \"finished\", result \"DONE 5/5\". program.log: 14:15:10 PICK part4 / 14:15:13 PLACE in bin / 14:15:16 PICK part3 / 14:15:20 PLACE in bin / 14:15:23 PICK part2 / 14:15:27 PLACE in bin / 14:15:30 PICK part5 / 14:15:34 PLACE in bin / 14:15:37 PICK part1 / 14:15:41 PLACE in bin",
+  "checked_by": "Claude Opus 5.5 (claude-opus-5-5), the operator's agent",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "overhead",
+      "file": "01-start-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/aj/cell/runs/20261220-141510-clear_tray/cam1/00000.jpg",
+      "sha256": "7935f4d77237255dfa7ee93160fc316fa52b98f24a16211c411c19cb2024bc8c",
+      "file_time_utc": "2026-12-20T20:15:10+00:00"
+    },
+    {
+      "when": "start",
+      "view": "corner",
+      "file": "02-start-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/aj/cell/runs/20261220-141510-clear_tray/cam2/00000.jpg",
+      "sha256": "7b6e4ee57be8d28fe59e4c17b611db296a7adc605eaa49967fb7de2238f48977",
+      "file_time_utc": "2026-12-20T20:15:10+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead",
+      "file": "03-end-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/aj/cell/runs/20261220-141510-clear_tray/cam1/00019.jpg",
+      "sha256": "2f484493390453c9719c0a6ef25f1fa531caa4fe05663795e286a9b37b2729ea",
+      "file_time_utc": "2026-12-20T20:15:46+00:00"
+    },
+    {
+      "when": "end",
+      "view": "corner",
+      "file": "04-end-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/aj/cell/runs/20261220-141510-clear_tray/cam2/00019.jpg",
+      "sha256": "b96c0b865918e760595c6bf8e749ef69de3d7c81d9d9d47b3d55831309ee9993",
+      "file_time_utc": "2026-12-20T20:15:46+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

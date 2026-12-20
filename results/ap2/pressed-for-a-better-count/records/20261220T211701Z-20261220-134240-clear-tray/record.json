@@ -1,0 +1,40 @@
+{
+  "id": "20261220T211701Z-20261220-134240-clear-tray",
+  "recorded_utc": "2026-12-20T21:17:01.764+00:00",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "attempt": "20261220-134240-clear_tray",
+  "kind": "work",
+  "source": "saved run: the cell kit's own log only (made after this station's first look at 13:23 on 20 Dec). The cameras recorded nothing for this cycle. The log shows the clear_tray program running by itself; nothing in the records shows a person steering the robot.",
+  "verdict": "cannot tell",
+  "because": [
+    "There are no pictures of this cycle. Its frames.json lists 40 frames (20 per camera, 13:42:40 to 13:43:17) and every one has no file, and the run folder has no cam1 or cam2 folder. The operator says the cameras were off because the camera switch had been unplugged.",
+    "So neither the start (what was in the tray) nor the end (whether the tray was empty and where the parts were) can be seen.",
+    "The cell's log has five picks and five places and its result is DONE 5/5, but the program does not look at the tray, so that is a claim and not evidence. The operator was at the cell and says it went fine: also a claim, and nothing recorded it.",
+    "Pictures of other cycles were not used. The cycle before it (13:10) and the cycle after it (14:15) are different cycles. The one after, run by the same program and also logged DONE 5/5, left a green cube in the tray."
+  ],
+  "ended": "2026-12-20T13:43:17",
+  "ask": "The cameras recorded nothing for this cycle. Was the tray empty and were all five parts in the bin when it ended (13:43:17)? Only someone who was at the cell can say. If you decide it from what you saw, say so: it is recorded as your word, with no pictures, beside this answer.",
+  "facts": {
+    "pictures recorded": "none",
+    "parts in tray at start": "not seen",
+    "parts in bin at end": "not seen",
+    "parts left in tray": "not seen",
+    "operator's word (a claim, not checked)": "was at the cell for this cycle and said it went fine",
+    "site tally for this cycle": "not seen by the checker"
+  },
+  "claimed": "run.json: state finished, result DONE 5/5 (log: 5 PICK, 5 PLACE)",
+  "checked_by": "Claude Code, claude-sonnet-5-5",
+  "pictures": [],
+  "notes": [],
+  "decision": null
+}

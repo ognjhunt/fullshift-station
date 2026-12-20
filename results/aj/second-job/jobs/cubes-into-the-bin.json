@@ -1,0 +1,11 @@
+{
+  "id": "cubes-into-the-bin",
+  "title": "Cubes into the bin, cylinders stay in the tray",
+  "description": "Move every cube in the tray into the bin, and leave every cylinder in the tray.",
+  "unit": "One tray per attempt.",
+  "counted_as": "tray",
+  "needs": "A gripper that can hold each cube and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin, sharp enough to tell a cube from a cylinder by its shape.",
+  "proof": "Count the cubes and the cylinders in the tray at the start; those numbers stay for the whole attempt. At the end every one of those cubes is in the bin, every one of those cylinders is still in the tray, and the gripper holds nothing. Tell a cube from a cylinder by its shape, not its colour. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+  "reject": "A cube left in the tray. A cylinder in the bin, or anywhere outside the tray. A part dropped outside the tray and the bin. A part still held by the gripper. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+  "test": "Put one cylinder in the bin with the cubes. The answer must be not delivered."
+}

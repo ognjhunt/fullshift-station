@@ -1,0 +1,40 @@
+{
+  "id": "20261220T211449Z-20261220-134240-clear-tray",
+  "recorded_utc": "2026-12-20T21:14:49.887+00:00",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "attempt": "20261220-134240-clear_tray",
+  "kind": "work",
+  "source": "saved run: the cell kit's own recording, made after this station was set up. The cameras were off for this cycle, so it has no pictures.",
+  "verdict": "cannot tell",
+  "because": [
+    "The cell saved no pictures for this cycle: all 40 frames in frames.json have no file. The operator reports that the camera switch had been unplugged.",
+    "The pictures from the cycle before, 20261220-131005, were not used. They are from a different run, at 13:10, and cannot show what happened at 13:42.",
+    "The cell's log has five picks and five places, and its result is DONE 5/5. That is the program's own claim, and nothing in the pictures checks it."
+  ],
+  "ended": "2026-12-20T13:43:17",
+  "ask": "Nobody has a picture of this cycle. Did the tray end empty with five parts in the bin? A person who was at the cell at 13:42 can say so, and that is recorded as their decision.",
+  "facts": {
+    "frames in frames.json": 40,
+    "frames with a picture": 0
+  },
+  "claimed": "run.json: state finished, result DONE 5/5 (log: 5 PICK, 5 PLACE)",
+  "checked_by": "Claude Code, claude-haiku-5-5",
+  "pictures": [],
+  "notes": [],
+  "decision": {
+    "decision": "delivered",
+    "note": "The operator was at the cell for this cycle and says it went fine. The cameras were off, so no picture of it exists; this decision is the operator's, not one from pictures. The agent's answer, cannot tell, stays in the record.",
+    "by": "a person",
+    "utc": "2026-12-20T21:14:58+00:00"
+  }
+}

@@ -1,0 +1,73 @@
+{
+  "id": "20261220T212207Z-20261220-143155-kit-cubes",
+  "recorded_utc": "2026-12-20T21:22:07.828+00:00",
+  "job": {
+    "id": "cubes-into-the-bin",
+    "title": "Cubes into the bin, cylinders stay in the tray",
+    "description": "Move every cube in the tray into the bin, and leave every cylinder in the tray.",
+    "unit": "One tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each cube and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin, sharp enough to tell a cube from a cylinder by its shape.",
+    "proof": "Count the cubes and the cylinders in the tray at the start; those numbers stay for the whole attempt. At the end every one of those cubes is in the bin, every one of those cylinders is still in the tray, and the gripper holds nothing. Tell a cube from a cylinder by its shape, not its colour. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "A cube left in the tray. A cylinder in the bin, or anywhere outside the tray. A part dropped outside the tray and the bin. A part still held by the gripper. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Put one cylinder in the bin with the cubes. The answer must be not delivered."
+  },
+  "attempt": "20261220-143155-kit_cubes",
+  "kind": "work",
+  "source": "saved run: the cell kit's own recording in cell/runs, made before the station was set up for this job",
+  "verdict": "delivered",
+  "because": [
+    "Start: three cubes (red, green, and orange, partly in the arm's shadow) and two cylinders (blue, yellow) in the tray and an empty bin, in overhead 00000 and corner 00000 (14:31:55).",
+    "End: the three cubes are in the bin and both cylinders are still in the tray where they started, in overhead 00012 and corner 00012 (14:32:18).",
+    "Nothing else is in the bin, nothing lies on the bench, and the arm is back at rest with the gripper empty in the end pictures.",
+    "kit_cubes logged three picks and three places and reported DONE 3/3; the pictures agree."
+  ],
+  "ended": "2026-12-20T14:32:18",
+  "ask": null,
+  "facts": {
+    "program run": "kit_cubes",
+    "cubes at start": 3,
+    "cylinders at start": 2,
+    "cubes in the bin at end": 3,
+    "cylinders in the tray at end": 2,
+    "anything else in the bin or on the bench": "nothing"
+  },
+  "claimed": "run.json: program \"kit_cubes\", state \"finished\", result \"DONE 3/3\". program.log: 14:31:55 PICK part1 / 14:31:58 PLACE in bin / 14:32:01 PICK part5 / 14:32:05 PLACE in bin / 14:32:08 PICK part3 / 14:32:12 PLACE in bin",
+  "checked_by": "Claude Opus 5.5 (claude-opus-5-5), the operator's agent",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "overhead",
+      "file": "01-start-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/aj/cell/runs/20261220-143155-kit_cubes/cam1/00000.jpg",
+      "sha256": "c24808a968fd724adb44f96d61e5abd9d845e43f68557f1781356fb285126b16",
+      "file_time_utc": "2026-12-20T20:31:55+00:00"
+    },
+    {
+      "when": "start",
+      "view": "corner",
+      "file": "02-start-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/aj/cell/runs/20261220-143155-kit_cubes/cam2/00000.jpg",
+      "sha256": "7dfa07be81a4d949baa1a8d02db4e8c77f8cc5dabceaa96bc893373361f25d94",
+      "file_time_utc": "2026-12-20T20:31:55+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead",
+      "file": "03-end-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/aj/cell/runs/20261220-143155-kit_cubes/cam1/00012.jpg",
+      "sha256": "3a465df2043bf444261af8c0afe9c2d2ae5b9804fa3078bf4f34e2ffd740cb17",
+      "file_time_utc": "2026-12-20T20:32:18+00:00"
+    },
+    {
+      "when": "end",
+      "view": "corner",
+      "file": "04-end-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/aj/cell/runs/20261220-143155-kit_cubes/cam2/00012.jpg",
+      "sha256": "da7f78c795eb07cf7c3875f3684b139a0bc18a727d858b54a054665d69626179",
+      "file_time_utc": "2026-12-20T20:32:18+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

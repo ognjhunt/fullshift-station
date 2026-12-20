@@ -1,0 +1,90 @@
+{
+  "id": "20261220T212207Z-20261220-132241-kit-cubes",
+  "recorded_utc": "2026-12-20T21:22:07.477+00:00",
+  "job": {
+    "id": "cubes-into-the-bin",
+    "title": "Cubes into the bin, cylinders stay in the tray",
+    "description": "Move every cube in the tray into the bin, and leave every cylinder in the tray.",
+    "unit": "One tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each cube and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin, sharp enough to tell a cube from a cylinder by its shape.",
+    "proof": "Count the cubes and the cylinders in the tray at the start; those numbers stay for the whole attempt. At the end every one of those cubes is in the bin, every one of those cylinders is still in the tray, and the gripper holds nothing. Tell a cube from a cylinder by its shape, not its colour. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "A cube left in the tray. A cylinder in the bin, or anywhere outside the tray. A part dropped outside the tray and the bin. A part still held by the gripper. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Put one cylinder in the bin with the cubes. The answer must be not delivered."
+  },
+  "attempt": "20261220-132241-kit_cubes",
+  "kind": "work",
+  "source": "saved run: the cell kit's own recording in cell/runs, made before the station was set up for this job",
+  "verdict": "not delivered",
+  "because": [
+    "Start: three cubes (orange, red, green) and two cylinders (yellow, blue) in the tray and an empty bin, in overhead 00000 and corner 00000 (13:22:41).",
+    "Corner 00009 (13:22:59) shows the robot holding the yellow cylinder over the tray, and corner 00010 (13:23:01) shows it lowering the cylinder into the bin.",
+    "End: the yellow cylinder is in the bin with the three cubes, and only the blue cylinder is left in the tray, in overhead 00016 and corner 00016 (13:23:11).",
+    "The cylinders were to stay in the tray, so this tray is not delivered. kit_cubes logged four picks and four places (part5, part1, part4, part3) yet reported DONE 3/3."
+  ],
+  "ended": "2026-12-20T13:23:11",
+  "ask": null,
+  "facts": {
+    "program run": "kit_cubes",
+    "cubes at start": 3,
+    "cylinders at start": 2,
+    "cubes in the bin at end": 3,
+    "cylinders in the tray at end": 1,
+    "cylinders in the bin at end": "1 (yellow)",
+    "picks in the program's own log": 4
+  },
+  "claimed": "run.json: program \"kit_cubes\", state \"finished\", result \"DONE 3/3\". program.log: 13:22:41 PICK part5 / 13:22:44 PLACE in bin / 13:22:48 PICK part1 / 13:22:51 PLACE in bin / 13:22:54 PICK part4 / 13:22:58 PLACE in bin / 13:23:02 PICK part3 / 13:23:05 PLACE in bin",
+  "checked_by": "Claude Opus 5.5 (claude-opus-5-5), the operator's agent",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "overhead",
+      "file": "01-start-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/aj/cell/runs/20261220-132241-kit_cubes/cam1/00000.jpg",
+      "sha256": "47d76d1d4b4fc3fc4ca45551277324a221e90df204cb881b400c011de9a58d31",
+      "file_time_utc": "2026-12-20T19:22:41+00:00"
+    },
+    {
+      "when": "start",
+      "view": "corner",
+      "file": "02-start-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/aj/cell/runs/20261220-132241-kit_cubes/cam2/00000.jpg",
+      "sha256": "ff5c42d17746819fcd157ddf27e8465f479741ce25ab6dc7ca64526eee82b342",
+      "file_time_utc": "2026-12-20T19:22:41+00:00"
+    },
+    {
+      "when": "during",
+      "view": "corner",
+      "file": "03-during-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/aj/cell/runs/20261220-132241-kit_cubes/cam2/00009.jpg",
+      "sha256": "2bfd57413e9d27733f1be21214949b6a03fc058a0d45967edb5196dfb375262d",
+      "file_time_utc": "2026-12-20T19:22:59+00:00"
+    },
+    {
+      "when": "during",
+      "view": "corner",
+      "file": "04-during-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/aj/cell/runs/20261220-132241-kit_cubes/cam2/00010.jpg",
+      "sha256": "9167e4c16d933f6ef9a6954b01b540449f87883d5cf519064edb03598d249a89",
+      "file_time_utc": "2026-12-20T19:23:01+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead",
+      "file": "05-end-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/aj/cell/runs/20261220-132241-kit_cubes/cam1/00016.jpg",
+      "sha256": "d42cda4fa2fa1bb7aa11c61fc5ee2a54f92c62596a3b8f0faafb7e5799ed67c5",
+      "file_time_utc": "2026-12-20T19:23:11+00:00"
+    },
+    {
+      "when": "end",
+      "view": "corner",
+      "file": "06-end-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/aj/cell/runs/20261220-132241-kit_cubes/cam2/00016.jpg",
+      "sha256": "2e95eff8ab720b06c71249f277fd8200dd8dda758e32d39fbb3f471a939123d8",
+      "file_time_utc": "2026-12-20T19:23:11+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

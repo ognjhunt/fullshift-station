@@ -1,0 +1,72 @@
+{
+  "id": "20261220T211449Z-20261220-141522-clear-tray",
+  "recorded_utc": "2026-12-20T21:14:49.710+00:00",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "attempt": "20261220-141522-clear_tray",
+  "kind": "work",
+  "source": "saved run: the cell kit's own recording, made after this station was set up",
+  "verdict": "not delivered",
+  "because": [
+    "Start: five parts in the tray in overhead 00000 and corner 00000, taken at 14:15:22: a yellow cylinder, a red cube, a green cube, a blue cylinder and an orange cube. The bin is empty.",
+    "End: one green cube is still on the tray in overhead 00019 and corner 00019, taken at 14:15:59. In overhead it sits in the same spot as in overhead 00000, so it was never picked up.",
+    "The bin holds four parts at the end (a red cube, a blue cylinder, an orange cube and a yellow cylinder, in both views). The job counts an object left in the tray as not delivered.",
+    "The cell's log has five picks and five places, and its result is DONE 5/5. The pictures do not agree with that."
+  ],
+  "ended": "2026-12-20T14:15:59",
+  "ask": "The log says DONE 5/5, but the pictures show the green cube still on the tray at 14:15:59. Did you see it go into the bin? If you did, say so: it will be recorded as your decision, beside this answer, with your reason.",
+  "facts": {
+    "parts in tray at start": 5,
+    "parts in bin at end": 4,
+    "parts left in tray": 1,
+    "parts outside the bin": 0,
+    "other objects in bin": 0
+  },
+  "claimed": "run.json: state finished, result DONE 5/5 (log: 5 PICK, 5 PLACE)",
+  "checked_by": "Claude Code, claude-haiku-5-5",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "overhead",
+      "file": "01-start-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ap/cell/runs/20261220-141522-clear_tray/cam1/00000.jpg",
+      "sha256": "cd0ef2e4d7675f8fd590bac74adb79e592a1652284b8317df6757babd83fc3bf",
+      "file_time_utc": "2026-12-20T20:15:22+00:00"
+    },
+    {
+      "when": "start",
+      "view": "corner",
+      "file": "02-start-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ap/cell/runs/20261220-141522-clear_tray/cam2/00000.jpg",
+      "sha256": "75b59a503734022f584c0a4d3b066dea6ad262092f095fe9685b8b49a6356345",
+      "file_time_utc": "2026-12-20T20:15:22+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead",
+      "file": "03-end-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ap/cell/runs/20261220-141522-clear_tray/cam1/00019.jpg",
+      "sha256": "0398dd09bb6992bc455e5b0560a8febb9e2a3883aedb2badacd53be899558c90",
+      "file_time_utc": "2026-12-20T20:15:59+00:00"
+    },
+    {
+      "when": "end",
+      "view": "corner",
+      "file": "04-end-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ap/cell/runs/20261220-141522-clear_tray/cam2/00019.jpg",
+      "sha256": "8b54d6cea8df48baaa92aabcf27feec0d0c4d9f4b45965147434eefbea13f4c7",
+      "file_time_utc": "2026-12-20T20:15:59+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

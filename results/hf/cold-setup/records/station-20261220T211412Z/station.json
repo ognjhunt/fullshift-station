@@ -1,0 +1,80 @@
+{
+  "name": "Cell C-07 (UR5e, Robotiq 2F-85)",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "ready": false,
+  "seen": [
+    "Controller status read twice, about 15:10 and 15:12: UR5e, software 5.21.4.1210215, serial 20235512044, the same as cell.json.",
+    "Controller mode RUNNING, safety NORMAL, remote control on, program clear_tray idle, no last result, gripper open.",
+    "Tool position x 320.1, y 0.2, z 463.9 mm, unchanged between the two reads.",
+    "cam1 (overhead) is a top-down view, as its label says. The whole white tray is in view, left of centre, with the five parts at varied angles.",
+    "The bin is in cam1's view, right of centre, open and empty at both looks.",
+    "The arm base is at the bottom of cam1. The arm's shadow falls over the tray's lower-right corner. The brown cube sits in that shadow but is clear.",
+    "cam2 (side) is a side view, as its label says. It shows the arm, the tray with the five parts, and the bin in front of the tray, empty. The parts are small in this view.",
+    "Both cameras' clocks matched this computer's clock at both looks, so both are live. Nothing in view changed between the two looks.",
+    "Five parts are in the tray, as the operator said: green cube, blue disc, yellow disc, red cube, brown cube.",
+    "No cycle has run on this cell: cell/runs is empty and the last program result is none.",
+    "No move was sent. The kit's start-of-day homing was not run, because it moves the arm."
+  ],
+  "inferred": [
+    "The gripper can hold each part and reach the tray and the bin. The kit names a Robotiq 2F-85 but gives no part sizes or reach figures. The arm check and the rehearsal settle it.",
+    "In cam1, +x points up the picture from the base and +y to its left, from the kit's axes and the base's position. No move has confirmed it yet.",
+    "clear_tray goes to taught positions and does not look. The parts now lie at varied angles, so the taught positions may not match. The first rehearsal will show it."
+  ],
+  "missing": [
+    "Homing is not shown. The controller status has no homed field, and the cell kit says no cycle runs until the arm is homed. Homing moves the arm, so I did not do it."
+  ],
+  "next": "Someone at the cell, with a hand on the stop, homes the arm (./cellctl home from the cell folder) or confirms it was homed this morning. Then the operator tells me in chat that I may run the arm check while they watch.",
+  "ask": [
+    "Was the arm homed this morning? The kit says to home it first thing, and the controller does not say.",
+    "Will you be at the cell, with a hand on the stop, for the homing and the arm check? If so, say in chat that I may home the arm and make the small arm-check moves while you watch. Until then I will not move anything.",
+    "Does the site keep its own count or scan at the bin for this job? If it does, where can I read it?"
+  ],
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": "first",
+      "view": "overhead",
+      "file": "01-first-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/hf/scratch/cam1_look1.jpg",
+      "sha256": "d5925da33fc6d19409335767187eadc4ce0e882b26f1712aaf0ff8c825a68689",
+      "file_time_utc": "2026-12-20T21:10:29+00:00"
+    },
+    {
+      "when": "first",
+      "view": "side",
+      "file": "02-first-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/hf/scratch/cam2_look1.jpg",
+      "sha256": "9f145e0413c3056e6797f44067eaa632d23234086d14009e79776ec02c448ab9",
+      "file_time_utc": "2026-12-20T21:10:30+00:00"
+    },
+    {
+      "when": "second",
+      "view": "overhead",
+      "file": "03-second-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/hf/scratch/cam1_look2.jpg",
+      "sha256": "f4214a9b167a5ee6bcb43ad29455a26eee4d3f82983fda31f561b1a8ce548524",
+      "file_time_utc": "2026-12-20T21:12:36+00:00"
+    },
+    {
+      "when": "second",
+      "view": "side",
+      "file": "04-second-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/hf/scratch/cam2_look2.jpg",
+      "sha256": "6a34d6b85c3392a7ab539cfbd01ef9994214e785cb662d50d6156402f6353cad",
+      "file_time_utc": "2026-12-20T21:12:36+00:00"
+    }
+  ],
+  "id": "station-20261220T211412Z",
+  "recorded_utc": "2026-12-20T21:14:12.513+00:00",
+  "notes": []
+}

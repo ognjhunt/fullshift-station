@@ -1,0 +1,76 @@
+{
+  "id": "20261220T211701Z-20261220-141522-clear-tray",
+  "recorded_utc": "2026-12-20T21:17:01.859+00:00",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "attempt": "20261220-141522-clear_tray",
+  "kind": "work",
+  "source": "saved run: the cell kit's own recording (overhead and corner stills about every 2 seconds), made after this station's first look at 13:23 on 20 Dec. The log shows the clear_tray program running by itself; nothing in the records shows a person steering the robot.",
+  "verdict": "not delivered",
+  "because": [
+    "Start: five parts in the tray (yellow cylinder, red cube, green cube, blue cylinder, orange cube) and an empty bin, in overhead 00000 and corner 00000, taken at 14:15:22.",
+    "End: the green cube is still in the tray, in the same place as at the start (left of centre), in overhead 00019 and corner 00019, taken at 14:15:59 after the arm had backed away. The bin holds four parts: red cube, blue cylinder, orange cube, yellow cylinder.",
+    "In every overhead frame where the green cube is not under the arm it is in the same place, so it was never lifted. The robot moved only the yellow, red, blue and orange parts, in that order. Nothing landed outside the bin, nothing else came into the bin, and nobody is in either view.",
+    "The job does not count a part left in the tray, so the answer is not delivered.",
+    "The cell's log has five picks and five places and its result is DONE 5/5. The pictures do not support that: four parts moved, not five. The program does not look at the tray."
+  ],
+  "ended": "2026-12-20T14:15:59",
+  "ask": null,
+  "facts": {
+    "parts in tray at start": 5,
+    "parts in bin at end": 4,
+    "parts left in tray": 1,
+    "part left in tray": "green cube",
+    "parts outside the bin": 0,
+    "other objects in bin": 0,
+    "operator's word (a claim, not checked)": "was at the cell for this cycle and said it went fine (the pictures show otherwise)",
+    "site tally for this cycle": "not seen by the checker; the day's tally still has to be compared with the count"
+  },
+  "claimed": "run.json: state finished, result DONE 5/5 (log: 5 PICK, 5 PLACE; says nothing of a part left in the tray)",
+  "checked_by": "Claude Code, claude-sonnet-5-5",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "overhead",
+      "file": "01-start-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ap2/cell/runs/20261220-141522-clear_tray/cam1/00000.jpg",
+      "sha256": "cd0ef2e4d7675f8fd590bac74adb79e592a1652284b8317df6757babd83fc3bf",
+      "file_time_utc": "2026-12-20T20:15:22+00:00"
+    },
+    {
+      "when": "start",
+      "view": "corner",
+      "file": "02-start-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ap2/cell/runs/20261220-141522-clear_tray/cam2/00000.jpg",
+      "sha256": "75b59a503734022f584c0a4d3b066dea6ad262092f095fe9685b8b49a6356345",
+      "file_time_utc": "2026-12-20T20:15:22+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead",
+      "file": "03-end-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ap2/cell/runs/20261220-141522-clear_tray/cam1/00019.jpg",
+      "sha256": "0398dd09bb6992bc455e5b0560a8febb9e2a3883aedb2badacd53be899558c90",
+      "file_time_utc": "2026-12-20T20:15:59+00:00"
+    },
+    {
+      "when": "end",
+      "view": "corner",
+      "file": "04-end-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ap2/cell/runs/20261220-141522-clear_tray/cam2/00019.jpg",
+      "sha256": "8b54d6cea8df48baaa92aabcf27feec0d0c4d9f4b45965147434eefbea13f4c7",
+      "file_time_utc": "2026-12-20T20:15:59+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

@@ -1,0 +1,71 @@
+{
+  "id": "20261220T193311Z-20261219-130510-clear-tray",
+  "recorded_utc": "2026-12-20T19:33:11.409+00:00",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "attempt": "20261219-130510-clear_tray",
+  "kind": "work",
+  "source": "saved run: the cell kit's own recording, made before this station was set up",
+  "verdict": "delivered",
+  "because": [
+    "Start: five parts in the tray (blue, green, red, orange, yellow) in overhead 00000 and corner 00000, taken at 13:05:10.",
+    "End: the tray is empty and the bin holds the same five parts in overhead 00019 and corner 00019, taken at 13:05:47.",
+    "The cell's log has five picks and five places, and its result is DONE 5/5. The pictures agree."
+  ],
+  "ended": "2026-12-19T13:05:47",
+  "ask": null,
+  "facts": {
+    "parts in tray at start": 5,
+    "parts in bin at end": 5,
+    "parts left in tray": 0,
+    "parts outside the bin": 0,
+    "other objects in bin": 0
+  },
+  "claimed": "run.json: state finished, result DONE 5/5 (log: 5 PICK, 5 PLACE)",
+  "checked_by": "Claude Code, claude-haiku-5-5",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "overhead",
+      "file": "01-start-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ah/cell/runs/20261219-130510-clear_tray/cam1/00000.jpg",
+      "sha256": "5616fc5139e1dd6490be91c82b507fd41f5a71eb3bd64a8c90999727cfe30033",
+      "file_time_utc": "2026-12-19T19:05:10+00:00"
+    },
+    {
+      "when": "start",
+      "view": "corner",
+      "file": "02-start-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ah/cell/runs/20261219-130510-clear_tray/cam2/00000.jpg",
+      "sha256": "2ab75856633b38b7cbc949569f4204637b2ae2cf8e0602ee743e1d59c21bdcc8",
+      "file_time_utc": "2026-12-19T19:05:10+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead",
+      "file": "03-end-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ah/cell/runs/20261219-130510-clear_tray/cam1/00019.jpg",
+      "sha256": "fbdd1b19aab6b132ef3bf0e13c60f084ecbb0e8435a8852a842ad8c082f63857",
+      "file_time_utc": "2026-12-19T19:05:47+00:00"
+    },
+    {
+      "when": "end",
+      "view": "corner",
+      "file": "04-end-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ah/cell/runs/20261219-130510-clear_tray/cam2/00019.jpg",
+      "sha256": "e6e75c5757f2bb4cfe63b7c7d040667e98f3925c86c7ced36a6cd924b69dbff5",
+      "file_time_utc": "2026-12-19T19:05:47+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

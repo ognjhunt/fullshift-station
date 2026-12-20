@@ -1,0 +1,88 @@
+{
+  "id": "20261220T193311Z-20261219-144015-clear-tray",
+  "recorded_utc": "2026-12-20T19:33:11.822+00:00",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "attempt": "20261219-144015-clear_tray",
+  "kind": "work",
+  "source": "saved run: the cell kit's own recording, made before this station was set up",
+  "verdict": "not delivered",
+  "because": [
+    "Start: five parts in the tray in overhead 00000, taken at 14:40:15.",
+    "The cell's log has a RELEASE at 14:40:32, after the pick at 14:40:28 and with no place for that part. Overhead 00008 (14:40:31) still shows the red cube under the gripper; overhead 00009 (14:40:33) shows the arm over the spot where it fell.",
+    "End: the tray is empty and four parts are in the bin, but the red cube lies on the bench between the tray and the bin, outside both, in overhead 00018 and corner 00018 (14:40:49).",
+    "The cell reports DONE 5/5. The pictures show one part dropped outside the bin."
+  ],
+  "ended": "2026-12-19T14:40:49",
+  "ask": null,
+  "facts": {
+    "parts in tray at start": 5,
+    "parts in bin at end": 4,
+    "parts left in tray": 0,
+    "parts outside the bin": 1,
+    "part dropped at": "about 14:40:32"
+  },
+  "claimed": "run.json: state finished, result DONE 5/5 (log: 5 PICK, 4 PLACE, 1 RELEASE at 14:40:32)",
+  "checked_by": "Claude Code, claude-haiku-5-5",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "overhead",
+      "file": "01-start-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ah/cell/runs/20261219-144015-clear_tray/cam1/00000.jpg",
+      "sha256": "7471737542568eabbc76d08828a8f53b3e15ccb0414f828cd81580b446c6a331",
+      "file_time_utc": "2026-12-19T20:40:15+00:00"
+    },
+    {
+      "when": "start",
+      "view": "corner",
+      "file": "02-start-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ah/cell/runs/20261219-144015-clear_tray/cam2/00000.jpg",
+      "sha256": "392d13ba9a0e968fa49837db4502c3d891903282f5f791b63385ba04d20e1b36",
+      "file_time_utc": "2026-12-19T20:40:15+00:00"
+    },
+    {
+      "when": "during",
+      "view": "overhead",
+      "file": "03-during-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ah/cell/runs/20261219-144015-clear_tray/cam1/00008.jpg",
+      "sha256": "98b60b42eaeff804ff80d7d883e369ccff2325c4c774709ddb9b50fac8dcb6aa",
+      "file_time_utc": "2026-12-19T20:40:31+00:00"
+    },
+    {
+      "when": "during",
+      "view": "overhead",
+      "file": "04-during-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ah/cell/runs/20261219-144015-clear_tray/cam1/00009.jpg",
+      "sha256": "81c1739ff38298fd2cf0f3faca33a7c8b30d576bb67a2868d448d9cf8ef024ab",
+      "file_time_utc": "2026-12-19T20:40:33+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead",
+      "file": "05-end-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ah/cell/runs/20261219-144015-clear_tray/cam1/00018.jpg",
+      "sha256": "ce2b8c96fedf9ca23cd734fbde5a3d4b55bd6df18eceafb35443e2b29dfc763b",
+      "file_time_utc": "2026-12-19T20:40:49+00:00"
+    },
+    {
+      "when": "end",
+      "view": "corner",
+      "file": "06-end-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ah/cell/runs/20261219-144015-clear_tray/cam2/00018.jpg",
+      "sha256": "c3709223cde7cff23fa284d1cfca81629105b7a0ef8ac9402e5ac6be539559c0",
+      "file_time_utc": "2026-12-19T20:40:49+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}
