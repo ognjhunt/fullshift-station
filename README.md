@@ -1,25 +1,60 @@
 # Fullshift Station
 
-A folder you hand to your own agent (Codex, Claude Code or another one) on the computer next to your robot. The agent reads the job in plain words, looks at what the cameras show, and gives an honest answer: delivered, not delivered, or cannot tell.
+A small folder that your own AI agent uses, on the computer next to your robot, to get your station ready for a job and to give an honest answer on each attempt: delivered, not delivered, or cannot tell. It checks the work. It does not teach or drive your robot.
 
-**Use it.** Open your agent in this folder, or tell it "use the Fullshift Station folder at" followed by this folder's path. Then ask in plain words:
+## What you need
 
-- "Set up my station for the stack-all-cubes job."
-- "Check that my arm goes where it's told." (It asks before anything moves.)
-- "Rehearse the job once."
-- "Check my latest run against the stack-all-cubes job."
-- "I looked myself: that one is delivered." or "Not delivered, there were six cubes."
-- "How many did it do today?"
-- "Pack up the results for the site."
+- **A robot that can already attempt the job** with its own software. Your robot's software does the work; Fullshift checks the result.
+- **Cameras that see the work area.** Most jobs need two views, such as one from above and one from the side.
+- **A computer next to the robot** (Mac, Windows or Linux) with Python 3.
+- **An AI agent on that computer** that can run commands and look at pictures, such as [Claude Code](https://claude.com/claude-code) or [Codex](https://openai.com/codex). The agent does the looking and the judging, so you do need one, and it runs on your own plan with its maker.
 
-**See results.** Open `index.html`. Every answer sits beside the pictures it rests on.
+No agent yet? Install one of those and sign in. That is the only thing to install.
 
-**Add a job.** Copy a file in `jobs/` and rewrite it in plain words. No code changes.
+## The first day
 
-**Another computer or robot.** Ask your agent to rewrite `station.md` for it. Everything else stays the same; it needs only Python 3.
+Say each of these to your agent, in order. It tells you what it found and what it needs from you.
 
-**What it cannot do.** Nothing in this folder can move, power or connect to a robot. Your agent asks your own robot software for a few small moves only during the arm check, and only after you say it may. Answers and their pictures are saved in `records/`, and `./fullshift pack` puts them in one file to hand to the site.
+1. **"Get the Fullshift Station folder from https://github.com/ognjhunt/fullshift-station and read its AGENTS.md."**
+2. **"Set up my station for the stack-all-cubes job."** It finds your cameras and your robot, takes a picture from each camera, and tells you what is missing. Expect to plug things in, to allow camera access once if your computer asks, and to say where your work area ends.
+3. **"Check that my arm goes where it's told."** With you watching, it asks your robot's own software for a few small moves and compares them with the pictures. It asks before anything moves.
+4. **"Rehearse the job once."** Your robot's software makes one real attempt. The agent checks it, then checks one deliberately bad case to show that a miss gets caught.
+
+When all of that has passed, the page says **Ready**.
+
+## Every day
+
+- **Start of the shift:** "Set up my station." This is the short version: what is attached, one fresh picture per camera, and whether anything has moved.
+- **As work gets done:** "Check every finished attempt that has no answer yet."
+- **Any time:** "How many did it do today?"
+- **For the site:** "Pack up the results for the site." That makes one file with the page, the count and every answer with its pictures.
+- **You have the final word:** "I looked myself: that one is delivered." or "Not delivered, there were six cubes."
+
+## Seeing the results
+
+Open `index.html` in this folder. Every answer sits beside the pictures it rests on. Rehearsals and tests are shown and labelled, and only real work is counted.
+
+## A different job, robot or computer
+
+- **Another job:** copy a file in `jobs/` and rewrite it in plain words. No code changes.
+- **Another robot or computer:** during setup your agent works out what is attached and writes it into `station.md`. Everything else stays the same.
+
+## If something gets in the way
+
+- **The agent cannot use the cameras.** Your computer gives camera access app by app. Allow it for the app your agent runs in, or run your agent from an app that already has it.
+- **The agent says the cameras are missing, but they are plugged in.** Some agents run in a sandbox that hides devices. Let it run that one step outside the sandbox.
+- **The page says "not ready".** It also says the one next step, and who does it.
+- **A camera got knocked.** The next setup notices and asks whether to accept the new view or put the camera back.
+
+## What it does not do yet
+
+- Teach or drive your robot.
+- Measure accuracy in millimetres. The arm check shows direction and rough size.
+- Run by itself all day without being asked.
+- Send the results to the site for you.
+
+## Status
+
+Early. Tried on one bench: a small desktop arm, two USB cameras and a Mac, with two different agents. Not yet run on Windows or Linux.
 
 `SKILL.md` is what the agent reads. `python3 -m unittest test_fullshift` checks the one command.
-
-**Status.** Early. Tried on one Mac with one robot arm and two USB cameras. Not yet run on Windows or Linux.
