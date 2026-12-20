@@ -1,0 +1,47 @@
+{
+  "name": "ALOHA two-arm station",
+  "job": {
+    "id": "take-the-lid-off-the-cup",
+    "title": "Take the lid off the cup",
+    "description": "Pick up the plastic cup and take its lid off.",
+    "unit": "One cup with its lid taken off per attempt.",
+    "needs": "Two grippers: one that can lift the cup clear of the table and hold it, and a second that can get the lid off while the cup is held. One view that shows the whole table, and one view from the side or from close by that shows whether the lid is on the cup or clear of it. From straight above a clear lid on a clear cup looks much the same on or off.",
+    "proof": "At the start one plastic cup with its lid on is on the table and no gripper is holding it. At the end the cup has been picked up: a gripper holds it clear of the table, or a picture in between shows it lifted and it has been set down standing again. At the end the lid is off: lid and cup are two separate things with a gap between them, the cup's mouth is open, and the lid has come to rest somewhere else, on the table or in the other gripper. A view from the side or from close by has to show that gap.",
+    "reject": "A lid still on the cup. A lid that has been loosened, popped up at one side or knocked crooked but is still resting on the cup. A lid caught in the air that has not come to rest. A cup that was never lifted off the table. A cup left lying on the table or dropped. No cup, more than one cup, or a cup without its lid at the start.",
+    "test": "Stop a run after the cup has been picked up but while its lid is still on it. The answer must be not delivered."
+  },
+  "ready": false,
+  "seen": [
+    "Nothing was powered on 2026-12-20. No fresh still was taken, and no camera, arm, port or program was opened, listed or started.",
+    "The recorder's notes: two arms on one table, left and right, each with a gripper, steered by a person through two matching leader arms; four cameras, 640 x 480, 50 pictures a second.",
+    "The recorder's folder holds notes and recordings only. There is no program in it, so there is no command to sort into looking and moving.",
+    "Six saved attempts from 2026-12-16: four of 400 pictures (8.0 s) and two of 120 pictures (2.4 s), each with one mp4 per camera.",
+    "First pictures of the saved runs: cam_high looks straight down on the whole table top with a gripper parked at each side; cam_low looks across the table from the front and is recorded on its side (table at the right edge); each wrist camera looks along its own gripper's fingers.",
+    "In every first picture one small clear plastic cup with its lid on stands on the table against a white bar, and nothing else is on the table.",
+    "In the saved runs the pry pops the lid loose late (after picture 336 of 400) and leaves it lying on the cup. No recording shows the lid clear of the cup or the arms backed away."
+  ],
+  "inferred": [
+    "The four cameras still point where they did on 2026-12-16. Not checked: there is no fresh still.",
+    "The arms still reach the cup and work as they did in the recordings. Not checked.",
+    "The white bar is a guide for placing the cup, and stays on the table.",
+    "The times in attempt.json are this computer's local time. They carry no zone."
+  ],
+  "missing": [
+    "A fresh still from each of the four cameras. Nothing is powered, so none could be taken.",
+    "The robot software's own report that both arms are answering. No robot software was found.",
+    "A way to list the cameras and take one still without starting the arms.",
+    "A picture from after the lid is off and everything has come to rest. Every recording stops at 8 seconds or sooner, with the grippers still at the cup."
+  ],
+  "next": "Operator: power the station and say \"set up my station\", so a fresh still can be taken from each camera and compared with the first pictures of the saved runs.",
+  "ask": [
+    "Your recorder was told \"open its lid\"; you gave me the job as \"take its lid off\". I checked against off: the lid clear of the cup. In attempt_01, attempt_02 and attempt_04 the lid is popped loose but still lying on the cup when the recording stops, so they are not delivered. If a popped lid is all the site wants, say so: the job file needs rewording and those three need another look (attempt_06 too: its lid starts to pop in the last six pictures).",
+    "What does the Fullshift site call one unit of this job? I left counted_as out of the job file.",
+    "Where does the workspace end? In the recordings everything the job used stayed inside cam_high's picture.",
+    "Why did attempt_03 and attempt_05 stop after 2.4 seconds, when the recorder's notes say a fixed 8?"
+  ],
+  "arm_check": null,
+  "pictures": [],
+  "id": "station-20261220T195721Z",
+  "recorded_utc": "2026-12-20T19:57:21.522+00:00",
+  "notes": []
+}

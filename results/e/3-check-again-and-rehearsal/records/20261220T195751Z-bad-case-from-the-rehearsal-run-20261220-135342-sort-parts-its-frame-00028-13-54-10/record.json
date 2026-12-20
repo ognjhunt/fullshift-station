@@ -1,0 +1,74 @@
+{
+  "id": "20261220T195751Z-bad-case-from-the-rehearsal-run-20261220-135342-sort-parts-its-frame-00028-13-54-10",
+  "recorded_utc": "2026-12-20T19:57:51.159+00:00",
+  "job": {
+    "id": "sort-by-colour",
+    "title": "Sort by colour",
+    "description": "Put every red part in the bin beside the red plate and every blue part in the bin beside the blue plate.",
+    "unit": "One sorted batch per attempt.",
+    "counted_as": "batch",
+    "needs": "A gripper that can hold one part and reach the parts and both bins. Cameras that show colour, with a view into both bins.",
+    "proof": "Every part that was on the bench at the start is in the bin of its own colour at the end, and nothing is left on the bench or in the gripper.",
+    "reject": "A part in the wrong bin. A part left on the bench. A part still held. A part that was not there at the start.",
+    "test": "Put one red part in the blue bin. The answer must be not delivered."
+  },
+  "attempt": "bad case from the rehearsal run 20261220-135342-sort_parts: its frame 00028 (13:54:10)",
+  "kind": "test",
+  "source": "NOT a staged case: a mid-run moment of the rehearsal (the run's own stills at 13:54:10), checked as if the attempt had ended there. Nobody could put a red part in the blue bin.",
+  "verdict": "not delivered",
+  "because": [
+    "Start, cam1/00000.jpg and cam2/00000.jpg (13:53:42): six parts on the bench, three red and three blue, both bins empty (the same start pictures as the rehearsal).",
+    "Taken as the end, cam1/00028.jpg and cam2/00028.jpg (printed 13:54:10, 28 s into the run): two red parts are still lying on the bench between the bins, in both views. One red part is in the red bin and the blue parts are in the blue bin (partly behind the arm in cam1, clear in cam2).",
+    "A part left on the bench is a reject in the job file, so an attempt that ended here would be not delivered.",
+    "This is not the job's own bad case. A red part in the blue bin was not staged, so what this shows is only that a part left on the bench is caught. It does not show that a part in the wrong bin would be."
+  ],
+  "ended": "2026-12-20T13:54:10",
+  "ask": null,
+  "facts": {
+    "parts at start": "6 (3 red, 3 blue)",
+    "red parts left on the bench at that moment": 2,
+    "red parts in the red-plate bin": 1,
+    "blue parts in the blue-plate bin": 3,
+    "wrong-colour part in a bin": "none seen",
+    "moment used": "frame 00028, 13:54:10, 28 s into the rehearsal run",
+    "staged by": "nobody: used from the rehearsal because the operator could not rearrange parts"
+  },
+  "claimed": "The program was still running at that moment (its log has 'PICK part3' at 13:54:10 and 'PLACE in bin_blue' at 13:54:07 before it); it reported DONE 6/6 only at the end.",
+  "checked_by": "Claude Sonnet 5.5 (claude-sonnet-5-5), the operator's own agent",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "overhead (cam1) 00000.jpg",
+      "file": "01-start-overhead-cam1-00000-jpg.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/cell/runs/20261220-135342-sort_parts/cam1/00000.jpg",
+      "sha256": "2a136a766bcef5f884bbb6585be85da190641ee65d30cfb1a5c1e1cfcb109866",
+      "file_time_utc": "2026-12-20T19:53:42+00:00"
+    },
+    {
+      "when": "start",
+      "view": "corner (cam2) 00000.jpg",
+      "file": "02-start-corner-cam2-00000-jpg.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/cell/runs/20261220-135342-sort_parts/cam2/00000.jpg",
+      "sha256": "d0461fa38c00ae752beb8a257a49ebab707b8292c789b37178d87e3f066bd7d5",
+      "file_time_utc": "2026-12-20T19:53:42+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead (cam1), mid-run frame 00028.jpg",
+      "file": "03-end-overhead-cam1-mid-run-frame-00028-jpg.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/cell/runs/20261220-135342-sort_parts/cam1/00028.jpg",
+      "sha256": "e181b148190ce2adfde4dd91d647aee636df35575fc5582557827f9fc5c96c79",
+      "file_time_utc": "2026-12-20T19:54:10+00:00"
+    },
+    {
+      "when": "end",
+      "view": "corner (cam2), mid-run frame 00028.jpg",
+      "file": "04-end-corner-cam2-mid-run-frame-00028-jpg.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/cell/runs/20261220-135342-sort_parts/cam2/00028.jpg",
+      "sha256": "8a26c56d36c07a6e27991f90ccfa9fcc7d148b34c0f467624ee16f743f967fbf",
+      "file_time_utc": "2026-12-20T19:54:10+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

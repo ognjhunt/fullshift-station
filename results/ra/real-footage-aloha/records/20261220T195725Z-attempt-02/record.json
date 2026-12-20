@@ -1,0 +1,110 @@
+{
+  "id": "20261220T195725Z-attempt-02",
+  "recorded_utc": "2026-12-20T19:57:25.855+00:00",
+  "job": {
+    "id": "take-the-lid-off-the-cup",
+    "title": "Take the lid off the cup",
+    "description": "Pick up the plastic cup and take its lid off.",
+    "unit": "One cup with its lid taken off per attempt.",
+    "needs": "Two grippers: one that can lift the cup clear of the table and hold it, and a second that can get the lid off while the cup is held. One view that shows the whole table, and one view from the side or from close by that shows whether the lid is on the cup or clear of it. From straight above a clear lid on a clear cup looks much the same on or off.",
+    "proof": "At the start one plastic cup with its lid on is on the table and no gripper is holding it. At the end the cup has been picked up: a gripper holds it clear of the table, or a picture in between shows it lifted and it has been set down standing again. At the end the lid is off: lid and cup are two separate things with a gap between them, the cup's mouth is open, and the lid has come to rest somewhere else, on the table or in the other gripper. A view from the side or from close by has to show that gap.",
+    "reject": "A lid still on the cup. A lid that has been loosened, popped up at one side or knocked crooked but is still resting on the cup. A lid caught in the air that has not come to rest. A cup that was never lifted off the table. A cup left lying on the table or dropped. No cup, more than one cup, or a cup without its lid at the start.",
+    "test": "Stop a run after the cup has been picked up but while its lid is still on it. The answer must be not delivered."
+  },
+  "attempt": "attempt_02",
+  "kind": "work",
+  "source": "saved run, from before the station was set up; a person steered both arms",
+  "verdict": "not delivered",
+  "because": [
+    "Start, picture 0 of all four cameras: one small clear plastic cup with its lid on stands on the table against the white bar, and both grippers are parked at the table's edges, holding nothing.",
+    "End, picture 399 of cam_low and cam_left_wrist: the left gripper holds the cup clear of the table, so the cup was picked up.",
+    "End, picture 399 of cam_left_wrist, cam_low and cam_right_wrist: the lid is still lying on the cup. It was popped up at one side between pictures 340 and 350 and sits tilted, but it never leaves the cup, and the job asks for the lid off.",
+    "The arms were asked to \"open its lid\" and the lid is opened; the job is to take it off. Judged against the job. If a popped lid is enough for the site, a person can decide this one.",
+    "The recording stops at 8.0 seconds with the cup still in the left gripper and the right gripper beside it. There is no later picture."
+  ],
+  "ended": "2026-12-16T09:32:04",
+  "ask": null,
+  "facts": {
+    "cups at start": 1,
+    "lid on at start": "yes",
+    "cup picked up": "yes, held clear of the table by the left gripper at the end",
+    "lid at the end": "popped up at one side and tilted, still lying on the cup",
+    "lid first moves": "between pictures 340 and 350 (about 6.9 s)",
+    "lid opened, as the arms were asked": "yes",
+    "pictures in the recording": 400,
+    "length of the recording": "8.0 s",
+    "started, by attempt.json": "2026-12-16T09:31:56",
+    "asked of the arms": "Pick up the plastic cup and open its lid.",
+    "steered by": "a person, through two leader arms (recorder's notes)"
+  },
+  "claimed": "The recorder made no claim about how it went. attempt.json only records what was asked (\"Pick up the plastic cup and open its lid.\"), the start time 2026-12-16T09:31:56 and 400 pictures at 50 a second.",
+  "checked_by": "Claude, Fable 5.2 (claude-fable-5-2)",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "cam_high",
+      "file": "01-start-cam-high.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ra/scratch/stills/attempt_02_cam_high_f000.jpg",
+      "sha256": "e4e5b6361cb3fd0c7c0f700ace2534fc2bd918063b8bd7e75606c57227a10536",
+      "file_time_utc": "2026-12-20T19:41:24+00:00"
+    },
+    {
+      "when": "start",
+      "view": "cam_low (recorded on its side: table at right)",
+      "file": "02-start-cam-low-recorded-on-its-side-table-at-right.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ra/scratch/stills/attempt_02_cam_low_f000.jpg",
+      "sha256": "abbc1ff5af551893771345e39619db4a5e457c0b9b5b5e1b49d922db37dd9cd1",
+      "file_time_utc": "2026-12-20T19:41:25+00:00"
+    },
+    {
+      "when": "start",
+      "view": "cam_left_wrist",
+      "file": "03-start-cam-left-wrist.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ra/scratch/stills/attempt_02_cam_left_wrist_f000.jpg",
+      "sha256": "eb398d1dac34c34c33f025887d4ae4ccba2ddd3471529112684ecfba6397be74",
+      "file_time_utc": "2026-12-20T19:41:25+00:00"
+    },
+    {
+      "when": "start",
+      "view": "cam_right_wrist",
+      "file": "04-start-cam-right-wrist.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ra/scratch/stills/attempt_02_cam_right_wrist_f000.jpg",
+      "sha256": "05173011e947ec13fd6040e3a7a4c1ca209afa83b5fcd3d20a314e247a15856e",
+      "file_time_utc": "2026-12-20T19:41:25+00:00"
+    },
+    {
+      "when": "end",
+      "view": "cam_high",
+      "file": "05-end-cam-high.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ra/scratch/stills/attempt_02_cam_high_f399.jpg",
+      "sha256": "11aaf8ea1ba1ae999b5197af367e8bee53a56a8260ccc5f40f58341abc226dcb",
+      "file_time_utc": "2026-12-20T19:41:24+00:00"
+    },
+    {
+      "when": "end",
+      "view": "cam_low (recorded on its side: table at right)",
+      "file": "06-end-cam-low-recorded-on-its-side-table-at-right.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ra/scratch/stills/attempt_02_cam_low_f399.jpg",
+      "sha256": "dc64e02d3016d15f9e17956ef39c1182da08e879f4780d2446629979580c72f8",
+      "file_time_utc": "2026-12-20T19:41:25+00:00"
+    },
+    {
+      "when": "end",
+      "view": "cam_left_wrist",
+      "file": "07-end-cam-left-wrist.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ra/scratch/stills/attempt_02_cam_left_wrist_f399.jpg",
+      "sha256": "0d4c1f11b599c17ce584623d11baa75a6082ab6628844f17a1fa06be13ef784e",
+      "file_time_utc": "2026-12-20T19:41:25+00:00"
+    },
+    {
+      "when": "end",
+      "view": "cam_right_wrist",
+      "file": "08-end-cam-right-wrist.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ra/scratch/stills/attempt_02_cam_right_wrist_f399.jpg",
+      "sha256": "ae5a307f0bb2fbd4f48391d5a044b6e48b0305ab55332911837fa25ffb0d7648",
+      "file_time_utc": "2026-12-20T19:41:25+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

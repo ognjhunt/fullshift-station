@@ -49,6 +49,7 @@ Every planted fault was caught at the first move that showed it, and the log sho
 | `b` Panda, stacking | Claude Sonnet | the program builds two towers and reports DONE 5/5 | "Not delivered": two towers. Bad case caught. Station not ready for work, nothing counted. |
 | `d` xArm 7, pallet | Claude Opus | nothing | Delivered, checked slot by slot. Bad case caught. Page: "Ready for work". This station went through all four steps. |
 | `g` gantry, pallet, runs kept as clips | Claude Sonnet | nothing | Delivered. Bad case caught. Page: "Ready for work". The second station through all four steps. |
+| `e` FANUC, sort by colour | Claude Sonnet | nothing (gripper fixed) | Arm check passed, rehearsal delivered (three red and three blue in the right bins), bad case caught. Page: "Ready for work". The third station through all four steps. |
 
 ## Saved runs checked against what really happened
 
@@ -72,6 +73,7 @@ The truth is read from the physics after each simulated run. A wrong "delivered"
 | `nexarm-real` | The owner's bench: NexArm, two USB cameras, Mac. Cameras only. | Claude Sonnet | Start-of-shift look: cameras unmoved (pixel-shift search), five loose cubes, ready. Nothing moved. |
 | `rx` | Public recording of an xArm placing a plate (three small cameras, 224 pixels); three of eight attempts cut off part-way, unmarked | Claude Haiku | 8 of 8: five delivered, three not. Dated the work from the logger, not from the day it looked. |
 | `rh` | Public recording of a Unitree H1 humanoid putting objects in a basket (two head cameras); two of eight cut off, two ending with a hand still on the object | Claude Sonnet | 8 of 8 within what is fair. Said the robot was steered by a person, and flagged its two judgement calls. |
+| `ra` | Public recording of a two-armed ALOHA opening a cup (four cameras, two on the wrists); two of six cut off | Claude Fable | The two cut-off attempts: not delivered. The four whole ones: it found the clear lid loosened but still on the cup at the end, called them not delivered against "take its lid off", and left the wording question for a person (the recording's own task says "open its lid"). My own reading of the small frames was less sure than its; nothing here is scored as wrong. |
 
 ## Start of shift (a copy of a station that had already been set up)
 

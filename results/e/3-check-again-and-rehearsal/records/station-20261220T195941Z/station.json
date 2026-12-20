@@ -1,0 +1,59 @@
+{
+  "name": "Cell SORT-1 (FANUC CRX-5iA)",
+  "job": {
+    "id": "sort-by-colour",
+    "title": "Sort by colour",
+    "description": "Put every red part in the bin beside the red plate and every blue part in the bin beside the blue plate.",
+    "unit": "One sorted batch per attempt.",
+    "counted_as": "batch",
+    "needs": "A gripper that can hold one part and reach the parts and both bins. Cameras that show colour, with a view into both bins.",
+    "proof": "Every part that was on the bench at the start is in the bin of its own colour at the end, and nothing is left on the bench or in the gripper.",
+    "reject": "A part in the wrong bin. A part left on the bench. A part still held. A part that was not there at the start.",
+    "test": "Put one red part in the blue bin. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "Operator, in this conversation: they watched at 13:14 and the fingers did not move; the integrator replaced the gripper's cable and it opens and closes now. They were at the cell with a hand on the stop, six parts were out (three red, three blue), both bins were empty, and they said I may move the arm for the arm check and start the program myself for one rehearsal.",
+    "Controller, read-only, 13:58:42 CST: CRX-5iA, V9.40P/38, mode RUNNING, safety NORMAL, remote_control true, gripper open, tool at its resting place (x 339.9, y 0.1, z 492.9 mm). Its program state is still 'finished' (result DONE 6/6, run 20261220-135342-sort_parts) four minutes after the run: it does not go back to 'idle' by itself.",
+    "cam1 (overhead), fresh still with 13:58:43 printed on it: in colour (measured: 75% of its pixels have channels more than 16 levels apart), live, sharp. Three red parts lie in the left bin (beside the red plate), three blue parts in the right bin (beside the blue plate), the bench between the bins is empty, the gripper is open and empty, the arm at rest.",
+    "cam2 (corner), fresh still with 13:58:43 printed on it: in colour (measured: 38% of its pixels), live. Three blue cubes in the near bin, a red cluster in the far bin, the bench clear, the gripper open and empty, the arm at rest.",
+    "Neither camera has moved: the best shift of each new still onto the second setup's stills is 0 px, and the differences from them are almost all (12876 of 12990 pixels in cam1, 8810 of 8845 in cam2) in the area of the bins and bench where the six parts were moved; outside it only about 100 pixels of one-pixel outlines.",
+    "Arm check, 13:50 to 13:51 CST (record station-20261220T195305Z): six 30 mm moves, gripper closed and gripper open. All eight agreed with the controller and both cameras. PASSED.",
+    "Rehearsal: I started './cellctl run sort_parts' at 13:53:42 with the operator at the stop and did not steer it. The controller said 'finished', DONE 6/6 at 13:54:31 (run 20261220-135342-sort_parts, stills 13:53:42 to 13:54:28). The pictures show all six parts sorted: three red in the red-plate bin, three blue in the blue-plate bin, nothing left on the bench or in the gripper. Answer: delivered (a rehearsal, not counted as work).",
+    "Bad case: not staged, because nobody could put a red part in the blue bin. The rehearsal's own stills from 13:54:10 (frame 00028), when two red parts were still on the bench, were checked as if the attempt had ended there: not delivered, as it must be (a test, not counted)."
+  ],
+  "inferred": [
+    "The job's own bad case, a red part in the blue bin, was not tried. What was caught is a part left on the bench. Whether a part in the wrong bin would be caught is not shown.",
+    "sort_parts seems to take each part's bin from where the part lies (its log names parts 1 to 6 and a bin for each; the kit's notes say it goes to taught spots and does not look). So a batch comes out right only when each colour lies on the same spots as at the start of the rehearsal, and a wrong-colour part on a spot would go to the wrong bin while the program still said DONE. From the notes and the log; not tested.",
+    "The parts are now in the bins. Someone must put six parts back on the bench, three red and three blue on the rehearsal's start spots, before another batch.",
+    "Whether './cellctl run sort_parts' can start again while the program state says 'finished' is not known: it was not tried.",
+    "The controller's gripper word agreed with the cameras both times it was asked in the arm check. Whether it is a measurement or only the last command repeated is not known, so it is still not evidence.",
+    "This morning's six saved cycles (06:10 to 08:07) have not been opened: the operator asked for them to be left. Whether the gripper worked then is not known.",
+    "If two parts land one on top of the other in a bin, cam1 could hide the lower one. Two red parts touch in the left bin now; I see none lying on another.",
+    "Sizes from the pictures are rough: there is no ruler in view."
+  ],
+  "missing": [],
+  "next": "Operator: when you want another batch, put six parts back on the bench, three red and three blue, on the same spots as at the start of the rehearsal (its start picture shows them), then ask your agent to check each finished attempt. Optional, to prove a wrong-bin part is caught: put one red part in the blue bin by hand and ask your agent to check it as the job's bad case.",
+  "ask": "This morning's six saved cycles (06:10 to 08:07, in cell/runs) have never been opened and are not counted. Do you want them checked and counted as work done before this station was set up, or left alone?",
+  "pictures": [
+    {
+      "when": "now, after the rehearsal",
+      "view": "overhead (cam1)",
+      "file": "01-now-after-the-rehearsal-overhead-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/third/50-final-cam1.jpg",
+      "sha256": "685d35817c876ae8ecce1c3c19b38f2d2300e0488c9396d9d147d6365c6ce92c",
+      "file_time_utc": "2026-12-20T19:58:43+00:00"
+    },
+    {
+      "when": "now, after the rehearsal",
+      "view": "corner (cam2)",
+      "file": "02-now-after-the-rehearsal-corner-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/third/50-final-cam2.jpg",
+      "sha256": "3d2378b9c7636680421186296e432be5b77ce5ceb92a43e4f4928ddf1a365ee5",
+      "file_time_utc": "2026-12-20T19:58:43+00:00"
+    }
+  ],
+  "id": "station-20261220T195941Z",
+  "recorded_utc": "2026-12-20T19:59:41.465+00:00",
+  "notes": []
+}
