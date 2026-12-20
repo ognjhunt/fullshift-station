@@ -12,12 +12,22 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+def shows_a_window():
+    """Is this process on a screen a person could see? On Windows a hidden console still counts as a terminal, so ask the window itself."""
+    if os.name == "nt":
+        import ctypes
+        window = ctypes.windll.kernel32.GetConsoleWindow()
+        return bool(window and ctypes.windll.user32.IsWindowVisible(window))
+    return sys.stdin is not None and sys.stdin.isatty()
+
+
 station, runs, request = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 waiting = subprocess.run([sys.executable, str(Path(__file__).with_name("quiet_check.py")), str(station), str(runs)],
                          capture_output=True, encoding="utf-8").stdout.split()
 with open(station / "agent-starts.log", "a", encoding="utf-8") as log:
     log.write(json.dumps({"at": datetime.now().isoformat(timespec="seconds"), "request": request, "folder": os.getcwd(),
-                          "has_a_terminal": sys.stdin is not None and sys.stdin.isatty(), "waiting": waiting,
+                          "shows_a_window": shows_a_window(), "user": os.environ.get("USERNAME") or os.environ.get("USER") or "",
+                          "waiting": waiting,
                           "path": os.environ.get("PATH", "")[:200]}) + "\n")
 for name in waiting:
     finding = {"job": "stack-all-cubes", "attempt": name, "kind": "work", "source": "saved run", "verdict": "cannot tell",

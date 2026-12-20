@@ -31,9 +31,11 @@ jobs:
         run: |
           command -v crontab || sudo apt-get install -y cron
           sudo service cron start || sudo systemctl start cron
-          PY="$(command -v python)"
+          # cron starts things with almost no environment, so use the system's own Python by its full path
+          PY=/usr/bin/python3
           ( crontab -l 2>/dev/null; echo "* * * * * /bin/sh $PWD/os/shift_tick.sh $PWD/station $PWD/runs $PY" ) | crontab -
           crontab -l
+          pgrep -a cron || true
 
       - name: Schedule it with launchd (Mac)
         if: runner.os == 'macOS'
@@ -67,20 +69,7 @@ jobs:
           (Get-ScheduledTask -TaskName FullshiftStation).Principal | Format-List UserId, LogonType, RunLevel
 
       - name: The scheduler starts the stand-in once, for the two finished runs
-        id: first
-        continue-on-error: ${{ runner.os == 'Windows' }}
         run: python os/verify.py station started 1 200
-
-      - name: On Windows, as the signed-in user it did not start, so run it as the system account instead
-        if: runner.os == 'Windows' && steps.first.outcome == 'failure'
-        shell: pwsh
-        run: |
-          Get-ScheduledTaskInfo -TaskName FullshiftStation | Format-List LastRunTime, LastTaskResult, NumberOfMissedRuns
-          $task = Get-ScheduledTask -TaskName FullshiftStation
-          $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
-          Set-ScheduledTask -TaskName FullshiftStation -Principal $principal | Out-Null
-          (Get-ScheduledTask -TaskName FullshiftStation).Principal | Format-List UserId, LogonType, RunLevel
-          python os/verify.py station started 1 200
 
       - name: A quiet minute costs nothing
         run: python os/verify.py station quiet 1 75
