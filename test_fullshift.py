@@ -374,6 +374,64 @@ class Station(unittest.TestCase):
         self.assertIn("no work", quiet.stderr)
         self.assertEqual((quiet.returncode, quiet.stdout), (0, ""))           # a quiet day is not a failure: a schedule must not take it for one
 
+    def test_an_ended_time_written_with_a_z_is_read_on_any_python(self):
+        self.run_it("record", said=self.finding(ended="2026-12-11T15:04:00Z"))
+        day, = self.count()
+        self.assertIn(day["day"], ("2026-12-11", "2026-12-12"))               # whichever it is by this computer's clock; never "unknown day"
+        self.assertIn("ended Dec 1", self.page())
+
+    def test_an_ended_time_nobody_could_read_is_refused_with_the_form_to_use(self):
+        for ended in ("12/11/2026 3:04 PM", 1797000000, "yesterday afternoon"):
+            refused = self.run_it("record", said=self.finding(ended=ended))
+            self.assertNotEqual(refused.returncode, 0, ended)
+            self.assertIn("2026-12-19T10:15:38", refused.stderr)
+            self.assertIn("unknown", refused.stderr)
+        self.assertEqual(self.saved(), [])
+
+    def test_one_damaged_record_does_not_stop_the_count_or_the_page_and_is_named(self):
+        self.run_it("record", said=self.finding(attempt="run-1"))
+        self.run_it("record", said=self.finding(attempt="run-2"))
+        broken = sorted((self.home / "records").glob("*/record.json"))[0]
+        broken.write_text('{"id": "x", "verd', encoding="utf-8")              # what a power cut in the middle of a save can leave
+        counted = self.run_it("count")
+        self.assertEqual(counted.returncode, 0, counted.stderr)
+        self.assertEqual(json.loads(counted.stdout)[0]["attempts"], 1)
+        self.assertIn(broken.parent.name, counted.stderr)                      # said, never passed over quietly
+        saved = self.run_it("record", said=self.finding(attempt="run-3"))
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        self.assertIn("could not be read", self.page())
+        self.assertIn(broken.parent.name, self.page())
+        for command in ("checked", "shift", "summary", "pack"):
+            self.assertEqual(self.run_it(command).returncode, 0, command)
+        self.assertEqual(json.loads((self.home / "summary.json").read_text(encoding="utf-8"))["could_not_be_read"],
+                         [f"{broken.parent.name}/record.json"])
+        refused = self.run_it("decide", broken.parent.name, "delivered")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("could not be read", refused.stderr)
+        self.assertNotIn("Traceback", refused.stderr)
+
+    def test_the_pack_names_a_damaged_record_without_carrying_what_is_left_of_it(self):
+        self.run_it("record", said=self.finding(attempt="run-1"))
+        broken, = (self.home / "records").glob("*/record.json")
+        broken.write_text('{"id": "x", "pictures": [{"from": "' + str(self.shots).replace("\\", "/") + '/end-', encoding="utf-8")
+        self.assertEqual(self.run_it("pack").returncode, 0)
+        import zipfile
+        with zipfile.ZipFile(self.home / "pack.zip") as pack:
+            text = b"".join(pack.read(n) for n in pack.namelist() if n.endswith((".json", ".html"))).decode()
+        self.assertIn(broken.parent.name, text)                                 # the site is told an answer is missing
+        self.assertNotIn(self.shots.name + "/end-", text)                       # but gets none of this computer's folder names
+
+    def test_a_damaged_look_at_the_station_is_passed_over_for_the_one_before_and_named(self):
+        self.setup()
+        self.setup(ready=True, missing=[], next="Nothing. Start when you like.", pictures=self.both_views())
+        newest = max((self.home / "records").glob("station-*/station.json"),
+                     key=lambda path: json.loads(path.read_text(encoding="utf-8"))["recorded_utc"])
+        newest.write_text("", encoding="utf-8")
+        done = self.run_it("page")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("Plug in the side camera.", self.page())
+        self.assertIn(newest.parent.name, self.page())
+
     def test_words_from_a_log_cannot_become_page_markup(self):
         self.run_it("record", said=self.finding(claimed="<script>alert(1)</script>", because=["<img src=x onerror=1>"]))
         page = (self.home / "index.html").read_text(encoding="utf-8")

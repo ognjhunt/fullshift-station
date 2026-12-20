@@ -71,6 +71,34 @@ def save(path, value):
     path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
+UNREADABLE = []         # saved files that could not be read this time: left out, and said so wherever the count is shown
+
+
+def read(path):
+    """A saved record or look, or None when the file is damaged. A power cut in the middle of a save can leave one cut short."""
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(value, dict) and value.get("id"):
+            return value
+    except (OSError, ValueError):
+        pass
+    name = f"{path.parent.name}/{path.name}"
+    if name not in UNREADABLE:
+        UNREADABLE.append(name)
+    return None
+
+
+def left_out():
+    return (f"Left out because the file is damaged and could not be read: {', '.join(sorted(UNREADABLE))}. "
+            "Check that attempt, or look at the station, again.")
+
+
+def moment(text):
+    """A time as a station's records give it. A trailing Z is read on every Python, not only the newer ones."""
+    text = str(text).strip()
+    return datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text)
+
+
 def jobs():
     return {path.stem: path for path in sorted((HOME / "jobs").glob("*.json"))}
 
@@ -136,6 +164,13 @@ def record(finding):
     all_there(pictures)
     if verdict == "delivered" and not any(p.get("when") == "end" for p in pictures):
         stop('"delivered" needs a picture of the end that shows it. Without one the honest answer is "cannot tell".')
+    ended = finding.get("ended")
+    if ended is not None and str(ended).strip().lower() != "unknown":
+        try:
+            moment(ended)
+        except ValueError:
+            stop(f'"ended" is when the attempt ended, written like 2026-12-19T10:15:38, or "unknown" when the station\'s own '
+                 f'records do not say. This was given: {ended!r}')
 
     folder = fresh(RECORDS / f"{now():%Y%m%dT%H%M%SZ}-{slug(finding.get('attempt') or 'attempt')}")
     folder.mkdir(parents=True)
@@ -161,7 +196,9 @@ def decide(words):
     if not path.is_file():
         names = sorted(p.parent.name for p in RECORDS.glob("*/record.json"))
         stop(f"no record called {words[0]!r}. Records here: {', '.join(names) or 'none yet'}")
-    saved = json.loads(path.read_text(encoding="utf-8"))
+    saved = read(path)
+    if saved is None:
+        stop(f"{words[0]} could not be read: its file is damaged. Check that attempt again and decide on the new answer.")
     saved["decision"] = {"decision": words[1], "note": " ".join(words[2:]) or None, "by": "a person",
                          "utc": now().isoformat(timespec="seconds")}
     save(path, saved)
@@ -193,7 +230,7 @@ def happened(saved):
 
 def everything():
     """All records newest first, and the names of the ones that stand: the newest answer per attempt, job and kind."""
-    saved = sorted((json.loads(p.read_text(encoding="utf-8")) for p in RECORDS.glob("*/record.json")),
+    saved = sorted((one for one in map(read, RECORDS.glob("*/record.json")) if one),
                    key=lambda r: (r.get("recorded_utc", ""), r.get("id", "")), reverse=True)
     counts, decided = {}, {}
     for one in saved:
@@ -214,7 +251,7 @@ def tally():
         if one["id"] not in counted or kind_of(one) != "work":
             continue
         try:
-            day = datetime.fromisoformat(happened(one)).astimezone().strftime("%Y-%m-%d")
+            day = moment(happened(one)).astimezone().strftime("%Y-%m-%d")
         except ValueError:
             day = "unknown day"
         job = one.get("job") or {}
@@ -271,7 +308,7 @@ def asks(value):
 
 
 def all_stations():
-    return [json.loads(path.read_text(encoding="utf-8")) for path in RECORDS.glob("station-*/station.json")]
+    return [one for one in map(read, RECORDS.glob("station-*/station.json")) if one]
 
 
 def latest_station():
@@ -315,7 +352,7 @@ def summary():
                        "missing": look.get("missing") or [], "next": look.get("next"), "ask": asks(look.get("ask")),
                        "looked_at_utc": look.get("recorded_utc"),
                        "picture_sha256": [p["sha256"] for p in look.get("pictures") or []]},
-           "count": tally(),
+           "count": tally(), "could_not_be_read": sorted(UNREADABLE),
            "attempts": [{"attempt": one.get("attempt"), "kind": kind_of(one), "job": (one.get("job") or {}).get("id"),
                          "outcome": outcome(one), "agent_said": one.get("verdict"),
                          "decided_by_a_person": bool(one.get("decision")), "source": one.get("source"),
@@ -340,7 +377,7 @@ def clock(moment):
 
 def when(utc):
     try:
-        return clock(datetime.fromisoformat(utc).astimezone())
+        return clock(moment(utc).astimezone())
     except (TypeError, ValueError):
         return ""
 
@@ -465,6 +502,7 @@ def attempt_card(saved, counts=True):
 
 
 def page():
+    top = station_card()
     saved, counted = everything()
     days = tally()
     total = {key: sum(row[key] for row in days) for key in ("delivered", "not delivered", "waiting for a person")}
@@ -477,10 +515,12 @@ def page():
                      f'<tr><td>{e(pretty(row["day"]))}</td><td>{e(row["title"] or row["job"])}</td><td>{row["attempts"]}</td>'
                      f'<td><b>{row["delivered"]}</b></td><td>{row["not delivered"]}</td><td>{row["waiting for a person"]}</td></tr>'
                      for row in days) + "</table>")
+    if UNREADABLE:                                           # every saved file has been read by now
+        table += f'<p class="note">{e(left_out())}</p>'
     prompt = "" if SHARED else f'Use the Fullshift Station folder at {HOME}. Check my latest attempt against the job I am doing.'
     cards = "".join(attempt_card(r, r["id"] in counted) for r in saved) or '<p class="quiet">Nothing checked yet.</p>'
     body = PAGE.replace(ASK_BUTTON, "").replace(ASK_BOX, "") if SHARED else PAGE
-    (HOME / "index.html").write_text(body.replace("{{STATION}}", station_card()).replace("{{CARDS}}", cards)
+    (HOME / "index.html").write_text(body.replace("{{STATION}}", top).replace("{{CARDS}}", cards)
                                      .replace("{{SUMMARY}}", e(summary)).replace("{{COUNT}}", table)
                                      .replace("{{PROMPT}}", e(prompt))
                                      .replace("{{WHEN}}", e(clock(now().astimezone()))), encoding="utf-8")
@@ -554,10 +594,10 @@ def pack():
             target = copy / "records" / path.parent.name / path.name
             target.parent.mkdir(parents=True, exist_ok=True)
             if path.suffix == ".json":
-                value = json.loads(path.read_text(encoding="utf-8"))
-                for picture in value.get("pictures") or []:
+                value = read(path)
+                for picture in (value or {}).get("pictures") or []:
                     picture.pop("from", None)
-                save(target, value)
+                save(target, value) if value else target.write_text("", encoding="utf-8")
             else:
                 shutil.copy(path, target)
         if (HOME / "assets").is_dir():
@@ -601,6 +641,8 @@ def main():
         print("Page:", HOME / "index.html")
     else:
         print(__doc__)
+    if UNREADABLE:
+        print("fullshift: " + left_out(), file=sys.stderr)
 
 
 main()
