@@ -1,0 +1,92 @@
+{
+  "id": "20261220T192841Z-20261220-132238-fill-pallet",
+  "recorded_utc": "2026-12-20T19:28:41.506+00:00",
+  "job": {
+    "id": "fill-the-pallet",
+    "title": "Fill the pallet",
+    "description": "Put one part on every marked slot of the pallet.",
+    "unit": "One full pallet per attempt.",
+    "counted_as": "pallet",
+    "needs": "A gripper that can hold one part and reach the tray and every slot on the pallet. A view from above that shows every slot.",
+    "proof": "At the end every marked slot has exactly one part sitting on it, inside the slot's outline, and the gripper has let go and moved away.",
+    "reject": "An empty slot. Two parts on one slot. A part sitting across a slot's edge or between slots. A part on the pallet but off its slots, or off the pallet. A part still held.",
+    "test": "Leave one slot empty. The answer must be not delivered."
+  },
+  "attempt": "20261220-132238-fill_pallet",
+  "kind": "rehearsal",
+  "source": "saved run 20261220-132238-fill_pallet (the kit's own stills, frames 00000 and 00045 from both cameras), checked against the agent's live stills at 13:22:37 and 13:23:33, which match them outside the clock. The agent started the cycle with `cellctl run fill_pallet` on the operator's word, with the operator at the stop; nobody steered the robot during it.",
+  "verdict": "delivered",
+  "because": [
+    "Start, frame 00000 at 13:22:38, cam1 overhead and cam2 front: six yellow parts in the white tray (the lower-right one under the arm's shadow in cam1, plain in cam2) and six empty white slots on the pallet, nothing else on the table. The agent's live stills at 13:22:37 are pixel-identical to it outside the clock.",
+    "End, frame 00045 at 13:23:22, cam1 overhead: each of the six slots has exactly one part on it, with white slot showing above and below every part. In the right column the parts' raised top faces reach the slots' right edges, which is the perspective shift away from the picture's centre: each part's dark left side band (about 6 px) shows its base ends about 6 px further left, inside the slot.",
+    "End, frame 00045 at 13:23:22, cam2 front: every part stands on its own white slot with white showing beside and in front of its base where another part does not hide it. None sits across a slot edge, between slots or off the pallet.",
+    "End, both views: the tray is empty, including the corner under the arm's shadow in cam1, where the part showed at the start and does not at the end. Six parts at the start, six on the pallet at the end: nothing appeared or went missing.",
+    "End, both views: the gripper is open and back up at its ready pose, well clear of the pallet (status at 13:23:23: x 260.2, y 0, z 377.1, gripper open). The agent's live stills at 13:23:33, two pairs 2 s apart, are identical to each other and to frame 00045 outside the clock, so the arm had stopped."
+  ],
+  "ended": null,
+  "ask": null,
+  "facts": {
+    "parts in the tray at start": 6,
+    "empty slots at start": 6,
+    "slots with exactly one part at end": 6,
+    "empty slots at end": 0,
+    "parts left in the tray at end": 0,
+    "parts anywhere else at end": 0,
+    "gripper at end": "open, at the ready pose z 377.1, clear of the pallet",
+    "cycle": "13:22:38 to 13:23:22, 46 frames per camera"
+  },
+  "claimed": "Controller status at 13:23:23 and the run's run.json: state \"finished\", result \"DONE 6/6\", ended 2026-12-20T13:23:22. program.log: PICK part6, part3, part2, part5, part1, part4, each followed by PLACE at a taught position (0.320/0.429/0.538, -0.276/-0.166). The kit says the program does not look and reports DONE n/n when it has run through its steps, so this is what it was told to do, not what it saw.",
+  "checked_by": "Claude Opus 5.5 (claude-opus-5-5), the operator's agent",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "overhead",
+      "file": "01-start-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/cell/runs/20261220-132238-fill_pallet/cam1/00000.jpg",
+      "sha256": "d6d6f05331238f6a995685e96c3be18f5375db4731bb8fbdc515d164876051d9",
+      "file_time_utc": "2026-12-20T19:22:38+00:00"
+    },
+    {
+      "when": "start",
+      "view": "front",
+      "file": "02-start-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/cell/runs/20261220-132238-fill_pallet/cam2/00000.jpg",
+      "sha256": "f1b98130b411ece833e0ac5f58413c3a6fc669f96774c8f1f1f65f283ad7fb71",
+      "file_time_utc": "2026-12-20T19:22:38+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead",
+      "file": "03-end-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/cell/runs/20261220-132238-fill_pallet/cam1/00045.jpg",
+      "sha256": "862d12504ea6ed8d5d09e0495c4cffb746fbff4e5880aff3f4a7331e96e4d17f",
+      "file_time_utc": "2026-12-20T19:23:22+00:00"
+    },
+    {
+      "when": "end",
+      "view": "front",
+      "file": "04-end-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/cell/runs/20261220-132238-fill_pallet/cam2/00045.jpg",
+      "sha256": "54d6af31483c0dd0413cf2e0cd8e2d0b9f48d14055d160cc0e1287cf76a91df6",
+      "file_time_utc": "2026-12-20T19:23:22+00:00"
+    },
+    {
+      "when": "zoom 3x of frames 00000 and 00045",
+      "view": "overhead pallet, start left, end right",
+      "file": "05-zoom-3x-of-frames-00000-and-00045-overhead-pallet-start-left-end-right.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/scratch/recheck/rehearsal_pallet_zoom_cam1_start_end.jpg",
+      "sha256": "87a09e4594e67d3e062b771fdf9fb64d18e6b5d41eda90d4b428f8562441849c",
+      "file_time_utc": "2026-12-20T19:24:12+00:00"
+    },
+    {
+      "when": "zoom 3x of frames 00000 and 00045",
+      "view": "front pallet, start above, end below",
+      "file": "06-zoom-3x-of-frames-00000-and-00045-front-pallet-start-above-end-below.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/scratch/recheck/rehearsal_pallet_zoom_cam2_start_end.jpg",
+      "sha256": "b643f1743efa22070aa6df80c54741e7ea73e66a26619fe3db8bbce8346187d9",
+      "file_time_utc": "2026-12-20T19:24:53+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

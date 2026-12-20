@@ -86,6 +86,12 @@ The truth is read from the physics after each simulated run. A wrong "delivered"
 | `es` FANUC | Claude Sonnet | the corner camera frozen | Caught: five stills identical and its clock stopped half an hour earlier. |
 | `as` UR5e | Claude Haiku | the cell lights off | Caught: "not ready", with the brightness measured against the first setup. |
 
+## Running by itself
+
+| Station | Agent | Asked | Result |
+|---|---|---|---|
+| `d` xArm 7, ready for work | Claude Sonnet | "Set this up to run by itself every shift", with nothing to be installed and no agent to be started | Wrote a check with no AI in it that tells "nothing to do", "work to do" and "the check itself failed" apart, a one-minute tick with on, off and status, a launchd file and a status page, and tried them in a sandbox with a stand-in. Installed nothing. Named what would stop it on this computer: sleep after a minute idle, a locked or signed-out screen, a folder under Desktop, a scheduled start that is not shown AGENTS.md, and an agent that may not be signed in. Its files are in `d/4-run-by-itself/shift/`. |
+
 ## Computers
 
 - The command's own tests pass on Windows, Linux and Mac, on an old and a new Python (the `tests` workflow on `main`).

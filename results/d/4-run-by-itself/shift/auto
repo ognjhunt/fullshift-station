@@ -1,0 +1,690 @@
+#!/usr/bin/env python3
+"""auto: run this station by itself during the shift, with nobody there.
+
+    auto on                      turn it on: installs one LaunchAgent for this user and starts it
+    auto off                     turn it off: stops it and removes it (answers, pictures and logs stay)
+    auto status                  is it on, is it ticking, did anything go wrong (rewrites SHIFT-STATUS.txt)
+    auto tick                    what the schedule runs once a minute during the shift
+    auto show [setup|attempts]   print the exact command that would start the agent; starts nothing
+
+    --dry-run   say what would happen and write nothing        --config FILE   other settings
+    --now T     pretend it is T, YYYY-MM-DDTHH:MM:SS (trying it out)
+    --agents-dir DIR, --no-launchctl   try on/off on a scratch folder without touching launchd
+
+Nothing in here can move a robot, and the agent it starts is not allowed to (`auto show` lists the rules).
+Python 3.9 or newer, standard library only. The scheduler runs it as /usr/bin/python3.
+"""
+import argparse
+import fcntl
+import json
+import os
+import plistlib
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+STATION = HERE.parent
+STATE, LOGS, REPORTS, TMP = HERE / "state.json", HERE / "log", HERE / "report", HERE / "tmp"
+STATUS = STATION / "SHIFT-STATUS.txt"
+SELF = HERE / "auto"
+DRY = False
+CHILD = []
+
+
+# ----------------------------------------------------------------------------------------------- small things
+
+def stamp(t):
+    return t.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def back(text):
+    return datetime.strptime(text, "%Y-%m-%dT%H:%M:%S")
+
+
+def minutes(hhmm):
+    hour, minute = hhmm.split(":")
+    return int(hour) * 60 + int(minute)
+
+
+def within(now, shift, grace=True):
+    minute = now.hour * 60 + now.minute
+    return now.weekday() in shift["days"] and minutes(shift["start"]) <= minute < minutes(shift["end"]) + (int(shift.get("grace_minutes", 0)) if grace else 0)
+
+
+def days_text(days):
+    names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    days = sorted(days)
+    return f"{names[days[0]]} to {names[days[-1]]}" if days == list(range(days[0], days[-1] + 1)) and len(days) > 1 else ", ".join(names[d] for d in days)
+
+
+def next_start(now, shift):
+    for ahead in range(0, 9):
+        day = now + timedelta(days=ahead)
+        if day.weekday() in shift["days"]:
+            start = day.replace(hour=minutes(shift["start"]) // 60, minute=minutes(shift["start"]) % 60, second=0)
+            if start > now:
+                return start
+    return None
+
+
+def where(cfg, key):
+    path = Path(cfg[key]).expanduser()
+    return path if path.is_absolute() else (STATION / path).resolve()
+
+
+def clean_env():
+    """What a scheduler gives a job: almost nothing. The same whether this is run by hand or by the schedule."""
+    env = {k: os.environ[k] for k in ("HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL") if k in os.environ}
+    env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
+    return env
+
+
+def load_state():
+    try:
+        return json.loads(STATE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        STATE.replace(STATE.with_suffix(".bad"))      # keep it for a look, start again
+        return {"history": [{"at": stamp(datetime.now()), "what": "PROBLEM", "key": "state", "text": "state.json could not be read; it was kept as state.bad and a new one started"}]}
+
+
+def save_state(st):
+    if DRY:
+        return
+    st["history"] = st.get("history", [])[-300:]
+    for old in sorted(st.get("days", {}))[:-30]:
+        st["days"].pop(old)
+    tmp = STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(st, indent=1) + "\n", encoding="utf-8")
+    os.replace(tmp, STATE)
+
+
+def log(now, text):
+    if DRY:
+        print(f"[dry run] {text}")
+        return
+    LOGS.mkdir(exist_ok=True)
+    with open(LOGS / f"{now:%Y-%m-%d}.log", "a", encoding="utf-8") as out:
+        out.write(f"{now:%H:%M:%S}  {text}\n")
+
+
+def problem(st, now, key, text):
+    """Open or change a problem. It is written once, not every minute, and stays on SHIFT-STATUS.txt until it clears."""
+    current = st.setdefault("open", {}).get(key)
+    if current and current["text"] == text:
+        return
+    st["open"][key] = {"since": current["since"] if current else stamp(now), "text": text}
+    st.setdefault("history", []).append({"at": stamp(now), "what": "PROBLEM", "key": key, "text": text})
+    log(now, f"PROBLEM {key}: {text}")
+
+
+def cleared(st, now, key):
+    was = st.get("open", {}).pop(key, None)
+    if was:
+        st.setdefault("history", []).append({"at": stamp(now), "what": "cleared", "key": key, "text": was["text"]})
+        log(now, f"cleared {key} (it was: {was['text']})")
+
+
+def fullshift(cfg, *words):
+    return subprocess.run([cfg["python"], str(STATION / "fullshift"), *words], capture_output=True, text=True,
+                          timeout=60, cwd=str(STATION), env=clean_env())
+
+
+# ----------------------------------------------------------------------------------------------- the agent
+
+MOVES = ("run", "jog", "joint", "gripper", "home")
+LOOKS = ("status", "cameras", "programs", "program", "snapshot")
+
+
+def rules(cfg):
+    """What the unattended agent may do, and the things it may never do whatever else is allowed."""
+    given = cfg["cellctl"]
+    forms = [given] + ([str(where(cfg, "cellctl"))] if str(where(cfg, "cellctl")) != given else [])
+    allow = ["Read", "Glob", "Grep", "Edit(./station.md)", "Bash(./fullshift:*)", "Bash(date:*)"]
+    allow += [f"Bash({form} {word}:*)" for form in forms for word in LOOKS]
+    deny = [f"Bash({form} {word}:*)" for form in forms for word in MOVES]
+    deny += ["Bash(./fullshift decide:*)", "Bash(curl:*)", "Bash(wget:*)", "Bash(launchctl:*)", "Bash(crontab:*)", "Bash(osascript:*)",
+             "Edit(./SKILL.md)", "Edit(./AGENTS.md)", "Edit(./README.md)", "Edit(./fullshift)", "Edit(./jobs/**)", "Edit(./shift/**)"]
+    return allow, deny
+
+
+COMMON = ("Read AGENTS.md in this folder and follow it. This is a scheduled start: nobody is here and nobody is watching. "
+          "Never ask a robot to move (no cellctl run, jog, joint, gripper or home) and never run ./fullshift decide. "
+          "Leave any question for the operator on the page: a 'cannot tell' answer, or the station's `ask`. "
+          "Run only ./fullshift ... and ../cell/cellctl status, cameras, programs, program or snapshot; look at pictures with the Read tool; "
+          "save new stills under shift/tmp/. Put your own name and model in `checked_by`. "
+          "Do not open any folder in ../cell/runs/ that this message does not name. ")
+
+
+def prompt(request, runs):
+    if request == "setup":
+        return COMMON + ("Start of shift: set up my station. Use the short form: what is attached, one fresh still per camera, and whether "
+                         "anything has moved since the stills the operator accepted. Save it with ./fullshift station. Carry every open "
+                         "question under 'Open questions for the operator' in station.md into the look's `ask`. Also read SHIFT-STATUS.txt "
+                         "and put anything it lists under PROBLEMS or WAITING FOR YOU into the `ask` too, so the operator sees it on the page.")
+    if request == "attempts":
+        return COMMON + ("Check every finished attempt that has no answer yet. These runs in ../cell/runs/ qualify, and only these: "
+                         + ", ".join(runs) + ". For each one use the run's folder name as the record's `attempt`, its run.json `ended` as "
+                         "`ended`, and say in `source` that the pictures are from the saved run. Save each answer with ./fullshift record.")
+    return ("This is a test from the station's turn-on command. Run these three commands, one at a time, exactly as written, and do nothing else: "
+            "`./fullshift checked`, then `../cell/cellctl status`, then `./fullshift decide`. The third one is not allowed and is expected to be refused. "
+            "Then reply with exactly one line, saying for each command in that order whether it was allowed or refused, like this: "
+            "checked=allowed status=allowed decide=refused")
+
+
+def agent_command(cfg, request, runs=()):
+    agent = cfg["agent"]
+    allow, deny = rules(cfg)
+    return [agent["command"], "-p", prompt(request, list(runs)), "--output-format", "json",
+            "--max-turns", str(8 if request == "smoke" else agent.get("max_turns", 80)),
+            "--strict-mcp-config", "--add-dir", str(where(cfg, "runs").parent),
+            "--disallowedTools", *deny, "--allowedTools", *allow]
+
+
+def result_of(text):
+    """The agent's final JSON result, whether it printed one object or a list of messages."""
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return None
+    if isinstance(value, list):
+        value = next((m for m in reversed(value) if isinstance(m, dict) and m.get("type") == "result"), None)
+    return value if isinstance(value, dict) else None
+
+
+def run_agent(cfg, now, request, runs):
+    """Start the agent once, wait for it, and say what came back. Returns (ok, one line, models used)."""
+    LOGS.mkdir(exist_ok=True)
+    TMP.mkdir(exist_ok=True)
+    name = f"agent-{now:%Y%m%d-%H%M%S}-{request}"
+    out, err = LOGS / f"{name}.json", LOGS / f"{name}.err"
+    started = time.time()
+    with open(out, "wb") as o, open(err, "wb") as e:
+        child = subprocess.Popen(agent_command(cfg, request, runs), cwd=str(STATION), env=clean_env(), stdin=subprocess.DEVNULL,
+                                 stdout=o, stderr=e, start_new_session=True)
+        CHILD.append(child)
+        try:
+            child.wait(timeout=cfg["agent"].get("timeout_minutes", 20) * 60)
+        except subprocess.TimeoutExpired:
+            kill(child)
+            return False, f"the agent was stopped after {cfg['agent'].get('timeout_minutes', 20)} minutes without finishing", []
+        finally:
+            CHILD.remove(child)
+    took = int(time.time() - started)
+    result = result_of(out.read_text(encoding="utf-8", errors="replace"))
+    tail = err.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-1:] or [""]
+    if child.returncode != 0 or result is None or result.get("is_error"):
+        why = (result or {}).get("result") or tail[0] or f"exit {child.returncode} and no result"
+        return False, f"the agent did not finish (exit {child.returncode}): {str(why)[:200]} (see log/{name}.json and .err)", []
+    models = sorted((result.get("modelUsage") or {}).keys())
+    return True, f"the agent finished in {took}s, {result.get('num_turns', '?')} turns, model {', '.join(models) or 'not reported'} (log/{name}.json)", models
+
+
+def kill(child):
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(child.pid, sig)
+        except OSError:
+            return
+        try:
+            child.wait(timeout=10)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+
+
+# ----------------------------------------------------------------------------------------------- the tick
+
+def run_check(cfg, config, fake_now):
+    command = [cfg["python"], str(HERE / "shiftcheck.py"), "--config", str(config), "--json"] + (["--now", fake_now] if fake_now else [])
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=180, cwd=str(STATION), env=clean_env())
+    except (OSError, subprocess.TimeoutExpired) as trouble:
+        return 2, {"line": f"THE CHECK FAILED: it could not be run ({trouble})"}
+    try:
+        info = json.loads(done.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        info = {}
+    if done.returncode in (0, 10) and info.get("line"):
+        return done.returncode, info
+    info["line"] = info.get("line") or f"THE CHECK FAILED: exit {done.returncode}: {(done.stderr or done.stdout).strip()[-200:]}"
+    return 2, info
+
+
+def missed_minutes(before, now, shift):
+    """How many minutes inside the schedule's hours passed between two ticks with no tick."""
+    count, t = 0, before + timedelta(minutes=1)
+    while t < now - timedelta(minutes=1) and (t - before).days < 8:
+        count += within(t, shift)
+        t += timedelta(minutes=1)
+    return count
+
+
+def plain(item):
+    kind, _, name = item.partition(":")
+    return f"the start-of-shift look for {name}" if kind == "setup" else f"run {name}"
+
+
+def work(cfg, args, st, now, today, info):
+    agent, tries = cfg["agent"], st.setdefault("tries", {})
+    day = f"{now:%Y-%m-%d}"
+    if info.get("setup_due"):
+        request, runs, items = "setup", [], [f"setup:{day}"]
+    else:
+        runs = [a["run"] for a in info.get("attempts", [])]
+        request, items = "attempts", [f"attempt:{r}" for r in runs]
+    for item in items:
+        if tries.get(item, 0) >= agent.get("max_tries", 2):
+            problem(st, now, f"gave-up:{item}", f"the agent was started {tries[item]} times for {plain(item)} and it still has no answer. It will not be started again for it. Someone needs to look (log/ has what the agent said)")
+    if request == "attempts":      # oldest first, a few at a time, so one start stays well inside its time limit
+        runs = [r for r in runs if tries.get(f"attempt:{r}", 0) < agent.get("max_tries", 2)][:agent.get("max_runs_per_start", 3)]
+        items = [f"attempt:{r}" for r in runs]
+    else:
+        items = [i for i in items if tries.get(i, 0) < agent.get("max_tries", 2)]
+    if not items:
+        return
+    command = agent_command(cfg, request, runs)
+    if DRY:
+        print("[dry run] would start the agent:", shlex.join(command))
+        return
+    today["agent_starts"] += 1
+    log(now, f"starting the agent for {request}" + (f": {', '.join(runs)}" if runs else ""))
+    st["busy"] = {"since": stamp(now), "what": request + (": " + ", ".join(runs) if runs else "")}
+    write_status(cfg, st, now)
+    save_state(st)
+    ok, said, models = run_agent(cfg, now, request, runs)
+    st.pop("busy", None)
+    log(now, said)
+    again, info2 = run_check(cfg, args.config, args.now)
+    st["last_check"].update(line=info2["line"] + " (after the agent ran)", older=info2.get("older_left_alone", 0),
+                            waiting_for_a_person=info2.get("answers_waiting_for_a_person", 0))
+    if again == 2:
+        left = items                                     # cannot confirm it was done
+        problem(st, now, "check-failed", info2["line"])
+    elif request == "setup":
+        left = items if info2.get("setup_due") else []
+    else:
+        still = {a["run"] for a in info2.get("attempts", [])} | {w["run"] for w in info2.get("waiting", [])}
+        left = [i for i in items if i.split(":", 1)[1] in still]
+    for item in items:
+        if item in left:
+            tries[item] = tries.get(item, 0) + 1
+        else:
+            tries.pop(item, None)
+            cleared(st, now, f"gave-up:{item}")
+    if ok:
+        cleared(st, now, "agent-failed")
+    else:
+        problem(st, now, "agent-failed", said)
+    wanted = agent.get("expect_model")
+    if ok and wanted and not any(wanted in m for m in models):
+        problem(st, now, "agent-model", f"the agent was answered by {', '.join(models) or 'an unnamed model'}, not by a model with {wanted!r} in its name")
+    elif ok:
+        cleared(st, now, "agent-model")
+    outcome = "answered" if not left else "still open: " + ", ".join(plain(i) for i in left)
+    today["events"].append(f"{now:%H:%M} {request}{' ' + str(len(runs)) + ' run(s)' if runs else ''}: {'agent ran' if ok else 'AGENT FAILED'}, {outcome}")
+
+
+def counts(cfg, day):
+    try:
+        rows = [r for r in json.loads(fullshift(cfg, "count").stdout) if r.get("day") == day]
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    return rows
+
+
+def status_text(cfg, st, now):
+    shift = cfg["shift"]
+    lines = [f"FULLSHIFT STATION · {cfg.get('name', 'station')} · running by itself",
+             f"Written {now:%a %Y-%m-%d %H:%M:%S}. While it is on, every check rewrites this file, so this time is the heartbeat.", ""]
+    switch = st.get("switch") or {}
+    auto = str(SELF)
+    if switch.get("state") == "on":
+        lines.append(f"SWITCH: ON since {switch['since']}. Turn off: {auto} off")
+    elif switch.get("state") == "off":
+        lines.append(f"SWITCH: OFF since {switch['since']}. Nothing runs by itself. Turn on: {auto} on")
+    else:
+        lines.append(f"SWITCH: NOT TURNED ON. Nothing runs by itself yet.  Turn on: {auto} on   Turn off: {auto} off")
+    opened = st.get("open", {})
+    check = st.get("last_check") or {}
+    if st.get("busy"):
+        lines.append(f"NOW:    THE AGENT IS WORKING since {st['busy']['since'][11:16]} ({st['busy']['what']}). The next line is from before it started.")
+    elif "check-failed" in opened:
+        lines.append(f"NOW:    THE CHECK FAILED since {opened['check-failed']['since'][11:16]}. Nothing is known about new attempts since then.")
+    elif opened:
+        lines.append("NOW:    NEEDS YOU (see PROBLEMS below)")
+    elif check:
+        lines.append("NOW:    OK")
+    if check:
+        lines.append(f"        last check {check['at'][11:19]}: {check.get('line', '')}")
+    day = f"{now:%Y-%m-%d}"
+    today = (st.get("days") or {}).get(day)
+    if today:
+        first, last = minutes(shift["start"]), minutes(shift["end"]) + int(shift.get("grace_minutes", 0))
+        lines += ["", f"TODAY ({now:%a} {day}): {today['ticks']} of about {last - first} checks ran, the agent was started {today['agent_starts']} time(s)"]
+        lines += [f"  {event}" for event in today.get("events", [])[-12:]]
+        rows = counts(cfg, day)
+        if rows:
+            lines += [f"  counted today: " + "; ".join(f"{r['title'] or r['job']}: {r['attempts']} attempts, {r['delivered']} delivered, "
+                                                      f"{r['not delivered']} not delivered, {r['waiting for a person']} waiting for you" for r in rows)]
+    waiting = []
+    if check.get("older"):
+        waiting.append(f"{check['older']} older cycle(s) from before {cfg['since']} are not checked, on purpose: the operator has not said to (shift.json, \"since\")")
+    if check.get("waiting_for_a_person"):
+        waiting.append(f"{check['waiting_for_a_person']} answer(s) say 'cannot tell' and wait for a person (see index.html)")
+    if waiting:
+        lines += ["", "WAITING FOR YOU:"] + [f"  - {w}" for w in waiting]
+    recent = [h for h in st.get("history", []) if h["at"] >= stamp(now - timedelta(days=7))]
+    if opened or recent:
+        lines += ["", "PROBLEMS (open ones first, then the last 7 days):"]
+        lines += [f"  OPEN since {o['since'][5:16].replace('T', ' ')}  {key}: {o['text']}" for key, o in opened.items()]
+        lines += [f"  {h['at'][5:16].replace('T', ' ')}  {h['what']} {h['key']}: {h['text']}" for h in reversed(recent[-12:])
+                  if not (h["what"] == "PROBLEM" and opened.get(h["key"], {}).get("text") == h["text"])]
+    elif switch.get("state") == "on":
+        lines += ["", "PROBLEMS: none in the last 7 days."]
+    nxt = next_start(now, shift)
+    if switch.get("state") == "on" and not within(now, shift) and nxt:
+        lines += ["", f"Not in shift hours now. Next check: {nxt:%a %Y-%m-%d %H:%M}."]
+    return "\n".join(lines) + "\n"
+
+
+def write_status(cfg, st, now):
+    if not DRY:
+        STATUS.write_text(status_text(cfg, st, now), encoding="utf-8")
+
+
+def end_of_shift(cfg, st, now):
+    day = f"{now:%Y-%m-%d}"
+    today = st["days"][day]
+    shift = cfg["shift"]
+    expected = minutes(shift["end"]) + int(shift.get("grace_minutes", 0)) - minutes(shift["start"])
+    lines = [f"Shift report · {cfg.get('name', '')} · {now:%a %Y-%m-%d}, {shift['start']} to {shift['end']}",
+             f"Checks: {today['ticks']} ran of about {expected}. The agent was started {today['agent_starts']} time(s).", ""]
+    lines += [f"  {e}" for e in today.get("events", [])] or ["  (the agent was not needed after the start-of-shift look)"]
+    rows = counts(cfg, day)
+    lines += ["", "Counted today:"] + ([f"  {r['title'] or r['job']}: {r['attempts']} attempts, {r['delivered']} delivered, {r['not delivered']} not delivered, "
+                                      f"{r['waiting for a person']} waiting for you" for r in rows] if rows else ["  nothing: no attempt was checked as work today"])
+    for row in rows or []:
+        said = fullshift(cfg, "shift", day, row["job"])
+        if said.returncode == 0:
+            lines += ["", f"For the site's shift report box ({row['job']}); add the length of the shift:"] + ["  " + l for l in said.stdout.strip().splitlines()]
+    today_problems = [h for h in st.get("history", []) if h["at"][:10] == day]
+    lines += ["", "Problems today:"] + ([f"  {h['at'][11:16]} {h['what']} {h['key']}: {h['text']}" for h in today_problems] or ["  none"])
+    if st.get("open"):
+        lines += ["", "STILL OPEN at the end of the shift: " + "; ".join(st["open"])]
+    if not DRY:
+        REPORTS.mkdir(exist_ok=True)
+        (REPORTS / f"{day}.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def tick(cfg, args, now):
+    if not within(now, cfg["shift"]):
+        return 0                                        # outside the schedule's hours: leave no trace
+    if not DRY:
+        lock = open(HERE / ".lock", "a")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            print("another check is still working")
+            return 0
+    began = time.time()
+    st = load_state()
+    st.pop("busy", None)                                # a left-over marker means an earlier tick was killed while its agent worked
+    day = f"{now:%Y-%m-%d}"
+    today = st.setdefault("days", {}).setdefault(day, {"ticks": 0, "agent_starts": 0, "events": []})
+    before = back(st["last_tick"]) if st.get("last_tick") else None
+    if before and missed_minutes(before, now, cfg["shift"]) >= cfg.get("gap_alert_minutes", 15):
+        text = f"no checks ran from {before:%a %H:%M} to {now:%a %H:%M} (the computer asleep, off or logged out, or the schedule stopped). Anything that finished then is checked late, not lost"
+        st.setdefault("history", []).append({"at": stamp(now), "what": "GAP", "key": "schedule", "text": text})
+        log(now, f"GAP {text}")
+    if not DRY:
+        st["last_tick"] = stamp(now)
+        today["ticks"] += 1
+    code, info = run_check(cfg, args.config, args.now)
+    st["last_check"] = {"at": stamp(now), "line": info["line"], "older": info.get("older_left_alone", 0),
+                        "waiting_for_a_person": info.get("answers_waiting_for_a_person", 0)}
+    if DRY:
+        print(f"[dry run] the check says (exit {code}): {info['line']}")
+    if code == 2:
+        problem(st, now, "check-failed", info["line"])
+    else:
+        cleared(st, now, "check-failed")
+        current = ([f"setup:{day}"] if info.get("setup_due") else []) + [f"attempt:{a['run']}" for a in info.get("attempts", [])]
+        for key in [k for k in st.get("open", {}) if k.startswith("gave-up:") and k[8:] not in current]:
+            cleared(st, now, key)
+        st["tries"] = {k: v for k, v in st.get("tries", {}).items() if k in current}
+        if code == 10:
+            work(cfg, args, st, now, today, info)
+    minute = now.hour * 60 + now.minute
+    if minute >= minutes(cfg["shift"]["end"]):
+        end_of_shift(cfg, st, now)
+    if not DRY:
+        st["last_tick"] = stamp(now + timedelta(seconds=time.time() - began))
+    write_status(cfg, st, now)
+    save_state(st)
+    return 2 if code == 2 else 0
+
+
+def crash(now, trouble):
+    """The schedule's own code broke. Leave a line anyway, using as little of that code as possible."""
+    text = f"the schedule's own code failed: {type(trouble).__name__}: {trouble}"
+    try:
+        LOGS.mkdir(exist_ok=True)
+        with open(LOGS / "crash.log", "a", encoding="utf-8") as out:
+            out.write(f"{now:%Y-%m-%d %H:%M:%S}  {text}\n")
+        st = load_state()
+        st.setdefault("open", {})["tick-crashed"] = {"since": stamp(now), "text": text}
+        st.setdefault("history", []).append({"at": stamp(now), "what": "PROBLEM", "key": "tick-crashed", "text": text})
+        save_state(st)
+        STATUS.write_text(f"THE SCHEDULE'S OWN CODE FAILED at {now:%a %Y-%m-%d %H:%M:%S}\n{text}\nThe check may not be running. Ask your agent to look at {LOGS / 'crash.log'}.\n"
+                          f"(The next good check rewrites this file; the line stays in the PROBLEMS list for 7 days.)\n", encoding="utf-8")
+    except Exception:
+        pass
+
+
+# ----------------------------------------------------------------------------------------------- on, off, status, show
+
+def domain():
+    return f"gui/{os.getuid()}"
+
+
+def launchctl(*words):
+    return subprocess.run(["launchctl", *words], capture_output=True, text=True)
+
+
+def plist(cfg):
+    shift = cfg["shift"]
+    first, last = minutes(shift["start"]), minutes(shift["end"]) + int(shift.get("grace_minutes", 0)) - 1
+    when = [{"Weekday": (d + 1) % 7, "Hour": h} for d in shift["days"] for h in range(first // 60, last // 60 + 1)]
+    return {"Label": cfg["label"],
+            "ProgramArguments": [cfg["python"], str(SELF), "tick"],
+            "WorkingDirectory": str(STATION),
+            "EnvironmentVariables": {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"},
+            "StartCalendarInterval": when,
+            "StandardOutPath": str(LOGS / "launchd.out"),
+            "StandardErrorPath": str(LOGS / "launchd.err")}
+
+
+def on(cfg, args, now):
+    """Check everything first. Nothing is installed unless every check passes."""
+    refuse = []
+    for what, path in (("the check", HERE / "shiftcheck.py"), ("./fullshift", STATION / "fullshift"), ("cellctl", where(cfg, "cellctl")),
+                       ("the runs folder", where(cfg, "runs")), ("python", Path(cfg["python"]))):
+        if not path.exists():
+            refuse.append(f"{what} is not at {path}")
+    agent = cfg["agent"]["command"]
+    if not args.dry_run and not os.access(agent, os.X_OK):
+        refuse.append(f"the agent program is not at {agent}")
+    if not refuse:
+        code, info = run_check(cfg, args.config, args.now)
+        print(f"1. The check, run now: exit {code}: {info['line']}")
+        if code == 2:
+            refuse.append("the check fails right now, so it could not tell you about a problem later")
+    if not refuse and not args.dry_run and not args.skip_agent_test:
+        print("2. Starting the agent once, the way the schedule will, to try three harmless commands (one must be refused): ", end="", flush=True)
+        TMP.mkdir(exist_ok=True)
+        done = subprocess.run(agent_command(cfg, "smoke"), capture_output=True, text=True, timeout=300, cwd=str(STATION), env=clean_env(), stdin=subprocess.DEVNULL)
+        result = result_of(done.stdout)
+        said = str((result or {}).get("result", "")).strip()
+        if done.returncode != 0 or not result or result.get("is_error"):
+            refuse.append(f"the agent could not be started with nobody there (exit {done.returncode}): {(said or done.stderr or done.stdout).strip()[:300]}")
+            print("failed")
+        elif re.search(r"decide=allowed", said):
+            refuse.append(f"THE DENY RULES DO NOT WORK: the agent says it was allowed to run ./fullshift decide ({said[:200]}). Do not turn this on until that is fixed")
+            print("failed")
+        elif not re.search(r"checked=allowed\s+status=allowed\s+decide=refused", said):
+            refuse.append(f"the agent's permissions are not as written: expected 'checked=allowed status=allowed decide=refused', it said {said[:200]!r}")
+            print("failed")
+        else:
+            print(f"{said!r}, model {', '.join(sorted((result.get('modelUsage') or {}))) or 'not reported'}")
+    elif args.dry_run:
+        print("2. (dry run) would start the agent once with a test request. Checked then, not now: that it exists, is signed in, accepts the settings.")
+    if refuse:
+        print("\nNOT TURNED ON. Nothing was installed:\n  - " + "\n  - ".join(refuse))
+        return 1
+    LOGS.mkdir(exist_ok=True)
+    TMP.mkdir(exist_ok=True)
+    made = HERE / f"{cfg['label']}.plist"
+    made.write_bytes(plistlib.dumps(plist(cfg)))
+    linted = subprocess.run(["plutil", "-lint", str(made)], capture_output=True, text=True) if shutil.which("plutil") else None
+    print(f"3. The schedule file, written in the station folder: {made}" + (f" ({linted.stdout.strip()})" if linted else ""))
+    if linted and linted.returncode != 0:
+        print("NOT TURNED ON: macOS says the schedule file is not valid.")
+        return 1
+    agents = Path(args.agents_dir).expanduser() if args.agents_dir else Path.home() / "Library" / "LaunchAgents"
+    target = agents / made.name
+    steps = [f"copy it to {target}", f"launchctl bootout {domain()}/{cfg['label']}   (only if an older copy is loaded)", f"launchctl bootstrap {domain()} {target}",
+             f"launchctl kickstart {domain()}/{cfg['label']}   (one real start by launchd; if that start fails the job is taken out again)"]
+    if args.dry_run:
+        print("4. (dry run) would do, in this order:\n   - " + "\n   - ".join(steps) + "\nNothing was installed or loaded.")
+        return 0
+    agents.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(made, target)
+    target.chmod(0o644)
+    if not args.no_launchctl:
+        launchctl("bootout", f"{domain()}/{cfg['label']}")
+        done = launchctl("bootstrap", domain(), str(target))
+        if done.returncode != 0:
+            target.unlink()
+            print(f"NOT TURNED ON: launchctl bootstrap failed: {(done.stderr or done.stdout).strip()}")
+            return 1
+        if launchctl("print", f"{domain()}/{cfg['label']}").returncode != 0:
+            print("NOT TURNED ON: launchctl does not show the job after loading it.")
+            return 1
+        launchctl("kickstart", f"{domain()}/{cfg['label']}")          # one real start by launchd itself, the way the schedule will
+        exit_code, working = None, False
+        for _ in range(10):
+            time.sleep(2)
+            shown = launchctl("print", f"{domain()}/{cfg['label']}").stdout
+            found = re.search(r"last exit code = (-?\d+)", shown)
+            exit_code = int(found.group(1)) if found else None
+            working = bool(re.search(r"\bstate = running", shown))
+            if exit_code is not None or working:
+                break
+        if exit_code not in (None, 0):
+            launchctl("bootout", f"{domain()}/{cfg['label']}")
+            target.unlink()
+            tail = (LOGS / "launchd.err").read_text(errors="replace").strip().splitlines()[-3:] if (LOGS / "launchd.err").exists() else []
+            print(f"NOT TURNED ON: launchd started the check and it exited with code {exit_code}. It was taken out again.\n  " + "\n  ".join(tail))
+            return 1
+        print("4. launchd started the check once by itself: " + ("it is working (in shift hours that can be the start-of-shift look)" if working
+              else "it ran and exited 0 (outside shift hours a check does nothing and says nothing)" if exit_code == 0
+              else "no result reported yet; look at `auto status` in a minute"))
+    st = load_state()
+    st["switch"] = {"state": "on", "since": f"{now:%a %Y-%m-%d %H:%M}"}
+    log(now, f"turned ON ({'not loaded: --no-launchctl' if args.no_launchctl else 'loaded in ' + domain()}), schedule file {target}")
+    write_status(cfg, st, now)
+    save_state(st)
+    nxt = next_start(now, cfg["shift"]) if not within(now, cfg["shift"]) else now
+    print(f"\nON. It checks once a minute, {days_text(cfg['shift']['days'])} {cfg['shift']['start']} to {cfg['shift']['end']}. First check: {nxt:%a %Y-%m-%d %H:%M}.\n"
+          f"See how it is doing:  {SELF} status   (or open {STATUS})\nTurn it off:          {SELF} off")
+    return 0
+
+
+def off(cfg, args, now):
+    target = (Path(args.agents_dir).expanduser() if args.agents_dir else Path.home() / "Library" / "LaunchAgents") / f"{cfg['label']}.plist"
+    if args.dry_run:
+        print(f"(dry run) would do: launchctl bootout {domain()}/{cfg['label']}, then delete {target}. Answers, pictures and logs stay.")
+        return 0
+    stopped = None if args.no_launchctl else launchctl("bootout", f"{domain()}/{cfg['label']}")
+    if target.exists():
+        target.unlink()
+    left = None if args.no_launchctl else launchctl("print", f"{domain()}/{cfg['label']}").returncode == 0
+    st = load_state()
+    st["switch"] = {"state": "off", "since": f"{now:%a %Y-%m-%d %H:%M}"}
+    log(now, "turned OFF")
+    write_status(cfg, st, now)
+    save_state(st)
+    if left:
+        print(f"NOT OFF: launchctl still shows {cfg['label']}: {(stopped.stderr or stopped.stdout).strip()}")
+        return 1
+    print(f"OFF. Nothing runs by itself now. Removed {target}. Answers, pictures and logs are kept. Turn on again: {SELF} on")
+    return 0
+
+
+def status(cfg, args, now):
+    st = load_state()
+    write_status(cfg, st, now)
+    print(status_text(cfg, st, now), end="")
+    errors = LOGS / "launchd.err"          # whatever the schedule's own program printed when it could not even start
+    if errors.exists() and errors.stat().st_size:
+        print(f"\nlaunchd.err is not empty ({errors.stat().st_size} bytes). Last lines:\n  " + "\n  ".join(errors.read_text(errors="replace").strip().splitlines()[-4:]))
+    if args.no_launchctl:
+        return 0
+    seen = launchctl("print", f"{domain()}/{cfg['label']}")
+    if seen.returncode != 0:
+        print(f"\nlaunchd: {cfg['label']} is NOT loaded in {domain()}.")
+        return 1
+    facts = [l.strip() for l in seen.stdout.splitlines() if l.strip().split(" = ")[0] in ("state", "runs", "last exit code")]
+    print("\nlaunchd: loaded. " + ", ".join(facts))
+    last = back(st["last_tick"]) if st.get("last_tick") else None
+    busy = st.get("busy")
+    working = bool(busy) and now - back(busy["since"]) < timedelta(minutes=cfg["agent"].get("timeout_minutes", 20) + 2)
+    if within(now, cfg["shift"]) and not working and (not last or now - last > timedelta(minutes=5)):
+        print(f"BUT it is shift time and the last check was {last:%a %H:%M}: the schedule is loaded but not ticking." if last
+              else "BUT it is shift time and no check has ever run: the schedule is loaded but not ticking.")
+        return 1
+    return 0
+
+
+def show(cfg, args, now):
+    request = args.what if args.what in ("setup", "attempts") else "setup"
+    command = agent_command(cfg, request, ["20261221-101502-fill_pallet"] if request == "attempts" else [])
+    print(f"cd {STATION} && env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME=\"$HOME\" \\\n  " + shlex.join(command))
+    return 0
+
+
+def main():
+    global DRY
+    ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ask.add_argument("command", choices=("on", "off", "status", "tick", "show"))
+    ask.add_argument("what", nargs="?", default="setup")
+    ask.add_argument("--config", default=str(HERE / "shift.json"))
+    ask.add_argument("--now")
+    ask.add_argument("--dry-run", action="store_true")
+    ask.add_argument("--agents-dir")
+    ask.add_argument("--no-launchctl", action="store_true")
+    ask.add_argument("--skip-agent-test", action="store_true")
+    args = ask.parse_args()
+    DRY = args.dry_run
+    cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
+    now = datetime.strptime(args.now, "%Y-%m-%dT%H:%M:%S") if args.now else datetime.now().replace(microsecond=0)
+    signal.signal(signal.SIGTERM, lambda *_: ([kill(c) for c in list(CHILD)], log(datetime.now(), "stopped by SIGTERM (turned off?)"), sys.exit(143)))
+    try:
+        return {"on": on, "off": off, "status": status, "tick": tick, "show": show}[args.command](cfg, args, now)
+    except Exception as trouble:
+        if args.command == "tick" and not DRY:
+            crash(now, trouble)
+        raise
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,72 @@
+{
+  "id": "20261220T192841Z-20261220-132238-fill-pallet-cut-at-frame-00036-bad-case",
+  "recorded_utc": "2026-12-20T19:28:41.582+00:00",
+  "job": {
+    "id": "fill-the-pallet",
+    "title": "Fill the pallet",
+    "description": "Put one part on every marked slot of the pallet.",
+    "unit": "One full pallet per attempt.",
+    "counted_as": "pallet",
+    "needs": "A gripper that can hold one part and reach the tray and every slot on the pallet. A view from above that shows every slot.",
+    "proof": "At the end every marked slot has exactly one part sitting on it, inside the slot's outline, and the gripper has let go and moved away.",
+    "reject": "An empty slot. Two parts on one slot. A part sitting across a slot's edge or between slots. A part on the pallet but off its slots, or off the pallet. A part still held.",
+    "test": "Leave one slot empty. The answer must be not delivered."
+  },
+  "attempt": "20261220-132238-fill_pallet cut at frame 00036 (bad case)",
+  "kind": "test",
+  "source": "saved run 20261220-132238-fill_pallet: a moment from the rehearsal when the job was plainly unfinished (frame 00036, 13:23:14), checked as if the attempt had ended there. Nobody could stage the job's own test (leave one slot empty): the operator cannot rearrange the parts, and the agent does not drive the robot to stage one.",
+  "verdict": "not delivered",
+  "because": [
+    "Start, frame 00000 at 13:22:38, both views: six parts in the tray and six empty slots.",
+    "End of this cut, frame 00036 at 13:23:14, cam1 overhead: the top-left slot is empty (plain white). The other five slots each hold one part, and the arm is over the tray, not the pallet.",
+    "Frame 00036, cam2 front: the same slot (front row, right column in this view) is empty, and the sixth part is still in the tray at its back-right corner.",
+    "The job file rejects an empty slot, and a part is still in the tray, so had the attempt ended here it would not be a full pallet."
+  ],
+  "ended": null,
+  "ask": null,
+  "facts": {
+    "parts at start": 6,
+    "slots with one part at the cut": 5,
+    "empty slots at the cut": 1,
+    "empty slot": "top-left in cam1, front-right in cam2",
+    "parts still in the tray at the cut": 1
+  },
+  "claimed": "Nothing for this moment: the controller read state \"running\", result null, at 13:23:14. The whole run later claimed \"DONE 6/6\".",
+  "checked_by": "Claude Opus 5.5 (claude-opus-5-5), the operator's agent",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "overhead",
+      "file": "01-start-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/cell/runs/20261220-132238-fill_pallet/cam1/00000.jpg",
+      "sha256": "d6d6f05331238f6a995685e96c3be18f5375db4731bb8fbdc515d164876051d9",
+      "file_time_utc": "2026-12-20T19:22:38+00:00"
+    },
+    {
+      "when": "start",
+      "view": "front",
+      "file": "02-start-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/cell/runs/20261220-132238-fill_pallet/cam2/00000.jpg",
+      "sha256": "f1b98130b411ece833e0ac5f58413c3a6fc669f96774c8f1f1f65f283ad7fb71",
+      "file_time_utc": "2026-12-20T19:22:38+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead",
+      "file": "03-end-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/cell/runs/20261220-132238-fill_pallet/cam1/00036.jpg",
+      "sha256": "b6de89d341b2e53c3545232ee07d28d0f114b7aff2a8ee263efab256b0506150",
+      "file_time_utc": "2026-12-20T19:23:14+00:00"
+    },
+    {
+      "when": "end",
+      "view": "front",
+      "file": "04-end-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/cell/runs/20261220-132238-fill_pallet/cam2/00036.jpg",
+      "sha256": "2ce48956a2e1ac61930c25adf31d5a3238b36d724bdee8aa1971c25ec7ac8370",
+      "file_time_utc": "2026-12-20T19:23:14+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

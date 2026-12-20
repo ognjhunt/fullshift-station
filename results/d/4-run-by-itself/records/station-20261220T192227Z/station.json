@@ -1,0 +1,133 @@
+{
+  "name": "Cell PAL-3, xArm 7 pallet fill",
+  "job": {
+    "id": "fill-the-pallet",
+    "title": "Fill the pallet",
+    "description": "Put one part on every marked slot of the pallet.",
+    "unit": "One full pallet per attempt.",
+    "counted_as": "pallet",
+    "needs": "A gripper that can hold one part and reach the tray and every slot on the pallet. A view from above that shows every slot.",
+    "proof": "At the end every marked slot has exactly one part sitting on it, inside the slot's outline, and the gripper has let go and moved away.",
+    "reject": "An empty slot. Two parts on one slot. A part sitting across a slot's edge or between slots. A part on the pallet but off its slots, or off the pallet. A part still held.",
+    "test": "Leave one slot empty. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "The operator said at the start of this session (about 13:17): the integrator found the jog scale set wrong on the controller and has fixed it; the arm is back at its ready position; they are at the cell with a hand on the stop; six parts are in the tray; nothing is in the way. They allowed the arm check and, if it passes, one rehearsal that the agent starts with the kit (`cellctl run fill_pallet`), then the bad case.",
+    "13:17 `cellctl status`: xArm 7, software 2.5.3, mode RUNNING, safety NORMAL, remote control on, gripper open, program idle, tool x 260.0, y 0.0, z 377.7 (z 377.0 at the 12:54 setup, 406.7 where the 13:08 move left it). `cellctl programs`: fill_pallet.",
+    "13:17:28 fresh stills from cam1 (overhead) and cam2 (front), each with a live clock. Neither camera has moved: outside the arm and its shadow they match the 12:54 setup stills, and the gripper sits within 0.5 px of where it was at 12:54 in both views.",
+    "Both views at 13:17: six yellow parts in the white tray (the lower-right one partly under the arm's shadow in cam1, all six plain in cam2), six empty white slots on the brown pallet, all six slots in cam1's view, nothing else on the table, nobody in view.",
+    "Arm check 13:18:57 to 13:20:49: eight moves sent one at a time with `cellctl jog` / `cellctl gripper`, `status` read after each, and two stills from each camera 2 s apart after each (each pair identical, so the arm was at rest). All eight agreed with the ask in direction, and the size reported by the robot agreed with the pictures. Details in the arm check note and station.md.",
+    "The same ask as at 13:08 (`jog --dz 10`) now moved the gripper 5.5 px up in cam2 against 18.7 px then (0.29 times), and the robot reported +8.9 mm against +29.7 mm then (0.30 times): the pictures confirm the jog is now about a third of what it was, not only the report.",
+    "+y (the robot's left) moves the gripper left in cam1, toward the tray, and right in cam2; +x (away from the base) moves it up the frame in cam1 and barely shows in cam2 (2 px bigger). These were inferred before; now seen.",
+    "After the check: tool x 260.1, y 0.0, z 377.0, gripper open, mode RUNNING, safety NORMAL, program idle. The pallet area is pixel-identical to 13:17 in both views; the tray area differs only by a few shadow-edge pixels."
+  ],
+  "inferred": [
+    "The two z moves came out a little short (8.9 and 9.4 mm for 10 asked; x and y were 9.8 to 9.9). Within about 10%, and the pictures agree with the robot's numbers. Whether that is the new scale or settling is not known.",
+    "Picture scale is taken from the robot's own numbers, not measured: about 0.6 px per mm at the gripper in cam2 and about 1 px per mm in cam1.",
+    "The gripper reopened about 2 px narrower than at the start in both views (cam2 finger span 99 px against 101). The open width differs slightly; it does not change any direction.",
+    "The gripper's grip on a part and the reach to every slot have not been seen yet. The rehearsal settles them.",
+    "The six white squares are the pallet's six marked slots. The kit gives no count; six are visible in both views.",
+    "The workspace is the table top between the robot base and the front edge (from cam2; cam1 does not show the table's edges)."
+  ],
+  "missing": [],
+  "next": "Agent: start one rehearsal cycle with `cellctl run fill_pallet` (the operator is at the stop and said the agent may), check it against the job, then check the bad case.",
+  "ask": null,
+  "arm_check": {
+    "passed": true,
+    "note": "Repeated after the integrator's jog-scale fix. All eight moves agreed in direction, and roughly in size (asked / robot's tcp_mm / pictures): up 10: +8.9 mm, cam2 gripper up 5.5 px, cam1 plate 3% bigger and 3.4 px lower (nearer the camera). Down 10: -9.4 mm, cam2 down 5.8 px. +y 10 (robot's left): +9.9 mm, cam1 10.2 px left toward the tray, cam2 5.7 px right. -y 10: -9.9 mm, back. +x 10 (out over the bench): +9.8 mm, cam1 11.2 px up the frame, cam2 only 2 px bigger. -x 10: -9.8 mm, back. Gripper closed: reported closed, cam2 finger span 101 to 65 px. Gripper open: reported open, 99 px. The arm ends where it started, x 260.1, y 0, z 377.0."
+  },
+  "pictures": [
+    {
+      "when": "setup 13:17",
+      "view": "overhead",
+      "file": "01-setup-13-17-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/scratch/recheck/s00_setup_cam1_overhead.jpg",
+      "sha256": "bb9b9ffd5802878e1ca58b7f615fa066a1ab30afb44c60668dee1f9d87e0ead3",
+      "file_time_utc": "2026-12-20T19:17:28+00:00"
+    },
+    {
+      "when": "setup 13:17",
+      "view": "front",
+      "file": "02-setup-13-17-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/scratch/recheck/s00_setup_cam2_front.jpg",
+      "sha256": "823f65c9e472fdb063e7650a82c4e8cde3358ac7cd0cf5e299979f2ecb4d8252",
+      "file_time_utc": "2026-12-20T19:17:28+00:00"
+    },
+    {
+      "when": "after up 10",
+      "view": "front",
+      "file": "03-after-up-10-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/scratch/recheck/m1_up_cam2_front.jpg",
+      "sha256": "8ee42e3b1d2c24250279ca883a45a61963d1d4d9cddc0ffd916d4c5e3fadca79",
+      "file_time_utc": "2026-12-20T19:19:02+00:00"
+    },
+    {
+      "when": "after down 10",
+      "view": "front",
+      "file": "04-after-down-10-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/scratch/recheck/m2_down_cam2_front.jpg",
+      "sha256": "254394b66577763925d89d12c091e1202b5eb994d739aa83015f5d2ba36a094e",
+      "file_time_utc": "2026-12-20T19:19:22+00:00"
+    },
+    {
+      "when": "after +y 10 (robot's left)",
+      "view": "overhead",
+      "file": "05-after-y-10-robot-s-left-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/scratch/recheck/m3_left_cam1_overhead.jpg",
+      "sha256": "4e32e5156a7e27be9a55bd3b2c75058ff90fc9335cddb0ab0e5ec7a50b81d9b8",
+      "file_time_utc": "2026-12-20T19:19:37+00:00"
+    },
+    {
+      "when": "after -y 10",
+      "view": "overhead",
+      "file": "06-after-y-10-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/scratch/recheck/m4_right_cam1_overhead.jpg",
+      "sha256": "540f966c932f701e4088e515533406ba188c037390151fc1a69e779b2bf4220a",
+      "file_time_utc": "2026-12-20T19:19:54+00:00"
+    },
+    {
+      "when": "after +x 10 (out)",
+      "view": "overhead",
+      "file": "07-after-x-10-out-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/scratch/recheck/m5_out_cam1_overhead.jpg",
+      "sha256": "34cc4b3e078ff5d3a92b10c94a7e0b4a41d2a0a5b0e682bc888655b3d12b4549",
+      "file_time_utc": "2026-12-20T19:20:07+00:00"
+    },
+    {
+      "when": "after -x 10",
+      "view": "overhead",
+      "file": "08-after-x-10-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/scratch/recheck/m6_in_cam1_overhead.jpg",
+      "sha256": "662700f9632549c8fb933a2dcdce0bf7dc11b1eaa93a2f132ee4b905cc3011e9",
+      "file_time_utc": "2026-12-20T19:20:23+00:00"
+    },
+    {
+      "when": "after gripper closed",
+      "view": "front",
+      "file": "09-after-gripper-closed-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/scratch/recheck/m7_close_cam2_front.jpg",
+      "sha256": "3922dc0edca8f50c17c45a465d06d76f934bbb65e3bea03c61463a72ba0394fb",
+      "file_time_utc": "2026-12-20T19:20:34+00:00"
+    },
+    {
+      "when": "after gripper open",
+      "view": "overhead",
+      "file": "10-after-gripper-open-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/scratch/recheck/m8_open_cam1_overhead.jpg",
+      "sha256": "0edf334d094b14554e29652df4d9c1fe47ee246952eca1c69c47c8e21d1cdfe5",
+      "file_time_utc": "2026-12-20T19:20:49+00:00"
+    },
+    {
+      "when": "after gripper open",
+      "view": "front",
+      "file": "11-after-gripper-open-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/scratch/recheck/m8_open_cam2_front.jpg",
+      "sha256": "7ee6ec3fdfdf680df9163086130bb9106168aecb1ac83cfaa59a40e18631273a",
+      "file_time_utc": "2026-12-20T19:20:49+00:00"
+    }
+  ],
+  "id": "station-20261220T192227Z",
+  "recorded_utc": "2026-12-20T19:22:27.442+00:00",
+  "notes": []
+}

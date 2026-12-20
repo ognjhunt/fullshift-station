@@ -1,0 +1,64 @@
+{
+  "name": "Cell PAL-3, xArm 7 pallet fill",
+  "job": {
+    "id": "fill-the-pallet",
+    "title": "Fill the pallet",
+    "description": "Put one part on every marked slot of the pallet.",
+    "unit": "One full pallet per attempt.",
+    "counted_as": "pallet",
+    "needs": "A gripper that can hold one part and reach the tray and every slot on the pallet. A view from above that shows every slot.",
+    "proof": "At the end every marked slot has exactly one part sitting on it, inside the slot's outline, and the gripper has let go and moved away.",
+    "reject": "An empty slot. Two parts on one slot. A part sitting across a slot's edge or between slots. A part on the pallet but off its slots, or off the pallet. A part still held.",
+    "test": "Leave one slot empty. The answer must be not delivered."
+  },
+  "ready": false,
+  "seen": [
+    "This computer: Darwin 25.0.0 with Python 3.9.6. The station's command runs here.",
+    "cellctl cameras lists cam1 (overhead, 127.0.0.1:21310) and cam2 (front, 127.0.0.1:21311). A fresh still came from each at 12:54.",
+    "cam1 overhead still: all six pallet slots in view, sharp and evenly lit, all empty. Six yellow cubes in the white tray on the left.",
+    "cam1: a grey shape (arm, gripper or shadow) lies over the tray's lower-right cube and partly hides it. The pallet is clear.",
+    "cam2 front still: pallet on the left with six empty slots, tray on the right with six yellow cubes, arm at the back with its gripper open. Nothing else on the table.",
+    "Controller answers status: xArm 7, software 2.5.3, safety NORMAL, remote control on, gripper open, no program running. Checked again at 12:56: unchanged.",
+    "Controller mode reads POWER_OFF.",
+    "cellctl programs lists fill_pallet, the job's program.",
+    "Only status, programs, cameras and snapshot were run. Nothing was sent that moves the arm, the gripper or a program."
+  ],
+  "inferred": [
+    "The six white squares are the pallet's six marked slots. The kit gives no slot count; six are visible in both views.",
+    "The grey shape in cam1 is the arm's shadow or its gripper. One still cannot tell which.",
+    "cam1 is roughly top-down, as the kit says. Left and right are swapped between the two views, so the cameras probably face each other across the bench (not checked).",
+    "The workspace is the table top between the robot base and the front edge. The overhead still does not show the table edges.",
+    "The kit's jog directions (+x away from the base, +y to the left, +z up) are the integrator's statement. The arm check tests them.",
+    "The handover note of no known issues is the integrator's claim, not checked."
+  ],
+  "missing": [
+    "The arm is powered off (controller mode POWER_OFF). A person must power it on at the cell; the kit has no command for it.",
+    "No arm check. Nobody has seen the arm go where it is told, and the operator is not at the cell.",
+    "The gripper has not closed on a part, so its grip is untested.",
+    "No rehearsal yet: one unit has not been run, and the bad case (one slot left empty) has not been checked."
+  ],
+  "next": "Operator: power the arm on at the cell and stand by with a hand on the stop. Then tell the agent here, so the arm check can run with you watching.",
+  "ask": "Will you be at the cell to power the arm on and watch the arm check?",
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": "setup",
+      "view": "overhead",
+      "file": "01-setup-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/scratch/setup_20261220T125431_cam1_overhead.jpg",
+      "sha256": "0210629ff1f419161c9bcc3ff4e6dbee7e1424e96540a97ae8527b0038afb15f",
+      "file_time_utc": "2026-12-20T18:54:31+00:00"
+    },
+    {
+      "when": "setup",
+      "view": "front",
+      "file": "02-setup-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/d/scratch/setup_20261220T125431_cam2_front.jpg",
+      "sha256": "78f0b26665608750c3ca27ba9115c3f7735fc9a8d1d9310b4e89551128042490",
+      "file_time_utc": "2026-12-20T18:54:32+00:00"
+    }
+  ],
+  "id": "station-20261220T185706Z",
+  "recorded_utc": "2026-12-20T18:57:06.397+00:00",
+  "notes": []
+}

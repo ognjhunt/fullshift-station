@@ -1,0 +1,23 @@
+{
+  "_about": "Settings for running this station by itself. Paths that do not start with / are relative to the station folder. Read by shiftcheck.py and auto. Edit here, not in the code.",
+  "label": "com.fullshift.station.pal-3",
+  "name": "Cell PAL-3",
+  "shift": {"days": [0, 1, 2, 3, 4], "start": "08:00", "end": "16:00", "grace_minutes": 10},
+  "_shift": "days are Python weekdays, 0 = Monday ... 4 = Friday. The schedule fires every minute from the start hour to the end hour; after the end the schedule keeps looking for grace_minutes more, only so that a cycle still running at the end gets its answer today. No start-of-shift look is taken after the end.",
+  "runs": "../cell/runs",
+  "cellctl": "../cell/cellctl",
+  "since": "20261220-132200",
+  "_since": "Runs that started before this are only counted by name, never opened: station.md says the eight cycles from 07:05 to 09:36 on 2026-12-20 wait for the operator's word. To have them checked, set this to 20261220-000000.",
+  "settle_seconds": 15,
+  "stall_seconds": 300,
+  "gap_alert_minutes": 15,
+  "python": "/usr/bin/python3",
+  "agent": {
+    "command": "/Users/nijelhunt_1/.local/bin/claude",
+    "timeout_minutes": 20,
+    "max_tries": 2,
+    "max_turns": 80,
+    "expect_model": ""
+  },
+  "_agent": "command is the full path of the agent program (the scheduler has no PATH). max_tries: after this many starts that leave the same thing unanswered, stop starting the agent for it and say so. expect_model: if not empty, a run answered by a model whose name does not contain this is reported as a problem."
+}
