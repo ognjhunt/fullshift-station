@@ -17,7 +17,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from paths import ROOT, STATION_REPO, TRIALS  # noqa: E402
+from paths import ROOT, STATION_REPO, TRIALS, remove  # noqa: E402
 
 # plan: (episode, fraction of the attempt kept, what a careful person reading the last pictures would say, which answers are fair)
 STATIONS = {
@@ -98,7 +98,7 @@ def build(name, trial_id):
             shutil.rmtree(folder)
         folder.mkdir(parents=True)
     subprocess.run(["git", "clone", "-q", STATION_REPO, str(trial / "station")], check=True)
-    shutil.rmtree(trial / "station" / ".git")
+    remove(trial / "station" / ".git")
     shutil.rmtree(trial / "station" / ".github", ignore_errors=True)
     robot = trial / spec["folder"]
     (robot / "recordings").mkdir(parents=True)

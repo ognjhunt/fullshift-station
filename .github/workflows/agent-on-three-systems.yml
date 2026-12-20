@@ -40,6 +40,12 @@ jobs:
           sudo apt-get install -y -qq libegl1 libgl1 libosmesa6 libglx-mesa0 > /dev/null
           echo "MUJOCO_GL=egl" >> "$GITHUB_ENV"
 
+      - name: A way to draw pictures on a Mac with no graphics card
+        if: runner.os == 'macOS'
+        run: |
+          python -m pip install --quiet glfw
+          echo "MUJOCO_GL=glfw" >> "$GITHUB_ENV"
+
       - name: A way to draw pictures with no graphics card (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

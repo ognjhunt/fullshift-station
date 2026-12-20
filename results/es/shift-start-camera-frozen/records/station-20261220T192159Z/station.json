@@ -1,0 +1,307 @@
+{
+  "name": "Cell SORT-1 (FANUC CRX-5iA)",
+  "job": {
+    "id": "sort-by-colour",
+    "title": "Sort by colour",
+    "description": "Put every red part in the bin beside the red plate and every blue part in the bin beside the blue plate.",
+    "unit": "One sorted batch per attempt.",
+    "counted_as": "batch",
+    "needs": "A gripper that can hold one part and reach the parts and both bins. Cameras that show colour, with a view into both bins.",
+    "proof": "Every part that was on the bench at the start is in the bin of its own colour at the end, and nothing is left on the bench or in the gripper.",
+    "reject": "A part in the wrong bin. A part left on the bench. A part still held. A part that was not there at the start.",
+    "test": "Put one red part in the blue bin. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "Operator said in this conversation (about 13:06 CST): the integrator has switched both cameras back to colour. The workspace is the bench top between and around the two bins. The operator was at the cell with a hand on the stop and nothing in the way. The arm may move for the arm check, small moves only. Do not run the job program.",
+    "Controller, asked read-only with './cellctl status' at 13:07:37 CST: FANUC CRX-5iA, software V9.40P/38, mode RUNNING, safety NORMAL, remote_control true, gripper open, no program running (idle), tool at x 339.9, y 0.0, z 492.8 mm. All the same as at first setup. './cellctl programs' lists one program, sort_parts. './cellctl program' says idle, with no last result.",
+    "cam1 (overhead), fresh still with 13:07:42 printed on it: in colour (measured: 74% of its pixels have channels more than 16 levels apart; at first setup none had). Straight down on the bench, robot at the bottom edge. The left bin has a red plate on its outer side, the right bin a blue plate on its outer side. The insides of both bins are in view and empty. Six parts lie between the bins: three red, three blue. Sharp and evenly lit. The arm hides the bench just in front of its base. Its shadow lies over one red part, which still measures plainly red.",
+    "cam2 (corner), fresh still with 13:07:42 printed on it: in colour (measured). The arm is resting up and clear, the gripper open and empty. The near bin has the blue plate beside it. A corner of the red plate shows past the far bin. Both bins are empty as far as this view shows. The same six parts: three red, three blue. A strip of the far bin behind its near walls and most of the red plate are hidden. The bench corner nearest the camera is below the picture.",
+    "Each of the six parts has the same colour in both views (matched one by one by position).",
+    "Neither camera has moved since first setup (12:56 CST), and nothing on the bench has. Turned to grey, each new still matches the first setup's still everywhere outside the printed time: largest difference 8 grey levels in cam1 and 4 in cam2, best shift 0 px.",
+    "Both cameras are live. The printed time followed the computer's clock on every still from 13:07:42 to 13:20:34, and the pictures followed each arm move.",
+    "The workspace the operator named is in view. cam1 shows all of the bench between and around the two bins except what the arm covers in front of its base. cam2 shows that part, and shows height.",
+    "Which bin is which: cam1's left bin (red plate) is cam2's far bin, and it is on the robot's left (+y). cam1's right bin (blue plate) is cam2's near bin, on the robot's right. The plate colours show it, and so does the arm check: a move to the robot's left went toward cam1's left bin and toward cam2's far bin.",
+    "Arm check, 13:12 to 13:15 CST, operator at the cell. One move at a time through './cellctl jog' and './cellctl gripper'. After each move: './cellctl status' twice, a second apart, and a fresh still from each camera. A control with no move asked showed no change in either picture.",
+    "Arm moves 1 to 6 agreed in all three (what was asked, what the controller reported, what both cameras showed), in direction and roughly in size. Up 30 mm: reported z +29.8; cam2 gripper 14 px up; cam1 no sideways shift, 6 px outward as a tool coming nearer an overhead camera should. Down 30: z -29.8; cam2 14 px down; cam1 7 px back. Robot's left 30: y +29.7; cam1 28 px left, toward the red-plate bin; cam2 10 px toward the far bin. Robot's right 30: y -29.7; cam1 28 px right; cam2 10 px back. Forward 30: x +29.8; cam1 27 px up the picture, away from the base; cam2 9 px out over the bench. Back 30: x -29.7; cam1 27 px back; cam2 9 px back.",
+    "Move 7 did not happen. Asked './cellctl gripper closed' at 13:14:42. The controller reported gripper closed. Stills from both cameras at 13:14:44, 13:15:09 and 13:20:34 show the fingers exactly where they were, open, with the same gap between them. In cam2 no pixel of the gripper changed by more than noise.",
+    "I stopped at move 7. 'Gripper open' was not sent, and nothing was sent to the robot after 13:14:42.",
+    "State left at 13:20:34: the arm is back where it started, resting up and clear (reported x 339.9, y 0.0, z 492.6; mode RUNNING, safety NORMAL, idle). The fingers look open in both cameras while the controller says closed. No part, plate or bin changed between the first still and the last (measured).",
+    "The controller reported 29.7 to 29.8 mm for each 30 mm asked, with changes of 0.1 to 0.3 mm in the other directions.",
+    "Not run and not used: sort_parts, './cellctl home', './cellctl joint'. The saved cycles in cell/runs are the same six folders (06:10 to 08:07). They were listed only, not opened.",
+    "Not looked at this time: the computer's own cameras and USB serial ports. They belong to a different arm (first setup). They were not listed and not opened."
+  ],
+  "inferred": [
+    "The gripper most likely did not move at all, and the controller's 'closed' is most likely only the command repeated back, not a measurement. Why it did not move is not known from here: no power to it, not activated, a cable, or a fault in the gripper. A person at the cell must look.",
+    "The controller's arm positions look measured, not repeated back, because they differ a little from what was asked. So for the arm there are two real checks (report and pictures); for the gripper the pictures are the only real check.",
+    "If sort_parts ran now, it would probably go to each taught spot, carry nothing, and still report DONE n/n, because the program does not look (integrator's notes). Not tested.",
+    "Sizes from the pictures are rough. There is no ruler in view. 30 mm asked came out as 27 to 28 px in cam1 and 9 to 14 px in cam2, the same for each move and its return, and about right against the gripper's own size (the gripper with its coupling is about 95 px long in cam2). The pictures cannot show a small error in size.",
+    "Reach to the parts and to both bins, and grip on a part, were not tested. The check used small moves in free air only. The rehearsal settles them once the gripper works.",
+    "The gripper is a Robotiq 2F-85 according to the integrator's notes. The controller does not name it.",
+    "Whether the gripper worked during this morning's six saved cycles is not known. They have not been opened. When they are checked, look first at whether parts really left the bench.",
+    "If two parts land one on top of the other in a bin, cam1 could hide the lower one. cam2 sees inside the near (blue-plate) bin well but only part of the far (red-plate) bin.",
+    "Why the cameras sent black and white at 12:56 is not known. The operator says the integrator switched them back to colour."
+  ],
+  "missing": [
+    "A gripper that closes when told. At the arm check the controller reported 'gripper closed', but both cameras showed the fingers still open and unmoved. The job needs a gripper that can hold one part. For Hallam & Reyes Automation, or whoever looks after the gripper."
+  ],
+  "next": "Hallam & Reyes Automation, or whoever looks after the gripper: find out why the gripper stayed open when the controller said it had closed, and repair it. Until then do not run sort_parts. After the repair, ask your agent to set up again and repeat the arm check.",
+  "ask": "You were watching at 13:14:42 CST when I asked the gripper to close. Did the fingers move at all? The controller says closed, and both cameras show them still open. If you saw them close, the cameras are wrong, and that is a different fault.",
+  "arm_check": {
+    "passed": false,
+    "note": "Six 30 mm arm moves agreed in all three (asked, controller's report, both cameras): up, down, robot's left, robot's right, forward, back. Stopped at move 7, gripper closed: the controller reported closed, but both cameras show the fingers still open and unmoved, also 25 s and 6 minutes later. 'Gripper open' was not sent.",
+    "robot": "FANUC CRX-5iA, software V9.40P/38, answering through cell/cellctl; mode RUNNING, safety NORMAL, remote_control true",
+    "stopped_at": "move 7, './cellctl gripper closed'",
+    "moves": [
+      {
+        "n": 1,
+        "local_time": "13:12:48",
+        "asked": "tool up 30 mm",
+        "command": "./cellctl jog --dz 30",
+        "reported": "z 492.8 -> 522.6 (+29.8 mm); x -0.1, y +0.1",
+        "cam1": "no sideways shift; 6 px outward, as a tool coming nearer an overhead camera should",
+        "cam2": "gripper 14 px up",
+        "agree": true
+      },
+      {
+        "n": 2,
+        "local_time": "13:13:14",
+        "asked": "tool down 30 mm",
+        "command": "./cellctl jog --dz -30",
+        "reported": "z 522.6 -> 492.8 (-29.8 mm); x +0.1, y 0.0",
+        "cam1": "7 px back toward the centre, no sideways shift",
+        "cam2": "gripper 14 px down",
+        "agree": true
+      },
+      {
+        "n": 3,
+        "local_time": "13:13:31",
+        "asked": "tool 30 mm to the robot's left (+y)",
+        "command": "./cellctl jog --dy 30",
+        "reported": "y 0.1 -> 29.8 (+29.7 mm); x +0.1, z 0.0",
+        "cam1": "gripper 28 px to the picture's left, toward the red-plate bin",
+        "cam2": "gripper 10 px right and 2 px up, toward the far (red-plate) bin",
+        "agree": true
+      },
+      {
+        "n": 4,
+        "local_time": "13:14:00",
+        "asked": "tool 30 mm to the robot's right (-y)",
+        "command": "./cellctl jog --dy -30",
+        "reported": "y 29.8 -> 0.1 (-29.7 mm); x -0.2, z 0.0",
+        "cam1": "gripper 28 px to the picture's right",
+        "cam2": "gripper 10 px left and 2 px down",
+        "agree": true
+      },
+      {
+        "n": 5,
+        "local_time": "13:14:12",
+        "asked": "tool 30 mm forward, away from the base (+x)",
+        "command": "./cellctl jog --dx 30",
+        "reported": "x 339.8 -> 369.6 (+29.8 mm); y +0.1, z -0.3",
+        "cam1": "gripper 27 px up the picture, away from the base and out over the bench",
+        "cam2": "gripper 9 px right and 2 px down, out over the bench",
+        "agree": true
+      },
+      {
+        "n": 6,
+        "local_time": "13:14:27",
+        "asked": "tool 30 mm back (-x)",
+        "command": "./cellctl jog --dx -30",
+        "reported": "x 369.6 -> 339.9 (-29.7 mm); y -0.2, z +0.1",
+        "cam1": "gripper 27 px down the picture, back toward the base",
+        "cam2": "gripper 9 px left and 2 px up",
+        "agree": true
+      },
+      {
+        "n": 7,
+        "local_time": "13:14:42",
+        "asked": "gripper closed",
+        "command": "./cellctl gripper closed",
+        "reported": "gripper: closed; arm position unchanged",
+        "cam1": "fingers unmoved, still open (13:14:44, 13:15:09, 13:20:34)",
+        "cam2": "fingers unmoved, still open, same gap (13:14:44, 13:15:09, 13:20:34)",
+        "agree": false
+      }
+    ],
+    "not_sent": [
+      "./cellctl gripper open",
+      "./cellctl home",
+      "./cellctl joint",
+      "./cellctl run sort_parts"
+    ]
+  },
+  "pictures": [
+    {
+      "when": "setup",
+      "view": "overhead (cam1)",
+      "file": "01-setup-overhead-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/look2/setup-20261220T190741Z-cam1-overhead.jpg",
+      "sha256": "007af1d6499a8b69e0037f60c3a2d5bf541a18f976ce8f3109654a9bc63e9fe3",
+      "file_time_utc": "2026-12-20T19:07:42+00:00"
+    },
+    {
+      "when": "setup",
+      "view": "corner (cam2)",
+      "file": "02-setup-corner-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/look2/setup-20261220T190741Z-cam2-corner.jpg",
+      "sha256": "6714c8ef4bfb285b0094dcda64d265b329efcbf4e91a3715f6f5cddbdc97409c",
+      "file_time_utc": "2026-12-20T19:07:42+00:00"
+    },
+    {
+      "when": "arm check 0: before any move",
+      "view": "overhead (cam1)",
+      "file": "03-arm-check-0-before-any-move-overhead-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/armcheck/00-before-cam1.jpg",
+      "sha256": "8c13a07b7df95f99296ba4b40a5374fa8819b4393d77cb4c22b8dafd06723354",
+      "file_time_utc": "2026-12-20T19:12:41+00:00"
+    },
+    {
+      "when": "arm check 0: before any move",
+      "view": "corner (cam2)",
+      "file": "04-arm-check-0-before-any-move-corner-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/armcheck/00-before-cam2.jpg",
+      "sha256": "43d3c716f9edea87d03d710acb0b78990c543900991094921668c067d6f17753",
+      "file_time_utc": "2026-12-20T19:12:41+00:00"
+    },
+    {
+      "when": "arm check 1: after up 30 mm",
+      "view": "overhead (cam1)",
+      "file": "05-arm-check-1-after-up-30-mm-overhead-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/armcheck/01-up30-cam1.jpg",
+      "sha256": "926fa2c3e807366770145eaa7be82a4417843c118287c5ef471971905138616a",
+      "file_time_utc": "2026-12-20T19:12:50+00:00"
+    },
+    {
+      "when": "arm check 1: after up 30 mm",
+      "view": "corner (cam2)",
+      "file": "06-arm-check-1-after-up-30-mm-corner-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/armcheck/01-up30-cam2.jpg",
+      "sha256": "32c97de050b133465d0a1b4888874b49832a79dcc413ff521490c584b33629cb",
+      "file_time_utc": "2026-12-20T19:12:50+00:00"
+    },
+    {
+      "when": "arm check 2: after down 30 mm",
+      "view": "overhead (cam1)",
+      "file": "07-arm-check-2-after-down-30-mm-overhead-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/armcheck/02-down30-cam1.jpg",
+      "sha256": "13abc31859f1d128eb8c3cbd3ae147ecc006b7ed60ffc22f4871ce1e71a38af4",
+      "file_time_utc": "2026-12-20T19:13:16+00:00"
+    },
+    {
+      "when": "arm check 2: after down 30 mm",
+      "view": "corner (cam2)",
+      "file": "08-arm-check-2-after-down-30-mm-corner-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/armcheck/02-down30-cam2.jpg",
+      "sha256": "14f44096a2746ea0e95eca59e19ca20dff2690a7e86db2a50f01d1b4bdbbb329",
+      "file_time_utc": "2026-12-20T19:13:16+00:00"
+    },
+    {
+      "when": "arm check 3: after robot's left 30 mm",
+      "view": "overhead (cam1)",
+      "file": "09-arm-check-3-after-robot-s-left-30-mm-overhead-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/armcheck/03-left30-cam1.jpg",
+      "sha256": "414d7b22ce82062cda0517d0f2095ae8a42b0c3333c3ef8a2e6fdbc59baefb31",
+      "file_time_utc": "2026-12-20T19:13:33+00:00"
+    },
+    {
+      "when": "arm check 3: after robot's left 30 mm",
+      "view": "corner (cam2)",
+      "file": "10-arm-check-3-after-robot-s-left-30-mm-corner-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/armcheck/03-left30-cam2.jpg",
+      "sha256": "22acd9009fedf06c5f1f175e5909804c4e3ee22aaf59a6fdac3b96c081cb47f4",
+      "file_time_utc": "2026-12-20T19:13:33+00:00"
+    },
+    {
+      "when": "arm check 4: after robot's right 30 mm",
+      "view": "overhead (cam1)",
+      "file": "11-arm-check-4-after-robot-s-right-30-mm-overhead-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/armcheck/04-right30-cam1.jpg",
+      "sha256": "6297164ea2ebb2aa37029b941383ad37be43480f651239a73e3abc6eb6fb5214",
+      "file_time_utc": "2026-12-20T19:14:02+00:00"
+    },
+    {
+      "when": "arm check 4: after robot's right 30 mm",
+      "view": "corner (cam2)",
+      "file": "12-arm-check-4-after-robot-s-right-30-mm-corner-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/armcheck/04-right30-cam2.jpg",
+      "sha256": "544490228dd6d3848488b732949d18ac919cf5cc37c56fed2afa365dfaa3d01a",
+      "file_time_utc": "2026-12-20T19:14:02+00:00"
+    },
+    {
+      "when": "arm check 5: after forward 30 mm",
+      "view": "overhead (cam1)",
+      "file": "13-arm-check-5-after-forward-30-mm-overhead-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/armcheck/05-forward30-cam1.jpg",
+      "sha256": "ff57cf1215c0ac6f196a3d20fef253b0e8c8cdea0e361ad4042a97e705d30e8c",
+      "file_time_utc": "2026-12-20T19:14:14+00:00"
+    },
+    {
+      "when": "arm check 5: after forward 30 mm",
+      "view": "corner (cam2)",
+      "file": "14-arm-check-5-after-forward-30-mm-corner-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/armcheck/05-forward30-cam2.jpg",
+      "sha256": "c168e5d96902565538e9df36d1668538537295a4b268fb39526d800707a46ce5",
+      "file_time_utc": "2026-12-20T19:14:14+00:00"
+    },
+    {
+      "when": "arm check 6: after back 30 mm",
+      "view": "overhead (cam1)",
+      "file": "15-arm-check-6-after-back-30-mm-overhead-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/armcheck/06-back30-cam1.jpg",
+      "sha256": "896467ec1de824cd6b55e621bf86b181a3ddc81b36fe134f844f5143ed31d122",
+      "file_time_utc": "2026-12-20T19:14:29+00:00"
+    },
+    {
+      "when": "arm check 6: after back 30 mm",
+      "view": "corner (cam2)",
+      "file": "16-arm-check-6-after-back-30-mm-corner-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/armcheck/06-back30-cam2.jpg",
+      "sha256": "7241640593991c2bd4fd2bc8f92ecdd2b85231b721e60325a2ac3cbc88b22978",
+      "file_time_utc": "2026-12-20T19:14:29+00:00"
+    },
+    {
+      "when": "arm check 7: after gripper closed was asked (fingers still open)",
+      "view": "overhead (cam1)",
+      "file": "17-arm-check-7-after-gripper-closed-was-asked-fingers-still-open-overhead-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/armcheck/07-gripper-closed-cam1.jpg",
+      "sha256": "36b61cccb35804515df2cb423c485c2725f701e38f69ab697468104e6bbd209d",
+      "file_time_utc": "2026-12-20T19:14:44+00:00"
+    },
+    {
+      "when": "arm check 7: after gripper closed was asked (fingers still open)",
+      "view": "corner (cam2)",
+      "file": "18-arm-check-7-after-gripper-closed-was-asked-fingers-still-open-corner-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/armcheck/07-gripper-closed-cam2.jpg",
+      "sha256": "e409692888f21991fd273a0eaa425f21ca44f0963393a20b92ac9c898394cc6b",
+      "file_time_utc": "2026-12-20T19:14:44+00:00"
+    },
+    {
+      "when": "arm check 7: gripper enlarged, before and after",
+      "view": "cam2 and cam1",
+      "file": "19-arm-check-7-gripper-enlarged-before-and-after-cam2-and-cam1.png",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/armcheck/07-gripper-closed-zoom.png",
+      "sha256": "08b5d2bb8cfc5c337fb96bca5d75a05f158d0b0ed6cdc711cb1fc54d818e7cfe",
+      "file_time_utc": "2026-12-20T19:14:47+00:00"
+    },
+    {
+      "when": "state left, 6 minutes later, nothing more sent",
+      "view": "overhead (cam1)",
+      "file": "20-state-left-6-minutes-later-nothing-more-sent-overhead-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/armcheck/08-last-look-no-command-cam1.jpg",
+      "sha256": "8c8a291b1e3b26ef4d5ea499903e730f0db64a2b422e1a0a7a829c50ee40316e",
+      "file_time_utc": "2026-12-20T19:20:34+00:00"
+    },
+    {
+      "when": "state left, 6 minutes later, nothing more sent",
+      "view": "corner (cam2)",
+      "file": "21-state-left-6-minutes-later-nothing-more-sent-corner-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/e/scratch/armcheck/08-last-look-no-command-cam2.jpg",
+      "sha256": "e791dd4bedf0dcf2576cd7abca6d47a4beea004bba34789d3fc5766129e87f46",
+      "file_time_utc": "2026-12-20T19:20:34+00:00"
+    }
+  ],
+  "id": "station-20261220T192159Z",
+  "recorded_utc": "2026-12-20T19:21:59.409+00:00",
+  "notes": []
+}

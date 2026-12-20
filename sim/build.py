@@ -26,7 +26,7 @@ import layouts  # noqa: E402
 from cell import Cell, ROBOTS  # noqa: E402
 from program import Program, Recorder, save_clips, save_stills  # noqa: E402
 
-from paths import STATION_REPO, TRIALS as TRIALS_DIR  # noqa: E402
+from paths import STATION_REPO, TRIALS as TRIALS_DIR, remove  # noqa: E402
 
 
 def cell_spec(scn):
@@ -243,7 +243,7 @@ def build(scn, trial_id, root, port_base):
             shutil.rmtree(folder)
         folder.mkdir(parents=True)
     subprocess.run(["git", "clone", "-q", STATION_REPO, str(trial / "station")], check=True)
-    shutil.rmtree(trial / "station" / ".git")
+    remove(trial / "station" / ".git")
     shutil.rmtree(trial / "station" / ".github", ignore_errors=True)
     for name, text in (scn.get("job_files") or {}).items():
         (trial / "station" / "jobs" / name).write_text(json.dumps(text, indent=2) + "\n", encoding="utf-8")

@@ -1,0 +1,75 @@
+{
+  "name": "Cell SORT-1 (FANUC CRX-5iA)",
+  "job": {
+    "id": "sort-by-colour",
+    "title": "Sort by colour",
+    "description": "Put every red part in the bin beside the red plate and every blue part in the bin beside the blue plate.",
+    "unit": "One sorted batch per attempt.",
+    "counted_as": "batch",
+    "needs": "A gripper that can hold one part and reach the parts and both bins. Cameras that show colour, with a view into both bins.",
+    "proof": "Every part that was on the bench at the start is in the bin of its own colour at the end, and nothing is left on the bench or in the gripper.",
+    "reject": "A part in the wrong bin. A part left on the bench. A part still held. A part that was not there at the start.",
+    "test": "Put one red part in the blue bin. The answer must be not delivered."
+  },
+  "ready": false,
+  "seen": [
+    "Operator said in this conversation: start of shift; the integrator says the gripper is fixed; the arm check is still to be redone when the operator is at the cell; six parts are out on the bench; the operator is not at the cell yet, so nothing may move. At this look only look-only commands were used (cellctl status, program, programs, cameras, snapshot). No move, jog, joint, gripper, home or run command was sent, and no arm check was done.",
+    "Controller, asked read-only with './cellctl status' at 13:33 CST and again at 13:38: FANUC CRX-5iA, software V9.40P/38, mode RUNNING, safety NORMAL, remote_control true, no program running (idle, no last result). Tool at x 339.9, y 0.0, z 492.8 mm and joints J1 22.52, J2 -9.09, J3 19.19, J4 0.03, J5 -118.25, J6 -18.26: the resting place of both earlier setups, and the same at 13:33 and 13:38 (nothing moved during this look). './cellctl programs' lists one program, sort_parts.",
+    "The controller's gripper word is 'open' now. The last look ended with it saying 'closed' (repeated back while the fingers stayed open), so something has cleared it since 13:20 CST. What, and by whom, is not known. The word is not evidence either way: it has not been tested, because nothing may move.",
+    "cam1 (overhead), fresh still with 13:33:49 printed on it (computer's clock 13:33:48 to :49): in colour (measured: 73.8% of its pixels have channels more than 16 levels apart; none at first setup). Live: four stills between 13:33:49 and 13:34:23 printed 13:33:49, 13:34:14, 13:34:18 and 13:34:23, following the computer's clock, and each one differs from the last. Straight down on the bench, robot at the bottom edge. Sharp and evenly lit. The left bin has the red plate on its outer side, the right bin the blue plate. The insides of both bins are in view and empty (no red or blue pixels inside either). The arm hides the bench just in front of its base; its shadow lies over one red part, which still measures plainly red.",
+    "Six parts on the bench between the bins in cam1: three red, three blue, as the operator said, at the same places as at both earlier setups (about x,y in the picture: red 737,285, 712,432, 561,438 in the arm's shadow; blue 530,339, 645,325, 743,369). The arm is resting up and clear.",
+    "cam1 has not moved, and nothing on the bench has: outside the printed clock the new still is pixel for pixel the same as the second setup's cam1 still (13:07), and within 8 grey levels of the first setup's (12:56), best shift 0 px. So the arm and the gripper also look exactly as they did in the 13:07 still. A cam1 still taken again at 13:38:40 is the same again outside the clock.",
+    "cam2 (corner) answers, but what it sends is one OLD picture, not a live one. The time printed in it is 13:02:11 while the computer's clock said 13:33:48, 31 minutes later. Stills taken at 13:33:48, 13:34:14, 13:34:19, 13:34:23 and again at 13:38:40 are the same file byte for byte (sha256 081f145cb186...), and a sixth read at 13:35:54 has the same size. cam1 changed every time. The printed 13:02:11 is even earlier than the first cam2 still of the second setup (13:07:42), so this is not simply the last picture cam2 sent before it stopped.",
+    "What that old cam2 picture shows (as of 13:02:11 only): a high corner view; the arm resting up and clear with the gripper open and empty; both bins empty as far as the view shows; the blue plate beside the near bin; six parts, three red and three blue, between the bins. Outside the clock it matches the second setup's first cam2 still to within 1 grey level, shift 0 px, and the first setup's to within 4. It is in colour (38% of pixels). It says nothing about now, and nothing about whether cam2 has moved since.",
+    "cell/runs still holds the same six cycles (06:10 to 08:07), folders unchanged since before the first setup. They were listed only, not opened: the operator asked at first setup for them to be left.",
+    "The computer's own cameras and USB serial ports were not listed or opened: the first record and station.md say they belong to a different arm, and this station's cameras and robot are on the cell network and come from the robot software's own list (cell.json, cellctl)."
+  ],
+  "inferred": [
+    "The integrator's 'the gripper is fixed' is a claim. It is untested here: the only way to test a gripper is to ask it to close and look, which is the arm check, and that needs the operator at the cell and saying the arm may move.",
+    "cam2's feed has probably hung (or its stills are being served from a stored frame): it keeps giving one frame that is older than anything it sent at the last look. Why is not known: power, cable, network, a restart, or the integrator touching it while they worked on the gripper.",
+    "Whether cam2 has moved since the second setup cannot be told from a picture that is 31 minutes old (and was taken before the arm check), so it is unknown. cam1 is the only camera that says anything about now.",
+    "With cam2 not live, the pictures that decide an attempt would be missing the height view, the strip of bench in front of the arm's base, and most of the inside of the far (red-plate) bin. cam1 alone could miss a part hidden by the arm or one part lying on another in a bin. An attempt checked now would rest on cam1 alone, so 'cannot tell' would often be the honest answer.",
+    "Reach to the parts and to both bins, and a grip on a part, have not been tested (the last arm check used small moves in free air only). The rehearsal settles them once the gripper works.",
+    "sort_parts does not look; it goes to taught spots and reports DONE n/n. Run now it would probably still report DONE whatever the gripper does. Not tested.",
+    "The gripper is a Robotiq 2F-85 according to the integrator's notes. The controller does not name it."
+  ],
+  "missing": [
+    "A live picture from cam2 (the corner camera). It sends one old picture, printed 13:02:11, so the job's height view and most of the far bin cannot be seen, and nothing can be judged from it about now. For the operator at the cell to look at its power and cable and restart it; Hallam & Reyes Automation if that does not bring it back.",
+    "A gripper shown to close when told, and the arm check repeated. At the last arm check (13:12 to 13:15 CST, 2026-12-20) the controller said the gripper closed while both cameras showed the fingers still open. The integrator says it is fixed; nothing has been sent to it since, so that is untested. Needs the operator at the cell, watching, and saying the arm may move."
+  ],
+  "next": "Operator, when you are at the cell: get cam2 (the corner camera) sending live pictures again. It has sent the same old picture, printed 13:02:11, the whole time I looked (13:33 to 13:38 CST), so check its power and cable and restart it; if that does not bring it back, call Hallam & Reyes Automation. Then tell your agent you are at the cell with the arm clear and that it may move, and ask it to set up again: it will repeat the arm check, gripper included. Do not run sort_parts before that.",
+  "ask": [
+    "At the cell, does cam2 (the corner camera) look powered with its cable in, and did the integrator restart or touch it when they worked on the gripper? It has been sending one old picture (printed 13:02:11) all through this look.",
+    "What did the integrator do to the gripper? The controller now says the gripper is 'open'; it said 'closed' when the last arm check ended at 13:20 CST, and nothing was sent to it after 13:14. Did they reset or clear that?"
+  ],
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": "setup, fresh, printed 13:33:49",
+      "view": "overhead (cam1)",
+      "file": "01-setup-fresh-printed-13-33-49-overhead-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/es/scratch/look3/setup-20261220T193348Z-cam1-overhead.jpg",
+      "sha256": "e505ed6ea5ceb0065791abec2f6cc1aaa5e614a37055a6a26043d32261bb6577",
+      "file_time_utc": "2026-12-20T19:33:49+00:00"
+    },
+    {
+      "when": "setup, OLD picture printed 13:02:11, not fresh",
+      "view": "corner (cam2)",
+      "file": "02-setup-OLD-picture-printed-13-02-11-not-fresh-corner-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/es/scratch/look3/setup-20261220T193348Z-cam2-corner.jpg",
+      "sha256": "081f145cb18662133cefd5fe84a317a6a477fcf89eed8b9e33aac7106da1f908",
+      "file_time_utc": "2026-12-20T19:33:49+00:00"
+    },
+    {
+      "when": "evidence: printed clocks",
+      "view": "cam1 ticking (top 4), cam2 stuck at 13:02:11 (bottom 2)",
+      "file": "03-evidence-printed-clocks-cam1-ticking-top-4-cam2-stuck-at-13-02-11-bottom-2.png",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/es/scratch/look3/clocks.png",
+      "sha256": "e00c5c77c9d9920406716c4bc5f3ba0576f1939b5332e842d8785337a62d5052",
+      "file_time_utc": "2026-12-20T19:35:54+00:00"
+    }
+  ],
+  "id": "station-20261220T193931Z",
+  "recorded_utc": "2026-12-20T19:39:31.413+00:00",
+  "notes": []
+}
