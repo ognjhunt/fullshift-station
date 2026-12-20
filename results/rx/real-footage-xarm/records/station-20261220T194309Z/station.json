@@ -1,0 +1,44 @@
+{
+  "name": "UFACTORY xArm on the lab table",
+  "job": {
+    "id": "white-plate-onto-red-plate",
+    "title": "White plate onto red plate",
+    "description": "Pick up the white plate, then place it on the red plate.",
+    "unit": "One white plate placed on the red plate per attempt.",
+    "needs": "A gripper that can close on the rim of a plate and open to let go, and can reach both the white plate and the red plate on the table. One camera in front of the table and one at the side, each showing the red plate and where the white plate starts. A wrist camera helps show whether the gripper still holds the plate.",
+    "proof": "At the start there is one white plate on the table, in view, and the red plate is in view. At the end the white plate rests on the red plate, is not held by the gripper, and the gripper has moved up and away from it. The end pictures have to show this from the front and from the side.",
+    "reject": "The white plate still on the table, in the air or in the gripper at the end. The white plate on the red plate but tilted or not resting on it. More than one white plate, or no white plate on the table at the start. A recording that stops before the white plate reaches the red plate.",
+    "test": "Stop a run while the white plate is still on the table, before it is lifted. The answer must be not delivered."
+  },
+  "ready": false,
+  "seen": [
+    "All 24 videos (attempts 01 to 08, front, side and wrist) are 224 x 224 at 10 pictures a second, and each frame count matches its attempt.json.",
+    "No frame is identical to its neighbour or to a frame in another attempt, so no camera in the recordings looks frozen or stale.",
+    "Front view: the red plate at the left edge (cut off by the frame), the white plate on the table in front of the arm base at the start, and the arm base at the back centre.",
+    "Side view: the red plate whole in the centre of the table; the white plate's start shows only at the right edge, mostly out of frame.",
+    "Wrist view moves with the arm: it shows the plate near the gripper, and only table once the gripper has moved away.",
+    "Attempts 01, 03, 04, 06 and 08 end with the white plate on the red plate and the wrist view clear. Attempts 02, 05 and 07 stop about 3 seconds in with the plate still on the table or in the gripper."
+  ],
+  "inferred": [
+    "The arm is a UFACTORY xArm with a two-finger gripper, as the logger's README says; the pictures look consistent with that.",
+    "The logger's start times are local clock times with no timezone, and each attempt ends at its start plus its picture count divided by 10.",
+    "The robot's own software and its own run records are not in this folder."
+  ],
+  "missing": [
+    "The xArm is not powered, so it has not been seen answering and its software has not been asked anything.",
+    "No fresh still from any camera: nothing live was opened, so no current view is confirmed.",
+    "No arm check, which needs the arm powered and an operator watching.",
+    "No rehearsal of this job on this station, and no staged bad case.",
+    "The site's word for one unit is not known, so the shift line has no unit column."
+  ],
+  "next": "Power the xArm on, plug in the three cameras, and ask for a station setup again so one fresh still per camera can be taken (the operator does this).",
+  "ask": [
+    "What does the Fullshift site call one unit of this job (for example 'plate')? Until you say, the shift line has no unit column.",
+    "For attempts 02, 05 and 07 the recording stops about 3 seconds in, before the plate reaches the red plate. Did someone press stop, or did the robot's own software end the run? The logger does not say."
+  ],
+  "arm_check": null,
+  "pictures": [],
+  "id": "station-20261220T194309Z",
+  "recorded_utc": "2026-12-20T19:43:09.971+00:00",
+  "notes": []
+}

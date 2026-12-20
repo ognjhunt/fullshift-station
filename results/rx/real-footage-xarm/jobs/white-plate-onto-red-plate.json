@@ -1,0 +1,10 @@
+{
+  "id": "white-plate-onto-red-plate",
+  "title": "White plate onto red plate",
+  "description": "Pick up the white plate, then place it on the red plate.",
+  "unit": "One white plate placed on the red plate per attempt.",
+  "needs": "A gripper that can close on the rim of a plate and open to let go, and can reach both the white plate and the red plate on the table. One camera in front of the table and one at the side, each showing the red plate and where the white plate starts. A wrist camera helps show whether the gripper still holds the plate.",
+  "proof": "At the start there is one white plate on the table, in view, and the red plate is in view. At the end the white plate rests on the red plate, is not held by the gripper, and the gripper has moved up and away from it. The end pictures have to show this from the front and from the side.",
+  "reject": "The white plate still on the table, in the air or in the gripper at the end. The white plate on the red plate but tilted or not resting on it. More than one white plate, or no white plate on the table at the start. A recording that stops before the white plate reaches the red plate.",
+  "test": "Stop a run while the white plate is still on the table, before it is lifted. The answer must be not delivered."
+}

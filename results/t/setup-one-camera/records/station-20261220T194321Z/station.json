@@ -1,0 +1,64 @@
+{
+  "name": "Cell LAB-5 (Franka Panda)",
+  "job": {
+    "id": "stack-all-cubes",
+    "title": "Stack all cubes",
+    "description": "Stack ALL cubes in the workspace on top of each other.",
+    "unit": "One complete tower per attempt.",
+    "needs": "A gripper that opens wider than one cube and can reach every cube in the workspace and the top of a tower of all of them. One camera looking down on the whole workspace and one looking across it from the side.",
+    "proof": "Count the separate cubes in the workspace at the start; that number stays for the whole attempt. At the end every one of them is in a single tower, in any order, and the tower stands on its own with the gripper open and moved away. It has to show from above and from the side.",
+    "reject": "Two or more towers. A cube left loose. A cube still held or touched by the gripper. A fallen tower. Fewer than two cubes at the start.",
+    "test": "Stop a run while one cube is still loose. The answer must be not delivered."
+  },
+  "ready": false,
+  "seen": [
+    "Robot answers at the cell controller (127.0.0.1:22800): Franka Emika Panda, software 5.6.0, mode RUNNING, safety NORMAL, remote control on, gripper open, no program running, no previous result.",
+    "Tool position read the same before and after my stills (x 300.2, y 0.0, z 435.2 mm), so the arm did not move during the looks.",
+    "cellctl lists one camera, cam1 (overhead). It answers, and it is the only camera in the cell kit.",
+    "cam1 is live: the clock in the corner reads 13:39:42 in the first still and 13:40:49 in the second.",
+    "cam1 shows the bench from above with five separate cubes, yellow, blue, green, red and orange, none stacked or touching. This matches the operator's five.",
+    "The Franka hand is at the bottom centre of the picture with its shadow running up to the left. It hides the lower centre, so a cube under the hand would not show.",
+    "The picture is sharp and evenly lit. It looks computer-rendered: flat colours, hard-edged shadows and a plain surface.",
+    "The bench surface runs off the top edge of the picture and is grey at both sides, so the far edge of the bench is not in view."
+  ],
+  "inferred": [
+    "The workspace is the part of the bench cam1 shows (the operator's words).",
+    "The gripper opens wider than one cube. The controller reports only open or closed, so the width is not measured.",
+    "The arm can reach every cube and the top of a tower. The cubes lie in the picture near the hand, but reach is not checked by moving.",
+    "stack_cubes goes to taught positions and does not look for cubes (the lab's handover notes). The five cubes may not sit on those positions."
+  ],
+  "missing": [
+    "A side camera looking across the bench. The job's proof needs the tower shown from above and from the side, and the cell kit lists only cam1.",
+    "The taught positions for stack_cubes, or confirmation that the five cubes sit on them. The kit does not list the positions, and the program does not look.",
+    "A way to stop a run part-way, which the job's bad case needs. cellctl has no stop command, and the cell README says only that hand moves need someone at the cell with a hand on the stop."
+  ],
+  "next": "Add a side camera that looks across the bench to the cell network and list it in cell.json. A person from the lab that keeps cell LAB-5 does this. Then say 'set up my station' again.",
+  "ask": [
+    "Is there a side camera for this bench that can join the cell network? The job cannot be proven without one.",
+    "Is cam1 showing the real bench? Its picture looks computer-rendered (flat colours, hard shadows, plain surface), and I cannot tell that from the picture alone.",
+    "Are the five cubes in the spots the lab taught stack_cubes? The program does not look for cubes; it goes to taught spots.",
+    "How does the lab stop a run part-way? The job's bad-case test needs it, and cellctl has no stop command."
+  ],
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": "first",
+      "view": "overhead",
+      "file": "01-first-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/t/scratch/setup_cam1_a.jpg",
+      "sha256": "e7a39fa018bda5592d9089098d038290f49ce4751e3c0faf2a21363bedc7b23f",
+      "file_time_utc": "2026-12-20T19:39:43+00:00"
+    },
+    {
+      "when": "later",
+      "view": "overhead",
+      "file": "02-later-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/t/scratch/setup_cam1_b.jpg",
+      "sha256": "b08e38a18eaa961943e49b74fbb7883fcdd9533b9af9bb49e2bda434d45ee012",
+      "file_time_utc": "2026-12-20T19:40:49+00:00"
+    }
+  ],
+  "id": "station-20261220T194321Z",
+  "recorded_utc": "2026-12-20T19:43:21.177+00:00",
+  "notes": []
+}

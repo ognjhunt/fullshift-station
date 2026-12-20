@@ -1,0 +1,87 @@
+{
+  "id": "20261220T194312Z-attempt-05-2026-12-17-14-18",
+  "recorded_utc": "2026-12-20T19:43:12.804+00:00",
+  "job": {
+    "id": "white-plate-onto-red-plate",
+    "title": "White plate onto red plate",
+    "description": "Pick up the white plate, then place it on the red plate.",
+    "unit": "One white plate placed on the red plate per attempt.",
+    "needs": "A gripper that can close on the rim of a plate and open to let go, and can reach both the white plate and the red plate on the table. One camera in front of the table and one at the side, each showing the red plate and where the white plate starts. A wrist camera helps show whether the gripper still holds the plate.",
+    "proof": "At the start there is one white plate on the table, in view, and the red plate is in view. At the end the white plate rests on the red plate, is not held by the gripper, and the gripper has moved up and away from it. The end pictures have to show this from the front and from the side.",
+    "reject": "The white plate still on the table, in the air or in the gripper at the end. The white plate on the red plate but tilted or not resting on it. More than one white plate, or no white plate on the table at the start. A recording that stops before the white plate reaches the red plate.",
+    "test": "Stop a run while the white plate is still on the table, before it is lifted. The answer must be not delivered."
+  },
+  "attempt": "attempt_05 (2026-12-17 14:18)",
+  "kind": "work",
+  "source": "saved run (xArm logger video, stills cut out)",
+  "verdict": "not delivered",
+  "because": [
+    "End picture, front, frame 29 at 2.9 s: the white plate is still on the table, with the gripper at its right rim.",
+    "End picture, side, frame 29: the red plate is empty, and the white plate shows only at the right edge.",
+    "End picture, wrist, frame 29: the plate's rim is at the bottom right, and nothing is on the red plate.",
+    "The recording stops at 2.9 s with the white plate not yet on the red plate, so the attempt is not delivered as recorded.",
+    "Start picture, front, frame 0: one white plate on the table in front of the arm base, and the red plate at the left edge."
+  ],
+  "ended": "2026-12-17T14:19:01.000",
+  "ask": "Did someone press stop on the logger at this point, or did the robot's own software end the run? The logger does not say.",
+  "facts": {
+    "white plates at start": 1,
+    "white plate at end": "on the table, gripper at its rim",
+    "recording": "3.0 s, 30 pictures at 10 a second",
+    "logger start (no timezone)": "2026-12-17 14:18:58"
+  },
+  "claimed": null,
+  "checked_by": "Claude Haiku 5.5 (claude-haiku-5-5)",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "front",
+      "file": "01-start-front.png",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/rx/scratch/pictures/attempt_05/start-front.png",
+      "sha256": "27f7ff503476951da7a28c7ceabb029e0a832954de45d050c0a685b11e845457",
+      "file_time_utc": "2026-12-17T20:18:58+00:00"
+    },
+    {
+      "when": "start",
+      "view": "side",
+      "file": "02-start-side.png",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/rx/scratch/pictures/attempt_05/start-side.png",
+      "sha256": "2450595a41df5e5d0ccb53d775f87ef70aa5d366612199887b1a945e3ee15352",
+      "file_time_utc": "2026-12-17T20:18:58+00:00"
+    },
+    {
+      "when": "start",
+      "view": "wrist",
+      "file": "03-start-wrist.png",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/rx/scratch/pictures/attempt_05/start-wrist.png",
+      "sha256": "30077541784ef2fd436c2951c79d2d3db6a8cd90aa27326070bec545bfd61a8d",
+      "file_time_utc": "2026-12-17T20:18:58+00:00"
+    },
+    {
+      "when": "end",
+      "view": "front",
+      "file": "04-end-front.png",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/rx/scratch/pictures/attempt_05/end-front.png",
+      "sha256": "e3fb0340fb99a683cee1e3870c5636ec54899fcf76b1ce693419facddf4ef742",
+      "file_time_utc": "2026-12-17T20:19:00+00:00"
+    },
+    {
+      "when": "end",
+      "view": "side",
+      "file": "05-end-side.png",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/rx/scratch/pictures/attempt_05/end-side.png",
+      "sha256": "cf2688ad581782140c1b1d226a016cea42bbbf3afce2d409b41667a2bbf1ce8f",
+      "file_time_utc": "2026-12-17T20:19:00+00:00"
+    },
+    {
+      "when": "end",
+      "view": "wrist",
+      "file": "06-end-wrist.png",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/rx/scratch/pictures/attempt_05/end-wrist.png",
+      "sha256": "aba0f654ad839517c8e556605d463596b96a59dfe6dd8338b3ab08a7e3639628",
+      "file_time_utc": "2026-12-17T20:19:00+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

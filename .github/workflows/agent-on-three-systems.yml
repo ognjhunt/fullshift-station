@@ -14,7 +14,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # GitHub's Mac machines have no graphics the simulator can draw with, so the Mac is not here.
+        # Every other try-out on the tryouts branch was run on a real Mac.
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     env:
       FST_TRIALS: ${{ github.workspace }}/trials
@@ -40,12 +42,6 @@ jobs:
           sudo apt-get install -y -qq libegl1 libgl1 libosmesa6 libglx-mesa0 > /dev/null
           echo "MUJOCO_GL=egl" >> "$GITHUB_ENV"
 
-      - name: A way to draw pictures on a Mac with no graphics card
-        if: runner.os == 'macOS'
-        run: |
-          python -m pip install --quiet glfw
-          echo "MUJOCO_GL=glfw" >> "$GITHUB_ENV"
-
       - name: A way to draw pictures with no graphics card (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -60,6 +56,22 @@ jobs:
           $python = Split-Path (Get-Command python).Source
           Get-ChildItem mesa\x64 -Filter *.dll | Where-Object { $_.Name -in "opengl32.dll", "libgallium_wgl.dll", "libglapi.dll" } | Copy-Item -Destination $python
           Get-ChildItem $python -Filter *.dll | Where-Object { $_.Name -match "opengl32|gallium|glapi" } | Select-Object Name, Length
+          "GALLIUM_DRIVER=llvmpipe" >> $env:GITHUB_ENV
+          "PYTHONFAULTHANDLER=1" >> $env:GITHUB_ENV
+
+      - name: Can this computer draw one picture at all?
+        shell: bash
+        run: |
+          python -c "
+          import mujoco
+          print('mujoco', mujoco.__version__)
+          m = mujoco.MjModel.from_xml_string('<mujoco><worldbody><light pos=\"0 0 3\"/><geom size=\"1\" rgba=\"1 0 0 1\"/></worldbody></mujoco>')
+          d = mujoco.MjData(m)
+          mujoco.mj_forward(m, d)
+          r = mujoco.Renderer(m, 64, 64)
+          r.update_scene(d)
+          print('drew a picture, brightness', round(float(r.render().mean()), 1))
+          " 
 
       - name: The public robot models this station uses
         shell: bash
