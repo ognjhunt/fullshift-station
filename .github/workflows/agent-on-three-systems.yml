@@ -22,6 +22,7 @@ jobs:
       FST_TRIALS: ${{ github.workspace }}/trials
       FST_STATION_REPO: ${{ github.workspace }}/station
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
@@ -104,13 +105,16 @@ jobs:
         id: key
         shell: bash
         run: |
-          if [ -n "$ANTHROPIC_API_KEY" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; echo "No ANTHROPIC_API_KEY secret: the agent steps are skipped."; fi
+          if [ -n "$ANTHROPIC_API_KEY" ] || [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; echo "No ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN secret: the agent steps are skipped."; fi
 
       - name: A real agent sets the station up and checks the saved cycles
         if: steps.key.outputs.present == 'true'
         shell: bash
         run: |
           npm install -g --silent @anthropic-ai/claude-code
+          # A secret that is not set arrives as an empty value; an empty key must not hide the other login.
+          [ -n "$ANTHROPIC_API_KEY" ] || unset ANTHROPIC_API_KEY
+          [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || unset CLAUDE_CODE_OAUTH_TOKEN
           REQUEST="$(sed "s#TRIAL#$PWD/trials/ci#g" os/agent_request.txt)"
           cd trials/ci/station
           claude -p "$REQUEST" --permission-mode bypassPermissions --output-format json > ../agent.json < /dev/null || true
