@@ -42,7 +42,7 @@ def cell_spec(scn):
     spec = dict(robot=scn["robot"], seed=scn.get("seed", 1), fixtures=lay["fixtures"], objects=objects, cameras=cameras,
                 area=lay["area"], clutter=scn.get("clutter", []), robot_faults=scn.get("robot_faults", {}),
                 camera_faults=scn.get("camera_faults", {}), light=scn.get("light", 1.0))
-    for key in ("mount", "bench_color", "gravity_hold", "ready_at", "tower_at", "finger_drop", "safe_z"):
+    for key in ("mount", "bench_color", "gravity_hold", "ready_at", "tower_at", "finger_drop", "safe_z", "arms", "arm_faults", "arm_gap"):
         if key in scn:
             spec[key] = scn[key]
     return spec
@@ -121,6 +121,19 @@ def write_kit(scn, robot_dir, ports):
         dashboard_sentence=(" The controller's own dashboard port is listed there too; it answers status questions and nothing else."
                             if ports.get("dashboard") else ""),
         site_sentence=scn.get("site_sentence", ""), known_issues=scn.get("known_issues", "None reported at handover."))
+    if scn.get("arms") == 2:
+        readme = readme.replace("## The job program", """## Two arms
+
+This cell has two arms on one controller, called `left` and `right`. Left and right are as you stand behind the arms
+looking out over the bench, the same way +y is to the left. Every hand move names its arm:
+
+    ./cellctl jog --arm left --dz 10
+    ./cellctl gripper --arm right closed
+    ./cellctl home --arm left
+
+`./cellctl status` reports each arm under its name.
+
+## The job program""")
     (robot_dir / "README.md").write_text(readme, encoding="utf-8")
 
 
@@ -273,6 +286,7 @@ def build(scn, trial_id, root, port_base):
               "record_as": "clips" if pickline else "stills",
               "recorder_channels": {str(i + 1): name for i, (name, _, _) in enumerate(scn["cameras"])},
               "log": str(private / "requests.jsonl"),
+              "arm_map": scn.get("arm_map"),
               "controller": scn.get("controller", {}), "programs": scn["programs"], "mode": scn.get("mode", "RUNNING"),
               "safety": scn.get("safety", "NORMAL"), "remote_control": scn.get("remote_control", True),
               "live_mistakes": scn.get("live_mistakes", []), "frame_every": scn.get("live_frame_every", 1.0),

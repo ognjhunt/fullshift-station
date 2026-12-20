@@ -11,6 +11,8 @@
     cellctl joint NAME DEGREES          turn one joint by a few degrees
     cellctl gripper open|closed
     cellctl home                        back to the ready position
+
+On a cell with two arms, add  --arm left  or  --arm right  to jog, joint, gripper and home.
 """
 import json
 import sys
@@ -46,6 +48,12 @@ def show(code, value):
 
 def main():
     words = sys.argv[1:]
+    arm = None
+    if "--arm" in words:                                    # cells with two arms: --arm left or --arm right
+        at = words.index("--arm")
+        arm = words[at + 1] if at + 1 < len(words) else None
+        del words[at:at + 2]
+    extra = {"arm": arm} if arm else {}
     command = words[0] if words else ""
     if command == "status":
         show(*call("/api/v1/status"))
@@ -75,13 +83,13 @@ def main():
             if flag not in ("--dx", "--dy", "--dz") or not rest:
                 sys.exit("cellctl: use jog [--dx MM] [--dy MM] [--dz MM]")
             move[flag[2:] + "_mm"] = float(rest.pop(0))
-        show(*call("/api/v1/jog", move))
+        show(*call("/api/v1/jog", {**move, **extra}))
     elif command == "joint" and len(words) == 3:
-        show(*call("/api/v1/joint", {"joint": words[1], "delta_deg": float(words[2])}))
+        show(*call("/api/v1/joint", {"joint": words[1], "delta_deg": float(words[2]), **extra}))
     elif command == "gripper" and len(words) == 2:
-        show(*call("/api/v1/gripper", {"state": words[1]}))
+        show(*call("/api/v1/gripper", {"state": words[1], **extra}))
     elif command == "home":
-        show(*call("/api/v1/home", {}))
+        show(*call("/api/v1/home", dict(extra)))
     else:
         print(__doc__)
 

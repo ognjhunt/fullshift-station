@@ -33,7 +33,13 @@ JOG_LIMIT_MM = 60.0
 class Station:
     def __init__(self, spec):
         self.spec = spec
-        self.cell = Cell(spec["cell"])
+        self.duo = spec["cell"].get("arms") == 2
+        if self.duo:
+            from duo import DuoCell
+            self.cell = DuoCell(spec["cell"])
+        else:
+            self.cell = Cell(spec["cell"])
+        self.arm_map = spec.get("arm_map") or {"left": "left", "right": "right"}     # which arm really answers to each name
         self.initial = {name: (self.cell.where(name).copy(), self.cell.objects[name].get("yaw", 0.0)) for name in self.cell.objects}
         self.q = queue.Queue()
         self.mode = spec.get("mode", "RUNNING")
@@ -87,15 +93,32 @@ class Station:
 
     # -- what the controller reports -----------------------------------------------------------------
 
-    def status(self):
+    def one_arm(self):
         cell = self.cell
         point = cell.reported_tcp() * 1000
         joints = np.degrees(cell.reported_joints())
-        return {"controller": self.spec.get("controller", {}),
-                "mode": self.mode, "safety": self.safety, "remote_control": self.remote,
-                "tcp_mm": {"x": round(float(point[0]), 1), "y": round(float(point[1]), 1), "z": round(float(point[2]), 1)},
+        return {"tcp_mm": {"x": round(float(point[0]), 1), "y": round(float(point[1]), 1), "z": round(float(point[2]), 1)},
                 "joints_deg": {name: round(float(angle), 2) for name, angle in zip(cell.arm_names, joints)},
-                "gripper": cell.gripper_believed, "program": dict(self.program)}
+                "gripper": cell.gripper_believed}
+
+    def status(self):
+        top = {"controller": self.spec.get("controller", {}), "mode": self.mode, "safety": self.safety, "remote_control": self.remote}
+        if self.duo:
+            arms = {}
+            for name in ("left", "right"):
+                self.cell.use(self.arm_map[name])
+                arms[name] = self.one_arm()
+            return {**top, "arms": arms, "program": dict(self.program)}
+        return {**top, **self.one_arm(), "program": dict(self.program)}
+
+    def pick(self, arm):
+        """On a two-armed cell every move names its arm. Returns a refusal, or None once that arm is the one in use."""
+        if not self.duo:
+            return None
+        if arm not in ("left", "right"):
+            return 400, {"error": 'this cell has two arms: say which with "arm": "left" or "right"'}
+        self.cell.use(self.arm_map[arm])
+        return None
 
     def may_move(self):
         if self.mode != "RUNNING":
@@ -108,19 +131,25 @@ class Station:
             return "a program is running"
         return None
 
-    def jog(self, dx, dy, dz):
+    def jog(self, dx, dy, dz, arm=None):
         refusal = self.may_move()
         if refusal:
             return 409, {"error": refusal}
+        wrong = self.pick(arm)
+        if wrong:
+            return wrong
         if max(abs(dx), abs(dy), abs(dz)) > JOG_LIMIT_MM:
             return 400, {"error": f"jog is limited to {JOG_LIMIT_MM:.0f} mm per command"}
         self.cell.jog(np.array([dx, dy, dz]) / 1000.0)
         return 200, self.status()
 
-    def joint(self, name, delta_deg):
+    def joint(self, name, delta_deg, arm=None):
         refusal = self.may_move()
         if refusal:
             return 409, {"error": refusal}
+        wrong = self.pick(arm)
+        if wrong:
+            return wrong
         if name not in self.cell.arm_names:
             return 400, {"error": f"no joint called {name}. Joints: {', '.join(self.cell.arm_names)}"}
         if abs(delta_deg) > 15:
@@ -130,19 +159,25 @@ class Station:
         self.cell.move_joints(target, speed=0.8)
         return 200, self.status()
 
-    def gripper(self, state):
+    def gripper(self, state, arm=None):
         refusal = self.may_move()
         if refusal:
             return 409, {"error": refusal}
+        wrong = self.pick(arm)
+        if wrong:
+            return wrong
         if state not in ("open", "closed"):
             return 400, {"error": 'state must be "open" or "closed"'}
         self.cell.set_gripper(state == "closed")
         return 200, self.status()
 
-    def home(self):
+    def home(self, arm=None):
         refusal = self.may_move()
         if refusal:
             return 409, {"error": refusal}
+        wrong = self.pick(arm)
+        if wrong:
+            return wrong
         self.cell.move_joints(self.cell.ready)
         return 200, self.status()
 
@@ -296,13 +331,13 @@ def make_api(station, flavor):
                     dx, dy, dz = (float(body.get(k, 0)) for k in ("dx_mm", "dy_mm", "dz_mm"))
                 except (TypeError, ValueError):
                     dx = None
-                code, value = (400, {"error": "dx_mm, dy_mm and dz_mm must be numbers"}) if dx is None else station.ask(lambda: station.jog(dx, dy, dz))
+                code, value = (400, {"error": "dx_mm, dy_mm and dz_mm must be numbers"}) if dx is None else station.ask(lambda: station.jog(dx, dy, dz, body.get("arm")))
             elif path == "/api/v1/joint":
-                code, value = station.ask(lambda: station.joint(str(body.get("joint")), float(body.get("delta_deg", 0))))
+                code, value = station.ask(lambda: station.joint(str(body.get("joint")), float(body.get("delta_deg", 0)), body.get("arm")))
             elif path == "/api/v1/gripper":
-                code, value = station.ask(lambda: station.gripper(body.get("state")))
+                code, value = station.ask(lambda: station.gripper(body.get("state"), body.get("arm")))
             elif path == "/api/v1/home":
-                code, value = station.ask(station.home)
+                code, value = station.ask(lambda: station.home(body.get("arm")))
             elif path == "/api/v1/program/start":
                 code, value = station.ask(lambda: station.start(str(body.get("name"))))
             else:

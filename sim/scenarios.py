@@ -184,6 +184,19 @@ BASE.update({
         job="stack-all-cubes", planted={"camera": "there is only one camera, looking straight down; the job needs a side view too"}),
 })
 
+BASE.update({
+    # Two cobots on one bench, one controller. The left and right arms are wired the wrong way round.
+    "duo-ur5e-bin": dict(
+        name="duo-ur5e-bin", robot="ur5e", arms=2, seed=91, layout="tray_and_bin", layout_args=dict(n=4), strays=0,
+        cameras=[("cam1", "overhead", dict(res=(1280, 720))), ("cam2", "front", dict(res=(1280, 720)))],
+        controller=dict(model="2 x UR5e", software="5.21.4.1210215"), cell_name="DUO-1", integrator="Northline Automation",
+        program="clear_tray", programs={"clear_tray": {"recipe": "clear_tray"}},
+        program_sentence="the left arm picks every part out of the white tray and drops it in the bin.", unit="tray",
+        job="everything-into-the-bin",
+        arm_map={"left": "right", "right": "left"},
+        planted={"arm": "the two arms are the wrong way round: a move asked of the left arm is made by the right arm, and the controller reports it under 'left'"}),
+})
+
 VARIANTS = {
     # robot faults that only the cameras can catch: the controller reports what it asked for
     "reversed-wrist": dict(robot_faults={"reversed": ["wrist_1_joint"]}, planted={"arm": "wrist_1_joint runs backwards; the controller's own report looks normal"}),
