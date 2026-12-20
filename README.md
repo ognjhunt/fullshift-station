@@ -28,6 +28,7 @@ When all of that has passed, the page says **Ready**.
 - **Start of the shift:** "Set up my station." This is the short version: what is attached, one fresh picture per camera, and whether anything has moved.
 - **As work gets done:** "Check every finished attempt that has no answer yet."
 - **Any time:** "How many did it do today?"
+- **For your shift report on the Fullshift site:** "Give me the shift line for today." or, for one shift of several, "for last night's shift, 10 pm to 6 am". You paste its two lines into the report box. It shows how many units the pictures themselves showed, apart from any you decided yourself.
 - **For the site:** "Pack up the results for the site." That makes one file with the page, the count and every answer with its pictures.
 - **You have the final word:** "I looked myself: that one is delivered." or "Not delivered, there were six cubes."
 
