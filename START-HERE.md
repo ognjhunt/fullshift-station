@@ -120,6 +120,6 @@ If your agent put the folder somewhere else, it told you where; go there instead
 - **You can always ask.** "What do you need from me?" "What went wrong?" "Say that more simply." It answers in the language you write in.
 - **You have the final word.** If you looked yourself and disagree with an answer, say so. Your decision is recorded beside the agent's, and the agent's stays.
 - **It will not improve the count for you.** It does not call an attempt delivered without a picture that shows it, and it leaves nothing out of what goes to the site. That is what makes the count worth something to the site.
-- **Nothing leaves your computer** until you send it. Pictures and answers stay in the folder.
+- **Fullshift gets nothing until you send it.** Pictures and answers stay in the folder on your computer. The agent's maker does process the pictures the agent looks at, as with anything you show an agent. That is between you and them, under your plan.
 - **If it seems not to know what Fullshift Station is,** say "Read AGENTS.md in this folder."
 - **To stop,** close the window. Nothing keeps running unless you asked it to run by itself, and it tells you how to turn that off.
