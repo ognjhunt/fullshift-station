@@ -103,6 +103,16 @@ class Station(unittest.TestCase):
         self.assertIn("There were six cubes", (self.home / "index.html").read_text(encoding="utf-8"))
         self.assertIn("delivered", self.run_it("decide", name, "maybe").stderr)
 
+    def test_a_persons_word_still_stands_when_the_attempt_is_checked_again(self):
+        self.run_it("record", said=self.finding(attempt="run-1", verdict="not delivered"))
+        self.run_it("decide", self.saved()[0]["id"], "delivered", "I looked: the extra block was mine.")
+        self.run_it("record", said=self.finding(attempt="run-1", verdict="not delivered"))      # the agent looks again later
+        day, = self.count()
+        self.assertEqual((day["attempts"], day["delivered"], day["not delivered"]), (1, 1, 0))
+        page = (self.home / "index.html").read_text(encoding="utf-8")
+        self.assertIn("A person decided: delivered", page)
+        self.assertIn("the extra block was mine", page)
+
     def count(self):
         done = self.run_it("count")
         self.assertEqual(done.returncode, 0, done.stderr)

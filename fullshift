@@ -195,10 +195,16 @@ def everything():
     """All records newest first, and the names of the ones that stand: the newest answer per attempt, job and kind."""
     saved = sorted((json.loads(p.read_text(encoding="utf-8")) for p in RECORDS.glob("*/record.json")),
                    key=lambda r: (r.get("recorded_utc", ""), r.get("id", "")), reverse=True)
-    counts = {}
+    counts, decided = {}, {}
     for one in saved:
-        counts.setdefault(((one.get("job") or {}).get("id"), one.get("attempt"), kind_of(one)), one["id"])
-    return saved, set(counts.values())
+        key = ((one.get("job") or {}).get("id"), one.get("attempt"), kind_of(one))
+        counts.setdefault(key, one)
+        if one.get("decision"):
+            decided.setdefault(key, one["decision"])          # the newest word a person gave on this attempt
+    for key, one in counts.items():                           # a later check by the agent does not undo a person's word
+        if not one.get("decision") and key in decided:
+            one["decision"] = decided[key]
+    return saved, {one["id"] for one in counts.values()}
 
 
 def tally():
