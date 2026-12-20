@@ -1,6 +1,6 @@
 ---
 name: fullshift-station
-description: Set up and check a robot station for a Fullshift job, then give an honest answer on whether each attempt delivered what the job asks and keep the count. Use when the operator asks to set up or look at their station, check a run or attempt against a job, or see how many units were done. Looks and records only; never moves the robot.
+description: Set up and check a robot station for a Fullshift job, then give an honest answer on whether each attempt delivered what the job asks and keep the count. Use when the operator asks to set up or look at their station, check a run or attempt against a job, or see how many units were done. Looks and records. The only time it asks a robot to move is the short arm check, when the operator says so and is watching.
 ---
 
 # Fullshift Station
@@ -14,18 +14,30 @@ You are the checker, not the robot's brain. The operator's own robot software do
 
 ## What is in this folder
 
-- `jobs/` has one small file per job, in plain words: what to do, what counts as one (`unit`, and `counted_as` when the Fullshift site has a word for it, such as "tray" or "order"), what it needs from a station (`needs`), what proves it (`proof`), what does not count (`reject`), and a deliberately bad case worth trying once to see that a miss is caught (`test`). A new job is a new file. No code changes.
+- `jobs/` has one small file per job, in plain words: what to do (`description`), what counts as one (`unit`, and `counted_as` when the Fullshift site has a word for it, such as "tray" or "order"; ask the operator, and leave it out if nobody knows), what it needs from a station (`needs`), what proves it (`proof`), what does not count (`reject`), and a deliberately bad case worth trying once to see that a miss is caught (`test`). A new job is a new file with those parts; its file name is the job's name. No code changes.
 - `station.md` is what is already known about this station: its cameras, where its saved runs are, anything broken. Read it first, and correct it when you find it wrong. On a different computer or robot, this is the one file to rewrite.
 - `./fullshift` saves what you found, keeps the count, and rebuilds `index.html`, the page the operator looks at. Run it with no arguments for help. It needs only Python 3. On Windows run it as `python fullshift`, and instead of the `<<'JSON'` form below, write the JSON to a file and give its name.
 - `records/` appears with the first save. It is everything saved so far, with the pictures each answer rested on.
+
+The examples below are from a cube-stacking job with one camera above and one at the side. Your station and job will differ; the shapes stay the same.
 
 ## Setting up the station
 
 This is the main event the first time an operator plugs everything in, on site or beforehand, and the short look you repeat at the start of each shift. The operator should have to do nothing except plug things in and answer what only a person can know.
 
-1. **Find what is really there.** Read `station.md` if it has been filled in. Then check for yourself with whatever the operating system offers: the computer and its system, the cameras, the USB and serial devices, the robot software and where it keeps its runs (its own README and code usually say where its camera tool and its saved runs are). Listing is enough. A device in a list is "listed", not "working", and a robot you have not exchanged a message with is "listed", not "responding". Say which, and do not try to make it respond.
-2. **Read the job** the operator has chosen. Compare its `needs` with what this station really has, and work out what it takes to check it here: which views, how much of the workspace each must show, anything the job's `proof` depends on. If it is not plain where the workspace ends, ask the operator once and write the answer in `station.md`.
-3. **Take one fresh still from each camera that belongs to the station** and look at it. A laptop's built-in camera or a phone is not a station camera; never use one. Use the robot software's own camera tool if it has one that leaves the robot alone, otherwise any ordinary capture tool. If the operating system refuses your app the camera, that is a permission only the operator can give: tell them exactly which app needs it and where to allow it, and carry on with everything else. An empty camera list while the cameras show up on USB usually means your own sandbox or permissions, not a missing camera; say which. Is it the right camera for that view? Is the whole workspace in it, sharp, lit, with nothing in the way? Is anything already in the workspace? These stills are kept with the setup, so that later looks can tell whether a camera has moved.
+1. **Find what is really there.** Read `station.md` if it has been filled in. Then check for yourself.
+   - Start from the robot's own software if you know where it is: its notes and settings usually name the robot, the cameras and where runs are kept. A robot or camera on the network will not be in the computer's device lists at all; the robot software's own list is the station's.
+   - Otherwise use whatever the operating system offers: the computer and its system, the cameras, the USB and serial devices, the robot software.
+   - A computer can have things attached that are not this station's. A device is the station's when the operator or the robot software says so. If you cannot tell which camera or robot is the station's, ask before opening any.
+   - Listing is enough. A device in a list is "listed", not "working". A robot is "responding" once its own software reports it answering: asking that software what it reports is fine. Do nothing that could move, power, reset or reconfigure the robot. If it answers but says it will not move (powered off, stopped, in alarm, held by its own pendant), write that down as it says it, with who can clear it.
+2. **Read the job** the operator has chosen. Compare its `needs` with what this station really has, and work out what it takes to check it here: which views, how much of the workspace each must show, anything the job's `proof` depends on, such as colour. If it is not plain where the workspace ends, ask the operator once and write the answer in `station.md`; the question need not hold the setup up when everything the job uses is in view.
+3. **Take one fresh still from each camera that belongs to the station** and look at every one. A laptop's built-in camera or a phone is not a station camera; never use one.
+   - Use the robot software's own camera tool if it has one that leaves the robot alone and opens only the station's cameras, otherwise any ordinary capture tool.
+   - If the operating system refuses your app the camera, that is a permission only the operator can give: tell them exactly which app needs it and where to allow it, and carry on with everything else. An empty camera list while the cameras show up on USB usually means your own sandbox or permissions, not a missing camera; say which.
+   - Is it the right camera for that view, whatever its label says? Is the workspace in it, sharp, lit, with nothing in the way? A camera that answers can still show nothing useful: a blank or "no signal" picture, or an old picture. A clock in the picture, or two stills a moment apart, tells you it is live.
+   - The robot's own arm in a view is normal. Say what it hides, and remember that the pictures which decide an attempt should be taken once it has backed away.
+   - Is anything already in the workspace? The job's own objects waiting to be worked on belong there.
+   - These stills are kept with the setup, so that later looks can tell whether a camera has moved. Where the station has saved runs, their first pictures show where each camera pointed before.
 4. **Decide whether the station is ready for this job**, and name the one next step. If something is missing, say exactly what and who can fix it: the operator plugging in a cable is different from needing a technician.
 5. **Write down what you learned** in `station.md`, so the next agent on this station starts from it.
 6. **Save it:**
@@ -46,11 +58,13 @@ This is the main event the first time an operator plugs everything in, on site o
 JSON
 ```
 
-`ask` is one question only the operator can answer, when there is one. `arm_check` is filled in only by a setup that ran the arm check below: `{"passed": true, "note": "which moves agreed"}`. The page keeps showing the latest one.
+`ask` is what only the operator can answer: one question, or a short list of them. `arm_check` is filled in only by a setup that ran the arm check below: `{"passed": true, "note": "which moves agreed"}`. The page keeps showing the latest one.
 
-`ready` means an attempt at this job could start now and be checked. Say `true` only when you have looked at a fresh still from every camera the job relies on, and nothing you know of stops the robot from working. A robot you could not see answering is "listed". It is "responding" once its own software reports it answering, and it "goes where it is told" once it has passed the arm check below. Leave `job` and `ready` out when no job has been chosen yet.
+`ready` is about this look only. Say `true` when a fresh still from every camera the job relies on shows what the job needs to see, and the robot's own software reports nothing that would stop it working. Things you could not check without moving the robot, such as its reach or its grip, go in `inferred`: the arm check and the rehearsal settle them. Leave `job` and `ready` out when no job has been chosen yet.
 
-A camera that has moved since the last setup matters only when part of the workspace is now out of view, or when the job's proof depends on exact positions in the picture. Say which. Show the operator the old and the new still and put the choice in `ask`; they either put the camera back or accept the new view. Save their answer as a line in the next setup's `seen`.
+Being set up is the first of four steps. The page shows all four (set up, arm check, rehearsal, bad case) and says "Ready for work" only when all four are done. It works that out from what you save; you do not have to.
+
+A camera that has moved since the last setup matters only when part of the workspace is now out of view, or when the job's proof depends on exact positions in the picture. Say which. Show the operator the old and the new still and put the choice in `ask`; they either put the camera back or accept the new view. Save their answer as a line in the next setup's `seen`. A camera that is mounted on the robot moves with it by design.
 
 ## Checking the arm against the cameras
 
@@ -58,9 +72,9 @@ This is the calibration check: does the robot go where it is told? Do it only wh
 
 1. Read what the robot's software reports about it: the model and version if it says, and that it is answering.
 2. Look at a fresh still. Tell the operator what is about to move and wait until nobody and nothing is in the way.
-3. Ask for one small move at a time: up first, so nothing is pushed into the table, then down, each sideways direction, forward and back, and the gripper closed and open.
-4. After each move compare three things: what you asked for, what the robot reports, and what a fresh still from each camera shows. They should agree on direction and roughly on size.
-5. Stop at the first move that goes the wrong way, does not happen, or cannot be seen, and send nothing more. That joint or direction is your finding, and it is usually a job for a person.
+3. Ask for one small move at a time, a few centimetres: up first, so nothing is pushed into the table, then down, each sideways direction, forward and back, and the gripper closed and open. The robot software's notes say which way each direction is. With two arms, check one and then the other.
+4. After each move compare three things: what you asked for, what the robot reports, and what a fresh still from each camera shows. They should agree on direction and roughly on size. Some robots have no way to measure where they are and only repeat what they were asked; then the pictures are the only real check, so say that.
+5. Stop at the first move that goes the wrong way, does not happen, is several times too big or too small, or cannot be seen, and send nothing more. That joint or direction is your finding, and it is usually a job for a person.
 6. Save the result with the station setup, in `arm_check`: whether it passed, and which moves agreed and which did not, with the stills.
 
 Repeat it after anything about the robot changes: a repair, a knock, new software. Pictures show direction and rough size, which is what this check is for.
@@ -68,8 +82,8 @@ Repeat it after anything about the robot changes: a repair, a knock, new softwar
 ## Checking an attempt
 
 1. Read the job file.
-2. Get pictures from before the attempt and from after it. Read `station.md` for how: it says where this station's saved runs are and how to take a fresh still. Use every view the station has: a top view cannot show height, and a side view can hide one thing behind another.
-3. Look at the pictures yourself and work out what the job needs to know. For stacking that is how many cubes there were at the start, where each one is at the end, and whether the gripper has let go. The start and the end are usually enough; for the end, prefer a picture taken after the robot said it was finished and had backed away, if the station has one. Look at pictures in between only when the start and the end disagree about what was there, and then find when it changed by halving.
+2. Get pictures from before the attempt and from after it. Read `station.md` for how: it says where this station's saved runs are and how to take a fresh still. Use every view the station has: a top view cannot show height, and a side view can hide one thing behind another. Where runs are kept as video, or as one long recording of many attempts, cut the stills out yourself: the first picture of the attempt for the start, and for the end a picture from after the robot had finished and backed away, which is usually the last.
+3. Look at the pictures yourself and work out what the job needs to know. For stacking that is how many cubes there were at the start, where each one is at the end, and whether the gripper has let go. The start and the end are usually enough. Look at pictures in between only when the start and the end disagree about what was there, and then find when it changed by halving.
 4. Decide. Three things keep the answer honest:
    - Your answer comes from the pictures and the job file. The robot's own "done", or the operator's, is a claim: write it down as a claim and check it. An earlier result or review stored beside a run is somebody else's answer: leave it unread. What the robot happened to be told may differ from the job; judge against the job and note the difference.
    - What was there at the start is fixed for the attempt. If something appears or disappears part-way, say so and say when. If your answer would change depending on why, the answer is "cannot tell" and the why is your question for a person.
@@ -79,11 +93,12 @@ Repeat it after anything about the robot changes: a repair, a knock, new softwar
 ```bash
 ./fullshift record <<'JSON'
 {"job": "stack-all-cubes",
- "attempt": "the run's name, or a short label you choose",
+ "attempt": "the run's own name",
  "kind": "work",
  "source": "saved run",
+ "ended": null,
  "verdict": "delivered",
- "because": ["one plain sentence per reason, naming the picture it comes from by the station's own number"],
+ "because": ["one plain sentence per reason, naming the picture it comes from"],
  "pictures": [{"when": "start", "view": "overhead", "path": "/full/path.jpg"},
               {"when": "start", "view": "side", "path": "/full/path.jpg"},
               {"when": "end", "view": "overhead", "path": "/full/path.jpg"},
@@ -95,7 +110,14 @@ Repeat it after anything about the robot changes: a repair, a knock, new softwar
 JSON
 ```
 
-`kind` is `"work"`, `"rehearsal"` or `"test"`; only work is counted. `source` says where the pictures came from: `"saved run"`, `"live"`, or both in your own words. `verdict` is `"delivered"`, `"not delivered"` or `"cannot tell"`. With `"cannot tell"`, put your one question for a person in `ask`. `when` is `"start"` or `"end"`; use another short word, such as `"after"`, for any later picture you also relied on. `facts` is yours to fill with whatever the job turns on.
+- `attempt` is the run's own name where it has one. It must be one of a kind at this station, because checking the same attempt again replaces its earlier answer: add the recording's name or the date when the robot software numbers its runs from zero each time.
+- `kind` is `"work"`, `"rehearsal"` or `"test"`; only work is counted.
+- `source` says where the pictures came from: `"saved run"`, `"live"`, or both in your own words. If the records show a person was steering the robot, say so here; whether that counts is for the site.
+- `ended` is when the attempt ended, as the station's own records give it: a run log, a file name, a clock in the picture. Leave it out when the pictures are files the station saved at the time, since their own times are used. When you cut the pictures out of a recording yourself and nothing dates the recording, write `"unknown"`; never let the day you happened to look stand in for the day the work was done.
+- `verdict` is `"delivered"`, `"not delivered"` or `"cannot tell"`. With `"cannot tell"`, put your question for a person in `ask`.
+- `when` is `"start"` or `"end"`; use another short word, such as `"after"`, for any later picture you also relied on. In `because`, name each picture the way the station does: its file, frame number or time.
+- `facts` is yours to fill with whatever the job turns on.
+- `claimed` is the robot software's own words about how it went. If it only records what it was asked to do, say that instead.
 
 ## Rehearsing the job on site
 
@@ -118,11 +140,13 @@ The operator, and later the site, has the final word on any answer: delivered or
 
 ## Running every day
 
-Nothing has to be proved before the first attempt. The station is set up once. After that:
+The station is set up, checked and rehearsed once. After that:
 
 - **At the start of a shift**, set up the station again in its short form: what is attached, one fresh still per camera, saved. If a camera is missing, or no longer shows the same place as the stills kept with the last setup, say so before any work is counted. Recalibrating is for when this look finds a change. It is not a morning ritual: redoing it every day would hide a loose mount.
 - **After each attempt, or on a schedule**, check every finished attempt that has no answer yet. `./fullshift checked` lists the ones that have. One attempt is one unit: checking it again replaces its earlier answer in the count and never adds a second unit.
 - **The count** is `./fullshift count` and the table at the top of the page: attempts, delivered, not delivered and waiting for a person, per day and job. Where the site keeps its own record of the work, such as a scan, a weight or a tally sheet, compare the two at the end of the shift and report any difference unit by unit.
+
+Attempts the robot recorded before this folder arrived can be checked and counted too. Say in `source` that they are from before the station was set up.
 
 ## Running by itself
 
@@ -139,4 +163,6 @@ When you run this way there is nobody to ask and nobody watching. Leave your que
 
 ## Sharing with the site
 
-The site, and Fullshift, can only trust what they can see. `./fullshift pack` writes `pack.zip`: the page, the count, and every answer with the pictures it rests on. `./fullshift summary` writes only the answers and the count, as `summary.json`, for when a small file is enough. `./fullshift shift` prints one day's count as two lines that the operator can paste into the shift report box on their job's page on the Fullshift site; the length of the shift is theirs to add. Send either wherever the operator or the site has asked for it.
+The site, and Fullshift, can only trust what they can see. `./fullshift pack` writes `pack.zip`: the page, the count, and every answer with the pictures it rests on. `./fullshift summary` writes only the answers and the count, as `summary.json`, for when a small file is enough. Send either wherever the operator or the site has asked for it.
+
+`./fullshift shift` prints one day's count as two lines that the operator can paste into the shift report box on their job's page on the Fullshift site. The column names are the site's: `shift` is which shift of the day it was (1 unless the operator says otherwise), `accepted` and `rejects` are the units that came out delivered and not delivered, `test units` is how many units were checked and `test passed` how many of those were delivered. The length of the shift is the operator's to add.

@@ -158,6 +158,32 @@ class Station(unittest.TestCase):
         day, = self.count()
         self.assertEqual(day["day"], "2026-12-11")
 
+    def test_the_day_of_a_unit_can_come_from_the_stations_own_record(self):
+        # Stills cut out of a recording today, for an attempt the recording says ended on the 11th.
+        self.run_it("record", said=self.finding(ended="2026-12-11T15:04:00"))
+        day, = self.count()
+        self.assertEqual(day["day"], "2026-12-11")
+        self.assertIn("Dec 11", (self.home / "index.html").read_text(encoding="utf-8"))
+
+    def test_a_unit_whose_day_nobody_knows_is_counted_under_unknown_day(self):
+        self.run_it("record", said=self.finding(ended="unknown"))
+        day, = self.count()
+        self.assertEqual((day["day"], day["delivered"]), ("unknown day", 1))
+        done = self.run_it("shift")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("unknown day,1,1", done.stdout)
+        self.assertIn("day is not known", done.stderr)
+
+    def test_a_jobs_file_name_is_its_id_whatever_the_file_says_inside(self):
+        job = dict(JOB, id="Stack All The Cubes", counted_as="tower")
+        (self.home / "jobs" / "stack-all-cubes.json").write_text(json.dumps(job), encoding="utf-8")
+        self.run_it("record", said=self.finding())
+        day, = self.count()
+        self.assertEqual(day["job"], "stack-all-cubes")
+        done = self.run_it("shift")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(",tower,", done.stdout.strip().splitlines()[1])          # the site's word for one unit is not lost
+
     def test_the_page_shows_the_count(self):
         self.run_it("record", said=self.finding(attempt="run-1"))
         self.run_it("record", said=self.finding(attempt="run-2"))
@@ -199,8 +225,49 @@ class Station(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(len(list((self.home / "records").glob("station-*/station.json"))), 2)    # both are kept
         page = (self.home / "index.html").read_text(encoding="utf-8")
-        self.assertIn("Ready for Stack all cubes", page)
+        self.assertIn("Set up for Stack all cubes", page)
         self.assertNotIn("Plug in the side camera.", page)
+
+    def page(self):
+        return (self.home / "index.html").read_text(encoding="utf-8")
+
+    def both_views(self):
+        return [{"view": view, "path": str(self.shots / f"start-{short}.jpg")} for view, short in (("overhead", "top"), ("side", "side"))]
+
+    def test_ready_for_work_takes_the_setup_the_arm_check_a_delivered_rehearsal_and_a_caught_bad_case(self):
+        self.setup(ready=True, missing=[], next="Check the arm.", pictures=self.both_views())
+        self.assertIn("Set up for Stack all cubes", self.page())             # the cameras see and the robot answers: one step of four
+        self.assertNotIn("Ready for work", self.page())
+        self.setup(ready=True, missing=[], next="Rehearse the job.", pictures=self.both_views(),
+                   arm_check={"passed": True, "note": "All moves agreed."})
+        self.run_it("record", said=self.finding(attempt="run-0", kind="rehearsal"))
+        self.assertNotIn("Ready for work", self.page())                      # nobody has shown yet that a miss gets caught
+        self.run_it("record", said=self.finding(attempt="run-0", kind="test", verdict="not delivered"))
+        self.assertIn("Ready for work", self.page())
+        self.run_it("summary")
+        station = json.loads((self.home / "summary.json").read_text(encoding="utf-8"))["station"]
+        self.assertTrue(station["ready_for_work"])
+        self.assertEqual(station["steps"], {"set up": "done", "arm check": "done", "rehearsal": "done", "bad case": "done"})
+
+    def test_the_page_says_which_of_the_four_steps_are_still_to_do(self):
+        self.setup(ready=True, missing=[], next="Check the arm.", pictures=self.both_views())
+        self.run_it("summary")
+        station = json.loads((self.home / "summary.json").read_text(encoding="utf-8"))["station"]
+        self.assertFalse(station["ready_for_work"])
+        self.assertEqual(station["steps"], {"set up": "done", "arm check": "not yet", "rehearsal": "not yet", "bad case": "not yet"})
+        for words in ("Set up", "Arm check", "Rehearsal", "Bad case"):
+            self.assertIn(words, self.page())
+
+    def test_a_failed_arm_check_or_a_bad_case_that_passed_is_not_ready_for_work(self):
+        self.setup(ready=True, missing=[], next="Call the technician.", pictures=self.both_views(),
+                   arm_check={"passed": False, "note": "Sideways moves went the wrong way."})
+        self.run_it("record", said=self.finding(attempt="run-0", kind="rehearsal"))
+        self.run_it("record", said=self.finding(attempt="run-0", kind="test", verdict="delivered"))
+        self.run_it("summary")
+        station = json.loads((self.home / "summary.json").read_text(encoding="utf-8"))["station"]
+        self.assertFalse(station["ready_for_work"])
+        self.assertEqual((station["steps"]["arm check"], station["steps"]["bad case"]), ("did not pass", "was not caught"))
+        self.assertNotIn("Ready for work", self.page())
 
     def test_the_arm_check_and_a_question_for_the_operator_show_on_the_page(self):
         self.setup(arm_check={"passed": True, "note": "Lift and all eight directions agreed with both cameras."})
@@ -209,6 +276,22 @@ class Station(unittest.TestCase):
         self.assertIn("Arm check passed", page)
         self.assertIn("all eight directions", page)
         self.assertIn("Accept the overhead camera", page)
+
+    def test_several_questions_for_the_operator_are_all_shown_and_reach_the_summary(self):
+        self.setup(ask=["Where does the work area end?", "Which day were the first runs recorded?"])
+        page = (self.home / "index.html").read_text(encoding="utf-8")
+        self.assertIn("Where does the work area end?", page)
+        self.assertIn("Which day were the first runs recorded?", page)
+        self.assertNotIn("[&#x27;Where", page)                                  # shown as sentences, not as a list's own punctuation
+        self.run_it("summary")
+        summary = json.loads((self.home / "summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(summary["station"]["ask"], ["Where does the work area end?", "Which day were the first runs recorded?"])
+
+    def test_one_question_reaches_the_summary_as_a_list_of_one(self):
+        self.setup(ask="Accept the overhead camera's new view, or put it back?")
+        self.run_it("summary")
+        summary = json.loads((self.home / "summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(summary["station"]["ask"], ["Accept the overhead camera's new view, or put it back?"])
 
     def test_ready_needs_a_picture_from_a_camera(self):
         refused = self.setup(ready=True, missing=[], pictures=[])
