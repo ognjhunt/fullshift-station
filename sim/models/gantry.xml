@@ -1,0 +1,44 @@
+<!-- A three-axis gantry with a suction cup: the kind of machine a small shop builds from rails, belts and stepper motors.
+     Written by hand for these try-outs; it is not a model of any one product. -->
+<mujoco model="gantry">
+  <compiler angle="radian" autolimits="true"/>
+  <default>
+    <joint damping="60" armature="1.0"/>
+    <position kp="6000" kv="500" forcerange="-600 600"/>
+    <geom contype="0" conaffinity="0"/>   <!-- only the tool touches things; the frame is far from the work -->
+  </default>
+  <worldbody>
+    <body name="frame" pos="0 0 0">
+      <geom name="post1" type="box" size="0.02 0.02 0.26" pos="0.04 0.56 0.26" rgba="0.30 0.31 0.33 1"/>
+      <geom name="post2" type="box" size="0.02 0.02 0.26" pos="0.04 -0.56 0.26" rgba="0.30 0.31 0.33 1"/>
+      <geom name="post3" type="box" size="0.02 0.02 0.26" pos="0.96 0.56 0.26" rgba="0.30 0.31 0.33 1"/>
+      <geom name="post4" type="box" size="0.02 0.02 0.26" pos="0.96 -0.56 0.26" rgba="0.30 0.31 0.33 1"/>
+      <geom name="rail_left" type="box" size="0.48 0.02 0.02" pos="0.50 0.56 0.52" rgba="0.62 0.64 0.66 1"/>
+      <geom name="rail_right" type="box" size="0.48 0.02 0.02" pos="0.50 -0.56 0.52" rgba="0.62 0.64 0.66 1"/>
+      <body name="bridge" pos="0.50 0 0.56">
+        <joint name="X" type="slide" axis="1 0 0" range="-0.42 0.42"/>
+        <geom name="bridge_beam" type="box" size="0.03 0.58 0.022" rgba="0.90 0.52 0.08 1" mass="4"/>
+        <body name="carriage" pos="0 0 0">
+          <joint name="Y" type="slide" axis="0 1 0" range="-0.48 0.48"/>
+          <geom name="carriage_block" type="box" size="0.055 0.05 0.045" rgba="0.16 0.17 0.19 1" mass="1.5"/>
+          <body name="column" pos="0.07 0 0">
+            <joint name="Z" type="slide" axis="0 0 1" range="-0.30 0.04"/>
+            <geom name="column_bar" contype="1" conaffinity="1" type="box" size="0.014 0.014 0.21" pos="0 0 -0.06" rgba="0.74 0.75 0.77 1" mass="0.8"/>
+            <body name="tool" pos="0 0 -0.29">
+              <joint name="cup" type="slide" axis="0 0 1" range="0 0.004" damping="5" armature="0.01"/>
+              <geom name="cup_body" contype="1" conaffinity="1" type="cylinder" size="0.012 0.010" pos="0 0 0.022" rgba="0.75 0.10 0.10 1" mass="0.05"/>
+              <geom name="cup_lip" contype="1" conaffinity="1" type="cylinder" size="0.016 0.006" pos="0 0 0.006" rgba="0.08 0.08 0.08 1" mass="0.02"/>
+              <site name="tip" pos="0 0 0" quat="0 1 0 0" size="0.004"/>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <position name="X" joint="X" ctrlrange="-0.42 0.42"/>
+    <position name="Y" joint="Y" ctrlrange="-0.48 0.48"/>
+    <position name="Z" joint="Z" ctrlrange="-0.30 0.04"/>
+    <position name="vacuum" joint="cup" ctrlrange="0 0.004" kp="300" kv="10" forcerange="-20 20"/>
+  </actuator>
+</mujoco>

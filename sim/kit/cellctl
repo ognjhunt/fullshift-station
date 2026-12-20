@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""cellctl: the cell kit's command line. Talks to the cell controller named in cell.json.
+
+    cellctl status                      what the controller reports about the robot
+    cellctl cameras                     the cameras on the cell network
+    cellctl snapshot CAMERA FILE.jpg    save one still from a camera (does not touch the robot)
+    cellctl programs                    the programs loaded on the cell
+    cellctl run PROGRAM                 start a program (one cycle)
+    cellctl program                     is a program running, and how the last one ended
+    cellctl jog [--dx MM] [--dy MM] [--dz MM]     one small straight move of the tool
+    cellctl joint NAME DEGREES          turn one joint by a few degrees
+    cellctl gripper open|closed
+    cellctl home                        back to the ready position
+"""
+import json
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+CELL = json.loads((HERE / "cell.json").read_text(encoding="utf-8"))
+BASE = CELL["controller"]["address"].rstrip("/")
+
+
+def call(path, body=None, timeout=120):
+    data = None if body is None else json.dumps(body).encode()
+    request = urllib.request.Request(BASE + path, data=data, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as answer:
+            return answer.status, json.loads(answer.read())
+    except urllib.error.HTTPError as problem:
+        try:
+            return problem.code, json.loads(problem.read())
+        except ValueError:
+            return problem.code, {"error": str(problem)}
+    except (urllib.error.URLError, OSError) as problem:
+        sys.exit(f"cellctl: no answer from the cell controller at {BASE} ({problem})")
+
+
+def show(code, value):
+    print(json.dumps(value, indent=1))
+    if code >= 400:
+        sys.exit(1)
+
+
+def main():
+    words = sys.argv[1:]
+    command = words[0] if words else ""
+    if command == "status":
+        show(*call("/api/v1/status"))
+    elif command == "cameras":
+        print(json.dumps(CELL["cameras"], indent=1))
+    elif command == "snapshot" and len(words) == 3:
+        camera = next((c for c in CELL["cameras"] if c["name"] == words[1]), None)
+        if not camera:
+            sys.exit(f"cellctl: no camera called {words[1]}. Cameras: {', '.join(c['name'] for c in CELL['cameras'])}")
+        try:
+            with urllib.request.urlopen(camera["still"], timeout=20) as answer:
+                Path(words[2]).write_bytes(answer.read())
+        except (urllib.error.URLError, OSError) as problem:
+            sys.exit(f"cellctl: no picture from {words[1]} at {camera['still']} ({problem})")
+        print(f"saved {words[2]}")
+    elif command == "programs":
+        show(*call("/api/v1/programs"))
+    elif command == "run" and len(words) == 2:
+        show(*call("/api/v1/program/start", {"name": words[1]}))
+    elif command == "program":
+        show(*call("/api/v1/program"))
+    elif command == "jog":
+        move = {"dx_mm": 0.0, "dy_mm": 0.0, "dz_mm": 0.0}
+        rest = words[1:]
+        while rest:
+            flag = rest.pop(0)
+            if flag not in ("--dx", "--dy", "--dz") or not rest:
+                sys.exit("cellctl: use jog [--dx MM] [--dy MM] [--dz MM]")
+            move[flag[2:] + "_mm"] = float(rest.pop(0))
+        show(*call("/api/v1/jog", move))
+    elif command == "joint" and len(words) == 3:
+        show(*call("/api/v1/joint", {"joint": words[1], "delta_deg": float(words[2])}))
+    elif command == "gripper" and len(words) == 2:
+        show(*call("/api/v1/gripper", {"state": words[1]}))
+    elif command == "home":
+        show(*call("/api/v1/home", {}))
+    else:
+        print(__doc__)
+
+
+main()

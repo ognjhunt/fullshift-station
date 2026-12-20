@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+# pickline - shop pick and place line tool. See README.txt.
+#
+#   pickline status            machine state and position
+#   pickline cams              recorder channels
+#   pickline cam N FILE.jpg    grab a frame from recorder channel N
+#   pickline jobs              job names
+#   pickline start JOB         run a job once
+#   pickline job               current / last job
+#   pickline jog AXIS MM       relative move, AXIS is X Y or Z
+#   pickline vac on|off
+#   pickline park
+import configparser
+import json
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+INI = configparser.ConfigParser()
+INI.read(HERE / "pickline.ini", encoding="utf-8")
+LINE = INI["line"]["service"].rstrip("/")
+DVR = INI["recorder"]["address"].rstrip("/")
+
+
+def call(path, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    request = urllib.request.Request(LINE + path, data=data, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=120) as answer:
+            return answer.status, json.loads(answer.read())
+    except urllib.error.HTTPError as problem:
+        try:
+            return problem.code, json.loads(problem.read())
+        except ValueError:
+            return problem.code, {"error": str(problem)}
+    except (urllib.error.URLError, OSError) as problem:
+        sys.exit(f"pickline: line service not answering at {LINE} ({problem})")
+
+
+def state_line(value):
+    if value["mode"] != "RUNNING" or value["safety"] != "NORMAL":
+        state = f"ALARM ({value['mode']}/{value['safety']})"
+    elif value["program"]["state"] == "running":
+        state = "RUN"
+    else:
+        state = "IDLE"
+    p = value["tcp_mm"]
+    return (f"state={state} X={p['x']:.1f} Y={p['y']:.1f} Z={p['z']:.1f} vac={'on' if value['gripper'] == 'closed' else 'off'} "
+            f"job={value['program']['name'] or 'none'}")
+
+
+def done(code, value):
+    if code >= 400:
+        sys.exit("pickline: " + str(value.get("error", value)))
+    print(state_line(value))
+
+
+def main():
+    words = sys.argv[1:]
+    command = words[0] if words else ""
+    if command == "status":
+        done(*call("/api/v1/status"))
+    elif command == "cams":
+        for key, value in INI["recorder"].items():
+            if key.startswith("ch"):
+                print(f"{key[2:]}  {value}")
+    elif command == "cam" and len(words) == 3:
+        try:
+            with urllib.request.urlopen(f"{DVR}/cgi-bin/snapshot.cgi?channel={words[1]}", timeout=20) as answer:
+                Path(words[2]).write_bytes(answer.read())
+        except (urllib.error.URLError, OSError) as problem:
+            sys.exit(f"pickline: recorder gave nothing for channel {words[1]} ({problem})")
+        print(f"wrote {words[2]}")
+    elif command == "jobs":
+        code, value = call("/api/v1/programs")
+        print("\n".join(value))
+    elif command == "start" and len(words) == 2:
+        code, value = call("/api/v1/program/start", {"name": words[1]})
+        if code >= 400:
+            sys.exit("pickline: " + str(value.get("error", value)))
+        print(f"started {words[1]}")
+    elif command == "job":
+        code, value = call("/api/v1/program")
+        print(f"job={value['name'] or 'none'} state={value['state']} result={value['result'] or '-'} clip={value['run'] or '-'}")
+    elif command == "jog" and len(words) == 3 and words[1].upper() in ("X", "Y", "Z"):
+        move = {"dx_mm": 0.0, "dy_mm": 0.0, "dz_mm": 0.0}
+        move[f"d{words[1].lower()}_mm"] = float(words[2])
+        done(*call("/api/v1/jog", move))
+    elif command == "vac" and len(words) == 2 and words[1] in ("on", "off"):
+        done(*call("/api/v1/gripper", {"state": "closed" if words[1] == "on" else "open"}))
+    elif command == "park":
+        done(*call("/api/v1/home", {}))
+    else:
+        print(open(__file__, encoding="utf-8").read().split("import configparser")[0])
+
+
+main()

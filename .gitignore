@@ -1,0 +1,6 @@
+# Downloaded robot models and datasets: fetched by sim/fetch_models.sh, never committed.
+assets/
+# What is really wrong with each simulated station, and each cell's private controls. Kept off the page an agent could read.
+private/
+__pycache__/
+*.pyc
