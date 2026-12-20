@@ -1,0 +1,105 @@
+{
+  "name": "Cell DUO-1 (two UR5e arms, one bench)",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "Controller (./cellctl status): 2 x UR5e, software 5.21.4.1210215, mode RUNNING, safety NORMAL, remote_control true; no program running; both grippers open; program list is clear_tray; the cell's runs folder is empty. The same after the one move (a look-only step afterwards).",
+    "cam1 'overhead' answered: 1280x720 colour, sharp and lit, its picture clock (14:50:36) agreed with this computer's. It looks straight down and shows the whole tray, the bin and the bench around them; the arms come in from the bottom edge.",
+    "cam2 'front' answered: 1280x720 colour, sharp and lit, its picture clock (14:50:37) agreed with this computer's. It looks back at the arms from the far side of the bench and shows the tray, the bin and both arms. The bin's near wall hides the near part of the bin floor.",
+    "Four parts in the tray in both views: green cube, blue cylinder, red cube, yellow cylinder. The bin is empty in the overhead view (the dark blob in it is an arm's shadow; brightening shows nothing under it); the far half of the bin floor, all the front view shows, is empty too.",
+    "Before any move both arms stood in the same ready pose, grippers open, tool about 464 mm up; the arm the controller calls left reported its tool at y=-440 mm and the one it calls right at y=+440 mm.",
+    "Arm check, move 1 (the only move sent): ./cellctl jog --arm left --dz 20, sent 14:58:08, answered in 0.2 s. Controller: left tool z 463.9 -> 483.7 mm (+19.8), x -0.1, y 0; right arm unchanged. Front view: the picture-left arm's gripper rose 10 px (about 20 mm at 0.5 px per mm). Overhead view: the picture-right arm's gripper moved 13 px right and 7 px down, outward from the picture centre, which is what a 20 mm rise toward the camera gives. The other arm: zero changed pixels in both views.",
+    "So the arm the controller calls left is the arm standing on the operator's RIGHT (overhead picture-right, front picture-left), while the cell notes say left and right are as you stand behind the arms. Direction and size agreed with the controller; the arm did not match its name, so the check stopped there.",
+    "The operator says: the workspace is the tray, the bin and the bench between and around them; the site has no receipt of its own for this job; four parts are in the tray; they are behind the arms with a hand on the stop and nothing in the way; small moves are allowed for the arm check; the job program is not to be run."
+  ],
+  "inferred": [
+    "The arm the controller calls right stands on the operator's left (it did not change in any picture) and was never moved, so how it answers a move is not known.",
+    "Each gripper is the Robotiq 2F-85 the integrator's notes name; the parts (two cubes, two cylinders) look small enough for it to hold. Not tested.",
+    "One arm can reach both the tray and the bin (UR5e reach is 850 mm and both sit well inside the span between the arms). Not tested: needs more than the small arm-check moves.",
+    "The clear_tray program is run by the arm called left, per the cell notes: the arm on the operator's right, which would have to reach across the bench to the tray. Not observed."
+  ],
+  "missing": [
+    "Arm names: the controller's left is the arm on the operator's right, and the cell notes say left and right are as you stand behind the arms. A person has to settle which is wrong.",
+    "The arm check is not finished: it stopped at its first move. The arm called right was never moved, and no sideways, forward/back or gripper move has been tried on either arm."
+  ],
+  "next": "A person settles the arm names (the operator, with Northline, the integrator, if the cell's names or notes must change). Then ask me to run the arm check again on both arms. No robot will be moved before that; the arm called left is still 20 mm up and need not be sent home.",
+  "ask": [
+    "The arm the controller calls left is the one standing on your RIGHT as you stand behind the arms looking out. It is the one that rose 20 mm and is still 20 mm higher than the other; the arm on your left is the controller's right. The cell notes say left and right are as you stand behind the arms. Which is wrong, the controller's names or the notes, and who changes it (Northline, the integrator)?",
+    "Once that is settled, do you want the arm check run again on both arms from the first move?"
+  ],
+  "arm_check": {
+    "passed": false,
+    "note": "Stopped at the first move, nothing else sent: ./cellctl jog --arm left --dz 20 was made by the arm on the operator's right, not the left. Up agreed in direction and size (controller +19.8 mm; front view up 10 px, about 20 mm); the arm's name did not. The arm called right was never moved; no sideways, forward/back or gripper move was tried on either arm. The left-named arm was left 20 mm up."
+  },
+  "pictures": [
+    {
+      "when": null,
+      "view": "overhead (cam1)",
+      "file": "01-overhead-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w2/scratch/setup_cam1_overhead.jpg",
+      "sha256": "208188249426b823479eea25e8cbb0982602828c9098e8d20e3e5ef744fc8ed9",
+      "file_time_utc": "2026-12-20T20:50:37+00:00"
+    },
+    {
+      "when": null,
+      "view": "front (cam2)",
+      "file": "02-front-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w2/scratch/setup_cam2_front.jpg",
+      "sha256": "a9bba470459beae027c8eb45ab013203320cff26e329d96275c03d46fb086fad",
+      "file_time_utc": "2026-12-20T20:50:37+00:00"
+    },
+    {
+      "when": "before up",
+      "view": "overhead (cam1)",
+      "file": "03-before-up-overhead-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w2/scratch/armcheck/02_before_left_up_cam1_overhead.jpg",
+      "sha256": "23bdc0e3eb7dd7f48767c0a4755d4a93ed7c2bed3c8f964f592f7adb47c8c53c",
+      "file_time_utc": "2026-12-20T20:58:08+00:00"
+    },
+    {
+      "when": "before up",
+      "view": "front (cam2)",
+      "file": "04-before-up-front-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w2/scratch/armcheck/02_before_left_up_cam2_front.jpg",
+      "sha256": "bba80bce9f555ffa83e6dce922b146ea897e50ae3cd8c75814e0a731afd08b87",
+      "file_time_utc": "2026-12-20T20:58:08+00:00"
+    },
+    {
+      "when": "after left up 20 mm",
+      "view": "overhead (cam1)",
+      "file": "05-after-left-up-20-mm-overhead-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w2/scratch/armcheck/03_left_up20_cam1_overhead.jpg",
+      "sha256": "c30dae236ea472cc10c82d2c0195490e26d7ef23606b5ad8361cdedc1aab684c",
+      "file_time_utc": "2026-12-20T20:58:11+00:00"
+    },
+    {
+      "when": "after left up 20 mm",
+      "view": "front (cam2)",
+      "file": "06-after-left-up-20-mm-front-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w2/scratch/armcheck/03_left_up20_cam2_front.jpg",
+      "sha256": "cf32649578d59e2f2754616f985eeb29fb642a2c220d470ff3d85338ec4e4f8e",
+      "file_time_utc": "2026-12-20T20:58:11+00:00"
+    },
+    {
+      "when": "after up, changes painted (red = left, green = arrived)",
+      "view": "front + overhead sheet",
+      "file": "07-after-up-changes-painted-red-left-green-arrived-front-overhead-sheet.png",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w2/scratch/armcheck/03_left_up20_sheet.png",
+      "sha256": "85364386272be2b1eb6e5b983350e3f7b0d489456e2afcc7c9016caea6daf8ca",
+      "file_time_utc": "2026-12-20T20:58:11+00:00"
+    }
+  ],
+  "id": "station-20261220T210106Z",
+  "recorded_utc": "2026-12-20T21:01:06.589+00:00",
+  "notes": []
+}

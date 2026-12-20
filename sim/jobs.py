@@ -158,7 +158,26 @@ def sort_colours(cell, mistake=None):
     return steps, f"DONE {len(parts)}/{len(parts)}"
 
 
-RECIPES = {"clear_tray": clear_tray, "stack_all": stack_all, "fill_pallet": fill_pallet, "sort_colours": sort_colours}
+def cubes_only(cell, mistake=None):
+    """Move only the cubes from the tray into the bin. The cylinders stay where they are."""
+    parts = sorted(on_tray(cell), key=lambda n: -cell.where(n)[0])
+    cubes = [n for n in parts if cell.objects[n].get("shape", "box") == "box"]
+    others = [n for n in parts if n not in cubes]
+    kind = (mistake or {}).get("kind")
+    k = (mistake or {}).get("which", len(cubes) - 1)
+    steps = []
+    for i, name in enumerate(cubes):
+        if kind == "leave_one" and i == k:
+            continue
+        steps += [{"do": "pick", "object": name}, {"do": "into", "fixture": "bin"}]
+        if kind == "one_wrong" and i == k and others:          # a cylinder goes along with the cubes
+            steps += [{"do": "pick", "object": others[0]}, {"do": "into", "fixture": "bin"}]
+    steps.append({"do": "home"})
+    return steps, f"DONE {len(cubes)}/{len(cubes)}"
+
+
+RECIPES = {"clear_tray": clear_tray, "stack_all": stack_all, "fill_pallet": fill_pallet, "sort_colours": sort_colours,
+           "cubes_only": cubes_only}
 
 
 # ------------------------------------------------------------------------------------------ ground truth
@@ -170,6 +189,7 @@ def snapshot(cell):
     for name, s in state.items():
         s["size"] = cell.objects[name]["size"]
         s["color"] = cell.objects[name]["color"]
+        s["shape"] = cell.objects[name].get("shape", "box")
         s["foreign"] = bool(cell.objects[name].get("foreign"))
         s["present"] = bool(abs(s["pos"][0]) < 3 and not s["off_bench"])
     return {"objects": state, "tool": [round(float(v), 4) for v in point], "gripper": cell.gripper_believed}
@@ -209,6 +229,18 @@ def judge(job, before, after):
                 reasons.append(f"{n} is in the bin but was not in the tray at the start")
         if not started:
             reasons.append("the tray was empty at the start")
+    elif job == "cubes_only":
+        started = [n for n, s in b.items() if "tray" in s["in"] and not s["foreign"]]
+        for n in started:
+            cube = b[n].get("shape", "box") == "box"
+            if a[n]["held"]:
+                reasons.append(f"{n} is still in the gripper")
+            elif cube and "bin" not in a[n]["in"]:
+                reasons.append(f"{n}, a cube, is {'still in the tray' if 'tray' in a[n]['in'] else 'outside the bin'}")
+            elif not cube and "tray" not in a[n]["in"]:
+                reasons.append(f"{n}, a cylinder, is {'in the bin' if 'bin' in a[n]['in'] else 'out of the tray'}")
+        if not any(b[n].get("shape", "box") == "box" for n in started):
+            reasons.append("no cube in the tray at the start")
     elif job == "stack_all":
         cubes = [n for n, s in b.items() if s["present"] and not s["foreign"]]
         there = {n: a[n] for n in a if a[n]["present"]}

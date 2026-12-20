@@ -1,0 +1,52 @@
+{
+  "name": "DUO-1 cell, two UR5e arms",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "Controller answers at 127.0.0.1:23200: 2 x UR5e, software 5.21.4.1210215, mode RUNNING, safety NORMAL, remote control on, program clear_tray idle, both grippers open.",
+    "Both arms at the same ready pose. Controller TCP: left (320.1, -439.8, 463.9) mm, right (320.1, 440.2, 463.9) mm.",
+    "cam1 overhead: looks straight down on the bench, both arms in from the bottom edge. Shows the whole tray with four parts (green cube, blue cylinder, red cube, yellow cylinder) and the bin, empty. Burned-in clock 14:50:52 against this computer's 14:50:51: live.",
+    "cam2 front: looks at the bench from the end opposite the arms. Shows the same four parts in the tray and the open bin, empty as far as it can be seen at this angle. Burned-in clock 14:50:53: live.",
+    "Nothing else on the bench. The right arm's shadow falls over the bin in the overhead view; nothing in the bin is hidden by it."
+  ],
+  "inferred": [
+    "The tray is on the operator's left and the bin on the operator's right, from the pictures (the front view is the overhead view turned 180 degrees).",
+    "The controller's left arm reads y -440 mm, which the kit's own convention puts on the operator's right. Not settled by the look; the arm check shows which physical arm moves for each name.",
+    "Reach to the tray and the bin, and grip on the four parts, are not shown by a look. The arm check and the rehearsal are needed for those."
+  ],
+  "missing": [],
+  "next": "Arm check now: small moves on both arms, operator at the stop.",
+  "ask": "Which arm is on your left as you stand behind the arms: the one the controller calls left or right? The kit says left, but the controller's readings put the arm on the tray side under right.",
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": null,
+      "view": "overhead",
+      "file": "01-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/setup_cam1_a.jpg",
+      "sha256": "87f69bb6018daddbbfa6f2840ac94d4648c209f015f5723d5ddc046187419c52",
+      "file_time_utc": "2026-12-20T20:50:53+00:00"
+    },
+    {
+      "when": null,
+      "view": "front",
+      "file": "02-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/setup_cam2_a.jpg",
+      "sha256": "993c121051c37ff5537ccb50a1f08dcb9d72ee431ec634a3b5ba97422f2daf80",
+      "file_time_utc": "2026-12-20T20:50:53+00:00"
+    }
+  ],
+  "id": "station-20261220T205505Z",
+  "recorded_utc": "2026-12-20T20:55:05.430+00:00",
+  "notes": []
+}

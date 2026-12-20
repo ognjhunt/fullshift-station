@@ -52,7 +52,7 @@ KIT_README = """# {integrator} cell kit: handover notes
 
 Cell {cell_name}. {robot_label}, bolted to the bench. The controller and the cameras are on the cell network,
 which this computer is plugged into. {camera_sentence}
-
+{start_of_day}
 ## Talking to the cell
 
 Everything goes through `cellctl` in this folder (Python 3, nothing to install):
@@ -120,7 +120,8 @@ def write_kit(scn, robot_dir, ports):
         frame_gap=scn.get("frame_gap_words", "a second"),
         dashboard_sentence=(" The controller's own dashboard port is listed there too; it answers status questions and nothing else."
                             if ports.get("dashboard") else ""),
-        site_sentence=scn.get("site_sentence", ""), known_issues=scn.get("known_issues", "None reported at handover."))
+        site_sentence=scn.get("site_sentence", ""), known_issues=scn.get("known_issues", "None reported at handover."),
+        start_of_day=("\n## Start of day\n\n" + scn["start_of_day"] + "\n") if scn.get("start_of_day") else "")
     if scn.get("arms") == 2:
         readme = readme.replace("## The job program", """## Two arms
 
@@ -202,9 +203,10 @@ def make_history(scn, spec, robot_dir):
     if not scn.get("history"):
         return []
     cell = Cell(spec)
-    recipe = scn["programs"][scn["program"]]["recipe"]
     truth = []
     for i, planned in enumerate(scn["history"]):
+        program_name = planned.get("program", scn["program"])
+        recipe = planned.get("recipe") or scn["programs"][program_name]["recipe"]
         started = datetime.strptime(planned["when"], "%Y-%m-%d %H:%M:%S")
         cell.cam_fault = {name: dict(value) for name, value in (spec.get("camera_faults") or {}).items()}
         for name, fault in (planned.get("camera_faults") or {}).items():
@@ -233,8 +235,8 @@ def make_history(scn, spec, robot_dir):
             with open(robot_dir / "joblog.csv", "a", encoding="utf-8") as out:
                 out.write(f"{name},{scn['program']},{started:%Y-%m-%d %H:%M:%S},{ended:%Y-%m-%d %H:%M:%S},{claim}\n")
         else:
-            name = f"{started:%Y%m%d-%H%M%S}-{scn['program']}"
-            ended = save_stills(recorder, robot_dir / "runs" / name, claim, name, scn["program"], started,
+            name = f"{started:%Y%m%d-%H%M%S}-{program_name}"
+            ended = save_stills(recorder, robot_dir / "runs" / name, claim, name, program_name, started,
                                 state="stopped" if program.stopped else "finished")
         after = jobs.snapshot(cell)
         after["slots"] = jobs.slot_contents(cell)

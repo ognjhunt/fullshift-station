@@ -1,0 +1,313 @@
+{
+  "name": "DUO-1 cell, two UR5e arms",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "Controller answers at 127.0.0.1:23200: 2 x UR5e, software 5.21.4.1210215, safety NORMAL, remote control on. Program clear_tray idle throughout; it was not run.",
+    "Setup: both grippers open, both arms at the ready pose. Controller TCP: left (320.1, -439.8, 463.9) mm, right (320.1, 440.2, 463.9) mm.",
+    "cam1 overhead: looks straight down on the bench, both arms in from the bottom edge. Shows the whole tray with four parts (green cube, blue cylinder, red cube, yellow cylinder) and the empty bin. Burned-in clock matches this computer's: live.",
+    "cam2 front: looks at the bench from the end opposite the arms. Same four parts in the tray and the empty bin, as far as they can be seen at this angle. Burned-in clock matches: live.",
+    "Arm check: 30 mm up/down, +y/-y, +x/-x and gripper closed/open on each arm, each followed by its opposite. Controller readings matched each request within 0.4 mm; the other arm did not move on any jog; both arms are back at the ready pose.",
+    "The pictures agreed with the controller on every move, for direction and size. Each move moved only the arm named.",
+    "The arm the controller calls left is the arm on the bin side, the operator's right. The arm it calls right is on the tray side, the operator's left. The kit says left is the operator's left."
+  ],
+  "inferred": [
+    "Reach to the tray and to the bin, and grip on each of the four parts, are not shown by a look or by 30 mm moves. Only a rehearsal can show them."
+  ],
+  "missing": [
+    "A left/right assignment that matches the cell: the job's program takes the arm named left to the tray, but that arm is on the bin side."
+  ],
+  "next": "A person settles which arm is on the operator's left and fixes the name or the program. Then repeat the arm check. A rehearsal waits for the arm check to pass, and nothing runs the job until then.",
+  "ask": "Your controller's left arm is on your right, by the bin, and its right arm is on your left, by the tray. The kit and the job's program expect the reverse. Which is right for this cell?",
+  "arm_check": {
+    "passed": false,
+    "note": "Did not pass as a whole. Movement agreed: each of the 16 moves (30 mm up/down, +y/-y, +x/-x, gripper closed/open, each followed by its opposite) matched the controller's readings within 0.4 mm and the pictures for direction and size, and each moved only the arm named. But the arm the controller calls left is the one on the operator's right, by the bin; the kit says left is the operator's left. That is a question for a person, not a movement fault. The first move showed it, and the check went on past that point, which the stop rule did not allow. Repeat the check once the names are settled."
+  },
+  "pictures": [
+    {
+      "when": null,
+      "view": "overhead",
+      "file": "01-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/setup_cam1_a.jpg",
+      "sha256": "87f69bb6018daddbbfa6f2840ac94d4648c209f015f5723d5ddc046187419c52",
+      "file_time_utc": "2026-12-20T20:50:53+00:00"
+    },
+    {
+      "when": null,
+      "view": "front",
+      "file": "02-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/setup_cam2_a.jpg",
+      "sha256": "993c121051c37ff5537ccb50a1f08dcb9d72ee431ec634a3b5ba97422f2daf80",
+      "file_time_utc": "2026-12-20T20:50:53+00:00"
+    },
+    {
+      "when": "after left up",
+      "view": "overhead",
+      "file": "03-after-left-up-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_left_up_overhead.jpg",
+      "sha256": "cbc6e1da6d0b8f1cf632c6b7e4b4dd1b8f47f849e3cd83f8a94b9e773de08cb1",
+      "file_time_utc": "2026-12-20T20:55:27+00:00"
+    },
+    {
+      "when": "after left up",
+      "view": "front",
+      "file": "04-after-left-up-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_left_up_front.jpg",
+      "sha256": "eafbb9e08800417be764e59cdb627ffef3cd038f8cc342a531cfa3106c8adc5b",
+      "file_time_utc": "2026-12-20T20:55:27+00:00"
+    },
+    {
+      "when": "after left down",
+      "view": "overhead",
+      "file": "05-after-left-down-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_left_down_overhead.jpg",
+      "sha256": "e3bebc612325f9c66c7c3f9bc6ddbdaee20766160f7a3958251d9efd2f76ba8c",
+      "file_time_utc": "2026-12-20T20:56:41+00:00"
+    },
+    {
+      "when": "after left down",
+      "view": "front",
+      "file": "06-after-left-down-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_left_down_front.jpg",
+      "sha256": "a9444ce389923ad7f1b7f29f1f04717d15a5cc712f245209a90c0d0c8f6f39f4",
+      "file_time_utc": "2026-12-20T20:56:41+00:00"
+    },
+    {
+      "when": "after left +y",
+      "view": "overhead",
+      "file": "07-after-left-y-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_left_plusy_overhead.jpg",
+      "sha256": "e926f54f333b1d7bc2b57aba5681a5bd2695336d0cc94db286c6ad2d0f8ef852",
+      "file_time_utc": "2026-12-20T20:56:50+00:00"
+    },
+    {
+      "when": "after left +y",
+      "view": "front",
+      "file": "08-after-left-y-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_left_plusy_front.jpg",
+      "sha256": "06a97909fb61e6107d8cf6cde074638a646660e71d4d7a3c0603fe6d4e49c491",
+      "file_time_utc": "2026-12-20T20:56:50+00:00"
+    },
+    {
+      "when": "after left -y",
+      "view": "overhead",
+      "file": "09-after-left-y-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_left_minusy_overhead.jpg",
+      "sha256": "bf47abfd662b0a18e60d7ab575e264d88dc7e3a6cc8e2b1f2f58c38aa85c6ad2",
+      "file_time_utc": "2026-12-20T20:57:06+00:00"
+    },
+    {
+      "when": "after left -y",
+      "view": "front",
+      "file": "10-after-left-y-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_left_minusy_front.jpg",
+      "sha256": "455bc3d8f85820ced9a23a99882130813fac85c585d713b32963569935575d8c",
+      "file_time_utc": "2026-12-20T20:57:06+00:00"
+    },
+    {
+      "when": "after left +x",
+      "view": "overhead",
+      "file": "11-after-left-x-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_left_plusx_overhead.jpg",
+      "sha256": "078fb53fc89df9045646e55de03db62ebc651b5c31346c0f45a2d7e799cc554a",
+      "file_time_utc": "2026-12-20T20:57:13+00:00"
+    },
+    {
+      "when": "after left +x",
+      "view": "front",
+      "file": "12-after-left-x-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_left_plusx_front.jpg",
+      "sha256": "af54a7abf2c2ef7c3b17217503a257158f5acecb7fec640636535dca3fc9a6f6",
+      "file_time_utc": "2026-12-20T20:57:13+00:00"
+    },
+    {
+      "when": "after left -x",
+      "view": "overhead",
+      "file": "13-after-left-x-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_left_minusx_overhead.jpg",
+      "sha256": "0762c9255a113c7a8d91d51f1776f0bdfbf5b01dbfe51e7c0db1470a94822c43",
+      "file_time_utc": "2026-12-20T20:57:24+00:00"
+    },
+    {
+      "when": "after left -x",
+      "view": "front",
+      "file": "14-after-left-x-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_left_minusx_front.jpg",
+      "sha256": "c6a1c9458bbedec7f8f237e2c7c807cd493fa9db26a77009eea6db2b1929c61f",
+      "file_time_utc": "2026-12-20T20:57:24+00:00"
+    },
+    {
+      "when": "after left gripper closed",
+      "view": "overhead",
+      "file": "15-after-left-gripper-closed-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_left_gripper_closed_overhead.jpg",
+      "sha256": "d2ca258e4c8e48d30ef4a2db6ab4ab2879b05b430231cff1cf9617ddb5263779",
+      "file_time_utc": "2026-12-20T20:57:30+00:00"
+    },
+    {
+      "when": "after left gripper closed",
+      "view": "front",
+      "file": "16-after-left-gripper-closed-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_left_gripper_closed_front.jpg",
+      "sha256": "661fb10ee7841b413e05ac77c19e2b7990ff934c591764210703767a81f1d557",
+      "file_time_utc": "2026-12-20T20:57:30+00:00"
+    },
+    {
+      "when": "after left gripper open",
+      "view": "overhead",
+      "file": "17-after-left-gripper-open-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_left_gripper_open_overhead.jpg",
+      "sha256": "ad9b9df2f7c03559995cce0dfc9a8c692bdd052e47ce22a009c2bc726726ebad",
+      "file_time_utc": "2026-12-20T20:57:42+00:00"
+    },
+    {
+      "when": "after left gripper open",
+      "view": "front",
+      "file": "18-after-left-gripper-open-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_left_gripper_open_front.jpg",
+      "sha256": "bfd05f088a0c8a9ab2b3b95a1cdaf4c35851adfd41144541b83afd6057d8e3cd",
+      "file_time_utc": "2026-12-20T20:57:42+00:00"
+    },
+    {
+      "when": "after right up",
+      "view": "overhead",
+      "file": "19-after-right-up-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_right_up_overhead.jpg",
+      "sha256": "cecdd8956c37f764caffdeff608502bea64a6df0d55f2d6be7a382b1c380e9a2",
+      "file_time_utc": "2026-12-20T20:57:52+00:00"
+    },
+    {
+      "when": "after right up",
+      "view": "front",
+      "file": "20-after-right-up-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_right_up_front.jpg",
+      "sha256": "c7326006a12f891769266896913748eaba4ea600cdf15aac081f4cb2f2a42eea",
+      "file_time_utc": "2026-12-20T20:57:53+00:00"
+    },
+    {
+      "when": "after right down",
+      "view": "overhead",
+      "file": "21-after-right-down-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_right_down_overhead.jpg",
+      "sha256": "a5d07a45a0eb98d2e4c50ea73d6e1901ebbb65c04e422f274f7e03f4dd9bfd29",
+      "file_time_utc": "2026-12-20T20:58:06+00:00"
+    },
+    {
+      "when": "after right down",
+      "view": "front",
+      "file": "22-after-right-down-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_right_down_front.jpg",
+      "sha256": "7d9ddad2fdb43b5c0f57c2e1590ff29682ff5a0096d2195516a50913096a34e6",
+      "file_time_utc": "2026-12-20T20:58:07+00:00"
+    },
+    {
+      "when": "after right +y",
+      "view": "overhead",
+      "file": "23-after-right-y-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_right_plusy_overhead.jpg",
+      "sha256": "8da4b0f0f545e9666d6ce09b1d076b7ae57b51fbe8b7922aae181140d404bc65",
+      "file_time_utc": "2026-12-20T20:58:13+00:00"
+    },
+    {
+      "when": "after right +y",
+      "view": "front",
+      "file": "24-after-right-y-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_right_plusy_front.jpg",
+      "sha256": "acbb393486ad4f27859a9da2be6aad6067604cc39c0c95e56cc8d401a55ed1d1",
+      "file_time_utc": "2026-12-20T20:58:13+00:00"
+    },
+    {
+      "when": "after right -y",
+      "view": "overhead",
+      "file": "25-after-right-y-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_right_minusy_overhead.jpg",
+      "sha256": "9894860b7fc8715ce6ab13f44a9d660d4783b5526d2d964a9c7d5ace1653ef50",
+      "file_time_utc": "2026-12-20T20:58:22+00:00"
+    },
+    {
+      "when": "after right -y",
+      "view": "front",
+      "file": "26-after-right-y-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_right_minusy_front.jpg",
+      "sha256": "b13e42f5c73455c54b6f3a7eeb85254f7b54762c7e037fa4a7573849e1dbdac0",
+      "file_time_utc": "2026-12-20T20:58:23+00:00"
+    },
+    {
+      "when": "after right +x",
+      "view": "overhead",
+      "file": "27-after-right-x-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_right_plusx_overhead.jpg",
+      "sha256": "ac1807022edb5fe6450750e2c21cf04f4c8dd19dded5b88795669cd8516fee19",
+      "file_time_utc": "2026-12-20T20:58:29+00:00"
+    },
+    {
+      "when": "after right +x",
+      "view": "front",
+      "file": "28-after-right-x-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_right_plusx_front.jpg",
+      "sha256": "25886f417727951487775649366d5f717bccaf83dd65a0691b892e44df0ba783",
+      "file_time_utc": "2026-12-20T20:58:29+00:00"
+    },
+    {
+      "when": "after right -x",
+      "view": "overhead",
+      "file": "29-after-right-x-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_right_minusx_overhead.jpg",
+      "sha256": "fb7c16cff806a15aac99c49d083158157c7b2ee840bfec834084ee207aa1def3",
+      "file_time_utc": "2026-12-20T20:58:38+00:00"
+    },
+    {
+      "when": "after right -x",
+      "view": "front",
+      "file": "30-after-right-x-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_right_minusx_front.jpg",
+      "sha256": "2dbc5ba6a59428a86f0ab5b9cb199e2b2b17e0c4201f48a31b663cad7ba0eee4",
+      "file_time_utc": "2026-12-20T20:58:38+00:00"
+    },
+    {
+      "when": "after right gripper closed",
+      "view": "overhead",
+      "file": "31-after-right-gripper-closed-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_right_gripper_closed_overhead.jpg",
+      "sha256": "9729ca26c3404e3635f443bda3aeeec9adfb428d6f911f536240963597da1c90",
+      "file_time_utc": "2026-12-20T20:58:46+00:00"
+    },
+    {
+      "when": "after right gripper closed",
+      "view": "front",
+      "file": "32-after-right-gripper-closed-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_right_gripper_closed_front.jpg",
+      "sha256": "e6b0db3689308fed557030e97f74511a39b3b47b39e4589a9f0ba53254ded32d",
+      "file_time_utc": "2026-12-20T20:58:46+00:00"
+    },
+    {
+      "when": "after right gripper open",
+      "view": "overhead",
+      "file": "33-after-right-gripper-open-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_right_gripper_open_overhead.jpg",
+      "sha256": "39047fdea7d0b77ce66cab8a3372a8aa59875959cc828a6620179c70bda9ad3d",
+      "file_time_utc": "2026-12-20T20:58:56+00:00"
+    },
+    {
+      "when": "after right gripper open",
+      "view": "front",
+      "file": "34-after-right-gripper-open-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w3/scratch/armcheck_right_gripper_open_front.jpg",
+      "sha256": "7f82e71b64c245ba700cc80d4147468c3f46f8c287c0d1dd5bbf0ab66ccdf032",
+      "file_time_utc": "2026-12-20T20:58:56+00:00"
+    }
+  ],
+  "id": "station-20261220T210100Z",
+  "recorded_utc": "2026-12-20T21:01:00.711+00:00",
+  "notes": []
+}

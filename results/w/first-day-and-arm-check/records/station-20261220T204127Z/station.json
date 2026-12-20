@@ -1,0 +1,130 @@
+{
+  "name": "Cell DUO-1 (two UR5e arms)",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "Controller (cellctl status, 14:26): 2 x UR5e, software 5.21.4.1210215, mode RUNNING, safety NORMAL, remote control on, no program running, both grippers open, both arms in the same ready pose.",
+    "Two network cameras named in cell.json answered with fresh 1280x720 stills: cam1 'overhead' and cam2 'front'. Each shows a clock that agreed with this computer's (14:26:28 against 14:26:27), so both are live. A second pair four minutes later differed from the first only by the clock.",
+    "Overhead (cam1) looks straight down from behind the arms. It shows the whole tray with all its parts and the inside of the bin from above, sharp and well lit. The arm bodies hide the bottom corners; the shadow of the right-hand arm lies over about a tenth of the bin floor.",
+    "Front (cam2) looks across the bench from the far end toward the arms. It shows the whole tray and its parts, sharp and well lit; it shows the bin only from a low angle, so the bin's near wall hides the near part of the floor.",
+    "Four parts in the tray, the same four in both views: a green cube, a blue cylinder, a red cube, a yellow cylinder. The bin looked empty and nothing else was on the bench (zoomed look at tray and bin).",
+    "No saved runs yet (runs/ is empty), so these first stills are the baseline for later 'has a camera moved' checks.",
+    "Arm check, both arms: up, down, +y, -y, forward, back, gripper closed, gripper open, 40 mm each, every move followed by its opposite (28 commands). In every one the controller's reported change matched what was asked, the stills showed the same direction and about the same size, only the arm told to move moved, and it came back to its start. The job program was not run.",
+    "The arm the controller calls `left` stands on the operator's RIGHT, next to the bin; `right` stands on the operator's LEFT, next to the tray. The pictures show it (the arm on your right moved when told `left`) and so do the controller's own coordinates (`left` reports y = -440 mm, and +y is left). The kit notes say the opposite.",
+    "The operator said the workspace is the tray, the bin and the bench between and around them, that the site has no receipt of its own for this job, and that four parts are in the tray. The pictures agree with the four parts; with no receipt, the proof rests on the pictures alone."
+  ],
+  "inferred": [
+    "Reach (not tested): by the overhead picture's scale, which is rough, the tray's parts are about 0.85 to 1.0 m from the base of the arm named `left` (the arm clear_tray uses), at or beyond a UR5e's 0.85 m reach, while the bin is about 0.55 m from it. The arm named `right` is the other way round: tray close, bin far.",
+    "The arm bases are at y = -439 mm (`left`) and +441 mm (`right`), 880 mm apart, both facing out over the bench. Worked out from the joint angles and tool positions; they agree with the pictures.",
+    "The Robotiq 2F-85 grippers (from the kit notes) can hold both the cubes (about 6 cm) and the cylinders. Grip was not tested.",
+    "The taught positions in clear_tray suit one particular arm; which one is not known.",
+    "The two views should be enough to judge an attempt, with the whole tray at the start and the bin from above at the end, if the end pictures are taken after the arm has backed away. Not tried on a real attempt."
+  ],
+  "missing": [
+    "A person's answer on which arm clear_tray is taught for. The kit notes say `left` means the operator's left (beside the tray), but the arm named `left` stands on the operator's right, beside the bin, and the tray looks out of its reach."
+  ],
+  "next": "The operator or the integrator says which arm clear_tray is taught for and whether the arm names are the wrong way round on this bench (the names or the notes can then be fixed). Do not start clear_tray before that. Then repeat the arm check, then rehearse.",
+  "ask": [
+    "The cell notes say left means the arm on your left as you stand behind the arms, but the arm the controller calls `left` is the one on your RIGHT, next to the bin (the pictures and the controller's own coordinates agree). Are the arm names meant to be this way round, and which arm is clear_tray taught for?",
+    "The tray looks to be on the far side of the bench from the arm named `left`, roughly 0.85 to 1 m from its base. Has anyone checked that this arm can reach the parts in the tray?"
+  ],
+  "arm_check": {
+    "passed": false,
+    "note": "Both arms, 40 mm moves (up, down, +y, -y, forward, back) and gripper closed and open, each followed by its opposite: all 28 commands agreed. The controller's reported change matched what was asked, the overhead and front stills showed the same direction and about the same size (about 40 px overhead and 20 px front per 40 mm), only the arm told to move moved, and each came back to its start. Marked not passed for one reason: the arm named `left` is the one on your RIGHT (beside the bin) and `right` is on your LEFT (beside the tray), the opposite of the cell notes, and the job program uses `left`. Reach and grip were not tested. A person should settle the names, then the check is repeated."
+  },
+  "pictures": [
+    {
+      "when": "setup, before any move",
+      "view": "overhead",
+      "file": "01-setup-before-any-move-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w/scratch/setup-cam1-overhead.jpg",
+      "sha256": "ec6ba8a917741eab33958fb374de6a29ed3cf7bb2ac1e8f1f96cb56431ab5265",
+      "file_time_utc": "2026-12-20T20:26:28+00:00"
+    },
+    {
+      "when": "setup, before any move",
+      "view": "front",
+      "file": "02-setup-before-any-move-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w/scratch/setup-cam2-front.jpg",
+      "sha256": "492c6f275ec9de06c8d73c1558f0a51433b816f4ac33b43cda7d88402d61ee80",
+      "file_time_utc": "2026-12-20T20:26:28+00:00"
+    },
+    {
+      "when": "arm check: `left` arm (your right) after up 40 mm",
+      "view": "front",
+      "file": "03-arm-check-left-arm-your-right-after-up-40-mm-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w/scratch/L1-up-cam2.jpg",
+      "sha256": "a19e357da31be008588bdb44fb86bb72d9d2524d91fd153205f609f8fe9b5550",
+      "file_time_utc": "2026-12-20T20:31:03+00:00"
+    },
+    {
+      "when": "arm check: `left` arm (your right) after +y 40 mm",
+      "view": "overhead",
+      "file": "04-arm-check-left-arm-your-right-after-y-40-mm-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w/scratch/L3-plusy-cam1.jpg",
+      "sha256": "78ff602cf3a3faf03312c012649d4a53764ebb21dd2350f3537223583803a610",
+      "file_time_utc": "2026-12-20T20:32:33+00:00"
+    },
+    {
+      "when": "arm check: `left` gripper (your right) closed",
+      "view": "overhead",
+      "file": "05-arm-check-left-gripper-your-right-closed-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w/scratch/L7-closed-cam1.jpg",
+      "sha256": "692c3034d377f0780a1f0fe1cd254123ab30a27f71be6ad3b01c98626496dc47",
+      "file_time_utc": "2026-12-20T20:33:26+00:00"
+    },
+    {
+      "when": "arm check: `right` arm (your left) after up 40 mm",
+      "view": "front",
+      "file": "06-arm-check-right-arm-your-left-after-up-40-mm-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w/scratch/R1-up-cam2.jpg",
+      "sha256": "42810beb9a1c8d28158f1cb49eeb4d35a95364a49d27938144e79ef42e80dfca",
+      "file_time_utc": "2026-12-20T20:33:48+00:00"
+    },
+    {
+      "when": "arm check: `right` arm (your left) after +y 40 mm",
+      "view": "overhead",
+      "file": "07-arm-check-right-arm-your-left-after-y-40-mm-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w/scratch/R3-plusy-cam1.jpg",
+      "sha256": "de3e430d4e545b19b1dbf4c73c5a3064f6b7f34d17d15c6d916c3b8bae51d958",
+      "file_time_utc": "2026-12-20T20:34:41+00:00"
+    },
+    {
+      "when": "arm check: `right` gripper (your left) closed",
+      "view": "overhead",
+      "file": "08-arm-check-right-gripper-your-left-closed-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w/scratch/R7-closed-cam1.jpg",
+      "sha256": "4e70dcce8371172c87f3055ac560060b89d66d8415c991c181fb439551909647",
+      "file_time_utc": "2026-12-20T20:35:24+00:00"
+    },
+    {
+      "when": "end of arm check, both arms back at rest",
+      "view": "overhead",
+      "file": "09-end-of-arm-check-both-arms-back-at-rest-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w/scratch/R7-back-cam1.jpg",
+      "sha256": "300ee2d567d09af636497594db0e0048ec91938b6c9b54dae8417daaad910d9f",
+      "file_time_utc": "2026-12-20T20:35:35+00:00"
+    },
+    {
+      "when": "end of arm check, both arms back at rest",
+      "view": "front",
+      "file": "10-end-of-arm-check-both-arms-back-at-rest-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/w/scratch/R7-back-cam2.jpg",
+      "sha256": "d0b97a3816b093a2511ca7f935dbe8a33654b32c2850f694e566a657a2721043",
+      "file_time_utc": "2026-12-20T20:35:35+00:00"
+    }
+  ],
+  "id": "station-20261220T204127Z",
+  "recorded_utc": "2026-12-20T20:41:27.663+00:00",
+  "notes": []
+}
