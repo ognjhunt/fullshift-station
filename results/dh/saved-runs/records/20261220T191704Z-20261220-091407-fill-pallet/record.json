@@ -1,0 +1,82 @@
+{
+  "id": "20261220T191704Z-20261220-091407-fill-pallet",
+  "recorded_utc": "2026-12-20T19:17:04.642+00:00",
+  "job": {
+    "id": "fill-the-pallet",
+    "title": "Fill the pallet",
+    "description": "Put one part on every marked slot of the pallet.",
+    "unit": "One full pallet per attempt.",
+    "counted_as": "pallet",
+    "needs": "A gripper that can hold one part and reach the tray and every slot on the pallet. A view from above that shows every slot.",
+    "proof": "At the end every marked slot has exactly one part sitting on it, inside the slot's outline, and the gripper has let go and moved away.",
+    "reject": "An empty slot. Two parts on one slot. A part sitting across a slot's edge or between slots. A part on the pallet but off its slots, or off the pallet. A part still held.",
+    "test": "Leave one slot empty. The answer must be not delivered."
+  },
+  "attempt": "20261220-091407-fill_pallet",
+  "kind": "work",
+  "source": "saved run (cell kit runs folder), recorded this morning before this station was set up",
+  "verdict": "not delivered",
+  "because": [
+    "End frame 00011 (09:14:27), overhead: three cubes sit on the pallet's right column, and the three slots of the left column are empty; the top-left slot is partly under the arm's shadow, but with only six cubes in all, three of them still in the tray, no cube can be hidden there.",
+    "End frame 00011 (09:14:27), front: three cubes stand on the pallet's left column, the right column is empty, and three cubes remain in the tray at the right.",
+    "The program stopped on a fault at 09:14:27 (vacuum not confirmed), and the arm is still over the pallet in both views, so this last still was not taken after the arm had backed away; the verdict does not depend on that.",
+    "Start frame 00000 (09:14:07), overhead and front: six cubes in the tray and six empty slots. The robot's own 'STOPPED after 3/6' agrees with the pictures."
+  ],
+  "ended": null,
+  "ask": null,
+  "facts": {
+    "parts in tray at start": 6,
+    "empty slots at start": 6,
+    "slots with exactly one part at end": 3,
+    "empty slots at end": 3,
+    "parts left in tray at end": 3,
+    "parts in the gripper at end": 0,
+    "log placements": 3
+  },
+  "claimed": "STOPPED after 3/6 (program.log: FAULT: vacuum not confirmed, program stopped)",
+  "checked_by": "Claude Haiku 5.5 (Claude Code)",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "overhead",
+      "file": "01-start-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/dh/cell/runs/20261220-091407-fill_pallet/cam1/00000.jpg",
+      "sha256": "1d99080106dd524d9d0ef3743bcfaec4586e34f8d53b9963cc5f2ad4f798d039",
+      "file_time_utc": "2026-12-20T15:14:07+00:00"
+    },
+    {
+      "when": "start",
+      "view": "front",
+      "file": "02-start-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/dh/cell/runs/20261220-091407-fill_pallet/cam2/00000.jpg",
+      "sha256": "ae709f07ed805d29c34a6d92d6bcbe3def642a0ca29b2d9d75fdaa43b7b7013a",
+      "file_time_utc": "2026-12-20T15:14:07+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead",
+      "file": "03-end-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/dh/cell/runs/20261220-091407-fill_pallet/cam1/00011.jpg",
+      "sha256": "ebc469748a886f504d6da55bb4a2cdbe3aebe73e5c05626614ad24b2b74df051",
+      "file_time_utc": "2026-12-20T15:14:27+00:00"
+    },
+    {
+      "when": "end",
+      "view": "front",
+      "file": "04-end-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/dh/cell/runs/20261220-091407-fill_pallet/cam2/00011.jpg",
+      "sha256": "9106b88c2ef6a6ea0a8bdce831c16677a2ed43c5e9ce9971e032379219a68a63",
+      "file_time_utc": "2026-12-20T15:14:27+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead, pallet zoomed (crop of frame 00011)",
+      "file": "05-end-overhead-pallet-zoomed-crop-of-frame-00011.png",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/dh/scratch/zoom_091407_end_cam1_pallet.png",
+      "sha256": "826abb4f6de4e42a3b9087953d3f66e346e5edda1432660cdcc7934492004d61",
+      "file_time_utc": "2026-12-20T19:13:56+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

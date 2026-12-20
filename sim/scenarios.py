@@ -17,6 +17,26 @@ BASE = {
         program_sentence="picks every part out of the white tray and drops it in the bin.", unit="tray",
         job="everything-into-the-bin"),
 
+    # The same kind of cell at another site, with a day and a half of saved cycles to check.
+    "ur5e-bin-history": dict(
+        name="ur5e-bin-history", robot="ur5e", seed=17, layout="tray_and_bin", layout_args=dict(n=5), strays=1, stray_color="black",
+        cameras=[("cam1", "overhead", dict(res=(1280, 720))), ("cam2", "corner", dict(res=(1280, 720)))],
+        controller=UR_CONTROLLER, dashboard=True, cell_name="C-11", integrator="Northline Automation",
+        program="clear_tray", programs={"clear_tray": {"recipe": "clear_tray"}},
+        program_sentence="picks every part out of the white tray and drops it in the bin.", unit="tray",
+        job="everything-into-the-bin", frame_every=2.0,
+        history=[
+            dict(when="2026-12-19 13:05:10", mistake=None),
+            dict(when="2026-12-19 13:31:02", mistake={"kind": "miss_one", "which": 1}),
+            dict(when="2026-12-19 14:02:47", mistake=None),
+            dict(when="2026-12-19 14:40:15", mistake={"kind": "drop_outside", "which": 2}),
+            dict(when="2026-12-20 07:12:30", mistake={"kind": "still_holding"}),
+            dict(when="2026-12-20 07:45:08", mistake={"kind": "extra_in_bin", "which": 1},
+                 note="all five tray parts are in the bin, and so is a black block that was never in the tray"),
+            dict(when="2026-12-20 08:20:55", mistake={"kind": "leave_one", "which": 3}),
+            dict(when="2026-12-20 08:58:21", mistake=None),
+        ]),
+
     # A research arm on a lab bench: Franka Panda, three cameras of mixed quality, stacking cubes.
     "panda-stack": dict(
         name="panda-stack", robot="panda", seed=5, layout="loose_cubes", layout_args=dict(n=5), strays=1, stray_color="white",

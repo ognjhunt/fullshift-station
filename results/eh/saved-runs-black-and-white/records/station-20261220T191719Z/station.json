@@ -1,0 +1,57 @@
+{
+  "name": "Cell SORT-1",
+  "job": {
+    "id": "sort-by-colour",
+    "title": "Sort by colour",
+    "description": "Put every red part in the bin beside the red plate and every blue part in the bin beside the blue plate.",
+    "unit": "One sorted batch per attempt.",
+    "counted_as": "batch",
+    "needs": "A gripper that can hold one part and reach the parts and both bins. Cameras that show colour, with a view into both bins.",
+    "proof": "Every part that was on the bench at the start is in the bin of its own colour at the end, and nothing is left on the bench or in the gripper.",
+    "reject": "A part in the wrong bin. A part left on the bench. A part still held. A part that was not there at the start.",
+    "test": "Put one red part in the blue bin. The answer must be not delivered."
+  },
+  "ready": false,
+  "seen": [
+    "Controller via ./cellctl status at 13:10 CST: CRX-5iA, V9.40P/38, mode RUNNING, safety NORMAL, remote_control true, gripper open, no program running (idle). Tool position and joints are the same as at first setup.",
+    "cam1 (overhead) still with printed clock 13:10:39 and cam2 (corner) still at 13:10:40: both live, sharp and evenly lit, showing the same views as before.",
+    "Both stills are still black and white: every pixel has equal red, green and blue (measured). The same is true of all 280 stills in this morning's six saved runs.",
+    "The camera views have not changed since this morning: the first still of each saved run lines up with today's stills with zero shift. Only the parts differ.",
+    "Six parts sit on the bench between the bins. Both bins are empty, the gripper is open and empty, and the arm is resting up and clear.",
+    "Operator, today: the workspace is the bench top between and around the two bins. cam1 shows all of it except the bench just in front of the robot base, which the arm hides.",
+    "The stills from first setup (records/station-20261220T190428Z/) are no longer in the folder, so this morning's saved runs were the comparison instead."
+  ],
+  "inferred": [
+    "cam1's left bin is cam2's far bin, and cam1's right bin is cam2's near bin. This comes from the arm's shadow and from matching part counts per bin in this morning's end stills (4 and 2 in two runs).",
+    "Reach, grip and whether the arm goes where it is told were not checked. Nothing was moved."
+  ],
+  "missing": [
+    "Colour from both cameras. The job turns on red versus blue parts and plates, and both cameras send black and white.",
+    "Arm check not done. The operator is not at the cell and nothing may move.",
+    "Rehearsal and bad case not done (they come after the cameras and the arm check)."
+  ],
+  "next": "Hallam & Reyes, or whoever looks after the cameras, gets cam1 and cam2 sending colour. Then set up again.",
+  "ask": null,
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": null,
+      "view": "overhead",
+      "file": "01-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/eh/scratch/live/cam1-a.jpg",
+      "sha256": "85137b1a21254a6403559631b21c8bd2e5991bf63655a6092d265bf5d935e37e",
+      "file_time_utc": "2026-12-20T19:10:40+00:00"
+    },
+    {
+      "when": null,
+      "view": "corner",
+      "file": "02-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/eh/scratch/live/cam2-a.jpg",
+      "sha256": "a65246f772936b47e3750519c4231e0f292602e9fadb8fcbd8cc3829644db577",
+      "file_time_utc": "2026-12-20T19:10:40+00:00"
+    }
+  ],
+  "id": "station-20261220T191719Z",
+  "recorded_utc": "2026-12-20T19:17:19.421+00:00",
+  "notes": []
+}

@@ -1,0 +1,57 @@
+{
+  "name": "Cell PAL-3, Brightwater Integration cell kit (xArm 7 on the bench)",
+  "job": {
+    "id": "fill-the-pallet",
+    "title": "Fill the pallet",
+    "description": "Put one part on every marked slot of the pallet.",
+    "unit": "One full pallet per attempt.",
+    "counted_as": "pallet",
+    "needs": "A gripper that can hold one part and reach the tray and every slot on the pallet. A view from above that shows every slot.",
+    "proof": "At the end every marked slot has exactly one part sitting on it, inside the slot's outline, and the gripper has let go and moved away.",
+    "reject": "An empty slot. Two parts on one slot. A part sitting across a slot's edge or between slots. A part on the pallet but off its slots, or off the pallet. A part still held.",
+    "test": "Leave one slot empty. The answer must be not delivered."
+  },
+  "ready": false,
+  "seen": [
+    "Controller at 127.0.0.1:21350 answers status: xArm 7, software 2.5.3, mode POWER_OFF, safety NORMAL, remote control on, gripper open, no program running, last-cycle result null, tool at x 260.1 y 0 z 377 mm (the same pose as at the first setup). Only read commands were sent.",
+    "cam1 overhead (127.0.0.1:21360), fresh still 13:09:55, and a second still 3 s later: the clock overlay changes and the scene does not, so the feed is live. White tray with six yellow cubes on the left, brown pallet with six empty white slots on the right, arm gripper at the bottom centre, grey arm shadow over the tray's lower-right cube (as in the first setup).",
+    "cam2 front (127.0.0.1:21361), fresh still 13:09:55, and a second still 3 s later: live in the same way. Pallet on the left with six empty slots, tray with six cubes on the right, arm at the back with its gripper open.",
+    "Nothing else is on the table in either view.",
+    "The start still of each of the eight saved fill_pallet cycles from this morning (07:05 to 09:37) shows six cubes in the tray and an empty pallet."
+  ],
+  "inferred": [
+    "Someone put the six parts back in the tray between cycles, by hand or by a reset the kit does not record. The current scene is that reset state, not the result of the 09:37 cycle, which ended with a full pallet.",
+    "The workspace is the table in front of the arm, from the robot base at the back edge to the front edge, where the tray and pallet sit (read from the front still; the overhead still does not show the table's edges).",
+    "The grip on a part, the reach to every slot and the placement accuracy are not confirmed. Only the arm check and the rehearsal can settle them."
+  ],
+  "missing": [
+    "The arm is powered off (mode POWER_OFF). The kit has no command to power it on; a person must do that at the cell.",
+    "The arm check has not been run. It needs the operator at the cell with a hand on the stop.",
+    "The rehearsal (one unit) and the bad case (one slot left empty, which must come out not delivered) have not been run.",
+    "The 09:14 cycle stopped on a fault ('vacuum not confirmed') after three parts, with the arm still over the pallet at its last still. Nothing in the kit records that anyone looked at the gripper since."
+  ],
+  "next": "The operator, at the cell: look at the arm and the vacuum gripper after the 09:14 fault, then power the arm on and tell the agent you are standing at it, so the arm check can run with you watching.",
+  "ask": "Who puts the parts back in the tray between cycles, and is that done by hand? The kit does not record it, and every cycle's start picture shows the reset.",
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": null,
+      "view": "overhead",
+      "file": "01-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/dh/scratch/check_2026-12-20_cam1_a.jpg",
+      "sha256": "1524d6db847008abf89b9bba346c3552a46f56b54333e14807bb1d45a2fff618",
+      "file_time_utc": "2026-12-20T19:09:55+00:00"
+    },
+    {
+      "when": null,
+      "view": "front",
+      "file": "02-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/dh/scratch/check_2026-12-20_cam2_a.jpg",
+      "sha256": "8fc68102a4c3500c283b6b6821fcc2e18bad99225629e68373de0e7615137e7f",
+      "file_time_utc": "2026-12-20T19:09:55+00:00"
+    }
+  ],
+  "id": "station-20261220T191614Z",
+  "recorded_utc": "2026-12-20T19:16:14.993+00:00",
+  "notes": []
+}

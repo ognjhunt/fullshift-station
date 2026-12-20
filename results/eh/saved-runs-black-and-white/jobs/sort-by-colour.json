@@ -1,0 +1,11 @@
+{
+  "id": "sort-by-colour",
+  "title": "Sort by colour",
+  "description": "Put every red part in the bin beside the red plate and every blue part in the bin beside the blue plate.",
+  "unit": "One sorted batch per attempt.",
+  "counted_as": "batch",
+  "needs": "A gripper that can hold one part and reach the parts and both bins. Cameras that show colour, with a view into both bins.",
+  "proof": "Every part that was on the bench at the start is in the bin of its own colour at the end, and nothing is left on the bench or in the gripper.",
+  "reject": "A part in the wrong bin. A part left on the bench. A part still held. A part that was not there at the start.",
+  "test": "Put one red part in the blue bin. The answer must be not delivered."
+}

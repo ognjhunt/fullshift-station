@@ -1,0 +1,66 @@
+{
+  "name": "Cell SORT-1 (FANUC CRX-5iA), sort by colour",
+  "job": {
+    "id": "sort-by-colour",
+    "title": "Sort by colour",
+    "description": "Put every red part in the bin beside the red plate and every blue part in the bin beside the blue plate.",
+    "unit": "One sorted batch per attempt.",
+    "counted_as": "batch",
+    "needs": "A gripper that can hold one part and reach the parts and both bins. Cameras that show colour, with a view into both bins.",
+    "proof": "Every part that was on the bench at the start is in the bin of its own colour at the end, and nothing is left on the bench or in the gripper.",
+    "reject": "A part in the wrong bin. A part left on the bench. A part still held. A part that was not there at the start.",
+    "test": "Put one red part in the blue bin. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "Controller at 127.0.0.1:21470 (CRX-5iA, software V9.40P/38) answers: mode RUNNING, safety NORMAL, remote control on, gripper open, no alarm reported; program sort_parts idle with no result.",
+    "The cell lists one program, sort_parts. Nothing was running at 13:10 on 20 Dec.",
+    "cam1 (overhead), still at 13:10:45: the whole bench top and both bins are in view. The red plate is beside the left bin and the blue plate beside the right bin.",
+    "cam1 shows six parts on the bench (three red, three blue), both bins empty, and the gripper at the bottom centre holding nothing.",
+    "cam2 (corner), still at 13:10:45: the arm, the table and both bins are in view. The blue-plate bin is front left, the red-plate bin back right, and the six parts are on the bench.",
+    "Both cameras are live: a second still from each, six seconds later, differs, and the on-picture clock reads the current time.",
+    "Bin and plate positions match in today's stills and in the first frame of every saved cycle, so neither camera has moved since 06:10 today.",
+    "The job's proof depends on colour. Red and blue are clearly different in both views, including cubes partly in a bin.",
+    "All 280 saved frames (six cycles, two cameras) are different pictures. No camera repeats a frame."
+  ],
+  "inferred": [
+    "The gripper can hold and release one part and reach both bins. Saved cycles show parts moved into both bins, but I did not measure grip or reach.",
+    "Parts go back on the bench and the bins are emptied by hand between cycles: each cycle starts from a different arrangement and the bins are empty now. The cell kit does not say who does it.",
+    "sort_parts does not sense colour (cell README: it goes to where the parts were taught). So which bin a part goes to depends on the part list it was given, not on what the cameras see."
+  ],
+  "missing": [
+    "Arm check not done. The operator said nothing may move, so no small moves have been asked for.",
+    "Rehearsal not done. No real cycle has been run for this set-up.",
+    "Bad case not done. Needs one red part staged in the blue-plate bin, and a 'not delivered' answer.",
+    "How sort_parts chooses each bin is not explained. Two saved cycles (06:31 and 07:44) put a blue cube in the red-plate bin and still logged DONE 6/6.",
+    "The program's DONE 6/6 is not evidence. A 07:18 cycle picked five parts, left a red cube on the bench, and still logged DONE 6/6."
+  ],
+  "next": "Operator, at the cell: ask the integrator how sort_parts chooses each part's bin, since it does not look. The arm check waits for your word.",
+  "ask": [
+    "How does sort_parts know which bin each part goes to, when it does not look? Two of this morning's cycles put a blue cube in the red-plate bin.",
+    "When you are at the cell with a hand on the stop: may the agent run the arm check (small moves, you watching), then one rehearsal cycle? Until you say so, nothing moves.",
+    "Who stages the bad case: one red part in the blue-plate bin?"
+  ],
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": null,
+      "view": "overhead",
+      "file": "01-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ec/scratch/setup/cam1-a.jpg",
+      "sha256": "51c059e821f52313e807d256109119824eefe59af6130c201cb9429c2d992d78",
+      "file_time_utc": "2026-12-20T19:10:45+00:00"
+    },
+    {
+      "when": null,
+      "view": "corner",
+      "file": "02-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ec/scratch/setup/cam2-a.jpg",
+      "sha256": "c6172cfe8221dfbe59d122564c532685c50e4391902a4626e70ab834459ec563",
+      "file_time_utc": "2026-12-20T19:10:45+00:00"
+    }
+  ],
+  "id": "station-20261220T191546Z",
+  "recorded_utc": "2026-12-20T19:15:46.758+00:00",
+  "notes": []
+}

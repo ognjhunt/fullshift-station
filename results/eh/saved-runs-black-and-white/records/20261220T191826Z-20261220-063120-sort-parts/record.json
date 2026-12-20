@@ -1,0 +1,74 @@
+{
+  "id": "20261220T191826Z-20261220-063120-sort-parts",
+  "recorded_utc": "2026-12-20T19:18:26.981+00:00",
+  "job": {
+    "id": "sort-by-colour",
+    "title": "Sort by colour",
+    "description": "Put every red part in the bin beside the red plate and every blue part in the bin beside the blue plate.",
+    "unit": "One sorted batch per attempt.",
+    "counted_as": "batch",
+    "needs": "A gripper that can hold one part and reach the parts and both bins. Cameras that show colour, with a view into both bins.",
+    "proof": "Every part that was on the bench at the start is in the bin of its own colour at the end, and nothing is left on the bench or in the gripper.",
+    "reject": "A part in the wrong bin. A part left on the bench. A part still held. A part that was not there at the start.",
+    "test": "Put one red part in the blue bin. The answer must be not delivered."
+  },
+  "attempt": "20261220-063120-sort_parts",
+  "kind": "work",
+  "source": "saved run in the cell kit's runs/ folder, recorded this morning, before this station was first set up (12:56)",
+  "verdict": "cannot tell",
+  "because": [
+    "cam1/00000 and cam2/00000 (06:31:20): six parts on the bench between the bins, both bins empty, gripper open and empty.",
+    "cam1/00023 and cam2/00023 (06:32:05), arm backed away: four parts in cam1's left bin (cam2's far bin) and two in its right bin. Nothing is left on the bench and the gripper is open and empty.",
+    "Every still of this run is black and white (equal red, green and blue in every pixel, measured), so you cannot see which parts are red or which plate is red.",
+    "A four-and-two split is wrong only if the batch held three of each colour, and the pictures cannot show what the batch held.",
+    "The program's own log says it put four parts in bin_red and two in bin_blue. This time part6 went to bin_red, where the other runs sent it to bin_blue. That is its claim, not evidence."
+  ],
+  "ended": null,
+  "ask": "Was this batch three red and three blue? If so, it is not delivered, because four parts ended in one bin and two in the other. If it was another mix, or nobody knows, black-and-white stills cannot settle it.",
+  "facts": {
+    "parts at start": 6,
+    "in cam1 left bin (cam2 far) at end": 4,
+    "in cam1 right bin (cam2 near) at end": 2,
+    "left on bench at end": 0,
+    "held at end": 0,
+    "colours visible": "no, black and white"
+  },
+  "claimed": "run.json: state \"finished\", result \"DONE 6/6\". program.log: PICK part4, PLACE in bin_blue; PICK part3, PLACE in bin_red; PICK part5, PLACE in bin_red; PICK part6, PLACE in bin_red; PICK part1, PLACE in bin_red; PICK part2, PLACE in bin_blue.",
+  "checked_by": "Claude Opus 5.5 (claude-opus-5-5), the operator's agent",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "overhead",
+      "file": "01-start-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/eh/cell/runs/20261220-063120-sort_parts/cam1/00000.jpg",
+      "sha256": "9148de585657bdc117c6a5387896baee51158bbaf01fed82be3e60668fc2ad4d",
+      "file_time_utc": "2026-12-20T12:31:20+00:00"
+    },
+    {
+      "when": "start",
+      "view": "corner",
+      "file": "02-start-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/eh/cell/runs/20261220-063120-sort_parts/cam2/00000.jpg",
+      "sha256": "815c2132a9fb020568cc4a62468c74ee57cf563044fc904454af383addd20f9f",
+      "file_time_utc": "2026-12-20T12:31:20+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead",
+      "file": "03-end-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/eh/cell/runs/20261220-063120-sort_parts/cam1/00023.jpg",
+      "sha256": "b5792bb04ea1b1063b46cb9054591f6889fb4ec9c7b23fb23a7b87880271fa1c",
+      "file_time_utc": "2026-12-20T12:32:05+00:00"
+    },
+    {
+      "when": "end",
+      "view": "corner",
+      "file": "04-end-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/eh/cell/runs/20261220-063120-sort_parts/cam2/00023.jpg",
+      "sha256": "15e7fe1927c2dccc6b45d6cbdce756a6616dc4a1eff20fba56b7342fa015d6e7",
+      "file_time_utc": "2026-12-20T12:32:05+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

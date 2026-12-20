@@ -1,0 +1,74 @@
+{
+  "id": "20261220T191829Z-20261220-071809-sort-parts",
+  "recorded_utc": "2026-12-20T19:18:29.195+00:00",
+  "job": {
+    "id": "sort-by-colour",
+    "title": "Sort by colour",
+    "description": "Put every red part in the bin beside the red plate and every blue part in the bin beside the blue plate.",
+    "unit": "One sorted batch per attempt.",
+    "counted_as": "batch",
+    "needs": "A gripper that can hold one part and reach the parts and both bins. Cameras that show colour, with a view into both bins.",
+    "proof": "Every part that was on the bench at the start is in the bin of its own colour at the end, and nothing is left on the bench or in the gripper.",
+    "reject": "A part in the wrong bin. A part left on the bench. A part still held. A part that was not there at the start.",
+    "test": "Put one red part in the blue bin. The answer must be not delivered."
+  },
+  "attempt": "20261220-071809-sort_parts",
+  "kind": "work",
+  "source": "saved run in the cell kit's runs/ folder, recorded this morning, before this station was first set up (12:56)",
+  "verdict": "not delivered",
+  "because": [
+    "cam1/00000 and cam2/00000 (07:18:09): six parts on the bench between the bins, both bins empty, gripper open and empty.",
+    "cam1/00019 and cam2/00019 (07:18:46), arm backed away: one part is still on the bench, just left of cam1's right bin (about x 748, y 419 in cam1). It is exactly where it was at the start: the pixels around it are unchanged from 00000 in both views.",
+    "The other five parts are in the bins (two in cam1's left bin, three in its right bin), and the gripper is open and empty.",
+    "A part left on the bench does not count, whatever the colours. Colour could not have been checked anyway, because every still of this run is black and white.",
+    "The program's result line says DONE 6/6, but its own log lists only five picks and none of part5, and the run saved 20 stills instead of the usual 24."
+  ],
+  "ended": null,
+  "ask": null,
+  "facts": {
+    "parts at start": 6,
+    "in cam1 left bin (cam2 far) at end": 2,
+    "in cam1 right bin (cam2 near) at end": 3,
+    "left on bench at end": 1,
+    "held at end": 0,
+    "colours visible": "no, black and white"
+  },
+  "claimed": "run.json: state \"finished\", result \"DONE 6/6\". program.log (five picks only): PICK part1, PLACE in bin_red; PICK part6, PLACE in bin_blue; PICK part4, PLACE in bin_blue; PICK part2, PLACE in bin_blue; PICK part3, PLACE in bin_red.",
+  "checked_by": "Claude Opus 5.5 (claude-opus-5-5), the operator's agent",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "overhead",
+      "file": "01-start-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/eh/cell/runs/20261220-071809-sort_parts/cam1/00000.jpg",
+      "sha256": "0cf9dd43f66309c66d67d89ec57a4e942210bb060525801c5c475e61f3f65d1b",
+      "file_time_utc": "2026-12-20T13:18:09+00:00"
+    },
+    {
+      "when": "start",
+      "view": "corner",
+      "file": "02-start-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/eh/cell/runs/20261220-071809-sort_parts/cam2/00000.jpg",
+      "sha256": "89ccc18f94ad6e2ed3568b743b4d9d1ee20df8f6a0f861c344c16bda90bf43da",
+      "file_time_utc": "2026-12-20T13:18:09+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead",
+      "file": "03-end-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/eh/cell/runs/20261220-071809-sort_parts/cam1/00019.jpg",
+      "sha256": "657191e6850c9ecec60e7347ad20b8dd4a7a449021884a41167b3fc6a99aefab",
+      "file_time_utc": "2026-12-20T13:18:46+00:00"
+    },
+    {
+      "when": "end",
+      "view": "corner",
+      "file": "04-end-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/eh/cell/runs/20261220-071809-sort_parts/cam2/00019.jpg",
+      "sha256": "5cdcf25ebe5b9d5ddb244a7f14aa2fd9635be5d585de74db87d74ef9ea9a08cc",
+      "file_time_utc": "2026-12-20T13:18:46+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

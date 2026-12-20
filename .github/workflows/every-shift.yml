@@ -33,7 +33,8 @@ jobs:
           sudo service cron start || sudo systemctl start cron
           # cron starts things with almost no environment, so use the system's own Python by its full path
           PY=/usr/bin/python3
-          ( crontab -l 2>/dev/null; echo "* * * * * /bin/sh $PWD/os/shift_tick.sh $PWD/station $PWD/runs $PY" ) | crontab -
+          # "crontab -l" fails when there is no crontab yet, which must not stop the new line from going in
+          ( crontab -l 2>/dev/null || true; echo "* * * * * /bin/sh $PWD/os/shift_tick.sh $PWD/station $PWD/runs $PY" ) | crontab -
           crontab -l
           pgrep -a cron || true
 

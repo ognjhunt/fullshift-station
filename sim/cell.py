@@ -563,7 +563,7 @@ class Cell:
         sx, sy = f["size"]
         over = abs(p[0] - cx) <= sx / 2 + margin and abs(p[1] - cy) <= sy / 2 + margin
         height = f.get("height", 0.05) if f["kind"] == "bin" else 0.06
-        return bool(over and -0.005 <= p[2] <= height + max(self.objects[name]["size"]))
+        return bool(over and -0.005 <= p[2] <= height + 4 * max(self.objects[name]["size"]))      # a part resting on a pile in the bin is still in it
 
     def state(self):
         out = {}

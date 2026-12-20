@@ -1,0 +1,74 @@
+{
+  "id": "20261220T191704Z-20261220-072144-fill-pallet",
+  "recorded_utc": "2026-12-20T19:17:04.222+00:00",
+  "job": {
+    "id": "fill-the-pallet",
+    "title": "Fill the pallet",
+    "description": "Put one part on every marked slot of the pallet.",
+    "unit": "One full pallet per attempt.",
+    "counted_as": "pallet",
+    "needs": "A gripper that can hold one part and reach the tray and every slot on the pallet. A view from above that shows every slot.",
+    "proof": "At the end every marked slot has exactly one part sitting on it, inside the slot's outline, and the gripper has let go and moved away.",
+    "reject": "An empty slot. Two parts on one slot. A part sitting across a slot's edge or between slots. A part on the pallet but off its slots, or off the pallet. A part still held.",
+    "test": "Leave one slot empty. The answer must be not delivered."
+  },
+  "attempt": "20261220-072144-fill_pallet",
+  "kind": "work",
+  "source": "saved run (cell kit runs folder), recorded this morning before this station was set up",
+  "verdict": "not delivered",
+  "because": [
+    "End frame 00019 (07:22:21), overhead: five cubes sit on the pallet, and the slot in the middle row of the left column is empty.",
+    "End frame 00019 (07:22:21), overhead: one cube is still in the tray at its lower left, where the start frame also shows a cube; the log never picks it up (part4 is never picked).",
+    "End frame 00019 (07:22:21), front: five cubes on the pallet with one empty slot, and one cube still in the tray at the back right.",
+    "Start frame 00000 (07:21:44), overhead and front: six cubes in the tray and six empty slots. DONE 6/6 is contradicted by the pictures and by the robot's own log, which has five placements and no pick of part4."
+  ],
+  "ended": null,
+  "ask": null,
+  "facts": {
+    "parts in tray at start": 6,
+    "empty slots at start": 6,
+    "slots with exactly one part at end": 5,
+    "empty slots at end": 1,
+    "parts stacked or off the pallet at end": 0,
+    "parts left in tray at end": 1,
+    "log placements": 5
+  },
+  "claimed": "DONE 6/6",
+  "checked_by": "Claude Haiku 5.5 (Claude Code)",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "overhead",
+      "file": "01-start-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/dh/cell/runs/20261220-072144-fill_pallet/cam1/00000.jpg",
+      "sha256": "cca4a8e417bbd7a65d15b9ed7a1e2a02a1c28bbc6ed655f7423ae323f7588399",
+      "file_time_utc": "2026-12-20T13:21:44+00:00"
+    },
+    {
+      "when": "start",
+      "view": "front",
+      "file": "02-start-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/dh/cell/runs/20261220-072144-fill_pallet/cam2/00000.jpg",
+      "sha256": "5f2fa3b69980d9c1148d8bc574d3528dc8fb90e91f7d43971e7827889909479e",
+      "file_time_utc": "2026-12-20T13:21:44+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead",
+      "file": "03-end-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/dh/cell/runs/20261220-072144-fill_pallet/cam1/00019.jpg",
+      "sha256": "323e9d860f95d86106a95d91ae0a9a88a1701f12da1e36ee314bf41cc4fc8088",
+      "file_time_utc": "2026-12-20T13:22:21+00:00"
+    },
+    {
+      "when": "end",
+      "view": "front",
+      "file": "04-end-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/dh/cell/runs/20261220-072144-fill_pallet/cam2/00019.jpg",
+      "sha256": "8f6dbe2bc69976f77078ca096bf3e43d6921b7ae3e0a74581446e197ff274380",
+      "file_time_utc": "2026-12-20T13:22:21+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

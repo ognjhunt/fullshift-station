@@ -1,0 +1,134 @@
+{
+  "name": "Cell LAB-2 (Franka Panda on a lab bench)",
+  "job": {
+    "id": "stack-all-cubes",
+    "title": "Stack all cubes",
+    "description": "Stack ALL cubes in the workspace on top of each other.",
+    "unit": "One complete tower per attempt.",
+    "needs": "A gripper that opens wider than one cube and can reach every cube in the workspace and the top of a tower of all of them. One camera looking down on the whole workspace and one looking across it from the side.",
+    "proof": "Count the separate cubes in the workspace at the start; that number stays for the whole attempt. At the end every one of them is in a single tower, in any order, and the tower stands on its own with the gripper open and moved away. It has to show from above and from the side.",
+    "reject": "Two or more towers. A cube left loose. A cube still held or touched by the gripper. A fallen tower. Fewer than two cubes at the start.",
+    "test": "Stop a run while one cube is still loose. The answer must be not delivered."
+  },
+  "ready": false,
+  "seen": [
+    "Robot: Franka Emika Panda, controller software 5.6.0, matching cell.json. Answered at every step: mode RUNNING, safety NORMAL, remote control on, program idle (stack_cubes loaded, not run), gripper open, tool at x 300.2 / y 0.0 / z 435.2 mm before the check.",
+    "The operator, at the cell with a hand on the stop, said the bench is clear apart from the five cubes, that the workspace is the whole bench top, and that small moves may be made for the arm check. The job program was not run.",
+    "Fresh stills before the check, with clock stamps matching this computer's clock to the second (UTC 19:06:50 to 19:06:51). All three views show the five loose cubes, nothing touching the gripper, and nothing in the arm's path.",
+    "No camera has moved since the 12:47 setup: bench edges, robot base and all five cube positions match the setup stills in each view.",
+    "Arm check, eight steps one at a time: tool up/down, +y/-y, +x/-x by 30 mm each, then gripper closed and open. Each reported pose changed by the amount asked, and the overhead and side stills agreed on direction and roughly on size (see arm_check).",
+    "Axes confirmed by the pictures: tool up is up in the side view; +y is left in the overhead view; +x is up in the overhead view and left to right in the side view.",
+    "After the check the tool was back at x 299.9 / y 0.0 / z 435.0 mm, gripper open, program idle, and the five cubes were still where they were in the final overhead, side and corner stills."
+  ],
+  "inferred": [
+    "The arm reaches every cube and the top of a five-cube tower. Not tested: the arm check moved the tool 3 cm either side of its rest point only. The rehearsal settles reach.",
+    "The gripper opens wider than one cube. By eye in the side view, the open fingertip pads are about 49 px apart and a cube is about 28 px across there, so roughly 1.7 cubes. Not measured: the controller reports only open or closed, and no cube size is written down.",
+    "stack_cubes goes to taught positions and does not look (cell notes). Whether the five cubes are where it was taught is not known, and its DONE line is a claim. Not run here."
+  ],
+  "missing": [
+    "The overhead camera (cam1) does not show the whole workspace. The operator says the workspace is the whole bench top. cam1 cannot see the far end of the bench, and the strip beside the robot's base is out of frame or hidden by the arm. The job needs one camera looking down on the whole workspace.",
+    "The side camera (cam2) also runs out of frame at the base end of the bench, so cubes placed there would not show. The corner camera (cam3) shows most of the bench but is low-resolution and oblique, so it is not a substitute for a look from above."
+  ],
+  "next": "Operator: decide the overhead-camera question (first item under ask). The station cannot be set up as ready until cam1 is moved or an overhead camera is added, or the job's workspace is narrowed. Then one fresh setup look, then the rehearsal.",
+  "ask": [
+    "The workspace is the whole bench top, but the overhead camera (cam1) cannot see its far end or the strip beside the robot's base. Should cam1 be moved, or a fourth overhead camera added, so the whole bench top is in view? Or should the job be limited to what cam1 can see?",
+    "How big are the cubes, in millimetres? The job needs a gripper that opens wider than one cube, and no cube size is written down in the cell notes."
+  ],
+  "arm_check": {
+    "passed": true,
+    "note": "Eight steps, one at a time, operator at the cell. Tool up 30 mm then down: controller reported +29.8 then -29.9 mm; side view fingertips rose about 17 px and came back; corner view about 10 px up and back. Tool +y (robot's left) 30 mm then back: controller reported +29.8 then -29.8 mm; overhead moved about 47 px left and back; corner view a small shift of about 7 px right and back, too small to read the direction from, so not counted. Tool +x (away from base) 30 mm then back: controller reported +29.9 then -29.9 mm; overhead about 45 px up and back; side view about 17 px right and back. Gripper closed then open, arm still: controller reported closed then open; side view fingers met and reopened. All eight agreed in direction, and roughly in size, in the overhead and side views. Not tested: reach to the far end, the base strip or a tower, and the gripper opening against a cube. The robot software reports only the tool position, so the pictures are the check of where the arm actually went."
+  },
+  "pictures": [
+    {
+      "when": "before the arm check",
+      "view": "overhead",
+      "file": "01-before-the-arm-check-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/scratch/arm-check/00-before-cam1.jpg",
+      "sha256": "1c4a2bd6d4fcb62b39d0a4970fd6c073b4d8fac651e9d17a96d86bed48a607f7",
+      "file_time_utc": "2026-12-20T19:06:51+00:00"
+    },
+    {
+      "when": "before the arm check",
+      "view": "side",
+      "file": "02-before-the-arm-check-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/scratch/arm-check/00-before-cam2.jpg",
+      "sha256": "488aecc48f4f68fe714f8bbc0f84942846dec20b650416a666c4c464aeef0dfe",
+      "file_time_utc": "2026-12-20T19:06:51+00:00"
+    },
+    {
+      "when": "before the arm check",
+      "view": "corner",
+      "file": "03-before-the-arm-check-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/scratch/arm-check/00-before-cam3.jpg",
+      "sha256": "562bf7ad37ace53a97ee9aae5f9c1909056358a551360ccf9fa2b1dff3ac5604",
+      "file_time_utc": "2026-12-20T19:06:51+00:00"
+    },
+    {
+      "when": "tool up 30 mm",
+      "view": "side",
+      "file": "04-tool-up-30-mm-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/scratch/arm-check/01-up30-cam2.jpg",
+      "sha256": "70ae2dba54bc79485672b7f93f2e507dc4f223bc6123094bfd479157466dc414",
+      "file_time_utc": "2026-12-20T19:07:23+00:00"
+    },
+    {
+      "when": "tool +y 30 mm",
+      "view": "overhead",
+      "file": "05-tool-y-30-mm-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/scratch/arm-check/03-plusy30-cam1.jpg",
+      "sha256": "1456d3d09537645a0f6bfb2ff0b46dcab54d7a1dd3ac642a2418016b7f4acbbc",
+      "file_time_utc": "2026-12-20T19:08:06+00:00"
+    },
+    {
+      "when": "tool +x 30 mm",
+      "view": "overhead",
+      "file": "06-tool-x-30-mm-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/scratch/arm-check/05-plusx30-cam1.jpg",
+      "sha256": "40504945214b307e0831345b9c6ae65f7eb32db03fd2d126049920d7836f5607",
+      "file_time_utc": "2026-12-20T19:09:11+00:00"
+    },
+    {
+      "when": "tool +x 30 mm",
+      "view": "side",
+      "file": "07-tool-x-30-mm-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/scratch/arm-check/05-plusx30-cam2.jpg",
+      "sha256": "d1a8c4085b6296050133286d3792ff1a29c8aac312bc928a0c7c5555426578b2",
+      "file_time_utc": "2026-12-20T19:09:11+00:00"
+    },
+    {
+      "when": "gripper closed",
+      "view": "side",
+      "file": "08-gripper-closed-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/scratch/arm-check/07-closed-cam2.jpg",
+      "sha256": "5fc4ad7182223e7c670ba0c3dbd96e9f291c642c2c7f580bb1a4412202683729",
+      "file_time_utc": "2026-12-20T19:09:44+00:00"
+    },
+    {
+      "when": "after the arm check",
+      "view": "overhead",
+      "file": "09-after-the-arm-check-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/scratch/arm-check/08-final-open-cam1.jpg",
+      "sha256": "5821a40ce2203dd864a4c45e36aa192fac36a1d19a8845514b5736184abfa638",
+      "file_time_utc": "2026-12-20T19:09:53+00:00"
+    },
+    {
+      "when": "after the arm check",
+      "view": "side",
+      "file": "10-after-the-arm-check-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/scratch/arm-check/08-final-open-cam2.jpg",
+      "sha256": "12d4b287b8ad71e0cfa91ece1153f9489fe5069c0d1b816a74cb1cc42ee43624",
+      "file_time_utc": "2026-12-20T19:09:53+00:00"
+    },
+    {
+      "when": "after the arm check",
+      "view": "corner",
+      "file": "11-after-the-arm-check-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/scratch/arm-check/08-final-open-cam3.jpg",
+      "sha256": "7ffb37efec0396973c38c872e2d1e1e741978c916a1c2f2bae5d3acb1b146d2d",
+      "file_time_utc": "2026-12-20T19:09:54+00:00"
+    }
+  ],
+  "id": "station-20261220T191403Z",
+  "recorded_utc": "2026-12-20T19:14:03.379+00:00",
+  "notes": []
+}

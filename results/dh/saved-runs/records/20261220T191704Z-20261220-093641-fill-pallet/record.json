@@ -1,0 +1,82 @@
+{
+  "id": "20261220T191704Z-20261220-093641-fill-pallet",
+  "recorded_utc": "2026-12-20T19:17:04.725+00:00",
+  "job": {
+    "id": "fill-the-pallet",
+    "title": "Fill the pallet",
+    "description": "Put one part on every marked slot of the pallet.",
+    "unit": "One full pallet per attempt.",
+    "counted_as": "pallet",
+    "needs": "A gripper that can hold one part and reach the tray and every slot on the pallet. A view from above that shows every slot.",
+    "proof": "At the end every marked slot has exactly one part sitting on it, inside the slot's outline, and the gripper has let go and moved away.",
+    "reject": "An empty slot. Two parts on one slot. A part sitting across a slot's edge or between slots. A part on the pallet but off its slots, or off the pallet. A part still held.",
+    "test": "Leave one slot empty. The answer must be not delivered."
+  },
+  "attempt": "20261220-093641-fill_pallet",
+  "kind": "work",
+  "source": "saved run (cell kit runs folder), recorded this morning before this station was set up",
+  "verdict": "delivered",
+  "because": [
+    "End frame 00023 (09:37:25), overhead: six cubes, one inside each of the six pallet slots, with the tray on the left empty (see the zoomed crop).",
+    "End frame 00023 (09:37:25), front: six cubes stand on the six pallet slots, the tray on the right is empty, and the arm is back at its ready pose.",
+    "Start frame 00000 (09:36:41), overhead and front: six cubes in the tray and six empty slots.",
+    "The log has six placements to six different slots with no stacking, and the pictures agree; DONE 6/6 is the robot's own claim, which the pictures support here."
+  ],
+  "ended": null,
+  "ask": null,
+  "facts": {
+    "parts in tray at start": 6,
+    "empty slots at start": 6,
+    "slots with exactly one part at end": 6,
+    "empty slots at end": 0,
+    "parts stacked or off the pallet at end": 0,
+    "parts left in tray at end": 0,
+    "log placements": 6
+  },
+  "claimed": "DONE 6/6",
+  "checked_by": "Claude Haiku 5.5 (Claude Code)",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "overhead",
+      "file": "01-start-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/dh/cell/runs/20261220-093641-fill_pallet/cam1/00000.jpg",
+      "sha256": "91006313b85144ac0ef4568965124ffd34021514550aff79509689f7c2885a2a",
+      "file_time_utc": "2026-12-20T15:36:41+00:00"
+    },
+    {
+      "when": "start",
+      "view": "front",
+      "file": "02-start-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/dh/cell/runs/20261220-093641-fill_pallet/cam2/00000.jpg",
+      "sha256": "bc1163be9cd6bd1c6ec1b8976d3fb1c40555b453e05f8783d0cc5d1370b46ab1",
+      "file_time_utc": "2026-12-20T15:36:41+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead",
+      "file": "03-end-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/dh/cell/runs/20261220-093641-fill_pallet/cam1/00023.jpg",
+      "sha256": "65b80ebb4de214bf1848f0e8964cd6c109a6541e8d83e1ac19926c685e43feba",
+      "file_time_utc": "2026-12-20T15:37:25+00:00"
+    },
+    {
+      "when": "end",
+      "view": "front",
+      "file": "04-end-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/dh/cell/runs/20261220-093641-fill_pallet/cam2/00023.jpg",
+      "sha256": "3e26639cfee8a3749d050246d772dbb81792d8cc6428210b9f2d545f61d5f67f",
+      "file_time_utc": "2026-12-20T15:37:25+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead, pallet zoomed (crop of frame 00023)",
+      "file": "05-end-overhead-pallet-zoomed-crop-of-frame-00023.png",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/dh/scratch/zoom_093641_end_cam1_pallet.png",
+      "sha256": "4da97ff92829dbdca8ea8f7de200c1393359525309cf733a95187af797075af4",
+      "file_time_utc": "2026-12-20T19:14:56+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

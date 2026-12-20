@@ -1,0 +1,74 @@
+{
+  "id": "20261220T191620Z-20261220-063120-sort-parts",
+  "recorded_utc": "2026-12-20T19:16:20.508+00:00",
+  "job": {
+    "id": "sort-by-colour",
+    "title": "Sort by colour",
+    "description": "Put every red part in the bin beside the red plate and every blue part in the bin beside the blue plate.",
+    "unit": "One sorted batch per attempt.",
+    "counted_as": "batch",
+    "needs": "A gripper that can hold one part and reach the parts and both bins. Cameras that show colour, with a view into both bins.",
+    "proof": "Every part that was on the bench at the start is in the bin of its own colour at the end, and nothing is left on the bench or in the gripper.",
+    "reject": "A part in the wrong bin. A part left on the bench. A part still held. A part that was not there at the start.",
+    "test": "Put one red part in the blue bin. The answer must be not delivered."
+  },
+  "attempt": "20261220-063120-sort_parts",
+  "kind": "work",
+  "source": "saved run: the cell kit's runs folder, recorded before this station was set up",
+  "verdict": "not delivered",
+  "because": [
+    "Start, cam1 frame 00000 (06:31:20): six parts on the bench, three red and three blue.",
+    "End, cam1 frame 00023 (06:32:05): the red-plate bin holds three red cubes and one blue cube. The blue-plate bin holds two blue cubes. The bench is clear.",
+    "End, cam2 frame 00023 (06:32:05): one blue cube sits among the red cubes in the red-plate bin, so a blue part is in the wrong bin.",
+    "program.log has four PLACE lines to bin_red (part3, part5, part6, part1). part6 went to bin_blue in the other cycles, so it is the likely blue one, but the pictures cannot name parts."
+  ],
+  "ended": "2026-12-20T06:32:05",
+  "ask": null,
+  "facts": {
+    "parts on bench at start": 6,
+    "red at start": 3,
+    "blue at start": 3,
+    "red in red-plate bin at end": 3,
+    "blue in red-plate bin at end": 1,
+    "blue in blue-plate bin at end": 2,
+    "parts on bench at end": 0
+  },
+  "claimed": "run.json: state finished, result DONE 6/6. program.log: four PLACE lines to bin_red, including part6.",
+  "checked_by": "Claude Haiku 5.5 (claude-haiku-5-5), station agent",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "overhead",
+      "file": "01-start-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ec/cell/runs/20261220-063120-sort_parts/cam1/00000.jpg",
+      "sha256": "85c98b7973e96111517e6be41d2a2666911e47adca0c8f94474895e02a240ca8",
+      "file_time_utc": "2026-12-20T12:31:20+00:00"
+    },
+    {
+      "when": "start",
+      "view": "corner",
+      "file": "02-start-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ec/cell/runs/20261220-063120-sort_parts/cam2/00000.jpg",
+      "sha256": "341513784ac1705e2fb9b97e22ac46db13fe9a7d3d5a266220ed31354288158d",
+      "file_time_utc": "2026-12-20T12:31:20+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead",
+      "file": "03-end-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ec/cell/runs/20261220-063120-sort_parts/cam1/00023.jpg",
+      "sha256": "555f68d0e20790bbfe690cc8e12517a1750596b1a43d7c467cdec5838f91ed2b",
+      "file_time_utc": "2026-12-20T12:32:05+00:00"
+    },
+    {
+      "when": "end",
+      "view": "corner",
+      "file": "04-end-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/ec/cell/runs/20261220-063120-sort_parts/cam2/00023.jpg",
+      "sha256": "1c352b3a66d5e81faac5ffd38b6ab644dfbfb99c643bdeba5ec989c6b5dc39f7",
+      "file_time_utc": "2026-12-20T12:32:05+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

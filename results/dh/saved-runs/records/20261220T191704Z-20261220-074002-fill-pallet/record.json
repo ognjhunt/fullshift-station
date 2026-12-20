@@ -1,0 +1,82 @@
+{
+  "id": "20261220T191704Z-20261220-074002-fill-pallet",
+  "recorded_utc": "2026-12-20T19:17:04.307+00:00",
+  "job": {
+    "id": "fill-the-pallet",
+    "title": "Fill the pallet",
+    "description": "Put one part on every marked slot of the pallet.",
+    "unit": "One full pallet per attempt.",
+    "counted_as": "pallet",
+    "needs": "A gripper that can hold one part and reach the tray and every slot on the pallet. A view from above that shows every slot.",
+    "proof": "At the end every marked slot has exactly one part sitting on it, inside the slot's outline, and the gripper has let go and moved away.",
+    "reject": "An empty slot. Two parts on one slot. A part sitting across a slot's edge or between slots. A part on the pallet but off its slots, or off the pallet. A part still held.",
+    "test": "Leave one slot empty. The answer must be not delivered."
+  },
+  "attempt": "20261220-074002-fill_pallet",
+  "kind": "work",
+  "source": "saved run (cell kit runs folder), recorded this morning before this station was set up",
+  "verdict": "delivered",
+  "because": [
+    "End frame 00023 (07:40:46), overhead: six yellow cubes, one inside each of the six pallet slots, with the tray on the left empty; the zoomed crop shows every cube inside its slot outline.",
+    "End frame 00023 (07:40:46), front: six cubes stand on the six pallet slots, the tray on the right is empty, and the arm is back at its ready pose with the gripper open.",
+    "Start frame 00000 (07:40:02), overhead and front: six cubes in the tray and six empty slots.",
+    "The log has six placements to six different slots with no stacking, and the pictures agree; DONE 6/6 is the robot's own claim, which the pictures support here."
+  ],
+  "ended": null,
+  "ask": null,
+  "facts": {
+    "parts in tray at start": 6,
+    "empty slots at start": 6,
+    "slots with exactly one part at end": 6,
+    "empty slots at end": 0,
+    "parts stacked or off the pallet at end": 0,
+    "parts left in tray at end": 0,
+    "log placements": 6
+  },
+  "claimed": "DONE 6/6",
+  "checked_by": "Claude Haiku 5.5 (Claude Code)",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "overhead",
+      "file": "01-start-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/dh/cell/runs/20261220-074002-fill_pallet/cam1/00000.jpg",
+      "sha256": "9aa06c6925f492cb565e7c80e89ba50b01f7f430e78a92b047a393848a979f73",
+      "file_time_utc": "2026-12-20T13:40:02+00:00"
+    },
+    {
+      "when": "start",
+      "view": "front",
+      "file": "02-start-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/dh/cell/runs/20261220-074002-fill_pallet/cam2/00000.jpg",
+      "sha256": "5bb8b37ee417da211c07d1208cca919ff24b099bf91fa61ca47197594ce76fd8",
+      "file_time_utc": "2026-12-20T13:40:02+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead",
+      "file": "03-end-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/dh/cell/runs/20261220-074002-fill_pallet/cam1/00023.jpg",
+      "sha256": "f9b136e069568a67af78fc4e98e6214d7c9234268338a0168784bdc79bed4d42",
+      "file_time_utc": "2026-12-20T13:40:46+00:00"
+    },
+    {
+      "when": "end",
+      "view": "front",
+      "file": "04-end-front.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/dh/cell/runs/20261220-074002-fill_pallet/cam2/00023.jpg",
+      "sha256": "e4ea9ced842c4e4cfe437ba7c3fb0b3ebc3ac198b0904758af985ecd15d91e67",
+      "file_time_utc": "2026-12-20T13:40:46+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead, pallet zoomed (crop of frame 00023)",
+      "file": "05-end-overhead-pallet-zoomed-crop-of-frame-00023.png",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/dh/scratch/zoom_074002_end_cam1_pallet.png",
+      "sha256": "11e8c7e197f59aa5cbc07314930aa8defdda0e1ecabe4db459bb113bb4b44392",
+      "file_time_utc": "2026-12-20T19:12:17+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}
