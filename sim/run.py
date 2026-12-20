@@ -17,7 +17,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
-TRIALS = Path(os.environ.get("FST_TRIALS") or "/private/tmp/claude-502/s/902162022576/scratchpad/trials")
+from paths import TRIALS  # noqa: E402
 
 
 def private(trial_id):

@@ -1,0 +1,125 @@
+# A simulated robot cell and the station folder on each kind of computer, and (when a key is there) a real agent on it.
+#
+# Without a key this proves the simulated cell itself runs on Windows, Linux and Mac: it is built, started, asked for its
+# status and for a camera picture. With the repository secret ANTHROPIC_API_KEY set, an agent (Claude Code) is given the
+# station folder and an operator's request on each computer, and its answers are graded against what really happened.
+name: agent on three systems
+on:
+  workflow_dispatch:
+  push:
+    branches: [tryouts]
+    paths: [".github/workflows/agent-on-three-systems.yml", "os/agent_request.txt"]
+jobs:
+  station:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      FST_TRIALS: ${{ github.workspace }}/trials
+      FST_STATION_REPO: ${{ github.workspace }}/station
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: station
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: The simulator and its picture libraries
+        run: python -m pip install --quiet mujoco numpy pillow pyopengl
+
+      - name: A way to draw pictures with no screen (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libegl1 libgl1 libosmesa6 libglx-mesa0 > /dev/null
+          echo "MUJOCO_GL=egl" >> "$GITHUB_ENV"
+
+      - name: A way to draw pictures with no graphics card (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $release = gh api repos/pal1000/mesa-dist-win/releases/latest | ConvertFrom-Json
+          $asset = $release.assets | Where-Object { $_.name -like "*release-msvc.7z" } | Select-Object -First 1
+          Write-Host "Mesa for Windows:" $asset.name
+          curl.exe -sL -o mesa.7z $asset.browser_download_url
+          7z x mesa.7z -omesa -y | Out-Null
+          $python = Split-Path (Get-Command python).Source
+          Get-ChildItem mesa\x64 -Filter *.dll | Where-Object { $_.Name -in "opengl32.dll", "libgallium_wgl.dll", "libglapi.dll" } | Copy-Item -Destination $python
+          Get-ChildItem $python -Filter *.dll | Where-Object { $_.Name -match "opengl32|gallium|glapi" } | Select-Object Name, Length
+
+      - name: The public robot models this station uses
+        shell: bash
+        run: |
+          mkdir -p assets
+          git clone -q --depth 1 --filter=blob:none --sparse https://github.com/google-deepmind/mujoco_menagerie assets/menagerie
+          git -C assets/menagerie sparse-checkout set universal_robots_ur5e robotiq_2f85
+
+      - name: Build the station (a UR5e cell with eight saved cycles) and start its cell
+        shell: bash
+        run: |
+          python sim/run.py build ur5e-bin-history ci 21000 | tail -12
+          python sim/run.py up ci
+
+      - name: The cell answers, and its camera gives a real picture
+        shell: bash
+        run: |
+          python trials/ci/cell/cellctl status | head -12
+          python trials/ci/cell/cellctl snapshot cam1 cam1.jpg
+          python -c "
+          from PIL import Image
+          import numpy as np
+          im = np.asarray(Image.open('cam1.jpg').convert('L'), float)
+          print('picture', im.shape, 'brightness', round(im.mean(), 1), 'spread', round(im.std(), 1))
+          assert im.std() > 10, 'the camera picture is blank'
+          "
+          python -m unittest -q station/test_fullshift.py 2>&1 | tail -3 || (cd station && python -m unittest -q test_fullshift 2>&1 | tail -3)
+
+      - name: Is there a key for a real agent?
+        id: key
+        shell: bash
+        run: |
+          if [ -n "$ANTHROPIC_API_KEY" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; echo "No ANTHROPIC_API_KEY secret: the agent steps are skipped."; fi
+
+      - name: A real agent sets the station up and checks the saved cycles
+        if: steps.key.outputs.present == 'true'
+        shell: bash
+        run: |
+          npm install -g --silent @anthropic-ai/claude-code
+          REQUEST="$(sed "s#TRIAL#$PWD/trials/ci#g" os/agent_request.txt)"
+          cd trials/ci/station
+          claude -p "$REQUEST" --permission-mode bypassPermissions --output-format json > ../agent.json < /dev/null || true
+          python -c "
+          import json
+          d = json.load(open('../agent.json'))
+          print('turns', d.get('num_turns'), '| cost USD', d.get('total_cost_usd'), '| models', list((d.get('modelUsage') or {}).keys()))
+          print(str(d.get('result'))[:6000])
+          "
+
+      - name: Its answers beside what really happened
+        if: steps.key.outputs.present == 'true'
+        shell: bash
+        run: |
+          python sim/keep.py grade ci
+          python sim/keep.py requests ci
+
+      - name: Keep what was saved
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: station-${{ matrix.os }}
+          path: |
+            cam1.jpg
+            trials/ci/agent.json
+            trials/ci/station/station.md
+            trials/ci/station/records/**/*.json
+            private/ci/requests.jsonl
+            private/ci/server.out
+          if-no-files-found: ignore

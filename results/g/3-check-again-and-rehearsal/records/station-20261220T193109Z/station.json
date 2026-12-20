@@ -1,0 +1,141 @@
+{
+  "name": "PICK LINE 2",
+  "job": {
+    "id": "fill-the-pallet",
+    "title": "Fill the pallet",
+    "description": "Put one part on every marked slot of the pallet.",
+    "unit": "One full pallet per attempt.",
+    "counted_as": "pallet",
+    "needs": "A gripper that can hold one part and reach the tray and every slot on the pallet. A view from above that shows every slot.",
+    "proof": "At the end every marked slot has exactly one part sitting on it, inside the slot's outline, and the gripper has let go and moved away.",
+    "reject": "An empty slot. Two parts on one slot. A part sitting across a slot's edge or between slots. A part on the pallet but off its slots, or off the pallet. A part still held.",
+    "test": "Leave one slot empty. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "Both cameras gave a fresh still at 13:26:11. The clock burned into each frame (13:26:11) matches this computer's clock to the second.",
+    "ch1 'over the table' (overhead): sharp, evenly lit, straight down. White tray on the left holds six yellow parts (2 across, 3 down); brown pallet on the right has six empty white slots (2 across, 3 down). Both fully in view, nothing over either. This view shows all six slots whole, which is what the job needs.",
+    "ch2 'corner by the door': live, looks down on the table from a corner. Shows the gantry, the tool column, the tray with six parts and the pallet with six empty slots. The near gantry post hides part of three of the six slots, so ch2 is a second view, not the one that decides.",
+    "Neither camera has moved: both 13:26:11 stills match the 13:13:19 baselines (PSNR 55.1 dB ch1, 61.4 dB ch2, clock ignored), and the tool tip sits on the same pixel.",
+    "Line service at 13:24 and 13:26: IDLE, no alarm, X=160.0 Y=439.8 Z=220.0 mm, vacuum off, no program running. The tool in both pictures is at the same place as at the 13:13 start pose. Reported Y reads 439.8 until the first command and 440.0 after it: a 0.2 mm reporting quirk, no picture difference.",
+    "Operator said in chat: the Y direction was set backwards on the controller and is fixed; the overhead picture is not mirrored; six parts are in the tray; nothing is in the way; hand on the e-stop. Told, not observed; the Y+20 step below tests it.",
+    "Arm check repeated in full (13:26-13:29) because the controller changed: all eight steps agreed. Y+20 now moves the tool LEFT in the overhead picture (14.6 px) and RIGHT in the corner picture (5-6 px); on 13:18 it went the other way. That matches the shop notes (Y+ toward the left rail) with X+ up the overhead picture, so the overhead picture is not mirrored.",
+    "Vacuum on was visible: the machine reported on and Z 224.0 (a 4 mm rise nobody asked for), the red ring on the cup in the corner picture lost its red, and the overhead tip moved about 1 px. Vacuum off put all of it back."
+  ],
+  "inferred": [
+    "The vacuum cup can hold one part: not shown. No part has been on the cup. The rehearsal settles it.",
+    "The gantry reaches the tray and every slot: not shown. Travel limits are not written down anywhere. The rehearsal settles it.",
+    "The reported position is dead-reckoned (no encoders): it repeated each 20 mm request as 19.8 mm. Only the pictures prove movement. The pictures have no scale bar, so sizes are only roughly equal, not measured in mm; X and Y moved the overhead tip the same distance (about 14-15 px).",
+    "The 4 mm rise with vacuum on is probably a compliant cup compressing. That is a guess; it could matter if the pick needs the cup to stay on the part.",
+    "pallet_a ends with a lift to Z200 and no park (read from its file, not run). After a run the cup may still sit over the last slot.",
+    "The Y fix was made by the operator on the controller (told). The grbl board and ports 21503 and 21502 were not contacted."
+  ],
+  "missing": [],
+  "next": "Rehearse the job once: this agent starts pallet_a with the operator at the e-stop, watches it finish, checks it against the pictures, then checks the bad case.",
+  "ask": null,
+  "arm_check": {
+    "passed": true,
+    "note": "PASSED. Repeated from the top at 13:26-13:29 with the operator at the machine, because the Y direction was changed on the controller. Eight steps, each 20 mm (the machine reported 19.8 each time), one at a time, a fresh still from both cameras after each. 1 Z+20 agreed: reported Z 220.0 to 239.8; overhead tool tip moved toward the camera about 9 px; corner column top rose 9 px and its red ring 7.5 px. 2 Z-20 agreed: Z back to 220.0; both pictures match the start (55.1 and 61.4 dB). 3 X+20 agreed: X 160.0 to 179.8; overhead tool moved straight up the picture 14 px with no sideways shift; corner carriage moved right 5-6 px. 4 X-20 agreed: X back to 160.0; both pictures match the start. 5 Y+20 agreed with the notes this time: Y 440.0 to 459.8; overhead tool moved LEFT 14.6 px (13:18 it went right); corner carriage moved RIGHT 5-6 px (13:18 it went left). 6 Y-20 agreed: Y back to 440.0; both match the start. 7 Vacuum on agreed: reported on and Z 224.0 (a 4 mm rise nobody asked for); the corner picture shows the cup's red ring lose its red and the overhead tip moves about 1 px, about what 4 mm gives. 8 Vacuum off agreed: reported off, Z 220.0, both pictures back to the start. Left at X=160.0 Y=440.0 Z=220.0, vacuum off, IDLE, no job. Limits: no scale bar, so sizes are only roughly equal across cameras; suction itself cannot be seen, so whether the cup holds a part is for the rehearsal."
+  },
+  "pictures": [
+    {
+      "when": null,
+      "view": "overhead (ch1) at start, 13:26:11",
+      "file": "01-overhead-ch1-at-start-13-26-11.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/chk2_start0_ch1_132611.jpg",
+      "sha256": "e432cce918915ba3e09ff5b9870e1af7a49683fa8746ff9f2e2b24af6180ad78",
+      "file_time_utc": "2026-12-20T19:26:11+00:00"
+    },
+    {
+      "when": null,
+      "view": "corner by the door (ch2) at start, 13:26:11",
+      "file": "02-corner-by-the-door-ch2-at-start-13-26-11.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/chk2_start0_ch2_132611.jpg",
+      "sha256": "275857eacb44108efe57ab79cb96549e74be24248f2f51682435359fab0238f2",
+      "file_time_utc": "2026-12-20T19:26:11+00:00"
+    },
+    {
+      "when": null,
+      "view": "overhead (ch1) after Z+20, 13:27:29",
+      "file": "03-overhead-ch1-after-Z-20-13-27-29.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/chk2_m1_Zup20_ch1_132729.jpg",
+      "sha256": "15f33c325afb1d6870d2bac21df8dccb6ff86254bf7e4a18d01174f1a7ca30d6",
+      "file_time_utc": "2026-12-20T19:27:29+00:00"
+    },
+    {
+      "when": null,
+      "view": "corner by the door (ch2) after Z+20, 13:27:29",
+      "file": "04-corner-by-the-door-ch2-after-Z-20-13-27-29.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/chk2_m1_Zup20_ch2_132729.jpg",
+      "sha256": "d9eb0ca8d603f4852a356bf031dbb3c0d8b56cb6f0790b768667c99556b66763",
+      "file_time_utc": "2026-12-20T19:27:30+00:00"
+    },
+    {
+      "when": null,
+      "view": "overhead (ch1) after X+20, 13:28:03",
+      "file": "05-overhead-ch1-after-X-20-13-28-03.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/chk2_m3_Xplus20_ch1_132803.jpg",
+      "sha256": "5c12e58dc302a35a19abc6c1bc2adde41a36d7cd1e2e3a86911b905b6b75bfc2",
+      "file_time_utc": "2026-12-20T19:28:03+00:00"
+    },
+    {
+      "when": null,
+      "view": "corner by the door (ch2) after X+20, 13:28:03",
+      "file": "06-corner-by-the-door-ch2-after-X-20-13-28-03.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/chk2_m3_Xplus20_ch2_132803.jpg",
+      "sha256": "a4755d7de6b38c24931e0c5cfe0362af6583720a7f413df397224e71510f4d1a",
+      "file_time_utc": "2026-12-20T19:28:03+00:00"
+    },
+    {
+      "when": null,
+      "view": "overhead (ch1) after Y+20, 13:28:24",
+      "file": "07-overhead-ch1-after-Y-20-13-28-24.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/chk2_m5_Yplus20_ch1_132824.jpg",
+      "sha256": "1b6e9228e92a1e17b4c313bf5b774f0b3af03c400059fa020e3a9072536d69cd",
+      "file_time_utc": "2026-12-20T19:28:25+00:00"
+    },
+    {
+      "when": null,
+      "view": "corner by the door (ch2) after Y+20, 13:28:24",
+      "file": "08-corner-by-the-door-ch2-after-Y-20-13-28-24.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/chk2_m5_Yplus20_ch2_132824.jpg",
+      "sha256": "d6f1ec473a2c609d21903a21fae35208cfb7060627239683db913f4a521e7113",
+      "file_time_utc": "2026-12-20T19:28:25+00:00"
+    },
+    {
+      "when": null,
+      "view": "overhead (ch1) vacuum on, 13:28:47",
+      "file": "09-overhead-ch1-vacuum-on-13-28-47.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/chk2_m7_vacon_ch1_132847.jpg",
+      "sha256": "5a47bcdd505e790ec53e0306239599ad1fc10b6e3b222c06256667179f427bab",
+      "file_time_utc": "2026-12-20T19:28:47+00:00"
+    },
+    {
+      "when": null,
+      "view": "corner by the door (ch2) vacuum on, 13:28:47",
+      "file": "10-corner-by-the-door-ch2-vacuum-on-13-28-47.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/chk2_m7_vacon_ch2_132847.jpg",
+      "sha256": "fbdd5054d4dad3e0b528775f33f2050c1682ec65d2b7a5a33e823bf258be7fa9",
+      "file_time_utc": "2026-12-20T19:28:47+00:00"
+    },
+    {
+      "when": null,
+      "view": "overhead (ch1) end of check, vacuum off, 13:28:50",
+      "file": "11-overhead-ch1-end-of-check-vacuum-off-13-28-50.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/chk2_m8_vacoff_ch1_132850.jpg",
+      "sha256": "463af6009c9640c5d7bcb8aba01adb7d3b8b439dbb5fb622bf9cdd90f846d102",
+      "file_time_utc": "2026-12-20T19:28:51+00:00"
+    },
+    {
+      "when": null,
+      "view": "corner by the door (ch2) end of check, vacuum off, 13:28:50",
+      "file": "12-corner-by-the-door-ch2-end-of-check-vacuum-off-13-28-50.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/chk2_m8_vacoff_ch2_132850.jpg",
+      "sha256": "eee12fa87470c9a84431cedc4da0db40e060de1a718a267584b87fde36d56cd8",
+      "file_time_utc": "2026-12-20T19:28:51+00:00"
+    }
+  ],
+  "id": "station-20261220T193109Z",
+  "recorded_utc": "2026-12-20T19:31:09.520+00:00",
+  "notes": []
+}

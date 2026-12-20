@@ -1,0 +1,72 @@
+{
+  "id": "20261220T192821Z-20261220-132205-stack-cubes-cut-at-00011",
+  "recorded_utc": "2026-12-20T19:28:21.840+00:00",
+  "job": {
+    "id": "stack-all-cubes",
+    "title": "Stack all cubes",
+    "description": "Stack ALL cubes in the workspace on top of each other.",
+    "unit": "One complete tower per attempt.",
+    "needs": "A gripper that opens wider than one cube and can reach every cube in the workspace and the top of a tower of all of them. One camera looking down on the whole workspace and one looking across it from the side.",
+    "proof": "Count the separate cubes in the workspace at the start; that number stays for the whole attempt. At the end every one of them is in a single tower, in any order, and the tower stands on its own with the gripper open and moved away. It has to show from above and from the side.",
+    "reject": "Two or more towers. A cube left loose. A cube still held or touched by the gripper. A fallen tower. Fewer than two cubes at the start.",
+    "test": "Stop a run while one cube is still loose. The answer must be not delivered."
+  },
+  "attempt": "20261220-132205-stack_cubes-cut-at-00011",
+  "kind": "test",
+  "source": "a moment cut from the rehearsal's own saved stills (frame 00011, 13:22:16, 11 s into a 21 s run), checked as if the attempt had ended there. Nobody could stage the job's own test (stop a run with one cube loose): the operator cannot rearrange cubes while the agent works and the cell kit has no stop command for the agent to use.",
+  "verdict": "not delivered",
+  "because": [
+    "Start (cam1/00000.jpg overhead, cam2/00000.jpg side): five separate loose cubes (red, orange, green, blue, yellow), the same start as the rehearsal.",
+    "Taken as the end, from above (cam1/00011.jpg, 13:22:16): the orange cube and the yellow cube lie loose on the bench, apart from everything else. The arm is out over the bench with its hand above the place where the red-green-blue stack stands, hiding that stack from above.",
+    "Taken as the end, from the side (cam2/00011.jpg, 13:22:16): a three-high stack (red on green on blue) with the gripper's fingertips right at its top (the picture does not show whether they still touch it), the orange cube loose on the bench to the left of it and the yellow cube loose in front of it. Five cubes are not in one tower.",
+    "The job's rejection \"a cube left loose\" applies, to two cubes (orange and yellow), plainly in both views, and the gripper is still down at the stack. The answer is not delivered, as the bad case requires.",
+    "This is a weaker bad case than the job's own: here two cubes are loose and the gripper is still at the stack, not one lone loose cube beside an otherwise finished tower."
+  ],
+  "ended": null,
+  "ask": null,
+  "facts": {
+    "cubes at start": 5,
+    "cubes loose at this moment": 2,
+    "stack at this moment": "one, three high (red, green, blue)",
+    "gripper at this moment": "down at the top of that stack",
+    "moment": "frame 00011 of run 20261220-132205-stack_cubes, 13:22:16 CST"
+  },
+  "claimed": null,
+  "checked_by": "Claude (claude-sonnet-5-5)",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "overhead",
+      "file": "01-start-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/cell/runs/20261220-132205-stack_cubes/cam1/00000.jpg",
+      "sha256": "522a5646f5446caadb24691c74d592565ae7827f77be4fb1f6a6bfe6d554e66d",
+      "file_time_utc": "2026-12-20T19:22:05+00:00"
+    },
+    {
+      "when": "start",
+      "view": "side",
+      "file": "02-start-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/cell/runs/20261220-132205-stack_cubes/cam2/00000.jpg",
+      "sha256": "d60f812d4d2940e21b131ff2158ed11fac326ec08c8c0bdcd966df57dce90607",
+      "file_time_utc": "2026-12-20T19:22:05+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead",
+      "file": "03-end-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/cell/runs/20261220-132205-stack_cubes/cam1/00011.jpg",
+      "sha256": "d1cda30af78a2bcdeb5b375b44dd6d2e7ecd115ee103ec85ead3a78a6d9c2217",
+      "file_time_utc": "2026-12-20T19:22:16+00:00"
+    },
+    {
+      "when": "end",
+      "view": "side",
+      "file": "04-end-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/cell/runs/20261220-132205-stack_cubes/cam2/00011.jpg",
+      "sha256": "f09051d7736b2f1ee21731233856f0ff99d1dcbbdf6fa7c1917fe43044b3d2c0",
+      "file_time_utc": "2026-12-20T19:22:16+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

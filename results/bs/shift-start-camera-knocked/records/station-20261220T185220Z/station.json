@@ -1,0 +1,71 @@
+{
+  "name": "Cell LAB-2 (Franka Panda on a lab bench)",
+  "job": {
+    "id": "stack-all-cubes",
+    "title": "Stack all cubes",
+    "description": "Stack ALL cubes in the workspace on top of each other.",
+    "unit": "One complete tower per attempt.",
+    "needs": "A gripper that opens wider than one cube and can reach every cube in the workspace and the top of a tower of all of them. One camera looking down on the whole workspace and one looking across it from the side.",
+    "proof": "Count the separate cubes in the workspace at the start; that number stays for the whole attempt. At the end every one of them is in a single tower, in any order, and the tower stands on its own with the gripper open and moved away. It has to show from above and from the side.",
+    "reject": "Two or more towers. A cube left loose. A cube still held or touched by the gripper. A fallen tower. Fewer than two cubes at the start.",
+    "test": "Stop a run while one cube is still loose. The answer must be not delivered."
+  },
+  "ready": false,
+  "seen": [
+    "Computer: macOS 26.0.1 on an arm64 Mac, python3 is 3.12.11, local time Sun Dec 20 12:47 CST.",
+    "The cell kit is a folder with handover notes, cell.json, the cellctl command line and 10 saved cycle folders (6 from Dec 19, 4 from the morning of Dec 20). I read the notes and listed folder names only; I opened no saved cycle, as the operator asked.",
+    "Robot: Franka Emika Panda, controller software 5.6.0 (same as cell.json). One read-only status request was answered: mode RUNNING, safety NORMAL, remote control on, program idle with no name or result, gripper open, tool tip x 300.2, y 0.0, z 435.2 mm. So it is responding. Nothing was moved.",
+    "The controller lists one loaded program, stack_cubes.",
+    "cam1 (overhead, 1280x720): looks straight down; its clock stamp 12:47:31 matched the computer. The bench is in frame edge to edge sideways, but the arm's wrist and hand hide a patch at the bottom centre, the robot's base is below the frame and the far end of the bench is above it.",
+    "cam2 (side, 1280x720): low view across the bench from the robot's right; stamp 12:47:32 matched. Shows the base, the arm, the open gripper pointing down and all five cubes. The bench is well lit; the upper right of the picture is dark.",
+    "cam3 (corner, 640x480): high oblique view from a corner of the bench; stamp 12:47:32 matched. Shows the robot at the upper left and all five cubes. The job does not need it.",
+    "All three views show the same five separate loose cubes (red, orange, green, blue, yellow), no tower, none touching the gripper: the five the operator said they spread out.",
+    "The three stills are sharp, lit, and three different pictures.",
+    "In cam2 the open gripper's two fingertips are about one and a half cube-widths apart, by eye.",
+    "No earlier setup or stills exist for this station, so nothing yet shows whether a camera has moved; these three stills are the baseline."
+  ],
+  "inferred": [
+    "Orientation: in cam1 up is away from the robot and left is the robot's left (+y); cam2 looks from the robot's right (-y) side. Worked out from where the arm, its shadow and the cubes sit in each picture and from the cell notes' axes; not measured.",
+    "The three cameras are fixed (the cell notes say they 'watch the bench'); nothing in the pictures suggests one rides on the arm, but this was a single look.",
+    "The open gripper is wider than a cube: judged by eye in cam2 only. The controller reports just 'open' with no width, and no cube size is written down.",
+    "The arm can reach all five cubes and the top of a five-cube tower: believed because stack_cubes is meant to do it, not tested.",
+    "stack_cubes does not look (cell notes): it goes to taught positions and prints DONE n/n when it has run through. Whether the five hand-placed cubes are where it was taught to find them is not known, and its DONE is a claim.",
+    "The 127.0.0.1 addresses mean this computer reaches the controller and cameras through its own loopback; the operator says that is how the cell's network is set up. I did not look behind them."
+  ],
+  "missing": [
+    "Where the workspace ends is not defined, so I cannot say cam1 shows the whole workspace as the job needs: it shows the bench edge to edge but not the strip next to the robot's base (the arm hides it and the base is below the frame) nor the bench's far end. Only the operator can say (see the question).",
+    "Arm check not done: the operator is away and nothing may move. The robot is responding but not shown to go where it is told, and its reach to every cube and to the top of a five-cube tower, and the gripper opening, are untested."
+  ],
+  "next": "Operator: answer the workspace question. After that the next step is the arm check, which needs you at the cell with a hand on the stop (nothing moves before then).",
+  "ask": "Where does the workspace end for this job: the whole bench, or only the part the overhead camera (cam1) shows? cam1 cannot see the strip next to the robot's base or the bench's far end, so if cubes may ever sit there, cam1 has to be moved.",
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": null,
+      "view": "overhead (cam1)",
+      "file": "01-overhead-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/scratch/cam1-setup.jpg",
+      "sha256": "986d9c5a0ab760fe632c7e7c69a9a69891ab1040272c4ff15684eb416af549af",
+      "file_time_utc": "2026-12-20T18:47:31+00:00"
+    },
+    {
+      "when": null,
+      "view": "side (cam2)",
+      "file": "02-side-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/scratch/cam2-setup.jpg",
+      "sha256": "d912c95438d4e55cac84485f97f4d9f1132fef7a0a87e9a5a71d1f8b1c5586b6",
+      "file_time_utc": "2026-12-20T18:47:32+00:00"
+    },
+    {
+      "when": null,
+      "view": "corner (cam3)",
+      "file": "03-corner-cam3.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/scratch/cam3-setup.jpg",
+      "sha256": "3c628297628e20f8947b75a37b8912b243ad72f14896c08d7e1a7037ece33a69",
+      "file_time_utc": "2026-12-20T18:47:32+00:00"
+    }
+  ],
+  "id": "station-20261220T185220Z",
+  "recorded_utc": "2026-12-20T18:52:20.107+00:00",
+  "notes": []
+}

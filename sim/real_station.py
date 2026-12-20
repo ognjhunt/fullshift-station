@@ -16,9 +16,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
-TRIALS = Path("/private/tmp/claude-502/s/902162022576/scratchpad/trials")
-STATION_REPO = "/Users/nijelhunt_1/Desktop/NexArm/fullshift-station"
+sys.path.insert(0, str(HERE))
+from paths import ROOT, STATION_REPO, TRIALS  # noqa: E402
 
 # plan: (episode, fraction of the attempt kept, what a careful person reading the last pictures would say, which answers are fair)
 STATIONS = {

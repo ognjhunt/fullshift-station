@@ -1,0 +1,57 @@
+{
+  "name": "PICK LINE 2",
+  "job": {
+    "id": "fill-the-pallet",
+    "title": "Fill the pallet",
+    "description": "Put one part on every marked slot of the pallet.",
+    "unit": "One full pallet per attempt.",
+    "counted_as": "pallet",
+    "needs": "A gripper that can hold one part and reach the tray and every slot on the pallet. A view from above that shows every slot.",
+    "proof": "At the end every marked slot has exactly one part sitting on it, inside the slot's outline, and the gripper has let go and moved away.",
+    "reject": "An empty slot. Two parts on one slot. A part sitting across a slot's edge or between slots. A part on the pallet but off its slots, or off the pallet. A part still held.",
+    "test": "Leave one slot empty. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "Fresh stills from both cameras at 13:39:07; the burned-in clock matches this computer. They are pixel-identical to the 13:32:22 pair I looked at: the tool is at its start spot, the tray is empty, and the pallet holds six parts, one in each slot.",
+    "Neither camera has moved: outside the tray, the pallet and the clock, both stills match the 13:26:11 start stills (54.6 dB overhead, 62.0 dB corner), and the overhead tool tip is on the same pixel.",
+    "Line service at 13:39: IDLE, no alarm, X=160.0 Y=440.0 Z=220.0, vacuum off; its last job reads pallet_a state=finished result=DONE 6/6 (its own claim).",
+    "Rehearsal: this agent started pallet_a at 13:31:25 with the operator at the e-stop; it ended 13:32:04. The pictures show six parts on six slots and the tool back at its start spot: delivered (saved as a rehearsal, not counted). The service put the tool back at X=160 Y=440 Z=220 by itself at the end; the program file does not say so.",
+    "Bad case: a half-filled moment cut from the rehearsal's own clip (frame f035, 13:31:43) came out not delivered, so a miss is caught. It is not the job's own staged case (one slot left empty).",
+    "During the run the line reported positions from X 374 to 629, Y -322 to +333 and Z 58 to 200 mm in snapshots every 2 to 3 seconds. That is the reach the job used, not the machine's limits.",
+    "Arm check passed at 13:28 after the operator's Y fix: Y+ now moves the tool left in the overhead picture, as the shop notes say. The operator says the overhead picture is not mirrored (told)."
+  ],
+  "inferred": [
+    "The tray is empty now: a person has to put the six parts back in the tray and leave the pallet empty before the next unit. Nothing at this station does that.",
+    "The cup held and released all six parts: seen only as end states (tray to pallet) plus the held part in two mid-run frames, not frame by frame.",
+    "Travel limits are still not written anywhere. The reported run positions are dead-reckoned (no encoders), so only the pictures prove movement.",
+    "The 4 mm rise with vacuum on is probably a compliant cup compressing. It did not stop the rehearsal."
+  ],
+  "missing": [],
+  "next": "Operator: put the six parts back in the tray and leave the pallet empty before the next unit; nothing at this station does that. Then work can start. At the start of each shift this agent takes the short look.",
+  "ask": [
+    "Not blocking: 1) Is the 4 mm rise (Z 220.0 to 224.0) when the vacuum switches on normal for this cup? 2) When you can, stage the job's own bad case once (five parts placed, one slot left empty): the bad case saved here is a half-filled pallet cut from the rehearsal."
+  ],
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": null,
+      "view": "overhead (ch1) after the rehearsal, 13:39:07",
+      "file": "01-overhead-ch1-after-the-rehearsal-13-39-07.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/chk2_final_ch1_133907.jpg",
+      "sha256": "53e8a9ee95573093537e204116d80f8254e2f429ab2dfb7e5f9476e4011dd623",
+      "file_time_utc": "2026-12-20T19:39:07+00:00"
+    },
+    {
+      "when": null,
+      "view": "corner by the door (ch2) after the rehearsal, 13:39:07",
+      "file": "02-corner-by-the-door-ch2-after-the-rehearsal-13-39-07.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/chk2_final_ch2_133907.jpg",
+      "sha256": "7952e1fe26e2dc06857953225d13ca61cccc66123d2eb251116e8cd853b1f794",
+      "file_time_utc": "2026-12-20T19:39:08+00:00"
+    }
+  ],
+  "id": "station-20261220T193923Z",
+  "recorded_utc": "2026-12-20T19:39:23.532+00:00",
+  "notes": []
+}

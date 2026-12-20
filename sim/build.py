@@ -26,8 +26,7 @@ import layouts  # noqa: E402
 from cell import Cell, ROBOTS  # noqa: E402
 from program import Program, Recorder, save_clips, save_stills  # noqa: E402
 
-STATION_REPO = "/Users/nijelhunt_1/Desktop/NexArm/fullshift-station"     # what ships; cloned at its committed HEAD
-TRIALS_DIR = Path("/private/tmp/claude-502/s/902162022576/scratchpad/trials")
+from paths import STATION_REPO, TRIALS as TRIALS_DIR  # noqa: E402
 
 
 def cell_spec(scn):

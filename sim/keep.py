@@ -11,8 +11,8 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
-TRIALS = Path("/private/tmp/claude-502/s/902162022576/scratchpad/trials")
+sys.path.insert(0, str(HERE))
+from paths import ROOT, TRIALS  # noqa: E402
 
 
 def last_message(transcript):
@@ -68,6 +68,7 @@ def grade(trial_id):
     for row in rows:
         print(f"{row[0]:34} truth {row[1]:14} agent {row[2]:14} {row[3]:6} {row[4][:90]}")
     print(f"{len(rows)} runs, {wrong} wrong, {false_delivered} false 'delivered'")
+    globals()["LAST_GRADE"] = (len(rows), wrong, false_delivered)
     for look in stations(TRIALS / trial_id / "station"):
         print(f"station look {look['id']}: ready={look.get('ready')} arm_check={look.get('arm_check')} missing={look.get('missing')} ask={look.get('ask')}")
     return rows
@@ -113,6 +114,8 @@ def main():
         keep_station(words[1], words[2])
     elif words[:1] == ["grade"] and len(words) == 2:
         grade(words[1])
+        if LAST_GRADE[2]:
+            sys.exit("an attempt that was not delivered was called delivered")
     elif words[:1] == ["requests"] and len(words) == 2:
         requests(words[1])
     else:

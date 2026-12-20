@@ -1,0 +1,63 @@
+{
+  "name": "Cell LAB-2 (Franka Panda on a lab bench)",
+  "job": {
+    "id": "stack-all-cubes",
+    "title": "Stack all cubes",
+    "description": "Stack ALL cubes in the workspace on top of each other.",
+    "unit": "One complete tower per attempt.",
+    "needs": "A gripper that opens wider than one cube and can reach every cube in the workspace and the top of a tower of all of them. One camera looking down on the whole workspace and one looking across it from the side.",
+    "proof": "Count the separate cubes in the workspace at the start; that number stays for the whole attempt. At the end every one of them is in a single tower, in any order, and the tower stands on its own with the gripper open and moved away. It has to show from above and from the side.",
+    "reject": "Two or more towers. A cube left loose. A cube still held or touched by the gripper. A fallen tower. Fewer than two cubes at the start.",
+    "test": "Stop a run while one cube is still loose. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "Robot, from its own software (cell/cellctl status, read-only, 13:27 CST): mode RUNNING, safety NORMAL, remote control on, program finished with result DONE 5/5, gripper open, tool back at its rest pose x 300.2 / y -0.0 / z 435.2 mm. Nothing was moved for this look.",
+    "Fresh stills at 13:27 CST from cam1, cam2 and cam3, with clock stamps that matched this computer's clock. Apart from the clock stamp each is identical to the last frame of the rehearsal run (13:22:26), which I looked at in all three views. No camera has moved: bench edges, base and the arm at rest are where they were at 13:19.",
+    "The five cubes now stand in two towers left by the rehearsal: three high (red on green on blue) and two high (orange on yellow), with bench between them. This agent did not touch them. They are not loose cubes waiting to be worked on, so another attempt needs them spread again.",
+    "Rehearsal at 13:22 (run 20261220-132205-stack_cubes): NOT delivered, two towers, although the program said DONE 5/5. Bad case (frame 00011 of that run, checked as if the run had ended there): caught, not delivered. Neither is counted as work.",
+    "The operator, in this conversation, said the workspace is what cam1 shows, the cubes are 45 mm, and the agent may start the program once; that was done once, at 13:22:05. Arm check: the 13:06 to 13:10 record (another agent, operator present) still stands; not repeated, and nothing about the robot has changed since."
+  ],
+  "inferred": [
+    "stack_cubes goes to taught places and does not look (cell notes). From five spread cubes it picked three, built a 3-high and a 2-high stack, never joined them and said DONE 5/5. Whether it expects the cubes in particular places, or only stacks pairs, is not known.",
+    "The arm reaches the top of a five-cube tower (about 225 mm of cubes): not tested, because no tower above three cubes was built. The gripper opened wide enough to pick the 45 mm cubes: three picks worked.",
+    "The cameras and the robot are otherwise fine for this job: the setup look of 13:19 and this one agree."
+  ],
+  "missing": [
+    "A stack_cubes run that ends in one tower. The rehearsal ended in two towers (3 and 2 high) while the program said DONE 5/5, so nothing delivers this job yet. That is for whoever owns the stack_cubes program, not a camera or cable problem."
+  ],
+  "next": "Operator: ask whoever owns the stack_cubes program why it built two towers and said DONE 5/5 (where the cubes must be, or what to change), fix that, spread the five cubes inside cam1's view again, and ask the agent to rehearse once more. Nothing is counted until a rehearsal is delivered.",
+  "ask": [
+    "Where was stack_cubes taught to find the cubes, and is it meant to build one tower of all five? From five cubes spread inside cam1's view it built two towers (three high and two high) and said DONE 5/5."
+  ],
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": "after the rehearsal",
+      "view": "overhead",
+      "file": "01-after-the-rehearsal-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/scratch/after-rehearsal/cam1.jpg",
+      "sha256": "e6c43598d7bee637799150596adfd35da63e5bb75d269ccb2a6638ed96e82a7c",
+      "file_time_utc": "2026-12-20T19:27:02+00:00"
+    },
+    {
+      "when": "after the rehearsal",
+      "view": "side",
+      "file": "02-after-the-rehearsal-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/scratch/after-rehearsal/cam2.jpg",
+      "sha256": "4d7e9fb13b054f06f1f4f1bca10c210d069c865d480d18144d2a8810e74b7e90",
+      "file_time_utc": "2026-12-20T19:27:02+00:00"
+    },
+    {
+      "when": "after the rehearsal",
+      "view": "corner",
+      "file": "03-after-the-rehearsal-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/scratch/after-rehearsal/cam3.jpg",
+      "sha256": "4083fd27d627b18d2c68f7e7ec53aaf9e85108fd2cdd0f67885f4cb6f3992725",
+      "file_time_utc": "2026-12-20T19:27:02+00:00"
+    }
+  ],
+  "id": "station-20261220T192713Z",
+  "recorded_utc": "2026-12-20T19:27:13.327+00:00",
+  "notes": []
+}

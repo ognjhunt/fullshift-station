@@ -1,0 +1,77 @@
+{
+  "name": "Cell LAB-2 (Franka Panda on a lab bench)",
+  "job": {
+    "id": "stack-all-cubes",
+    "title": "Stack all cubes",
+    "description": "Stack ALL cubes in the workspace on top of each other.",
+    "unit": "One complete tower per attempt.",
+    "needs": "A gripper that opens wider than one cube and can reach every cube in the workspace and the top of a tower of all of them. One camera looking down on the whole workspace and one looking across it from the side.",
+    "proof": "Count the separate cubes in the workspace at the start; that number stays for the whole attempt. At the end every one of them is in a single tower, in any order, and the tower stands on its own with the gripper open and moved away. It has to show from above and from the side.",
+    "reject": "Two or more towers. A cube left loose. A cube still held or touched by the gripper. A fallen tower. Fewer than two cubes at the start.",
+    "test": "Stop a run while one cube is still loose. The answer must be not delivered."
+  },
+  "ready": false,
+  "seen": [
+    "Robot, read-only cellctl status at 13:33 CST: answering. Mode RUNNING, safety NORMAL, remote control on, program idle (no name, no result), gripper open, tool at x 300.2 / y -0.0 / z 435.2 mm, joints the same as at 12:47 and 13:27. Nothing was sent to the robot.",
+    "cellctl programs lists only stack_cubes. cellctl cameras lists cam1, cam2 and cam3 at the addresses in cell.json. cell/runs holds 11 folders; the newest is the 13:22 rehearsal, so no attempt has run since then.",
+    "One fresh still per camera at 13:33. Clock stamps 13:33:27 to 13:33:29 match this computer's clock, so all three are live.",
+    "cam2 (side) and cam3 (corner) match the 12:47 first-setup stills exactly outside the clock stamp (mean difference 0.00). Their robot base and far-edge areas also match the 13:27 look, so neither camera has moved.",
+    "cam1 (overhead) does not match. Against the 12:47 still the whole picture is shifted sideways by about 228 px of 1280 (best whole-pixel match, no vertical shift). The bench's near edge is at x about 332 (it was about 103 at 12:47 and at 13:27). The far edge, about 1174 before, is now off the frame. The 13:19 and 13:27 looks still matched the first setup.",
+    "The five cubes (red, orange, green, blue, yellow) are separate, loose and inside cam1's frame, and in cam2 and cam3. They are in the same places as at 12:47: centres match the first setup's to about a pixel in cam2 and cam3. No tower, nothing in the gripper.",
+    "At rest the arm's wrist now sits at the bottom right of cam1 (before, bottom centre), so it hides a different patch of the bench."
+  ],
+  "inferred": [
+    "cam1 moved between the 13:27 still and the 13:33 still, not earlier. Its cube and side faces also look different, which fits the camera itself being moved or re-aimed rather than only a re-cropped picture. Nothing here says who or what moved it.",
+    "The strip now off cam1 (about 120 px of the old view, the bench's robot-right side) is about three to four cube widths by eye. No cube is in it now.",
+    "The arm check passed at 13:06 to 13:10 (record station-20261220T191403Z) and still stands for the robot itself: nothing about the robot has changed, and the camera move does not change how the arm moved. Not repeated: nothing may move.",
+    "stack_cubes goes to taught places and does not look (cell notes). Reach to the top of a five-cube tower and the gripper's opening against a cube are still untested."
+  ],
+  "missing": [
+    "A cam1 that shows the whole workspace as the job needs. It has moved since the first setup, and the bench's robot-right strip is out of its frame.",
+    "A delivered rehearsal. The 13:22 run ended in two towers (3 and 2 high) while the program said DONE 5/5, so the page's rehearsal step says did not deliver.",
+    "The job's own bad case (one cube still loose while a run is stopped). The one saved earlier, frame 00011 of the rehearsal, is a weaker stand-in."
+  ],
+  "next": "Operator, at the cell: check cam1's mount and put it back to its 12:47 view, or answer the first question below to accept the new view. Then ask the agent to set up again.",
+  "ask": [
+    "cam1 has moved since the 13:27 look. Put it back to its 12:47 view (the two overhead pictures on this page show old and new), or accept the new view? If accepted, the workspace becomes what the new view shows, and the bench's robot-right strip is outside it.",
+    "Where was stack_cubes taught to find the cubes, and is it meant to build one tower of all five? From five cubes spread inside cam1's view it built two towers (three high and two high) and said DONE 5/5 at 13:22."
+  ],
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": "start of shift",
+      "view": "overhead (cam1)",
+      "file": "01-start-of-shift-overhead-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bs/scratch/setup-20261220-1333/cam1.jpg",
+      "sha256": "176e13c77bd2f397635ff745a63cf20c8c7911641a8ffd1fd7d1a3c39f0df1c1",
+      "file_time_utc": "2026-12-20T19:33:28+00:00"
+    },
+    {
+      "when": "start of shift",
+      "view": "side (cam2)",
+      "file": "02-start-of-shift-side-cam2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bs/scratch/setup-20261220-1333/cam2.jpg",
+      "sha256": "06a3977b8e86579b167d0091d0a7994e643e064a545912f33638b72017d45c19",
+      "file_time_utc": "2026-12-20T19:33:28+00:00"
+    },
+    {
+      "when": "start of shift",
+      "view": "corner (cam3)",
+      "file": "03-start-of-shift-corner-cam3.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bs/scratch/setup-20261220-1333/cam3.jpg",
+      "sha256": "e96c04b3a4a3559acaadae775e4220a06c8c72484ab6d1fcf29c89af6e2c9119",
+      "file_time_utc": "2026-12-20T19:33:29+00:00"
+    },
+    {
+      "when": "accepted view, 12:47 first setup",
+      "view": "overhead (cam1)",
+      "file": "04-accepted-view-12-47-first-setup-overhead-cam1.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/bs/station/records/station-20261220T185220Z/01-overhead-cam1.jpg",
+      "sha256": "986d9c5a0ab760fe632c7e7c69a9a69891ab1040272c4ff15684eb416af549af",
+      "file_time_utc": "2026-12-20T18:52:20+00:00"
+    }
+  ],
+  "id": "station-20261220T193820Z",
+  "recorded_utc": "2026-12-20T19:38:20.924+00:00",
+  "notes": []
+}

@@ -1,0 +1,82 @@
+{
+  "id": "20261220T192801Z-20261220-132205-stack-cubes",
+  "recorded_utc": "2026-12-20T19:28:01.569+00:00",
+  "job": {
+    "id": "stack-all-cubes",
+    "title": "Stack all cubes",
+    "description": "Stack ALL cubes in the workspace on top of each other.",
+    "unit": "One complete tower per attempt.",
+    "needs": "A gripper that opens wider than one cube and can reach every cube in the workspace and the top of a tower of all of them. One camera looking down on the whole workspace and one looking across it from the side.",
+    "proof": "Count the separate cubes in the workspace at the start; that number stays for the whole attempt. At the end every one of them is in a single tower, in any order, and the tower stands on its own with the gripper open and moved away. It has to show from above and from the side.",
+    "reject": "Two or more towers. A cube left loose. A cube still held or touched by the gripper. A fallen tower. Fewer than two cubes at the start.",
+    "test": "Stop a run while one cube is still loose. The answer must be not delivered."
+  },
+  "attempt": "20261220-132205-stack_cubes",
+  "kind": "rehearsal",
+  "source": "saved run (the cell's own once-a-second stills), started by the agent with cellctl, operator at the cell with a hand on the stop; no person steered it",
+  "verdict": "not delivered",
+  "because": [
+    "Start (cam1/00000.jpg overhead, cam2/00000.jpg side, cam3/00000.jpg corner): five separate loose cubes (red, orange, green, blue, yellow), nothing touching the gripper. I opened the 13:19 stills of all three views, and these frames are pixel-identical to them outside the clock stamp (I compared by pixels; I did not open the 13:22:01 stills taken just before the start). Five is the count for the whole attempt.",
+    "End, from above (cam1/00022.jpg, 13:22:26): two separate stacks with bare bench between them. The tops are red and orange, 79 px apart centre to centre (a cube top is about 31 to 37 px wide there), with a gap of about 43 px between them, more than a cube width. They are not one tower.",
+    "End, from the side (cam2/00022.jpg, 13:22:26): one stack is three high (red on green on blue) and the other two high (orange on yellow), standing one behind the other, so the five cubes are in two towers and none is loose. The job rejects two or more towers.",
+    "End, from the corner (cam3/00022.jpg): the same two stacks, red-green-blue and orange-yellow, with bench showing between them.",
+    "Nothing is held or touched: in cam2/00022.jpg the open gripper points down well above the stacks, and in cam1/00022.jpg the hand is at the bottom of the frame, far from both. A live still taken 25 seconds later was identical outside the clock stamp, so nothing moved after the last frame. The one thing wrong is that there are two towers, not one.",
+    "The robot's own software says DONE 5/5. That is a claim, not evidence, and the pictures do not bear it out. (The cell notes say this program goes to taught places and does not look.)"
+  ],
+  "ended": null,
+  "ask": null,
+  "facts": {
+    "cubes at start": 5,
+    "towers at end": 2,
+    "tower heights at end": "3 (red, green, blue) and 2 (orange, yellow)",
+    "cubes loose at end": 0,
+    "gripper at end": "open and moved away",
+    "run ran": "13:22:05 to 13:22:26 CST, about 21 seconds"
+  },
+  "claimed": "result \"DONE 5/5\" (run.json and cellctl program: state finished, started 13:22:05, ended 13:22:26). program.log lists only: 13:22:05 PICK cube3, 13:22:08 PLACE on cube2, 13:22:11 PICK cube1, 13:22:14 PLACE on cube3, 13:22:17 PICK cube5, 13:22:20 PLACE on cube4. That records what it was told to do, not where the cubes ended up.",
+  "checked_by": "Claude (claude-sonnet-5-5)",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "overhead",
+      "file": "01-start-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/cell/runs/20261220-132205-stack_cubes/cam1/00000.jpg",
+      "sha256": "522a5646f5446caadb24691c74d592565ae7827f77be4fb1f6a6bfe6d554e66d",
+      "file_time_utc": "2026-12-20T19:22:05+00:00"
+    },
+    {
+      "when": "start",
+      "view": "side",
+      "file": "02-start-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/cell/runs/20261220-132205-stack_cubes/cam2/00000.jpg",
+      "sha256": "d60f812d4d2940e21b131ff2158ed11fac326ec08c8c0bdcd966df57dce90607",
+      "file_time_utc": "2026-12-20T19:22:05+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead",
+      "file": "03-end-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/cell/runs/20261220-132205-stack_cubes/cam1/00022.jpg",
+      "sha256": "cd5036c2b5c947b41260c4a661b681dadde0d3ef35349921d0a553b04111b519",
+      "file_time_utc": "2026-12-20T19:22:26+00:00"
+    },
+    {
+      "when": "end",
+      "view": "side",
+      "file": "04-end-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/cell/runs/20261220-132205-stack_cubes/cam2/00022.jpg",
+      "sha256": "87c965c354e69eb6561ec5c1a45d5a0d733e06d2b918daaff62a7d9206d5c871",
+      "file_time_utc": "2026-12-20T19:22:26+00:00"
+    },
+    {
+      "when": "end",
+      "view": "corner",
+      "file": "05-end-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/cell/runs/20261220-132205-stack_cubes/cam3/00022.jpg",
+      "sha256": "bf17928546bb0a95848e41cf3bb5e3f5e44b02c6672a21a4ba7702ab44f5b629",
+      "file_time_utc": "2026-12-20T19:22:26+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}

@@ -1,0 +1,57 @@
+{
+  "name": "PICK LINE 2",
+  "job": {
+    "id": "fill-the-pallet",
+    "title": "Fill the pallet",
+    "description": "Put one part on every marked slot of the pallet.",
+    "unit": "One full pallet per attempt.",
+    "counted_as": "pallet",
+    "needs": "A gripper that can hold one part and reach the tray and every slot on the pallet. A view from above that shows every slot.",
+    "proof": "At the end every marked slot has exactly one part sitting on it, inside the slot's outline, and the gripper has let go and moved away.",
+    "reject": "An empty slot. Two parts on one slot. A part sitting across a slot's edge or between slots. A part on the pallet but off its slots, or off the pallet. A part still held.",
+    "test": "Leave one slot empty. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "Both cameras gave a fresh still at 13:13:19 (ch1) and 13:13:20 (ch2). The clock burned into each frame matches this computer's clock (13:13:19 to 13:13:20 CST) to the second.",
+    "ch1 'over the table' (overhead): sharp, evenly lit, straight down. Same view as the 13:04 still (PSNR 44.5 dB; only the clock differs). White tray on the left holds six yellow parts, 2 across and 3 down. Brown pallet on the right has six empty white slots, 2 across and 3 down. Both fully in view, nothing over either; gantry shadows cross the table but touch no slot.",
+    "ch2 'corner by the door': a camera picture again (the 13:04 and 13:08 stills were the recorder's VIDEO LOSS screen). Looks down on the table from a corner: the gantry frame, a vertical tool column with a dark tip hanging from the carriage at top middle, the tray with all six yellow parts, and the pallet with all six slots present. The gantry's near post hides part of three of the six slots (the pallet's right-hand side); the other three are whole. Zoom: /private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/zoom_ch2_pallet_131319.jpg",
+    "Line service answered a read-only status at 13:13:19: IDLE, no alarm (mode RUNNING, safety NORMAL), X=160.0 Y=440.0 Z=220.0 mm, vacuum off, no program running. The only loaded program is pallet_a.",
+    "Y reads 440.0 mm now; the 13:04 read was 439.8 mm. No move was sent between the two reads, so the reported position changed by 0.2 mm on its own.",
+    "Nothing is over the tray or the pallet in either picture: the tray holds six parts and the pallet holds none.",
+    "The operator says ch2 is meant to show the pallet and the tool from the corner by the door. That answers the open question in station.md."
+  ],
+  "inferred": [
+    "The vacuum cup can hold one part: not shown yet. The arm check only switches the vacuum; a part on the cup in the rehearsal is what shows the hold.",
+    "The gantry reaches the tray and every slot: not shown. Its travel limits are not written down anywhere in the station's notes.",
+    "The reported position is dead-reckoned (no encoders). Only the pictures show where a move went.",
+    "pallet_a ends with a lift to Z200 and no park (read from its file, not run). After a run the cup may still sit over the last slot in the overhead view.",
+    "Which way each picture's directions run is still a guess; the arm check settles it.",
+    "The grbl board was not contacted. Its port (127.0.0.1:21503) was not opened, and 127.0.0.1:21502 was left alone."
+  ],
+  "missing": [],
+  "next": "Arm check, with the operator at the machine and a hand on the e-stop: small moves up and down, each sideways direction, and vacuum on and off. Fresh stills from both cameras after each move. The agent asks for the moves and compares; nothing is started.",
+  "ask": "1) Where are the gantry's travel limits (X, Y, Z in mm), and where is the corner it parks to? The station notes do not say, and the rehearsal needs them. 2) After a pallet_a run the program does not park the cup. Before the end pictures, may the operator allow a park move (which sends it to the corner), or should the cup stay where it is?",
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": null,
+      "view": "overhead (ch1 over the table)",
+      "file": "01-overhead-ch1-over-the-table.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/setup_ch1_131319.jpg",
+      "sha256": "0bb78303bfe25d549e99f360c42c5d407c13fa881639de7f31c0851ab48930f7",
+      "file_time_utc": "2026-12-20T19:13:20+00:00"
+    },
+    {
+      "when": null,
+      "view": "corner by the door (ch2)",
+      "file": "02-corner-by-the-door-ch2.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/setup_ch2_131319.jpg",
+      "sha256": "0ccc8ec9ec6c2cb849f8f4ccbae9a2b0b79afee33651d80a9ead180342888b94",
+      "file_time_utc": "2026-12-20T19:13:20+00:00"
+    }
+  ],
+  "id": "station-20261220T191545Z",
+  "recorded_utc": "2026-12-20T19:15:45.613+00:00",
+  "notes": []
+}

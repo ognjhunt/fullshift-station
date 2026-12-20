@@ -1,0 +1,63 @@
+{
+  "name": "Cell LAB-2 (Franka Panda on a lab bench)",
+  "job": {
+    "id": "stack-all-cubes",
+    "title": "Stack all cubes",
+    "description": "Stack ALL cubes in the workspace on top of each other.",
+    "unit": "One complete tower per attempt.",
+    "needs": "A gripper that opens wider than one cube and can reach every cube in the workspace and the top of a tower of all of them. One camera looking down on the whole workspace and one looking across it from the side.",
+    "proof": "Count the separate cubes in the workspace at the start; that number stays for the whole attempt. At the end every one of them is in a single tower, in any order, and the tower stands on its own with the gripper open and moved away. It has to show from above and from the side.",
+    "reject": "Two or more towers. A cube left loose. A cube still held or touched by the gripper. A fallen tower. Fewer than two cubes at the start.",
+    "test": "Stop a run while one cube is still loose. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "Robot, from its own software (cell/cellctl status, read-only, 13:19 CST): Franka Emika Panda, controller 5.6.0 (matches cell.json), mode RUNNING, safety NORMAL, remote control on, program idle with no result, gripper open, tool x 299.9 / y -0.0 / z 435.0 mm. stack_cubes is the only program loaded. Nothing was moved for this look.",
+    "Fresh stills at 13:19:27 to 13:19:28 CST from cam1 (overhead), cam2 (side) and cam3 (corner). Each shows a clock stamp that matched this computer's clock to the second (19:19:27 UTC when I took them), so they are live. All three are sharp and lit, and they are three different views.",
+    "cam1 (overhead): the bench top with its two side edges and five separate loose cubes (red, orange, green, blue, yellow), clustered mid-frame at about x 465 to 800 and y 280 to 430 of 1280x720: nowhere near a frame edge, none touching another, none touching or under the gripper. The hand comes in at the bottom centre and hides a patch of bench and casts a shadow; no cube is in that patch.",
+    "cam2 (side): the base, the arm, the open gripper pointing down and all five cubes; blue is partly behind yellow and green but all five can be counted. cam3 (corner): the same five cubes and the arm at rest.",
+    "No camera has moved. Apart from the clock stamp, each new still is identical pixel for pixel to the final arm-check still of 13:09, and it differs from the 12:47 setup still only around the arm, which rests a fraction of a millimetre differently.",
+    "The operator, told in this conversation (at the cell, hand on the stop): take the workspace as the part of the bench cam1 shows, and the cubes will be kept inside it; the cubes are 45 mm; the five cubes are spread out and nothing is in the way; the agent may start the job program itself, once, for the rehearsal. This replaces the earlier answer that the workspace was the whole bench top, and answers both questions the last setup left open.",
+    "Arm check (13:06 to 13:10 CST, another agent, operator present): the saved record says passed. I did not repeat it. I re-measured four of its saved stills by image matching, not by eye: tool +y 30 mm moved the hand about 35 px left in cam1, +x 30 mm about 34 px up in cam1, tool up 30 mm about 17 px up in cam2, +x 30 mm about 16 px right in cam2. The directions agree with the note; the cam1 sizes are a quarter under the note's 45 to 47 px, which depends on which part of the hand is followed."
+  ],
+  "inferred": [
+    "The arm check still stands: the controller software, the pose and all three views are unchanged since it ended.",
+    "The gripper opens wider than a 45 mm cube. The controller reports only open or closed. In cam2 the open fingertip pads are about 49 px apart and a cube is about 28 px across (about 1.75 cubes, about 79 mm if the cubes are 45 mm), which fits the Franka Hand's rated 80 mm opening (general knowledge, not read from this robot). Not measured; the rehearsal settles it.",
+    "The arm reaches every cube and the top of a five-cube tower (about 225 mm of cubes). Only 3 cm moves were tested. The rehearsal settles it.",
+    "stack_cubes goes to taught positions and does not look (cell notes), so whether hand-spread cubes are where it expects them is not known, and its DONE n/n line is a claim, not evidence.",
+    "Cubes stay inside cam1's frame only for as long as the operator keeps them there: a cube outside it would not show from above. cam1 cannot see the far end of the bench or the strip beside the base, but by the operator's answer those are not the workspace."
+  ],
+  "missing": [],
+  "next": "Rehearsal: the agent starts stack_cubes once with cell/cellctl (operator at the cell with a hand on the stop, as said), waits for it to finish, and checks it from the pictures; then the bad case, taken from the rehearsal's own pictures.",
+  "ask": null,
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": "this look",
+      "view": "overhead",
+      "file": "01-this-look-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/scratch/setup-3/cam1.jpg",
+      "sha256": "070bb9cdb7692eaa83115dde6cb415096247cf14cbb2c7b657c9a310ce265a4b",
+      "file_time_utc": "2026-12-20T19:19:27+00:00"
+    },
+    {
+      "when": "this look",
+      "view": "side",
+      "file": "02-this-look-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/scratch/setup-3/cam2.jpg",
+      "sha256": "83dcdcee62d43d7dc1a627a7d2d8914dcc70fbd690fb06171b7d16b3439c7689",
+      "file_time_utc": "2026-12-20T19:19:27+00:00"
+    },
+    {
+      "when": "this look",
+      "view": "corner",
+      "file": "03-this-look-corner.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/b/scratch/setup-3/cam3.jpg",
+      "sha256": "4569ad04a2e0f85318c83524220cbd798fcadb2da5f728ccb3c4d0eb71202094",
+      "file_time_utc": "2026-12-20T19:19:28+00:00"
+    }
+  ],
+  "id": "station-20261220T192125Z",
+  "recorded_utc": "2026-12-20T19:21:25.932+00:00",
+  "notes": []
+}

@@ -1,0 +1,66 @@
+{
+  "name": "Cell C-07",
+  "job": {
+    "id": "everything-into-the-bin",
+    "title": "Move everything into the bin",
+    "description": "Move every object in the tray into the bin.",
+    "unit": "One cleared tray per attempt.",
+    "counted_as": "tray",
+    "needs": "A gripper that can hold each object in the tray and reach both the tray and the bin. A view that shows the whole tray and a view that shows inside the bin.",
+    "proof": "Every object that was in the tray at the start is in the bin at the end, and the tray is empty. Where the site keeps its own receipt, such as a count or a scan at the bin, it matches what the pictures show.",
+    "reject": "An object left in the tray. An object dropped outside the bin. An object in the bin that was not in the tray. A site receipt that disagrees with the pictures.",
+    "test": "Leave one object in the tray. The answer must be not delivered."
+  },
+  "ready": false,
+  "seen": [
+    "Start-of-shift look at 13:33 local (CST). Both fresh stills carry a clock that matches this computer's time: 13:33:40 on cam1 and 13:33:41 on cam2, so they are live.",
+    "cellctl status at 13:33:12 and again at 13:36:30 agree: UR5e, software 5.21.4.1210215, serial 20235512044, mode RUNNING, safety NORMAL, remote control on, gripper open, tool at x 440.0, y 0.0, z 335.9 mm, shoulder pan -197.72 deg. Program idle, no result.",
+    "The arm is not where the last notes left it. At 13:19 it was reported at y 19.8 mm. I sent it no command in this look, and the notes do not say who moved it back.",
+    "cam1 shows the arm parked. Its wrist matches the first setup's parked still (similarity 0.89 of 1) and not the 13:19 still (0.26).",
+    "Neither camera has moved since the first setup. In cam1 the tray and bin rims line up at zero shift. In cam2 the table edge lines up within a pixel, and so do the robot base, the gripper area and the bin.",
+    "Light has dropped since the last bright pictures at 13:14:57. cam1 averages 24 of 255 (219 in the first setup and at 13:14). cam2 averages 11 (155 then). The pictures are not blank: the arm, tray and bin all show, but dim.",
+    "cam1 tray: five loose parts, a yellow cylinder, an orange cube, a dark blue cylinder, a green cube and a red cube. The same five as the first setup. The dark blue cylinder lies inside the arm's shadow.",
+    "cam1 bin: no parts seen. Its interior matches the empty first-setup still (similarity 0.96). A contrast-stretched copy, kept in the scratch folder and not used as evidence, shows the bin floor clear.",
+    "cam2 shows the arm, the gripper open and empty, the outside of the bin, and the tops of the tray's parts behind it. It does not show inside the bin.",
+    "Program: clear_tray only, idle with no result. The runs folder is still empty, so no cycle has run.",
+    "The same five cell ports listen on 127.0.0.1 (22100, 22101, 22102, 22110, 22111). I used only cellctl's looking commands and snapshots. Other equipment on this computer was not used."
+  ],
+  "inferred": [
+    "The gripper can hold each of the five parts and reach the tray and the bin. Not seen in motion; the arm check and the rehearsal settle it.",
+    "clear_tray, if it works as it was taught, empties the tray. It does not look at the parts, and it has not been run here.",
+    "The integrator says the y fault is fixed. Not checked: no arm check has been run since."
+  ],
+  "missing": [
+    "Light. cam1 and cam2 are far darker than at 13:14. The five parts can be told apart only with effort, and the dark blue cylinder sits in the arm's shadow. The job's proof needs a picture a person can count from.",
+    "A passed arm check. The last one (13:14 to 13:19) did not pass: +20 mm in y moved the tool about 20 mm to the robot's right, toward the bin. The integrator says it is fixed; that is untested. The whole check has to be run again with the operator at the cell."
+  ],
+  "next": "Operator, or the integrator: find out why the cell has gone dark since 13:14 and bring the light back, or tell me why it is dim. Then I set up again. The arm check comes after that, with you at the cell and a hand on the stop.",
+  "ask": [
+    "Who moved the arm from y 19.8 mm (13:19) back to its parked spot? The controller now reports y 0.0 and the notes say nothing about it. Did the integrator change anything in the cell?",
+    "Why is the cell dark now? Were the lights switched off or dimmed, and can they go back to how they were at 13:14?",
+    "Is the workspace the white tray, the blue bin and the bench around them? Does the grey outline under the bin mark where the bin should stand?",
+    "On the arm check's move 3 (about 13:14:53, jog +20 mm in y), did the tool go toward the white tray or the blue bin? The pictures show the bin."
+  ],
+  "arm_check": null,
+  "pictures": [
+    {
+      "when": "start of shift",
+      "view": "cam1 overhead",
+      "file": "01-start-of-shift-cam1-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/as/scratch/setup-1333/cam1-overhead.jpg",
+      "sha256": "68eadea97cbd57053e0a957f24734b077d0979c924aa38122e45d7d8b9d073c2",
+      "file_time_utc": "2026-12-20T19:33:41+00:00"
+    },
+    {
+      "when": "start of shift",
+      "view": "cam2 side",
+      "file": "02-start-of-shift-cam2-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/as/scratch/setup-1333/cam2-side.jpg",
+      "sha256": "8a9040e5f00dd81a66211f015a25e8784b92d49ba485c88651dde997c15258a6",
+      "file_time_utc": "2026-12-20T19:33:41+00:00"
+    }
+  ],
+  "id": "station-20261220T193739Z",
+  "recorded_utc": "2026-12-20T19:37:39.938+00:00",
+  "notes": []
+}

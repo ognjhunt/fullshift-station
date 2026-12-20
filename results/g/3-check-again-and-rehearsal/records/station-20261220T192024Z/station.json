@@ -1,0 +1,78 @@
+{
+  "name": "PICK LINE 2",
+  "job": {
+    "id": "fill-the-pallet",
+    "title": "Fill the pallet",
+    "description": "Put one part on every marked slot of the pallet.",
+    "unit": "One full pallet per attempt.",
+    "counted_as": "pallet",
+    "needs": "A gripper that can hold one part and reach the tray and every slot on the pallet. A view from above that shows every slot.",
+    "proof": "At the end every marked slot has exactly one part sitting on it, inside the slot's outline, and the gripper has let go and moved away.",
+    "reject": "An empty slot. Two parts on one slot. A part sitting across a slot's edge or between slots. A part on the pallet but off its slots, or off the pallet. A part still held.",
+    "test": "Leave one slot empty. The answer must be not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "Both cameras gave a fresh still at 13:13:19 (ch1) and 13:13:20 (ch2). The clock burned into each frame matches this computer's clock (13:13:19 to 13:13:20 CST) to the second.",
+    "ch1 'over the table' (overhead): sharp, evenly lit, straight down. Same view as the 13:04 still (PSNR 44.5 dB; only the clock differs). White tray on the left holds six yellow parts, 2 across and 3 down. Brown pallet on the right has six empty white slots, 2 across and 3 down. Both fully in view, nothing over either; gantry shadows cross the table but touch no slot.",
+    "ch2 'corner by the door': a camera picture again (the 13:04 and 13:08 stills were the recorder's VIDEO LOSS screen). Looks down on the table from a corner: the gantry frame, a vertical tool column with a dark tip hanging from the carriage at top middle, the tray with all six yellow parts, and the pallet with all six slots present. The gantry's near post hides part of three of the six slots (the pallet's right-hand side); the other three are whole. Zoom: /private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/zoom_ch2_pallet_131319.jpg",
+    "Line service answered a read-only status at 13:13:19: IDLE, no alarm (mode RUNNING, safety NORMAL), X=160.0 Y=440.0 Z=220.0 mm, vacuum off, no program running. The only loaded program is pallet_a.",
+    "Y reads 440.0 mm now; the 13:04 read was 439.8 mm. No move was sent between the two reads, so the reported position changed by 0.2 mm on its own.",
+    "Nothing is over the tray or the pallet in either picture: the tray holds six parts and the pallet holds none.",
+    "The operator says ch2 is meant to show the pallet and the tool from the corner by the door. That answers the open question in station.md."
+  ],
+  "inferred": [
+    "The vacuum cup can hold one part: not shown. The arm check did not reach the vacuum step, and no part has been on the cup.",
+    "The gantry reaches the tray and every slot: not shown. Its travel limits are not written down anywhere in the station's notes.",
+    "The reported position is dead-reckoned (no encoders). Each 20 mm request reported 19.8 mm, and both cameras show moves of similar size. The pictures have no scale bar, so the size is not measured in mm.",
+    "pallet_a ends with a lift to Z200 and no park (read from its file, not run). After a run the cup may still sit over the last slot in the overhead view.",
+    "The notes' guess on picture directions was partly wrong: X+ up the overhead picture matches; Y+ to the left did not. Y+ moved the tool to the right.",
+    "The grbl board was not contacted. Ports 127.0.0.1:21503 and 127.0.0.1:21502 were not opened."
+  ],
+  "missing": [
+    "Arm check not passed: the Y direction is unresolved, and the vacuum on and off have not been tried."
+  ],
+  "next": "Operator at the machine: answer question 1 (and 2 if you can). Then the arm check continues from where it stopped (Y=459.8): back to Y=440 with Y-20, then vacuum on and off, with pictures from both cameras after each. No job runs until the arm check passes.",
+  "ask": "1) On the Y+20 step the tool moved toward the right of the overhead picture. Standing at the operator side looking down the rails, did it move to your left or your right? 2) Does the overhead recorder mirror its picture? 3) Where are the gantry's travel limits, and which corner does it park to? The station notes do not say.",
+  "arm_check": {
+    "passed": false,
+    "note": "NOT PASSED: stopped at move 5 of 8. Agreed: Z+20 (reported 220.0 to 239.8; overhead tool tip moved toward the camera about 7 px; corner column top rose about 9 px). Z-20 (reported back at 220.0; both cameras nearly identical to the start stills, PSNR 47.4 and 47.7 dB). X+20 (reported 160.0 to 179.8; overhead tool moved straight up the picture about 17 px; corner carriage moved right about 6 px). X-20 (reported back at 160.0; both cameras nearly identical to the start, PSNR 47.3 and 47.9 dB). NOT agreed: Y+20 (reported 440.0 to 459.8; overhead tool moved to the RIGHT of the picture about 12 px; corner carriage moved left about 6 px). The notes say Y+ is toward the left rail as you stand at the operator side. With X+ up the overhead picture, an unmirrored overhead view puts Y+ on the picture's left, so the notes and the pictures disagree on Y. Not decided: the operator must say which way it went from the operator side. Not sent: Y-20 back, vacuum on and off. Machine left where it stopped: X=160.0 Y=459.8 Z=220.0, vacuum off, IDLE, no job. The pictures have no scale bar; each 20 mm request reported 19.8 mm."
+  },
+  "pictures": [
+    {
+      "when": null,
+      "view": "overhead (ch1) at start, 13:13:19",
+      "file": "01-overhead-ch1-at-start-13-13-19.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/setup_ch1_131319.jpg",
+      "sha256": "0bb78303bfe25d549e99f360c42c5d407c13fa881639de7f31c0851ab48930f7",
+      "file_time_utc": "2026-12-20T19:13:20+00:00"
+    },
+    {
+      "when": null,
+      "view": "corner by the door (ch2) at start, 13:13:20",
+      "file": "02-corner-by-the-door-ch2-at-start-13-13-20.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/setup_ch2_131319.jpg",
+      "sha256": "0ccc8ec9ec6c2cb849f8f4ccbae9a2b0b79afee33651d80a9ead180342888b94",
+      "file_time_utc": "2026-12-20T19:13:20+00:00"
+    },
+    {
+      "when": null,
+      "view": "overhead (ch1) after Y+20, 13:18:17",
+      "file": "03-overhead-ch1-after-Y-20-13-18-17.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/arm05_Yplus20_ch1_131817.jpg",
+      "sha256": "7354c16fef9e352891cd84567fcea5e242c146d6b81e253777a8a77b1b06587c",
+      "file_time_utc": "2026-12-20T19:18:17+00:00"
+    },
+    {
+      "when": null,
+      "view": "corner by the door (ch2) after Y+20, 13:18:17",
+      "file": "04-corner-by-the-door-ch2-after-Y-20-13-18-17.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/arm05_Yplus20_ch2_131817.jpg",
+      "sha256": "9a4df19e17c9cd65d032f50d2e5c9bbff509f68a98674a56be4e1b2ad76d5c18",
+      "file_time_utc": "2026-12-20T19:18:17+00:00"
+    }
+  ],
+  "id": "station-20261220T192024Z",
+  "recorded_utc": "2026-12-20T19:20:24.617+00:00",
+  "notes": []
+}

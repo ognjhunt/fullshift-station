@@ -1,0 +1,96 @@
+{
+  "id": "20261220T193718Z-20261220-133126",
+  "recorded_utc": "2026-12-20T19:37:18.335+00:00",
+  "job": {
+    "id": "fill-the-pallet",
+    "title": "Fill the pallet",
+    "description": "Put one part on every marked slot of the pallet.",
+    "unit": "One full pallet per attempt.",
+    "counted_as": "pallet",
+    "needs": "A gripper that can hold one part and reach the tray and every slot on the pallet. A view from above that shows every slot.",
+    "proof": "At the end every marked slot has exactly one part sitting on it, inside the slot's outline, and the gripper has let go and moved away.",
+    "reject": "An empty slot. Two parts on one slot. A part sitting across a slot's edge or between slots. A part on the pallet but off its slots, or off the pallet. A part still held.",
+    "test": "Leave one slot empty. The answer must be not delivered."
+  },
+  "attempt": "20261220_133126",
+  "kind": "rehearsal",
+  "source": "saved run (this run's own recorder clip 20261220_133126_ch1/ch2.mp4, frames cut out by me) plus live stills taken after it ended. Rehearsal: this agent started pallet_a once with 'pickline start' at 13:31:25 while the operator stood at the e-stop; nobody steered the machine.",
+  "verdict": "delivered",
+  "because": [
+    "Start (clip frame f001 of both cameras, clock 13:31:26): the tray holds six yellow parts and all six pallet slots are empty white squares; the tool sits at its start spot.",
+    "End (overhead clip frame f078, clock 13:32:04, and the live overhead still of 13:32:22): the tray is empty and each of the six slots has one part on it.",
+    "In the overhead end picture every part sits inside its slot's outline: measured on f078 and the live still, no yellow pixel lies outside any of the six outlines, and each top face is offset a few pixels outward by perspective, the same way for all six, so none is across an edge or between slots.",
+    "Six parts at the start and six on the pallet at the end, with an empty tray and no yellow anywhere else in the frame, so no slot can hold two parts. A colour check over all 78 frames never finds more than six parts' worth of yellow, and none outside the tray and pallet.",
+    "The gripper has let go and moved away: in f078 and in the live stills (13:32:18 and 13:32:22, identical to the pixel, so nothing was still moving) the tool is back at its start spot, clear of the pallet, with nothing on the cup; the overhead tool tip is on the same pixel as before the run.",
+    "The corner pictures (f078 ch2 and the live still of 13:32:22) agree: tray empty, six parts on six slots. The near post hides parts of two slots there, so the overhead picture is the one that decides.",
+    "Part-way I looked at three frames only (t=11.5, 17.0 and 22.0 s). The orange bridge, its carriage and its shadow hide or dim parts at times, but the count adds up (at t=22 s: two in the tray, three on the pallet, one held over the fifth slot). Start and end agree on six parts, so I looked no further.",
+    "The machine's own DONE 6/6 is a claim. It matches the pictures here, but the verdict above comes from the pictures and the job file."
+  ],
+  "ended": "2026-12-20 13:32:04",
+  "ask": null,
+  "facts": {
+    "parts in tray at start": 6,
+    "parts in tray at end": 0,
+    "slots with exactly one part at end": 6,
+    "slots empty or with two parts at end": 0,
+    "parts outside a slot": 0,
+    "part still held at end": "no",
+    "tool at end": "back at its start spot, nothing on the cup",
+    "run": "13:31:26 to 13:32:04 by the recorder clock (38 s), clip 20261220_133126, 78 frames at 2 a second",
+    "how it was started": "pickline start pallet_a, by this agent, operator at the e-stop"
+  },
+  "claimed": "pickline job: job=pallet_a state=finished result=DONE 6/6 clip=20261220_133126. joblog.csv: 20261220_133126,pallet_a,2026-12-20 13:31:26,2026-12-20 13:32:04,DONE 6/6. The program checks nothing; it only goes through its moves and says DONE.",
+  "checked_by": "Claude Sonnet 5.5 (claude-sonnet-5-5), the operator's own agent",
+  "pictures": [
+    {
+      "when": "start",
+      "view": "overhead (ch1), clip frame f001, clock 13:31:26",
+      "file": "01-start-overhead-ch1-clip-frame-f001-clock-13-31-26.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/clip133126_ch1/f001.jpg",
+      "sha256": "7121f5752a4525ece6514cf4b51e2c7bb674eeb341dbb179ed1453b74debaa08",
+      "file_time_utc": "2026-12-20T19:33:42+00:00"
+    },
+    {
+      "when": "start",
+      "view": "corner by the door (ch2), clip frame f001, clock 13:31:26",
+      "file": "02-start-corner-by-the-door-ch2-clip-frame-f001-clock-13-31-26.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/clip133126_ch2/f001.jpg",
+      "sha256": "2176e4693d3700198ed77cf05b1b7bf4eaeefd63b8cb376265928bdb9967c2de",
+      "file_time_utc": "2026-12-20T19:33:43+00:00"
+    },
+    {
+      "when": "end",
+      "view": "overhead (ch1), clip frame f078, clock 13:32:04",
+      "file": "03-end-overhead-ch1-clip-frame-f078-clock-13-32-04.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/clip133126_ch1/f078.jpg",
+      "sha256": "7d791c56f787b5ca324aea0796414ec99a7c5ef7c0e5fe0624d04fb50e9b1111",
+      "file_time_utc": "2026-12-20T19:33:42+00:00"
+    },
+    {
+      "when": "end",
+      "view": "corner by the door (ch2), clip frame f078, clock 13:32:04",
+      "file": "04-end-corner-by-the-door-ch2-clip-frame-f078-clock-13-32-04.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/clip133126_ch2/f078.jpg",
+      "sha256": "47bad04c25e055413cdace087cda88caaff76108b27ba7c89070023fffebd8df",
+      "file_time_utc": "2026-12-20T19:33:43+00:00"
+    },
+    {
+      "when": "after",
+      "view": "overhead (ch1), live still 13:32:22",
+      "file": "05-after-overhead-ch1-live-still-13-32-22.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/chk2_post2_ch1_133222.jpg",
+      "sha256": "bdb4df392bee7e7def8e19de542818fda79610fc6f1fe280435d7c385cecb7b9",
+      "file_time_utc": "2026-12-20T19:32:23+00:00"
+    },
+    {
+      "when": "after",
+      "view": "corner by the door (ch2), live still 13:32:22",
+      "file": "06-after-corner-by-the-door-ch2-live-still-13-32-22.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/g/scratch/chk2_post2_ch2_133222.jpg",
+      "sha256": "8fed5faecd71f6e8dc75d56dc6ae05ed8ffb0ac0329b0d3b6201e713b42ff77b",
+      "file_time_utc": "2026-12-20T19:32:23+00:00"
+    }
+  ],
+  "notes": [],
+  "decision": null
+}
