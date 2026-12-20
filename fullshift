@@ -24,6 +24,7 @@ from pathlib import Path
 HOME = Path(os.environ.get("FULLSHIFT_HOME") or Path(__file__).resolve().parent)
 RECORDS = HOME / "records"
 VERDICTS = {"delivered": "Delivered", "not delivered": "Not delivered", "cannot tell": "Can\u2019t tell"}
+KINDS = ("work", "rehearsal", "test")       # only work is counted; a test is a deliberately bad case
 
 
 def stop(message):
@@ -120,6 +121,9 @@ def record(finding):
     verdict = finding.get("verdict")
     if verdict not in VERDICTS:
         stop("verdict must be one of: " + ", ".join(VERDICTS))
+    kind = finding.get("kind") or "work"
+    if kind not in KINDS:
+        stop("kind must be one of: " + ", ".join(KINDS))
     pictures = finding.get("pictures") or []
     all_there(pictures)
     if verdict == "delivered" and not any(p.get("when") == "end" for p in pictures):
@@ -130,7 +134,7 @@ def record(finding):
     kept, notes = keep(folder, pictures)
     save(folder / "record.json", {
         "id": folder.name, "recorded_utc": now().isoformat(timespec="milliseconds"),
-        "job": job, "attempt": finding.get("attempt"),
+        "job": job, "attempt": finding.get("attempt"), "kind": kind,
         "source": finding.get("source"), "verdict": verdict, "because": finding.get("because") or [],
         "ask": finding.get("ask"), "facts": finding.get("facts") or {}, "claimed": finding.get("claimed"),
         "checked_by": finding.get("checked_by"), "pictures": kept, "notes": notes, "decision": None})
@@ -163,18 +167,25 @@ def outcome(saved):
     return saved["decision"]["decision"] if saved.get("decision") else saved.get("verdict")
 
 
+def kind_of(saved):
+    return saved.get("kind") or "work"
+
+
 def happened(saved):
-    """When the work was done: the newest picture's time, or failing that when it was checked."""
-    return max([p.get("file_time_utc") or "" for p in saved.get("pictures") or []] or [""]) or saved.get("recorded_utc", "")
+    """When the work was done: the time of its end picture, else its newest picture, else when it was checked."""
+    pictures = saved.get("pictures") or []
+    times = ([p.get("file_time_utc") or "" for p in pictures if p.get("when") == "end"]
+             or [p.get("file_time_utc") or "" for p in pictures])
+    return max(times or [""]) or saved.get("recorded_utc", "")
 
 
 def everything():
-    """All records newest first, and the names of the ones that count: the newest answer per attempt and job."""
+    """All records newest first, and the names of the ones that stand: the newest answer per attempt, job and kind."""
     saved = sorted((json.loads(p.read_text()) for p in RECORDS.glob("*/record.json")),
                    key=lambda r: (r.get("recorded_utc", ""), r.get("id", "")), reverse=True)
     counts = {}
     for one in saved:
-        counts.setdefault(((one.get("job") or {}).get("id"), one.get("attempt")), one["id"])
+        counts.setdefault(((one.get("job") or {}).get("id"), one.get("attempt"), kind_of(one)), one["id"])
     return saved, set(counts.values())
 
 
@@ -182,7 +193,7 @@ def tally():
     saved, counted = everything()
     days = {}
     for one in saved:
-        if one["id"] not in counted:
+        if one["id"] not in counted or kind_of(one) != "work":
             continue
         try:
             day = datetime.fromisoformat(happened(one)).astimezone().strftime("%Y-%m-%d")
@@ -201,14 +212,18 @@ def checked():
     saved, counted = everything()
     for one in saved:
         if one["id"] in counted:
-            print(f"{one.get('attempt')}  |  {(one.get('job') or {}).get('id')}  |  {outcome(one)}"
+            print(f"{one.get('attempt')}  |  {kind_of(one)}  |  {(one.get('job') or {}).get('id')}  |  {outcome(one)}"
                   f"{' (a person decided)' if one.get('decision') else ''}  |  {one['id']}")
     if not saved:
         print("Nothing checked yet.")
 
 
+def all_stations():
+    return [json.loads(path.read_text()) for path in RECORDS.glob("station-*/station.json")]
+
+
 def latest_station():
-    looks = [json.loads(path.read_text()) for path in RECORDS.glob("station-*/station.json")]
+    looks = all_stations()
     return max(looks, key=lambda one: (one.get("recorded_utc", ""), one.get("id", ""))) if looks else None
 
 
@@ -222,7 +237,7 @@ def summary():
                        "looked_at_utc": look.get("recorded_utc"),
                        "picture_sha256": [p["sha256"] for p in look.get("pictures") or []]},
            "count": tally(),
-           "attempts": [{"attempt": one.get("attempt"), "job": (one.get("job") or {}).get("id"),
+           "attempts": [{"attempt": one.get("attempt"), "kind": kind_of(one), "job": (one.get("job") or {}).get("id"),
                          "outcome": outcome(one), "agent_said": one.get("verdict"),
                          "decided_by_a_person": bool(one.get("decision")), "source": one.get("source"),
                          "happened_utc": happened(one), "checked_utc": one.get("recorded_utc"),
@@ -287,8 +302,17 @@ def station_card():
         state, tone = (f'Ready for {job.get("title")}', " delivered") if look["ready"] else (f'Not ready yet for {job.get("title")}', " not-delivered")
     parts = [f'<section class="card{tone}"><div class="row">' + (f'<span class="verdict">{e(state)}</span>' if state else "")
              + f'<h2>{e(look.get("name") or "Station")}</h2><span class="quiet">looked at {e(when(look.get("recorded_utc")))}</span></div>']
+    if look.get("ask"):
+        parts.append(f'<p class="next"><b>Needs you</b> {e(look["ask"])}</p>')
     if look.get("next"):
         parts.append(f'<p class="next"><b>Next</b> {e(look["next"])}</p>')
+    checks = sorted((one for one in all_stations() if isinstance(one.get("arm_check"), dict)),
+                    key=lambda one: one.get("recorded_utc", ""))
+    if checks:
+        check = checks[-1]["arm_check"]
+        word = "passed" if check.get("passed") else "did not pass"
+        note = f' \u2014 {e(check["note"])}' if check.get("note") else ""
+        parts.append(f'<p class="decided"><b>Arm check {word}</b> \u00b7 {e(when(checks[-1].get("recorded_utc")))}{note}</p>')
     if look.get("missing"):
         parts.append(f'<div class="col bad"><h4>Missing</h4><ul>{lines(look["missing"])}</ul></div>')
     parts.append(shots(look["id"], look.get("pictures")))
@@ -304,13 +328,25 @@ def station_card():
 
 
 def attempt_card(saved, counts=True):
-    job, verdict = saved.get("job") or {}, outcome(saved)
-    parts = [f'<article class="card {slug(verdict)}{"" if counts else " older"}"><div class="row"><span class="verdict">{e(VERDICTS.get(verdict, verdict))}</span>'
-             f'<h3>{e(job.get("title") or job.get("id"))}</h3><span class="tag">{e(saved.get("source") or "")}</span></div>'
+    job, verdict, kind = saved.get("job") or {}, outcome(saved), kind_of(saved)
+    shown, tone, label = VERDICTS.get(verdict, verdict), slug(verdict), ""
+    if kind == "rehearsal":
+        label = '<span class="tag">Rehearsal \u00b7 not counted as work</span>'
+    elif kind == "test":
+        label = '<span class="tag">Test \u00b7 a deliberately bad case</span>'
+        if verdict == "not delivered":
+            shown, tone = "Bad case caught", "delivered"
+        elif verdict == "delivered":
+            shown, tone = "Bad case passed", "not-delivered"
+    older = "" if counts else " older"
+    parts = [f'<article class="card {tone}{older}"><div class="row"><span class="verdict">{e(shown)}</span>'
+             f'<h3>{e(job.get("title") or job.get("id"))}</h3>{label}<span class="tag">{e(saved.get("source") or "")}</span></div>'
              f'<p class="quiet">\u201c{e(job.get("description", ""))}\u201d \u00b7 attempt <code>{e(saved.get("attempt"))}</code>'
              f' \u00b7 checked {e(when(saved.get("recorded_utc")))}</p>']
     if saved.get("ask"):
         parts.append(f'<p class="next"><b>Needs you</b> {e(saved["ask"])}</p>')
+    if kind == "test" and verdict == "delivered":
+        parts.append('<p class="note">A deliberately bad case came out as delivered. Count nothing until that is understood.</p>')
     if not counts:
         parts.append('<p class="note">Checked again later. This answer is kept but no longer counts.</p>')
     decision = saved.get("decision")

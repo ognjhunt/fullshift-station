@@ -39,14 +39,18 @@ This is the main event the first time an operator plugs everything in, on site o
  "inferred": ["what you believe but did not observe"],
  "missing": ["what this job needs that is not there or not right"],
  "next": "the one thing to do next, and who does it",
+ "ask": null,
+ "arm_check": null,
  "pictures": [{"view": "overhead", "path": "/full/path.jpg"},
               {"view": "side", "path": "/full/path.jpg"}]}
 JSON
 ```
 
+`ask` is one question only the operator can answer, when there is one. `arm_check` is filled in only by a setup that ran the arm check below: `{"passed": true, "note": "which moves agreed"}`. The page keeps showing the latest one.
+
 `ready` means an attempt at this job could start now and be checked. Say `true` only when you have looked at a fresh still from every camera the job relies on, and nothing you know of stops the robot from working. A robot you could not see answering is "listed". It is "responding" once its own software reports it answering, and it "goes where it is told" once it has passed the arm check below. Leave `job` and `ready` out when no job has been chosen yet.
 
-A camera that has moved since the last setup matters only when part of the workspace is now out of view, or when the job's proof depends on exact positions in the picture. Say which. Show the operator the old and the new still; they either put the camera back or accept the new view, and you record which.
+A camera that has moved since the last setup matters only when part of the workspace is now out of view, or when the job's proof depends on exact positions in the picture. Say which. Show the operator the old and the new still and put the choice in `ask`; they either put the camera back or accept the new view. Save their answer as a line in the next setup's `seen`.
 
 ## Checking the arm against the cameras
 
@@ -57,7 +61,7 @@ This is the calibration check: does the robot go where it is told? Do it only wh
 3. Ask for one small move at a time: up first, so nothing is pushed into the table, then down, each sideways direction, forward and back, and the gripper closed and open.
 4. After each move compare three things: what you asked for, what the robot reports, and what a fresh still from each camera shows. They should agree on direction and roughly on size.
 5. Stop at the first move that goes the wrong way, does not happen, or cannot be seen, and send nothing more. That joint or direction is your finding, and it is usually a job for a person.
-6. Save the result with the station setup: which moves agreed and which did not, with the stills.
+6. Save the result with the station setup, in `arm_check`: whether it passed, and which moves agreed and which did not, with the stills.
 
 Repeat it after anything about the robot changes: a repair, a knock, new software. Pictures judged by eye show direction and rough size. They do not measure millimetres.
 
@@ -76,6 +80,7 @@ Repeat it after anything about the robot changes: a repair, a knock, new softwar
 ./fullshift record <<'JSON'
 {"job": "stack-all-cubes",
  "attempt": "the run's name, or a short label you choose",
+ "kind": "work",
  "source": "saved run",
  "verdict": "delivered",
  "because": ["one plain sentence per reason, naming the picture it comes from by the station's own number"],
@@ -90,7 +95,7 @@ Repeat it after anything about the robot changes: a repair, a knock, new softwar
 JSON
 ```
 
-`source` is `"saved run"` or `"live"`. `verdict` is `"delivered"`, `"not delivered"` or `"cannot tell"`. With `"cannot tell"`, put your one question for a person in `ask`. `when` is `"start"` or `"end"`; use another short word, such as `"after"`, for any later picture you also relied on. `facts` is yours to fill with whatever the job turns on.
+`kind` is `"work"`, `"rehearsal"` or `"test"`; only work is counted. `source` says where the pictures came from: `"saved run"`, `"live"`, or both in your own words. `verdict` is `"delivered"`, `"not delivered"` or `"cannot tell"`. With `"cannot tell"`, put your one question for a person in `ask`. `when` is `"start"` or `"end"`; use another short word, such as `"after"`, for any later picture you also relied on. `facts` is yours to fill with whatever the job turns on.
 
 ## Rehearsing the job on site
 
@@ -98,8 +103,8 @@ Before the first real work at a site, and again after anything about the station
 
 1. Set up the station, and pass the arm check. If the setup says "not ready", stop there and give the operator the next step: an attempt made through a blocked camera proves nothing.
 2. The operator's robot software attempts one unit of the job. You do not drive it. You watch for it to finish.
-3. Check that attempt like any other and save the answer, with the word "rehearsal" in the attempt's name so it can be told apart from paid work.
-4. Try the job's `test` once: the deliberately bad case. The answer has to be "not delivered". If a bad case comes out as delivered, say so plainly, and count nothing until that is understood.
+3. Check that attempt like any other and save the answer with `kind` set to `"rehearsal"`, so it is kept apart from paid work.
+4. Try the job's `test` once: the deliberately bad case. If nobody can stage it, use a moment from the rehearsal itself when the job was plainly unfinished, and check those pictures as if the attempt had ended there. Save it with `kind` set to `"test"`. The answer has to be "not delivered". If a bad case comes out as delivered, say so plainly, and count nothing until that is understood.
 
 The station is ready for work when the setup is ready, the arm check passed, one real unit was delivered, and the bad case was caught.
 

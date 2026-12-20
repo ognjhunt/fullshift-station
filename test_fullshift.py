@@ -128,6 +128,36 @@ class Station(unittest.TestCase):
         self.assertEqual(len(self.saved()), 2)                                  # both answers are kept
         self.assertIn("checked again", (self.home / "index.html").read_text().lower())
 
+    def test_rehearsals_and_tests_are_kept_but_never_counted_as_work(self):
+        self.run_it("record", said=self.finding(attempt="run-1"))
+        self.run_it("record", said=self.finding(attempt="run-0", kind="rehearsal"))
+        self.run_it("record", said=self.finding(attempt="run-0", kind="test", verdict="not delivered"))
+        day, = self.count()
+        self.assertEqual((day["attempts"], day["delivered"], day["not delivered"]), (1, 1, 0))
+        self.assertEqual(len(self.saved()), 3)
+        listed = self.run_it("checked").stdout
+        self.assertIn("rehearsal", listed)                       # the same name as a test did not replace the rehearsal
+        self.assertIn("test", listed)
+        page = (self.home / "index.html").read_text()
+        self.assertIn("Rehearsal", page)
+        self.assertIn("Bad case caught", page)
+        self.assertIn("work", self.run_it("record", said=self.finding(kind="practice")).stderr)
+
+    def test_a_bad_case_that_passes_is_called_out(self):
+        self.run_it("record", said=self.finding(attempt="run-0", kind="test"))
+        self.assertIn("count nothing", (self.home / "index.html").read_text().lower())
+
+    def test_the_day_of_a_unit_is_when_it_ended_not_when_a_later_still_was_taken(self):
+        ended = self.shots / "end-side.jpg"
+        for name in ("start-top", "start-side", "end-top", "end-side"):
+            os.utime(self.shots / (name + ".jpg"), (1797000000, 1797000000))          # 2026-12-11
+        later = self.shots / "later.jpg"
+        later.write_bytes(b"\xff\xd8 a still from another day")
+        pictures = self.finding()["pictures"] + [{"when": "after", "view": "side", "path": str(later)}]
+        self.run_it("record", said=self.finding(pictures=pictures))
+        day, = self.count()
+        self.assertEqual(day["day"], "2026-12-11")
+
     def test_the_page_shows_the_count(self):
         self.run_it("record", said=self.finding(attempt="run-1"))
         self.run_it("record", said=self.finding(attempt="run-2"))
@@ -171,6 +201,14 @@ class Station(unittest.TestCase):
         page = (self.home / "index.html").read_text()
         self.assertIn("Ready for Stack all cubes", page)
         self.assertNotIn("Plug in the side camera.", page)
+
+    def test_the_arm_check_and_a_question_for_the_operator_show_on_the_page(self):
+        self.setup(arm_check={"passed": True, "note": "Lift and all eight directions agreed with both cameras."})
+        self.setup(ask="Accept the overhead camera's new view, or put it back?")           # a later look without a new arm check
+        page = (self.home / "index.html").read_text()
+        self.assertIn("Arm check passed", page)
+        self.assertIn("all eight directions", page)
+        self.assertIn("Accept the overhead camera", page)
 
     def test_ready_needs_a_picture_from_a_camera(self):
         refused = self.setup(ready=True, missing=[], pictures=[])
