@@ -4,6 +4,9 @@
     ./fullshift station  [file.json]      what this station shows right now, and whether it is ready for a job
     ./fullshift record   [file.json]      the answer for one attempt, with its pictures
     ./fullshift decide   RECORD "delivered"|"not delivered" "why"     a person's final word
+    ./fullshift connect                   pair with Fullshift using the code from Fleet and start reports
+    ./fullshift sync                      resume automatic reports
+    ./fullshift fleet preview|send|watch|live JOB SINCE 08:00-16:00    report completed shifts
     ./fullshift count                     units per day and job, as JSON
     ./fullshift checked                   which attempts already have an answer
     ./fullshift shift [DAY] [JOB] [22:00-06:00] [N]    a day's count, or one shift's, as a summary the Fullshift website can import
@@ -766,6 +769,12 @@ def main():
         record(said(words[1:]))
     elif command == "decide":
         decide(words[1:])
+    elif command in ("connect", "sync"):
+        import fleet
+        fleet.connect(sys.modules[__name__], resume=command == "sync")
+    elif command == "fleet":
+        import fleet
+        fleet.run(sys.modules[__name__], words[1:])
     elif command == "count":
         print(json.dumps(tally(), indent=1))
     elif command == "checked":

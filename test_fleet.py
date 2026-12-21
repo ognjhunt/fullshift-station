@@ -1,0 +1,195 @@
+import base64
+import http.client
+import json
+import os
+import sqlite3
+import sys
+import threading
+import unittest
+from unittest.mock import patch
+
+import fleet
+import fleet_server
+import test_fullshift
+
+
+class Fleet(unittest.TestCase):
+    setUp = test_fullshift.Station.setUp
+    run_it = test_fullshift.Station.run_it
+    finding = test_fullshift.Station.finding
+    saved = test_fullshift.Station.saved
+    args = ("stack-all-cubes", "2020-01-01", "22:00-06:00")
+
+    def work(self, **kwargs):
+        defaults = dict(ended="2020-01-02T02:00:00", attempt="private-id")
+        defaults.update(kwargs)
+        done = self.run_it("record", said=self.finding(**defaults))
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def events(self, events):
+        path = self.home / "operations" / self.args[0] / "2020-01-01-2200.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(events))
+
+    def preview(self):
+        done = self.run_it("fleet", "preview", *self.args)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("private", done.stdout)
+        return json.loads(done.stdout)
+
+    def test_overnight_and_event_deduplication(self):
+        self.work(verdict="not delivered", facts={"failure_category": "grip", "serial": "private"})
+        self.work(attempt="b", verdict="cannot tell")
+        self.work(attempt="c", kind="rehearsal")
+        self.work(attempt="d", ended="2020-01-02T06:00:00")
+        self.work(attempt="e", ended="unknown")
+        fault = dict(kind="fault", id="private", at="2020-01-01T22:00:00")
+        self.events([fault, fault, dict(kind="intervention", id="x", at="2020-01-02T01:00:00"),
+                     dict(kind="downtime", id="a", at="2020-01-01T21:45:00", until="2020-01-01T22:20:00"),
+                     dict(kind="downtime", id="b", at="2020-01-01T22:10:00", until="2020-01-01T22:30:00")])
+        r = self.preview()
+        self.assertEqual(r["day"], "2020-01-01")
+        self.assertEqual(r["operations"], dict(fault=1, intervention=1, seconds=1800))
+        self.assertEqual(r["causes"], {"grip": 1})
+        self.assertEqual((r["delivered"], r["failed"], r["pending"]), (0, 1, 1))
+
+    def test_missing_is_distinct_from_zero_and_invalid(self):
+        self.work(verdict="not delivered", facts={"failure_category": "private"})
+        r = self.preview()
+        self.assertIsNone(r["operations"])
+        self.assertEqual(r["causes"], {"unknown": 1})
+        self.events([])
+        self.assertEqual(self.preview()["operations"]["seconds"], 0)
+        self.events([dict(id="x", kind="downtime", at="2020-01-01T23:00:00")])
+        self.assertNotEqual(self.run_it("fleet", "preview", *self.args).returncode, 0)
+
+    def test_send_and_correct(self):
+        self.work(verdict="cannot tell")
+        self.run_it("station", said={"job": self.args[0], "ready": False})
+        with fleet_server.HTTPServer(("127.0.0.1", 0), fleet_server.Handler) as server:
+            path = str(self.home / "test.sqlite")
+            db = fleet_server.database(path)
+            token = fleet_server.enroll(db, "Bench <1>")
+            db.close()
+            server.password = "test"
+            def serve():
+                server.db = fleet_server.database(path)
+                try:
+                    server.serve_forever(poll_interval=.05)
+                finally:
+                    server.db.close()
+            thread = threading.Thread(target=serve, daemon=True)
+            thread.start()
+            try:
+                origin = f"http://127.0.0.1:{server.server_port}"
+                with patch.dict(os.environ, FLEET_URL=origin, FLEET_TOKEN=token):
+                    for _ in range(2):
+                        done = self.run_it("fleet", "send", *self.args)
+                        self.assertEqual(done.returncode, 0, done.stderr)
+                    self.run_it("decide", self.saved()[0]["id"], "delivered", "private verification")
+                    self.assertEqual(self.run_it("fleet", "send", *self.args).returncode, 0)
+                fleet.send(origin, token, {"state": "idle", "current": self.preview()}, "/live")
+                with self.assertRaisesRegex(ValueError, "400"):
+                    fleet.send(origin, token, {"state": "fault", "current": None, "photo": "private"}, "/live")
+                with sqlite3.connect(path) as reader:
+                    row, = fleet_server.fleet_rows(reader)
+                    self.assertEqual(row["live"]["state"], "idle")
+                    self.assertEqual(len(row["history"]), 1)
+                    self.assertNotIn(token, json.dumps(row))
+                    only, = reader.execute("select report from shifts").fetchall()
+                    self.assertEqual(json.loads(only[0])["delivered"], 1)
+                    self.assertNotIn("private", only[0])
+                    fleet_server.enroll(reader, "Other")
+                reader.close()
+                with self.assertRaisesRegex(ValueError, "401"):
+                    fleet.send(origin, "invalid", {})
+                with self.assertRaisesRegex(ValueError, "400"):
+                    fleet.send(origin, token, dict(self.preview(), extra="private"))
+                for auth, status in [("Bearer " + token, 401), ("Basic " + base64.b64encode(b"fleet:test").decode(), 200)]:
+                    client = http.client.HTTPConnection("127.0.0.1", server.server_port)
+                    client.request("GET", "/", headers={"Authorization": auth})
+                    response = client.getresponse()
+                    self.assertEqual(response.status, status)
+                    if status == 200:
+                        page = response.read().decode()
+                        self.assertIn("Bench &lt;1&gt;", page)
+                        self.assertIn("Awaiting first report", page)
+                        self.assertIn("arm check", page)
+                    client.close()
+            finally:
+                server.shutdown()
+                thread.join()
+
+    def test_plain_http_rejected_off_machine(self):
+        with self.assertRaises(ValueError):
+            fleet.send("http://example.org", "secret", {})
+
+    def test_watch_retries_only_until_acknowledged_and_sends_changes(self):
+        from unittest.mock import Mock
+        station = Mock()
+        station.jobs.return_value = [self.args[0]]
+        original = {"day": "2020-01-01", "pending": 1}
+        corrected = dict(original, pending=0)
+        with patch.dict(os.environ, FLEET_URL="https://example.org", FLEET_TOKEN="secret"), \
+                patch("fleet.reports", side_effect=[[original], [original], [original], [corrected]]), \
+                patch("fleet.send", side_effect=[OSError("offline"), None, None]) as post, \
+                patch("fleet.time.sleep", side_effect=[None, None, None, KeyboardInterrupt]):
+            with self.assertRaises(KeyboardInterrupt):
+                fleet.run(station, ["watch", *self.args])
+            self.assertEqual([c.args[2] for c in post.call_args_list], [original, original, corrected])
+
+    def test_current_shift_and_stale_controller(self):
+        from datetime import datetime, timedelta
+        import runpy
+        import types
+        self.work()
+        self.work(attempt="later", ended="2020-01-02T05:00:00")
+        with patch.dict(os.environ, FULLSHIFT_HOME=str(self.home)), patch.object(sys, "argv", ["fullshift", "count"]):
+            station = types.SimpleNamespace(**runpy.run_path(str(test_fullshift.HERE / "fullshift")))
+        now = datetime(2020, 1, 2, 3).astimezone()
+        args = station, self.args[0], datetime(2020, 1, 1).date(), self.args[2]
+        r = fleet.heartbeat(*args, now)
+        self.assertEqual(r["current"]["delivered"], 1)
+        self.assertEqual(r["state"], "unknown")
+        self.events([])
+        status = self.home / "operations" / self.args[0] / "status.json"
+        status.write_text(json.dumps({"at": now.isoformat(), "state": "fault"}))
+        self.assertEqual(fleet.heartbeat(*args, now)["state"], "fault")
+        self.assertEqual(fleet.heartbeat(*args, now + timedelta(seconds=90))["state"], "unknown")
+        self.assertIsNone(fleet.heartbeat(*args, now + timedelta(hours=3))["current"])
+
+    def test_connect_and_resume_without_cloud_keys_in_exports(self):
+        from datetime import datetime
+        from unittest.mock import Mock, patch
+        station = Mock(HOME=self.home)
+        station.latest_station.return_value = {"job": {"id": self.args[0]}}
+        station.jobs.return_value = [self.args[0]]
+        station.now.return_value = datetime(2020, 1, 2, 3).astimezone()
+        connection = Mock()
+        response = connection.getresponse.return_value
+        response.status = 200
+        token = "a"*64 + "." + "b"*43
+        response.read.return_value = json.dumps({"token": token}).encode()
+        with patch.dict(os.environ), patch("fleet.http.client.HTTPSConnection",return_value=connection), \
+                patch("fleet.getpass.getpass",return_value="0123-4567-89ab-cdef"), \
+                patch("builtins.input",return_value="22:00-06:00"), patch("fleet.run") as run:
+            fleet.connect(station)
+            self.assertEqual(connection.request.call_args.args[1], "/api/fleet/pair")
+            self.assertEqual(os.environ["FLEET_TOKEN"],token)
+            self.assertEqual(run.call_args.args[1],["live",self.args[0],"2020-01-01","22:00-06:00"])
+            del os.environ["FLEET_TOKEN"]
+            fleet.connect(station, resume=True)
+            self.assertEqual(os.environ["FLEET_TOKEN"],token)
+            connection.request.assert_called_once()
+            self.assertNotIn("0123", (self.home/".fleet.json").read_text())
+        self.assertEqual(self.run_it("pack").returncode,0)
+        import zipfile
+        with zipfile.ZipFile(self.home / "pack.zip") as archive:
+            self.assertNotIn(".fleet.json",archive.namelist())
+
+    def test_rejected_pairing(self):
+        from unittest.mock import patch
+        with patch("fleet.http.client.HTTPSConnection") as client:
+            client.return_value.getresponse.return_value.status = 401
+            with self.assertRaisesRegex(ValueError, "fresh code"):
+                fleet.pair("0123456789abcdef")

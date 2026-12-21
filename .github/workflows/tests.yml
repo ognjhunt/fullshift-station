@@ -22,4 +22,4 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m unittest -v test_fullshift
+      - run: python -m unittest -v test_fullshift test_fleet

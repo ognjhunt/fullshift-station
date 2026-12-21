@@ -52,7 +52,7 @@ Say "Open the station page." Every answer sits beside the pictures it rests on. 
 
 ## Share the results
 
-Say "Pack up the results for the site." That makes one file with the page, the count and every answer with its pictures. You send it yourself. Nothing is sent for you, and nothing is left out of it.
+Say "Pack up the results for the site." That makes one file with the page, the count and every answer with its pictures. You send the complete file yourself. Automatic fleet reporting never sends this file.
 
 If Fullshift's website asks you for a shift report or a station file, say "Give me the shift line for today." or "Give me the station file." The shift line is two lines of counts. The station file lists the makes and models of your robot, cameras and computer.
 
@@ -85,4 +85,8 @@ The folder is free. Each check is a look by your agent and uses your own plan wi
 ## What it does not do
 
 - Teach or drive your robot.
-- Send the results to the site for you.
+- Send results by default.
+
+## Automatic fleet reporting
+
+For a site running its own robots, ask “Show me a preview of last night's shift for our fleet.” Follow [Connect to Fullshift](FLEET.md) to pair once and report current and completed shifts automatically. This is separate from sending a pack or sharing a job report on the website.

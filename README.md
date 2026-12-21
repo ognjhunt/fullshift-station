@@ -32,5 +32,6 @@ You are done when the station page says **Ready for work**.
 ## Then
 
 - [What to say every day](USING.md): start a shift, check the work, get the count, share the results.
+- [Automatic fleet reports](FLEET.md) for sites managing their own stations.
 - [What your agent reads](SKILL.md).
 - [What has been tried, and what has not](TRIED.md). This is early: one real bench, recordings of other real robots and simulated stations, with agents from two makers.
