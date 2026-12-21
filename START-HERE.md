@@ -1,68 +1,50 @@
 # Start here: no agent yet
 
-An AI agent is a program you talk to in plain words, in a window on your computer. Unlike a chat website, it can do things on that computer for you, such as take a picture from a camera, read a file or run a command. You install one once. It should take about fifteen minutes.
+An AI agent is a program you talk to in plain words, in a window on your computer. Unlike a chat website, it can do things on that computer for you, such as take a picture from a camera, read a file or run a command. You install one once.
 
-Requires a Mac, Windows or Linux computer next to your robot, and a paid plan with the agent's maker: Claude Pro or higher for Claude Code, ChatGPT Plus or higher for Codex. The agent runs on your own plan, and Fullshift never sees that account.
+Requires a Mac, Windows or Linux computer next to your robot, and a paid plan with the agent's maker: [Claude Pro or higher](https://claude.com/pricing) for Claude Code, or [ChatGPT Plus or higher](https://chatgpt.com/pricing) for Codex. If you already pay for one of them, use that one. Fullshift never sees that account.
 
 ## 1. Open a terminal
 
-The terminal is the window where you type commands.
+The terminal is a window where you paste a line and press Return.
 
-- **Mac:** press Command and Space together, type `Terminal`, press Return.
-- **Windows:** press the Windows key, type `PowerShell`, press Enter.
-- **Linux:** press Ctrl, Alt and T together.
+- **Mac:** press Command and Space together, type `Terminal`, press Return. To paste, press Command and V.
+- **Windows:** press the Windows key, type `PowerShell`, press Enter. To paste, click the right mouse button.
+- **Linux:** press Ctrl, Alt and T together. To paste, press Ctrl, Shift and V.
 
-## 2. Install one agent
+## 2. Paste one line
 
-Pick one. This folder has been tried with both. Paste its line and press Return. It shows no progress while it downloads, so leave the window open and wait.
+Copy the line for your agent and your computer, paste it into the terminal and press Return. It installs the agent, makes a folder called `fullshift` and starts the agent in it.
 
-**Claude Code**, on a Mac or Linux:
-
-```bash
-curl -fsSL https://claude.ai/install.sh | bash
-```
-
-Claude Code, on Windows:
-
-```powershell
-irm https://claude.ai/install.ps1 | iex
-```
-
-**Codex**, on a Mac or Linux:
+**Claude Code** on a Mac or Linux:
 
 ```bash
-curl -fsSL https://chatgpt.com/codex/install.sh | sh
+curl -fsSL https://claude.ai/install.sh | bash && mkdir -p ~/fullshift && cd ~/fullshift && ~/.local/bin/claude
 ```
 
-Codex, on Windows:
+**Claude Code** on Windows:
 
 ```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"
+irm https://claude.ai/install.ps1 | iex; mkdir $HOME\fullshift -Force | Out-Null; cd $HOME\fullshift; & $HOME\.local\bin\claude.exe
 ```
 
-These lines come from the makers' own pages for [Claude Code](https://code.claude.com/docs/en/setup) and [Codex](https://github.com/openai/codex). If a page shows a different line, use the page's.
-
-When it finishes, close the terminal and open it again.
-
-## 3. Start it in a folder of its own
-
-On a Mac or Linux:
+**Codex** on a Mac or Linux:
 
 ```bash
-mkdir -p ~/fullshift && cd ~/fullshift && claude
+curl -fsSL https://chatgpt.com/codex/install.sh | sh && mkdir -p ~/fullshift && cd ~/fullshift && ~/.local/bin/codex
 ```
 
-On Windows:
+**Codex** on Windows:
 
 ```powershell
-mkdir $HOME\fullshift -Force; cd $HOME\fullshift; claude
+irm https://chatgpt.com/codex/install.ps1 | iex; mkdir $HOME\fullshift -Force | Out-Null; cd $HOME\fullshift; codex
 ```
 
-With Codex, type `codex` where these say `claude`.
+It downloads for a minute or two and may show no progress. Then the agent opens and asks you to sign in: it opens a web page, you sign in there with your paid plan, and you come back to the terminal. If it asks whether it may work in this folder, choose yes. It is your own new folder.
 
-The first time, it asks you to sign in: it opens a web page, you sign in there, and you come back to the terminal. If it asks whether it may work in this folder, say yes. It is your own new folder.
+The install part of each line is the maker's own, from the pages for [Claude Code](https://code.claude.com/docs/en/setup) and [Codex](https://github.com/openai/codex).
 
-## 4. Paste one sentence
+## 3. Paste one sentence
 
 ```text
 Get the Fullshift Station folder from https://github.com/ognjhunt/fullshift-station, read its AGENTS.md, and walk me through setting up my station. I'm new to this.
@@ -72,29 +54,17 @@ That is all you have to know. From here the agent tells you what it found and wh
 
 ## What to expect
 
-- **Your robot stays still unless you say so.** On the first day the agent asks to move it twice: a few small moves to check the arm, and one real attempt as a rehearsal. Both happen only after you say yes in the chat, while you stand at the robot with your stop in reach. If it asks to move the robot at any other time, say no.
-- **It shows you what it does.** Depending on the agent and how you set it, it asks before each command or only before some. Fetching the folder, looking through your cameras and saving files are what you should see.
+- **Your robot's own software makes every move.** The agent only asks it to, and only after you say yes in the chat while you stand at the robot with its stop button or power switch in reach. On the first day that is a few small moves to check the arm, one full attempt as a rehearsal, and the bad case if it needs a run. If the agent asks to move the robot when you are not standing at it, say no.
+- **It may ask before it runs a command.** Fetching the folder, taking pictures through your cameras and saving files are what to expect. Say yes to those.
 - **It asks what only you know:** which job you are doing, where your robot's own software is, where your work area ends. Answer in your own words.
-- **It tells you when something is missing,** such as a cable, a camera that sees nothing, or Python, the one program this folder needs. It says what to do and who can fix it.
-- **A Mac asks about the camera.** The first time the agent takes a picture, a box asks whether Terminal may use the camera. Allow it.
-- **The pictures it looks at go to the agent's maker,** as with anything you show an agent. Fullshift gets nothing until you send it.
+- **It tells you when something is missing,** such as a cable, a camera that shows nothing, or Python, a free program this folder needs. It says what to do.
+- **A Mac may show two boxes.** One asks whether Terminal may use the camera: allow it. One offers to install "command line developer tools": press Install, wait until it finishes, then tell the agent to carry on.
+- **The pictures it looks at go to the agent's maker,** as with anything you show an agent. Nothing goes to Fullshift unless you send it.
 
 ## Coming back later
 
-Open a terminal and type:
+[What to say every day](USING.md) has the line that starts your agent again, and what operators say most.
 
-```bash
-cd ~/fullshift/fullshift-station && claude
-```
-
-On Windows:
-
-```powershell
-cd $HOME\fullshift\fullshift-station; claude
-```
-
-If your agent put the folder somewhere else, it told you where. Go there instead. Then say what you want. [What to say every day](USING.md) lists what operators say most.
-
-On a Mac, keep the folder out of Desktop, Documents and Downloads. The Mac guards those three, and that stops the agent from starting by itself later.
+On a Mac, keep the `fullshift` folder where it is. Desktop, Documents and Downloads are guarded by the Mac, and that stops the agent from starting by itself later.
 
 If the agent ever seems not to know what Fullshift Station is, say "Read AGENTS.md in this folder." To stop, close the window.

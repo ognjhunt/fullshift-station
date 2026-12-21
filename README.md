@@ -10,11 +10,11 @@ Paste this into Claude Code or Codex, on the computer next to your robot:
 Get the Fullshift Station folder from https://github.com/ognjhunt/fullshift-station, read its AGENTS.md, and walk me through setting up my station.
 ```
 
-Requires a robot that can already attempt the job with its own software, cameras that see the work area, and Python 3 on that computer. Your agent leads from there. The robot does not move until you say yes.
+Requires a robot that can already attempt the job with its own software, cameras that see the work area, and Python 3 on that computer. Your agent leads from there. Your robot's own software makes every move, and only after you say yes.
 
 Know the job already? Add it after the sentence, in your own words or pasted from the site. Your agent checks the station against that job.
 
-**No agent yet?** [Start here](START-HERE.md). It should take about fifteen minutes.
+**No agent yet?** [Start here](START-HERE.md): open a terminal, paste one line, paste one sentence.
 
 ## What happens next
 
@@ -22,7 +22,7 @@ Your agent takes you through four steps and says what it needs from you at each 
 
 1. **Set up.** It finds your cameras and your robot's software, and takes a picture from each camera.
 2. **Arm check.** With you at the robot, it asks for a few small moves and compares them with the pictures.
-3. **Rehearsal.** Your robot makes one real attempt at the job. The agent checks it from the pictures.
+3. **Rehearsal.** Your robot makes one full attempt at the job. The agent checks it from the pictures.
 4. **A bad case.** One attempt that is wrong on purpose, to show that a miss gets caught.
 
 You are done when the station page says **Ready for work**.
