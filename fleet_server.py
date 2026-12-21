@@ -43,13 +43,19 @@ def validate(r):
     def count(n):
         return type(n) is int and 0 <= n <= 10_000_000
 
-    if not isinstance(r, dict) or set(r) != set("day hours minutes delivered failed pending causes operations checks checked".split()):
+    if not isinstance(r, dict) or set(r) - {"coverage"} != set("day hours minutes delivered failed pending causes operations checks checked".split()):
         return False
     if not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]-(?:[01][0-9]|2[0-3]):[0-5][0-9]", r["hours"]):
         return False
     if str(date.fromisoformat(r["day"])) != r["day"] or not count(r["minutes"]) or not 1 <= r["minutes"] <= 1560:
         return False
     if not all(count(r[k]) for k in ("delivered", "failed", "pending")):
+        return False
+    c = r.get("coverage")
+    if c is not None and (not isinstance(c,dict) or set(c) != set("assigned accepted rejected unresolved missing unexpected".split())
+            or not all(map(count,c.values())) or c["assigned"] != sum(c[k] for k in ("accepted","rejected","unresolved","missing"))
+            or c["accepted"] > r["delivered"] or c["rejected"] > r["failed"]
+            or c["assigned"]-c["missing"]+c["unexpected"] > r["delivered"]+r["failed"]+r["pending"]):
         return False
     causes = r["causes"]
     if not isinstance(causes, dict) or not set(causes).issubset(CAUSES) or not all(map(count, causes.values())):

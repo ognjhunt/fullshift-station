@@ -22,4 +22,54 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m unittest -v test_fullshift test_fleet
+      - run: python -m unittest -v test_fullshift test_fleet test_monitor
+  desktop:
+    needs: command
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pyinstaller==6.16.0
+      - run: python -m PyInstaller --onefile --windowed --name Fullshift --hidden-import html --hidden-import zipfile --hidden-import hashlib --add-data "fullshift:." desktop.py
+      - if: runner.os != 'Windows'
+        run: dist/Fullshift --check-build
+      - if: runner.os == 'Windows'
+        run: |
+          $proc = Start-Process dist/Fullshift.exe -ArgumentList '--check-build' -Wait -PassThru
+          exit $proc.ExitCode
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a python -m unittest test_monitor
+      - if: runner.os == 'macOS'
+        run: ditto -c -k --keepParent dist/Fullshift.app dist/Fullshift-mac.zip
+      - if: runner.os == 'Linux'
+        run: tar -czf dist/Fullshift-linux.tar.gz -C dist Fullshift
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fullshift-${{ runner.os }}
+          path: |
+            dist/*.zip
+            dist/*.exe
+            dist/*.tar.gz
+          if-no-files-found: error
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: desktop
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Fullshift-*
+          merge-multiple: true
+      - name: Publish tested desktop downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum Fullshift.exe Fullshift-mac.zip Fullshift-linux.tar.gz > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" --title "Fullshift Station $GITHUB_REF_NAME" --notes "Desktop preview for an existing working robot. Downloads are unsigned. Follow your site software policy. See https://github.com/ognjhunt/fullshift-station/blob/main/MONITOR.md for compatible exports, setup and limits. No robot controls or payments." Fullshift.exe Fullshift-mac.zip Fullshift-linux.tar.gz SHA256SUMS

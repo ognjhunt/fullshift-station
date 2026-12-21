@@ -120,16 +120,19 @@ def reports(station, job, since, hours, now, live=False):
 
 def heartbeat(station, job, since, hours, now):
     current = next(reports(station, job, since, hours, now, live=True), None)
+    return {"current": current, "state": controller_state(station.HOME / "operations" / job / "status.json", now)}
+
+
+def controller_state(path, now):
     # Only an explicit fresh controller reading can claim motion or a fault.
     state = "unknown"
-    path = station.HOME / "operations" / job / "status.json"
     if path.exists():
         status = json.loads(path.read_text(encoding="utf-8"))
         if 0 <= (now - timestamp(status["at"])).total_seconds() < 90:
             state = status["state"]
             if state not in ("running", "idle", "fault", "calibration"):
                 raise ValueError("Invalid controller state")
-    return {"current": current, "state": state}
+    return state
 
 
 def send(url, token, report, endpoint="/shifts"):
@@ -157,14 +160,14 @@ def send(url, token, report, endpoint="/shifts"):
 HOSTED = "https://tryblueprint.io/api/fleet"
 
 
-def pair(code):
+def pair(code, purpose="fleet"):
     code = code.replace("-", "").strip().upper()
     if not re.fullmatch("[A-F0-9]{16}", code):
         raise ValueError("Paste the 16-character code shown in Fleet.")
     target = urlsplit(HOSTED)
     client = http.client.HTTPSConnection(target.hostname, timeout=15)
     try:
-        client.request("POST", target.path + "/pair", "{}", {"Authorization": "Bearer " + code,
+        client.request("POST", target.path + ("/job-pair" if purpose == "job" else "/pair"), "{}", {"Authorization": "Bearer " + code,
                                                              "Content-Type": "application/json"})
         response = client.getresponse()
         if response.status != 200:

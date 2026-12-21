@@ -1,0 +1,304 @@
+"""Fullshift Monitor. Everything except explicit pairing and aggregate sync is local."""
+import sys
+import threading
+import webbrowser
+from datetime import datetime, timezone
+from pathlib import Path
+from queue import Empty, Queue
+import tkinter as tk
+from tkinter import filedialog, messagebox, simpledialog, ttk
+
+import fleet
+import monitor
+import startup
+
+HOME = Path.home() / ".fullshift-monitor"
+PREFS = HOME / "settings.json"
+REPORT = HOME / "Reports" / "shift.json"
+LINKS = {"fleet": monitor.upload, "jobLink": monitor.submit}
+
+
+def collect(config, now):
+    data, issues = monitor.snapshot(Path(config["root"]), config, now)
+    missing = set(config.get("sources", [])) - set(data["sources"])
+    if missing:
+        raise ValueError("Restore the missing export: " + ", ".join(sorted(missing)))
+    return data, issues
+
+
+def describe(data, issues):
+    state = data["state"]
+    advice = {"unknown": "Controller status unavailable. Check its export.",
+              "fault": "Fault · Check the controller with the technician.",
+              "calibration": "Alignment · Ask the site lead to check calibration."}
+    lines = [advice.get(state, "Controller · " + state.capitalize()), ""]
+    if not data["current"]:
+        lines.append("Outside shift hours. Monitoring continues.")
+    for r in ([data["current"]] if data["current"] else []) + data["history"]:
+        lines.append(f"{r['day']}   {r['hours']}")
+        lines.append(f"{r['delivered']} delivered    {r['failed']} failed    {r['pending']} pending")
+        c, ops = r["coverage"], r["operations"]
+        lines.append((f"{c['accepted']} of {c['assigned']} orders accepted · {c['rejected']} rejected · "
+                      f"{c['missing']} missing · {c['unresolved']} unresolved · {c['unexpected']} extra")
+                     if c else "No site list for this shift. Order coverage unknown.")
+        lines.append((f"{ops['fault']} faults · {ops['seconds']}s down · {ops['intervention']} assists")
+                     if ops else "No continuous operations data.")
+        if r["checks"] is not None:
+            gaps = [k for k, ok in r["checks"].items() if not ok]
+            lines.append("Review " + ", ".join(gaps) if gaps else "Four setup checks passed.")
+        lines.extend(issues[r["day"]])
+        lines.append("")
+    return "\n".join(lines)
+
+
+class Monitor:
+    def __init__(self, window):
+        self.window = window
+        self.messages = Queue()
+        self.timer = None
+        self.running = False
+        self.alert = None
+        self.config = monitor.read(PREFS) if PREFS.exists() else {}
+        window.title("Fullshift Station")
+        window.geometry("660x580")
+        window.minsize(525, 450)
+        window.protocol("WM_DELETE_WINDOW", self.quit)
+        self.frame = ttk.Frame(window, padding=24)
+        self.frame.pack(fill="both", expand=True)
+        self.status = tk.StringVar()
+        self.error = tk.StringVar()
+        if self.config:
+            self.dashboard()
+        else:
+            self.form()
+        self.poll()
+
+    def clear(self, title):
+        for widget in self.frame.winfo_children():
+            widget.destroy()
+        ttk.Label(self.frame, text=title, font=("TkDefaultFont", 20, "bold")).pack(anchor="w", pady=(0, 12))
+        self.error.set("")
+
+    def actions(self, items):
+        row = ttk.Frame(self.frame)
+        row.pack(fill="x", pady=8)
+        for label, callback in items:
+            ttk.Button(row, text=label, command=callback).pack(side="left", padx=(0, 6))
+
+    def note(self, text):
+        ttk.Label(self.frame, text=text, wraplength=470).pack(anchor="w", pady=5)
+
+    def form(self):
+        self.clear("Monitor this station")
+        self.note("Choose the folder this robot saves work to. Use a separate folder for each station and job.")
+        self.folder = tk.StringVar(value=self.config.get("root", ""))
+        self.job = tk.StringVar(value=self.config.get("job", "work"))
+        self.hours = tk.StringVar(value=self.config.get("hours", "00:00-00:00"))
+        self.mode = tk.StringVar(value=self.config.get("mode", "site"))
+        self.login = tk.BooleanVar(value=self.config.get("login", True))
+        self.actions([("Choose folder", self.browse), ("Use a setup file", self.template)])
+        ttk.Label(self.frame, textvariable=self.folder, wraplength=460).pack(anchor="w")
+        for label, variable in [("Job ID", self.job), ("Local shift hours · 00:00-00:00 for all day", self.hours)]:
+            self.note(label)
+            ttk.Entry(self.frame, textvariable=variable).pack(fill="x")
+        row = ttk.Frame(self.frame)
+        row.pack(fill="x", pady=12)
+        for label, mode in [("Own site", "site"), ("Deployment company", "operator")]:
+            ttk.Radiobutton(row, text=label, variable=self.mode, value=mode).pack(side="left", padx=5)
+        ttk.Checkbutton(self.frame, text="Resume when I sign in to this computer", variable=self.login).pack(anchor="w")
+        self.note("No robot controls. Changing folder, job, role or hours stops sharing. Reconnect to share again.")
+        self.actions([("Start monitoring", self.start), ("Setup help", self.help)])
+        ttk.Label(self.frame, textvariable=self.error, foreground="#a13220", wraplength=470).pack(anchor="w")
+
+    def help(self):
+        webbrowser.open("https://github.com/ognjhunt/fullshift-station/blob/main/MONITOR.md")
+
+    def browse(self):
+        path = filedialog.askdirectory()
+        if path:
+            self.folder.set(path)
+            jobs = list((Path(path) / "jobs").glob("*.json"))
+            if len(jobs) == 1 and self.job.get() == "work":
+                self.job.set(jobs[0].stem)
+
+    def template(self):
+        path = filedialog.askopenfilename(filetypes=[("Station setup", "*.json")])
+        if path:
+            try:
+                settings = monitor.setup(monitor.read(Path(path)))
+                for name in ("mode", "job", "hours"):
+                    getattr(self, name).set(settings[name])
+            except (ValueError, OSError, TypeError):
+                self.error.set("Choose a Fullshift setup file.")
+
+    def start(self):
+        try:
+            if not self.folder.get():
+                raise ValueError("Choose the robot's data folder first.")
+            cfg = dict(format="fullshift-setup-1", mode=self.mode.get(), job=self.job.get().strip(),
+                       hours=self.hours.get().strip(), root=self.folder.get(), login=self.login.get())
+            data, _ = collect(cfg, datetime.now(timezone.utc))
+            cfg["sources"] = data["sources"]
+            for link in LINKS:
+                if link in self.config and all(cfg[k] == self.config[k] for k in ("root","mode","hours","job")):
+                    cfg[link] = self.config[link]
+            startup.install(cfg["login"], Path.home())
+            monitor.write(PREFS, cfg)
+            self.config = cfg
+            self.dashboard()
+        except Exception as exc:
+            self.error.set(str(exc))
+
+    def dashboard(self):
+        self.clear(self.config["job"] + "   /   Station")
+        self.status.set("Reading station…")
+        ttk.Label(self.frame, textvariable=self.status, wraplength=470).pack(anchor="w", pady=6)
+        self.body = tk.Text(self.frame, wrap="word", padx=12, pady=10, font=("TkDefaultFont", 11), height=10)
+        self.body.pack(fill="both", expand=True)
+        self.note("Updates every 15 seconds. Minimize to keep running. Close to stop.")
+        items = [(("Stop " if k in self.config else "Connect ") + label, lambda key=k: self.connect(key))
+                 for k, label in (("fleet", "Fleet"), ("jobLink", "job")) if k == "fleet" or self.config["mode"] == "operator"]
+        self.actions(items + [("Files", lambda: webbrowser.open(REPORT.parent.as_uri() + "/")), ("Settings", self.edit)])
+        ttk.Label(self.frame, textvariable=self.error, foreground="#a13220", wraplength=470).pack(anchor="w")
+        if self.timer is not None:
+            self.window.after_cancel(self.timer)
+        self.running = True
+        self.next_upload = 0
+        self.refresh()
+
+    def edit(self):
+        if self.can_change():
+            self.running = False
+            self.form()
+
+    def can_change(self):
+        if getattr(self, "busy", False):
+            self.error.set("Finishing the last update. Try again shortly.")
+            return False
+        return True
+
+    def connect(self, key):
+        if not self.can_change():
+            return
+        cfg = dict(self.config)
+        if key in cfg:
+            if not messagebox.askyesno("Stop sending?", "Stop local uploads? Revoke the connection on the website too."):
+                return
+            if not self.can_change():
+                return
+            del cfg[key]
+        else:
+            prompt = ("Fleet · Send live counts, order totals, checks and operations from this shift. "
+                      "Get a code from Add station in your private Fleet." if key == "fleet" else
+                      "Job · Automatically submit completed, reconciled shifts starting this shift for site review. "
+                      "Use the code from the agreed job. Verify the job and shift before connecting.")
+            code = simpledialog.askstring("Connect", prompt + "\nNo photos or order IDs. Paste the code here.", show="*")
+            if not code or not self.can_change():
+                return
+            try:
+                token = fleet.pair(code, purpose="fleet" if key == "fleet" else "job")
+            except Exception as exc:
+                self.error.set(str(exc))
+                return
+            since = monitor.shift_day(datetime.now(timezone.utc), cfg["hours"])
+            cfg[key] = dict(monitor.setup(cfg), token=token, since=str(since), sent={})
+        monitor.write(PREFS, cfg)
+        self.config = cfg
+        self.dashboard()
+
+    def refresh(self):
+        if self.running and not getattr(self, "busy", False):
+            self.busy = True
+            threading.Thread(target=self.check, daemon=True).start()
+
+    def check(self):
+        try:
+            now = datetime.now(timezone.utc)
+            data, review = collect(self.config, now)
+            monitor.write(REPORT, {**data, "history": data["history"][:30]})
+            errors = []
+            # Watch any source that arrives after the initial setup too.
+            if self.config.get("sources") != data["sources"]:
+                self.config["sources"] = data["sources"]
+                monitor.write(PREFS, self.config)
+            for name, send in LINKS.items():
+                pairing = self.config.get(name)
+                if pairing:
+                    try:
+                        if name == "jobLink" or now.timestamp() >= getattr(self, "next_upload", 0):
+                            before = pairing["sent"].copy()
+                            send(data, pairing, pairing["sent"])
+                            if before != pairing["sent"]:
+                                monitor.write(PREFS, self.config)
+                            if name == "fleet":
+                                self.next_upload = now.timestamp() + 60
+                    except (Exception, SystemExit) as exc:
+                        errors.append(("Job" if name == "jobLink" else "Fleet") + " · " + str(exc))
+            self.messages.put((data, describe(data, review), " · ".join(errors)))
+        except Exception as exc:
+            self.messages.put((None, "", str(exc)))
+
+    def poll(self):
+        try:
+            data, body, error = self.messages.get_nowait()
+            self.busy = False
+            self.error.set(error + " · Retrying" if error else "")
+            self.status.set("Data unavailable · Last results may be stale" if not data else
+                            "Read at " + datetime.fromtimestamp(data["captured"]).strftime("%H:%M:%S") +
+                            " · " + ", ".join(data["sources"]) +
+                            (" · Job reports sent: " + str(len(self.config["jobLink"]["sent"])) if "jobLink" in self.config else ""))
+            if data:
+                top = self.body.yview()[0]
+                self.body.config(state="normal")
+                self.body.delete("1.0", "end")
+                self.body.insert("end", body)
+                self.body.yview_moveto(top)
+                self.body.config(state="disabled")
+            alert = error or (data and data["state"] in ("fault", "calibration") and data["state"])
+            if alert and alert != self.alert:
+                self.window.bell()
+                self.window.deiconify()
+            self.alert = alert
+            self.timer = self.window.after(15000, self.refresh)
+        except Empty:
+            pass
+        self.window.after(250, self.poll)
+
+    def quit(self):
+        if not self.running or messagebox.askyesno("Stop monitoring?", "Closing stops checks and reporting until next launch. Minimize instead to keep monitoring."):
+            self.window.destroy()
+
+
+def lock_instance():
+    # The lock is released by the OS even after a crash.
+    HOME.mkdir(parents=True, exist_ok=True, mode=0o700)
+    handle = (HOME / "monitor.lock").open("a+b")
+    if sys.platform == "win32":
+        import msvcrt
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return handle
+
+
+if __name__ == "__main__":
+    if "--check-build" in sys.argv:
+        import tempfile
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "records").mkdir()
+            result,_ = monitor.snapshot(root, dict(format="fullshift-setup-1", mode="site", job="work", hours="00:00-00:00"),
+                                        datetime.now(timezone.utc))
+            assert result["current"]["pending"] == 0
+        sys.exit(0)
+    window = tk.Tk()
+    try:
+        lock = lock_instance()
+    except OSError:
+        messagebox.showinfo("Fullshift", "Station is already running or the settings folder is unavailable.")
+        sys.exit(1)
+    app = Monitor(window)
+    if "--login" in sys.argv:
+        window.iconify()
+    window.mainloop()

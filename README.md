@@ -1,5 +1,7 @@
 # Fullshift Station
 
+**Already have robot logs or order exports?** [Open Station Monitor](MONITOR.md) to check work automatically without an AI account. Both sites and deployment companies can use it.
+
 Your own AI agent gets your robot station ready for a job, checks each attempt from your cameras and keeps an honest count: delivered, not delivered, or cannot tell. It checks the work. It does not teach or drive your robot.
 
 ## Get started with your agent
