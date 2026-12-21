@@ -1,38 +1,32 @@
-"""Pull the guide's own lines out of START-HERE.md, so a try-out runs exactly what an operator is told to paste.
+"""Pull the guide's own lines out of the folder's pages, so a try-out runs exactly what an operator is told to paste.
 
-    python3 os/guide_steps.py START-HERE.md install|start mac|linux|windows claude|codex
+    python3 os/guide_steps.py START-HERE.md first mac|linux|windows claude|codex
+    python3 os/guide_steps.py USING.md again mac|linux|windows claude|codex
 
-"install" prints the one line under "2. Install one agent" for that agent and system. "start" prints the line under
-"3. Start it in a folder of its own", with the agent's own name where the guide says claude.
+"first" prints the one line under "2. Paste one line": it installs the agent, makes the folder and starts the agent.
+"again" prints the line under "Start your agent again": what an operator pastes on any later day.
 """
 import re
 import sys
 
+SECTIONS = {"first": "2. Paste one line", "again": "Start your agent again"}
+NAMES = {"claude": "Claude Code", "codex": "Codex"}
+
 
 def main(path, what, system, agent):
+    if what not in SECTIONS or agent not in NAMES or system not in ("mac", "linux", "windows"):
+        sys.exit(__doc__)
     text = open(path, encoding="utf-8").read()
     language = "powershell" if system == "windows" else "bash"
-
-    def section(start):
-        found = re.search(r"^## " + re.escape(start) + r"[^\n]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
-        if not found:
-            sys.exit("START-HERE.md has no section starting '" + start + "'")
-        return found.group(1)
-
-    def blocks(part):
-        # Each fenced block with the line of prose above it.
-        return [(m.group(1).replace("*", ""), m.group(2), m.group(3).strip())
-                for m in re.finditer(r"([^\n]*)\n\n```(\w+)\n(.*?)\n```", part, re.S)]
-
-    if what == "install":
-        name = {"claude": "Claude Code", "codex": "Codex"}[agent]
-        lines = [code for above, lang, code in blocks(section("2. Install")) if lang == language and name in above]
-    elif what == "start":
-        lines = [code.replace("claude", agent) for above, lang, code in blocks(section("3. Start")) if lang == language]
-    else:
-        sys.exit("say install or start")
-    if len(lines) != 1:
-        sys.exit("expected one %s block for %s %s, found %d" % (language, what, agent, len(lines)))
+    found = re.search(r"^## " + re.escape(SECTIONS[what]) + r"[^\n]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    if not found:
+        sys.exit("%s has no section '%s'" % (path, SECTIONS[what]))
+    # Each fenced block, with the line of prose above it saying whose it is.
+    blocks = [(m.group(1).replace("*", ""), m.group(2), m.group(3).strip())
+              for m in re.finditer(r"([^\n]*)\n\n```(\w+)\n(.*?)\n```", found.group(1), re.S)]
+    lines = [code for above, lang, code in blocks if lang == language and above.startswith(NAMES[agent])]
+    if len(lines) != 1 or "\n" in lines[0]:
+        sys.exit("expected one single-line %s block for %s %s in %s, found %d" % (language, what, agent, path, len(lines)))
     print(lines[0])
 
 

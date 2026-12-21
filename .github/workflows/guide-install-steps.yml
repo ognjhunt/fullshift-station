@@ -1,9 +1,11 @@
-# The install steps of START-HERE.md, pasted exactly as written on a clean Windows, Linux and Mac machine.
+# The lines an operator pastes from the folder's guide, run exactly as written on a clean Windows, Linux and Mac machine.
 #
-# It goes as far as a person can go without an account: the agent is installed with the guide's own line, a new terminal
-# is opened, and the guide's own start line is run with --version where the chat would begin. Signing in is not tried.
-# On Linux and Mac the "new terminal" is a login shell with an empty home folder, so nothing the test machine's own
-# setup adds can hide a missing path. On Windows it is the search path a newly opened terminal would get.
+# It goes as far as a person can go without an account. START-HERE.md's one line is pasted: it installs the agent, makes
+# the folder and starts the agent, here with --version where the chat would begin. Then, in a new terminal, USING.md's
+# line for a later day is pasted the same way. Signing in is not tried.
+#
+# On Linux and Mac every terminal is a login shell with an empty home folder, so nothing the test machine's own setup
+# adds can hide a missing search path. On Windows the later-day terminal gets the search path a newly opened one would.
 name: guide install steps
 on:
   workflow_dispatch:
@@ -33,46 +35,54 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then system=mac; shell=/bin/zsh; fi
           fresh="$RUNNER_TEMP/fresh-home"; mkdir -p "$fresh"
           if [ -d /etc/skel ]; then cp -r /etc/skel/. "$fresh"/; fi
-          newterm() {
+          terminal() {
             local out status
-            out="$(env -i HOME="$fresh" USER="$USER" LOGNAME="$USER" TERM=xterm-256color LANG=en_US.UTF-8 "$shell" -lic "$1" 2>&1)" && status=0 || status=$?
+            out="$(env -i HOME="$fresh" USER="$USER" LOGNAME="$USER" SHELL="$shell" TERM=xterm-256color LANG=en_US.UTF-8 "$shell" -lic "$1" 2>&1)" && status=0 || status=$?
             printf '%s\n' "$out" | grep -v "no job control\|cannot set terminal process group" || true
             return $status
           }
           echo "::group::A new terminal, before anything is installed"
-          newterm 'echo "PATH=$PATH"; python3 --version || echo "NO python3"; git --version || echo "NO git"; curl --version | head -1 || echo "NO curl"' || true
+          terminal 'echo "PATH=$PATH"; python3 --version || echo "NO python3"; git --version || echo "NO git"' || true
           echo "::endgroup::"
-          install="$(python3 os/guide_steps.py station/START-HERE.md install $system ${{ matrix.agent }})"
-          echo "The guide's install line: $install"
-          newterm "$install"
-          start="$(python3 os/guide_steps.py station/START-HERE.md start $system ${{ matrix.agent }}) --version"
-          echo "The guide's start line, in a new terminal: $start"
-          newterm "$start"
-          echo "Where it landed: $(newterm 'command -v ${{ matrix.agent }}')"
+          first="$(python3 os/guide_steps.py station/START-HERE.md first $system ${{ matrix.agent }}) --version"
+          echo "START-HERE's one line: $first"
+          terminal "$first"
+          # The agent would have fetched the folder by now. An empty one stands in for it.
+          mkdir -p "$fresh/fullshift/fullshift-station"
+          again="$(python3 os/guide_steps.py station/USING.md again $system ${{ matrix.agent }}) --version"
+          echo "USING's line, in a new terminal on a later day: $again"
+          terminal "$again"
           echo "::group::The folder, fetched and run the way an agent would"
-          newterm 'cd ~/fullshift && git clone -q https://github.com/ognjhunt/fullshift-station && cd fullshift-station && python3 fullshift | head -4'
+          terminal 'cd ~/fullshift && rm -rf fullshift-station && git clone -q https://github.com/ognjhunt/fullshift-station && cd fullshift-station && python3 fullshift | head -4'
           echo "::endgroup::"
 
       - name: Paste the guide's lines (Windows)
         if: runner.os == 'Windows'
         shell: powershell
         run: |
-          $ErrorActionPreference = 'Stop'
+          $repo = (Get-Location).Path
           Write-Output "Before anything is installed:"
           try { python --version } catch { Write-Output "NO python" }
           try { git --version } catch { Write-Output "NO git" }
-          $install = python os/guide_steps.py station/START-HERE.md install windows ${{ matrix.agent }}
-          Write-Output "The guide's install line: $install"
+          $first = (python "$repo\os\guide_steps.py" "$repo\station\START-HERE.md" first windows ${{ matrix.agent }}) + ' --version'
+          Write-Output "START-HERE's one line: $first"
           $global:LASTEXITCODE = 0
-          Invoke-Expression $install
-          if ($LASTEXITCODE -ne 0) { Write-Output "The install line ended with $LASTEXITCODE"; exit $LASTEXITCODE }
-          # What a newly opened terminal would search: the computer's path and this user's, as saved.
+          Invoke-Expression $first
+          if ($LASTEXITCODE -ne 0) { Write-Output "The line ended with $LASTEXITCODE"; exit 1 }
+          # A later day: the search path a newly opened terminal would get, the computer's and this user's as saved.
           $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
-          $start = (python os/guide_steps.py station/START-HERE.md start windows ${{ matrix.agent }}) + ' --version'
-          Write-Output "The guide's start line, in a new terminal: $start"
-          Invoke-Expression $start
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Write-Output ("Where it landed: " + (Get-Command ${{ matrix.agent }}).Source)
+          # The agent would have fetched the folder by now. An empty one stands in for it.
+          New-Item -ItemType Directory -Force "$HOME\fullshift\fullshift-station" | Out-Null
+          $again = (python "$repo\os\guide_steps.py" "$repo\station\USING.md" again windows ${{ matrix.agent }}) + ' --version'
+          Write-Output "USING's line, in a new terminal on a later day: $again"
+          $global:LASTEXITCODE = 0
+          Invoke-Expression $again
+          if ($LASTEXITCODE -ne 0) { Write-Output "The line ended with $LASTEXITCODE"; exit 1 }
           Write-Output "The folder, fetched and run the way an agent would:"
+          Set-Location $HOME\fullshift
+          Remove-Item -Recurse -Force fullshift-station
           git clone -q https://github.com/ognjhunt/fullshift-station
-          python fullshift-station/fullshift | Select-Object -First 4
+          $help = python fullshift-station/fullshift 2>&1 | Out-String
+          Write-Output ($help.Split("`n") | Select-Object -First 4)
+          if ($help -notmatch 'Fullshift Station') { Write-Output "The command did not answer"; exit 1 }
+          exit 0
