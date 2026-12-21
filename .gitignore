@@ -14,6 +14,7 @@ operations/
 .fleet-*
 runs/
 attempts.csv
+ai.csv
 controller.csv
 orders.csv
 dist/

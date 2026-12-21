@@ -7,6 +7,7 @@ import runpy
 import tempfile
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -69,10 +70,106 @@ def unique(table, key, value):
         raise ValueError(f"Conflicting records for {key}. Correct the source export.")
 
 
+AI_FIELDS = "provider model calls cloud_calls errors elapsed_ms cost_usd human_s offline_s"
+
+
+def ai_record(row):
+    """Whitelist aggregate fields only. Never copy raw provider responses into a report."""
+    if not isinstance(row, dict) or set(row) != set(AI_FIELDS.split()):
+        raise ValueError("Check AI fields.")
+    provider, model = row["provider"], row["model"]
+    for label in (provider, model):
+        if (not isinstance(label, str) or not re.fullmatch(r"[\w .+()/-]{0,64}", label)
+                or label != label.strip() or label.lower().startswith(("sk-", "bearer "))):
+            raise ValueError("Use short public AI labels.")
+    if not provider:
+        raise ValueError("Missing AI provider.")
+    out = dict(provider=provider, model=model)
+    for key in ("calls", "cloud_calls", "errors", "elapsed_ms", "human_s", "offline_s"):
+        value = row[key]
+        if key in ("human_s", "offline_s") and value in (None, ""):
+            out[key] = None
+        elif re.fullmatch(r"[0-9]{1,9}", str(value)):
+            out[key] = int(value)
+        else:
+            raise ValueError("Invalid AI count or duration.")
+    cost = row["cost_usd"]
+    if isinstance(cost, float):
+        cost = format(Decimal(str(cost)), "f")
+    if cost in (None, ""):
+        out["micros"] = None
+    elif re.fullmatch(r"[0-9]{1,6}(\.[0-9]{1,6})?", str(cost)):
+        out["micros"] = int(Decimal(str(cost)) * 1_000_000)
+    else:
+        raise ValueError("Invalid AI cost.")
+    if (max(out["cloud_calls"], out["errors"]) > out["calls"]
+            or (not out["calls"] and out["elapsed_ms"])):
+        raise ValueError("Invalid AI totals.")
+    return out
+
+
+def ai_totals(usage, runs, accepted, seconds):
+    """Each attempt costs money once. Count accepted orders once, including their retries."""
+    entries = [usage[key] for key in runs if key in usage]
+    if not entries:
+        return None
+    labels = {(e["provider"], e["model"]) for e in entries if e["calls"]}
+    provider, model = (next(iter(labels)) if len(labels) == 1 else
+                       ("Mixed" if labels else "No calls", ""))
+    totals = dict(provider=provider, model=model, tracked=len(entries),
+                  cloud_attempts=sum(e["cloud_calls"] > 0 for e in entries))
+    for key in ("calls", "cloud_calls", "errors", "elapsed_ms", "micros", "human_s", "offline_s"):
+        values = [e[key] for e in entries]
+        totals[key] = None if None in values else sum(values)
+        if (totals[key] or 0) > (seconds if key in ("human_s", "offline_s") else 2**53 - 1):
+            raise ValueError("Invalid shift usage.")
+    totals["unassisted"] = None
+    if totals["tracked"] == len(runs) and totals["human_s"] is not None:
+        helped = {order for key, order in runs.items() if usage[key]["human_s"]}
+        totals["unassisted"] = len(accepted - helped)
+    return totals
+
+
+def ai_lines(report):
+    times = report.get("controller_time")
+    duration_line = []
+    if times:
+        duration_line = [f"Human help {times['human_s']}s · Connection downtime "
+                         + ("—" if times["offline_s"] is None else f"{times['offline_s']}s")]
+    if report.get("ai_error"):
+        return duration_line + ["AI usage unavailable · Check ai.csv or the AI fields in run.json."]
+    ai = report.get("ai")
+    if not ai:
+        return duration_line
+    n = report["delivered"] + report["failed"] + report["pending"]
+    name = (ai["provider"] + " " + ai["model"]).strip()
+    if ai["tracked"] != n:
+        return duration_line + [f"Robot AI · {name} · Only {ai['tracked']} of {n} attempts logged. Shift metrics incomplete."]
+    calls, cloud = ai["calls"], ai["cloud_calls"]
+    mode = "Local" if not cloud else "Cloud" if cloud == calls else "Local + cloud"
+    accepted = (report["coverage"] or {}).get("accepted")
+    cost, auto = ai["micros"], ai["unassisted"]
+    def money(micros):
+        return "<$0.000001" if 0 < micros < 1 else f"${micros / 1_000_000:.6f}".rstrip("0").rstrip(".")
+    def seconds(key):
+        value = times[key] if times and times[key] is not None else ai[key]
+        return "—" if value is None else f"{value}s"
+    total = money(cost) if cost is not None else "—"
+    unit = money(cost / accepted) if accepted and cost is not None else "—"
+    share = f"{100 * auto / accepted:.1f}%" if accepted and auto is not None else "—"
+    lines = ["Robot AI · " + name + (" · " + mode if calls else ""),
+             f"{total} spent · {unit} per accepted order · {share} unassisted",
+             f"Cloud used on {ai['cloud_attempts']}/{n} attempts · Human help {seconds('human_s')} · "
+             f"Connection downtime {seconds('offline_s')}"]
+    if calls:
+        lines.append(f"{calls} calls · {ai['errors']} errors · {ai['elapsed_ms'] / calls:.1f} ms avg")
+    return lines
+
+
 def inputs(root, job):
     """The selected folder must be dedicated to one cell and job. No imports from that folder."""
     runs, orders, checks = {}, {}, {}
-    sources = []
+    sources, usage = [], {}
     if (root / "attempts.csv").is_file():
         sources.append("attempts.csv")
         for row in rows(root / "attempts.csv", "attempt order ended"):
@@ -87,6 +184,11 @@ def inputs(root, job):
                 raise ValueError(f"Unknown run type in {path.parent.name}.")
             key = identifier(run["run"])
             unique(runs, key, (identifier(run.get("order", key)), fleet.timestamp(run["ended"])))
+            if "ai" in run and usage is not None:
+                try:
+                    unique(usage, key, ai_record(run["ai"]))
+                except ValueError:
+                    usage = None
     if (root / "orders.csv").is_file():
         sources.append("orders.csv")
         for row in rows(root / "orders.csv", "day order status attempt"):
@@ -122,14 +224,23 @@ def inputs(root, job):
             checks[key] = (station.outcome(item), category if category in fleet.CAUSES else "unknown", at)
     if not any(x in sources for x in ("attempts.csv", "runs", "records")):
         raise ValueError("Choose the folder containing runs, attempts.csv or Station records.")
-    return runs, orders, checks, flags, checked, sources
+    if (root / "ai.csv").is_file() and usage is not None:
+        sources.append("ai.csv")
+        try:
+            for row in rows(root / "ai.csv", "attempt " + AI_FIELDS):
+                key = row.pop("attempt")
+                if key in runs:
+                    unique(usage, key, ai_record(row))
+        except (OSError, ValueError, csv.Error):
+            usage = None
+    return runs, orders, checks, flags, checked, sources, usage
 
 
 def reconcile(runs, orders, checks, covered):
     """Count attempts separately from orders. A retry can never earn two site receipts."""
     causes, counts = Counter(), Counter()
     coverage = dict(assigned=len(orders), accepted=0, rejected=0, missing=0, unresolved=0, unexpected=0)
-    issues = []
+    issues, accepted = [], set()
     attempted = set(runs.values())
     for key, order in runs.items():
         result, cause, _ = checks.get(key, ("cannot tell", "unknown", None))
@@ -144,6 +255,8 @@ def reconcile(runs, orders, checks, covered):
             else:
                 result = receipt
                 coverage[status] += 1
+                if status == "accepted":
+                    accepted.add(order)
         if result == "cannot tell":
             issues.append(f"{order} / {key} · Check the attempt")
         if result == "not delivered":
@@ -161,13 +274,15 @@ def reconcile(runs, orders, checks, covered):
         issues.extend(f"{order} · Not on the site list" for order in sorted(extra))
         coverage["unresolved"] = len(orders) - sum(coverage[k] for k in ("missing", "accepted", "rejected"))
     return dict(delivered=counts["delivered"], failed=counts["not delivered"], pending=counts["cannot tell"],
-                causes=dict(causes), coverage=coverage if covered else None), issues
+                causes=dict(causes), coverage=coverage if covered else None), issues, accepted
 
 
 def snapshot(root, config, now):
     settings = setup(config)
     hours, job = settings["hours"], settings["job"]
-    runs, orders, checks, flags, checked, sources = inputs(root, job)
+    runs, orders, checks, flags, checked, sources, usage = inputs(root, job)
+    if "ai.csv" in config.get("sources", []) and "ai.csv" not in sources:
+        usage = None
     per_day, site = defaultdict(dict), defaultdict(dict)
     today = shift_day(now, hours)
     ops = root / "operations" / job
@@ -196,12 +311,23 @@ def snapshot(root, config, now):
         if start > now or (end <= now and not (per_day[day] or site[day] or path.exists())):
             continue
         # No manifest rows for this shift means unknown coverage, never zero assigned.
-        result, issues = reconcile(per_day[day], site[day], checks, bool(site[day]))
+        result, issues, accepted = reconcile(per_day[day], site[day], checks, bool(site[day]))
         review[str(day)] = issues
         report = dict(day=str(day), hours=hours, minutes=int((end-start).total_seconds()/60),
                       operations=(controller.totals(start, min(now, end)) if controller and not path.exists()
                                   else fleet.operations(path, start, min(now, end))),
                       checks=flags if now < end else None, checked=checked if now < end else None, **result)
+        # Keep the hosted operations contract unchanged. Never add overlapping timers.
+        ops_data = report["operations"]
+        if ops_data and "human_s" in ops_data:
+            report["controller_time"] = {key: ops_data.pop(key) for key in ("human_s", "offline_s")}
+        if usage is None:
+            report["ai_error"] = True
+        elif usage:
+            try:
+                report["ai"] = ai_totals(usage, per_day[day], accepted, report["minutes"] * 60)
+            except ValueError:
+                report["ai_error"] = True
         if now < end:
             current = report
         else:

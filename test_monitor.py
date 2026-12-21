@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import fleet_server
+from ai_usage import Usage
 import monitor
 import startup
 import test_fullshift
@@ -26,6 +27,81 @@ class Monitoring(unittest.TestCase):
 
     def scan(self, now=NOW):
         return monitor.snapshot(self.home, SETTINGS, now)
+
+    def usage(self, rows):
+        (self.home/"ai.csv").write_text("attempt," + monitor.AI_FIELDS.replace(" ", ",") + "\n" + rows)
+
+    @patch("fleet.send")
+    def test_ai_meter_mixed_providers_retries_and_privacy(self, send):
+        self.source("a,A,2026-01-02T02:00:00\nb,A,2026-01-02T02:10:00\nc,B,2026-01-02T02:30:00\n",
+                    "2026-01-01,A,accepted,b\n2026-01-01,B,accepted,c\n")
+        rows = ("a,On device,Arm,2,0,0,40,0,7,0\n"
+                "b,CloudCo,V2,1,1,0,110,0.0025,0,0\n"
+                "c,CloudCo,V2,3,3,1,450,0.0125,0,8\n")
+        self.usage(rows * 2 + "unknown,Vendor,Other,1,1,0,50,100,0,0\n")
+        data, _ = self.scan()
+        r = data["current"]
+        self.assertEqual(r["ai"], dict(provider="Mixed", model="", tracked=3, calls=6, errors=1,
+                         cloud_calls=4, cloud_attempts=2, elapsed_ms=600, micros=15000, human_s=7,
+                         offline_s=8, unassisted=1))
+        lines = " ".join(monitor.ai_lines(r))
+        for text in ("$0.0075 per accepted", "50.0% unassisted", "100.0 ms", "2/3 attempts"):
+            self.assertIn(text, lines)
+        closed = self.scan(NOW + timedelta(hours=4))[0]
+        self.assertEqual(r["ai"], closed["history"][0]["ai"])
+        self.assertNotIn("ai", monitor.public(r))
+        pair = dict(SETTINGS, token="secret", since=r["day"])
+        monitor.upload(data, pair, {})
+        monitor.upload(closed, pair, {})
+        self.assertNotIn("micros", str(send.call_args_list))
+        self.assertNotIn("Mixed", str(send.call_args_list))
+
+    def test_provider_wrapper_and_recorder(self):
+        meter = Usage()
+        with patch("ai_usage.perf_counter_ns", side_effect=[0, 10_000_000, 11_000_000, 31_000_000]):
+            with meter.request("Lab", "Arm-v1", cloud=False):
+                pass
+            with self.assertRaises(TimeoutError), meter.request("Lab", "Arm-v1", cloud=True):
+                raise TimeoutError("secret")
+        run = dict(run="r", state="stopped", ended="2026-01-02T02:00:00", ai=meter.report())
+        monitor.write(self.home/"runs"/"r"/"run.json", run)
+        data, _ = self.scan()
+        r = data["current"]
+        self.assertEqual(r["ai"], dict(provider="Lab", model="Arm-v1", tracked=1, calls=2,
+                         errors=1, cloud_calls=1, cloud_attempts=1, elapsed_ms=30, micros=None,
+                         human_s=None, offline_s=None, unassisted=None))
+        self.assertNotIn("secret", json.dumps(data))
+        self.assertIn("Local + cloud", monitor.ai_lines(r)[0])
+        self.assertNotIn("$", str(monitor.ai_lines(r)))
+        self.usage("r,Lab,Arm-v1,2,1,1,30,1,0,0\n")
+        self.assertTrue(self.scan()[0]["current"]["ai_error"])
+
+    def test_unknown_partial_ai_and_zero_cost(self):
+        self.source("r,A,2026-01-02T02:00:00\ns,B,2026-01-02T02:01:00\n")
+        self.assertNotIn("ai", self.scan()[0]["current"])
+        self.usage("r,Local,M,1,0,0,8,0,0,0\n")
+        self.assertIn("1 of 2", monitor.ai_lines(self.scan()[0]["current"])[0])
+        self.usage("r,Local,M,1,0,0,8,0,0,0\ns,Local,M,1,0,0,10,0,0,0\n")
+        r = self.scan()[0]["current"]
+        self.assertIn("$0 spent · — per accepted order", monitor.ai_lines(r)[1])
+        self.assertEqual(monitor.ai_record(Usage().report(cost_usd=0.000001))["micros"], 1)
+
+    @patch("fleet.send")
+    def test_bad_usage_does_not_block_or_change_receipts(self, send):
+        self.source("r,A,2026-01-02T02:00:00\n", "2026-01-01,A,accepted,r\n")
+        for bad in ("-1", "NaN", "1.0000001", "inf", "2,token"):
+            self.usage(f"r,Acme,Test,1,1,0,15,{bad},1,0\n")
+            closed = self.scan(NOW + timedelta(hours=4))[0]
+            self.assertTrue(closed["history"][0]["ai_error"])
+        pair = dict(SETTINGS, token="secret", since="2026-01-01")
+        monitor.submit(closed, pair, {})
+        self.assertEqual(send.call_count, 1)
+        self.assertNotIn("ai_error", send.call_args.args[2])
+        self.assertEqual(send.call_args.args[2]["coverage"]["accepted"], 1)
+        for change in (dict(provider="sk-secret"), dict(offline_s=-5), dict(calls=0, cloud_calls=1),
+                       dict(errors=2), dict(token="bad"), dict(human_s=True)):
+            with self.assertRaises(ValueError):
+                monitor.ai_record({**Usage().report(), **change})
 
     def test_no_receipt_is_not_success(self):
         monitor.write(self.home/"runs"/"private"/"run.json",dict(run="private",state="finished",
@@ -68,10 +144,31 @@ class Monitoring(unittest.TestCase):
             "2026-01-01T22:01:00,fault,1,1\n2026-01-01T22:01:30,idle,0,0\n")
         result=self.scan(at+timedelta(seconds=120))[0]
         self.assertEqual(result["current"]["operations"],dict(seconds=60,fault=1,intervention=1))
+        self.assertEqual(result["current"]["controller_time"], dict(human_s=60, offline_s=None))
         self.assertEqual(result["state"],"idle")
         gap=self.scan(at+timedelta(seconds=180))[0]
         self.assertEqual(gap["state"],"unknown")
         self.assertIsNone(gap["current"]["operations"])
+        self.assertNotIn("controller_time", gap["current"])
+
+    def test_network_downtime_between_orders_is_not_inferred_or_double_counted(self):
+        self.source("r,A,2026-01-01T22:01:20\n")
+        self.usage("r,Example,V1,1,1,1,100,0,3,5\n")
+        log = self.home/"controller.csv"
+        log.write_text("at,state,down,assisted,network_down\n"
+                       "2026-01-01T22:00:00,running,0,0,0\n"
+                       "2026-01-01T22:00:20,idle,1,1,1\n"
+                       "2026-01-01T22:00:50,idle,1,0,0\n"
+                       "2026-01-01T22:01:10,running,0,0,0\n")
+        now = datetime(2026,1,1,22,1,30).astimezone()
+        r = self.scan(now)[0]["current"]
+        self.assertEqual(r["operations"]["seconds"], 50)
+        self.assertEqual(r["controller_time"], dict(human_s=30, offline_s=30))
+        self.assertIn("Human help 30s · Connection downtime 30s", str(monitor.ai_lines(r)))
+        self.assertNotIn("offline_s", str(monitor.public(r)))
+        log.write_text(log.read_text().replace("idle,1,1,1", "idle,0,1,1"))
+        with self.assertRaisesRegex(ValueError, "controller.csv"):
+            self.scan(now)
 
     @patch("fleet.send")
     def test_outage_restart_replay_and_first_report_only(self, send):

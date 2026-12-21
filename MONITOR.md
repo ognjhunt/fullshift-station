@@ -41,4 +41,37 @@ at,state,down,assisted
 2026-01-02T09:01:00,running,0,0
 ```
 
-Site and robot IDs, review details and raw inputs stay local. Reports contain only totals, timestamps, setup flags and controller status. The optional local V2 file additionally names the job ID, role and source types. The agent-based visual checks remain separate and use the provider selected by the operator.
+For a full shift, Station times human help from continuous `assisted` samples. To capture connection stops even between orders, optionally append a fifth column `network_down`. Use 1 only while the connection is causing unplanned downtime (`down=1`), otherwise 0. Station uses each available continuous duration instead of the corresponding attempt sum. It never adds them together. Controller time alone cannot identify which orders needed help.
+
+Site and robot IDs, review details and raw inputs stay local. Hosted reports contain only counts, timestamps, setup flags and controller status. The optional local V2 file additionally names the job ID, role and source types and can include robot AI usage. The agent-based visual checks remain separate and use the provider selected by the operator.
+
+## Robot AI
+
+Keep your existing local model, cloud API, vendor software or combination. Connect its logging once. Station reads usage automatically when a work attempt ends. View it here or choose **Files** and open or watch `shift.json` in V2. Both roles use the same report. These metrics stay on this computer, including provider and model labels. Keep credentials, images, prompts and service URLs out of the export. No AI account or API key is needed in Station.
+
+**Choose one input.** Add an `ai` object to each finished or stopped production `run.json`, or put a cumulative `ai.csv` alongside your existing exports with one row per attempt. Use the same fields in JSON except for `attempt`, which is already the run ID. Record all attempts including retries. Use short public display names. Empty model is OK. Use a new attempt ID for a real retry, even on the same order.
+
+```csv
+attempt,provider,model,calls,cloud_calls,errors,elapsed_ms,cost_usd,human_s,offline_s
+r1,Local,Arm v1,3,0,0,60,0,0,0
+r2,Example,Vision,2,2,1,420,0.0125,8,3
+```
+
+**Python option.** Copy [ai_usage.py](ai_usage.py) into the robot software. Wrap its existing request, whether local or remote. The timer counts failed calls and re-raises errors so normal recovery stays with the robot. For asynchronous calls keep the await inside the timer. Save the record in the existing completion or stop handler.
+
+```python
+from ai_usage import Usage
+
+usage = Usage()  # once per attempt
+with usage.request("Example", "Vision", cloud=True):
+    result = existing_model_call()
+# After all calls and retries for this attempt, before writing run.json
+run["ai"] = usage.report(cost_usd="0.0125", human_s=8, offline_s=3)  # example values
+```
+
+The helper measures counts and time. Supply actual AI charges from your provider or recorder, plus observed durations. Leave them out if unavailable. Never assume a local model is free. The example numbers are fictional.
+
+- **Usage** counts calls, calls made remotely, calls ending in error, and total elapsed milliseconds across all calls, including failures. The average is total elapsed time divided by total calls. The cloud fraction counts attempts with at least one remote call.
+- **Cost** is the sum of reported USD charges across all attempts, including failures, divided by matched site acceptances for the per-order figure. Up to six decimal places. An order needs a site receipt even if the robot claimed success. The figure can change as receipts arrive. Hardware, electricity, subscriptions and labor are excluded unless reflected in the supplied AI cost.
+- **Human help** and **connection downtime** are measured whole seconds during the attempt. Record a positive duration for any intervention. Count only stops caused by a connection failure. A timeout alone doesn't prove downtime. Avoid double counting overlapping events. These times exclude gaps between attempts. An accepted order is unassisted only when all its attempts this shift report zero human help. A remote AI call is still autonomous.
+- Use blank CSV cells or JSON null for unknown cost or time. Zero means measured zero. Incomplete attempt coverage suppresses shift metrics. Missing charges or receipts leave cost per accepted order unknown. Invalid usage never changes order decisions or payments. Fix a bad export in place and Station rereads it automatically.
