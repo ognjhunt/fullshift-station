@@ -338,21 +338,48 @@ def snapshot(root, config, now):
                 sources=sources), review
 
 
+def collect(config, now):
+    data, issues = snapshot(Path(config["root"]), config, now)
+    missing = set(config.get("sources", [])) - set(data["sources"]) - {"ai.csv"}
+    if missing:
+        raise ValueError("Restore the missing export: " + ", ".join(sorted(missing)))
+    return data, issues
+
+
 def public(report):
-    """Allow only fields understood by hosted Fleet. Local reconciliation stays private."""
+    """Shared job facts. Never include Fleet-only metrics in a job submission."""
     if report is None:
         return None
     return {k: report[k] for k in "day hours minutes delivered failed pending causes operations checks checked coverage".split()}
+
+
+def fleet_report(report):
+    """Only per-shift totals and display labels go to authorized station members."""
+    if report is None:
+        return None
+    data = public(report)
+    if report.get("controller_time"):
+        data["controller_time"] = {k: report["controller_time"][k] for k in ("human_s", "offline_s")}
+    if report.get("ai_error"):
+        data["ai_error"] = True
+    elif report.get("ai"):
+        fields = ("provider model tracked calls errors cloud_calls cloud_attempts elapsed_ms "
+                  "micros human_s offline_s unassisted")
+        data["ai"] = {k: report["ai"][k] for k in fields.split()}
+    return data
 
 
 def upload(snapshot, pairing, sent):
     if any(snapshot[k] != pairing[k] for k in ("job", "hours", "mode")):
         raise ValueError("Pair this setup again before sharing.")
     token = pairing["token"]
-    fleet.send(fleet.HOSTED, token, dict(current=public(snapshot["current"]), state=snapshot["state"]), "/live")
-    for report in snapshot["history"]:
+    current = snapshot["current"]
+    if current and current["day"] < pairing["since"]:
+        current = None
+    fleet.send(fleet.HOSTED, token, dict(current=fleet_report(current), state=snapshot["state"]), "/live")
+    for report in snapshot["history"][:30]:  # Fleet retains the latest 30 completed shifts.
         day = report["day"]
-        data = public(report)
+        data = fleet_report(report)
         if day >= pairing["since"] and sent.get(day) != data:
             fleet.send(fleet.HOSTED, token, data)
             sent[day] = data

@@ -53,8 +53,44 @@ class Monitoring(unittest.TestCase):
         pair = dict(SETTINGS, token="secret", since=r["day"])
         monitor.upload(data, pair, {})
         monitor.upload(closed, pair, {})
-        self.assertNotIn("micros", str(send.call_args_list))
-        self.assertNotIn("Mixed", str(send.call_args_list))
+        self.assertEqual(send.call_args_list[0].args[2]["current"]["ai"], r["ai"])
+        self.assertEqual(send.call_args.args[2]["ai"], r["ai"])
+        self.assertNotIn("sources", str(send.call_args_list))
+        self.assertNotIn("CloudCo", str(send.call_args_list))
+        send.reset_mock()
+        monitor.submit(closed, pair, {})
+        send.assert_not_called()  # An earlier attempt is still pending review.
+
+    @patch("fleet.send")
+    def test_fleet_resumes_after_outage_and_updates_only_changed_shifts(self, send):
+        self.source("private,customer,2026-01-02T02:00:00\n","2026-01-01,customer,accepted,private\n")
+        self.usage("private,Example,Arm,1,1,0,30,0.15,1,0\n")
+        data = self.scan(NOW + timedelta(hours=4))[0]
+        r = data["history"][0]
+        pair = dict(SETTINGS, token="secret", since=r["day"])
+        sent = {r["day"]: monitor.public(r)}  # Cache from an earlier Station version.
+        r["ai"]["prompt"] = "private"
+        send.side_effect = [None, OSError("offline")]
+        with self.assertRaises(OSError):
+            monitor.upload(data, pair, sent)
+        self.assertNotIn("ai", sent[r["day"]])
+        send.side_effect = None
+        monitor.upload(data, pair, sent)
+        self.assertEqual(sent[r["day"]]["ai"]["micros"], 150000)
+        monitor.submit(data, pair, {})
+        self.assertEqual(send.call_args.args[-1], "/submit")
+        self.assertNotIn("ai", send.call_args.args[2])
+        self.assertNotIn("private", str(send.call_args_list))
+        self.assertNotIn("customer", str(send.call_args_list))
+        send.reset_mock()
+        monitor.upload(data, pair, json.loads(json.dumps(sent)))
+        self.assertEqual(send.call_count, 1)  # Heartbeat only.
+        r["ai"]["micros"] = 50000
+        monitor.upload(data, pair, sent)
+        self.assertEqual(send.call_args.args[2]["ai"]["micros"], 50000)
+        send.reset_mock()
+        monitor.upload(data, dict(pair, since="2026-01-02"), {})
+        self.assertEqual(send.call_count, 1)
 
     def test_provider_wrapper_and_recorder(self):
         meter = Usage()
@@ -98,6 +134,9 @@ class Monitoring(unittest.TestCase):
         self.assertEqual(send.call_count, 1)
         self.assertNotIn("ai_error", send.call_args.args[2])
         self.assertEqual(send.call_args.args[2]["coverage"]["accepted"], 1)
+        monitor.upload(closed, pair, {})
+        self.assertTrue(send.call_args.args[2]["ai_error"])
+        self.assertNotIn("ai", send.call_args.args[2])
         for change in (dict(provider="sk-secret"), dict(offline_s=-5), dict(calls=0, cloud_calls=1),
                        dict(errors=2), dict(token="bad"), dict(human_s=True)):
             with self.assertRaises(ValueError):
@@ -166,6 +205,7 @@ class Monitoring(unittest.TestCase):
         self.assertEqual(r["controller_time"], dict(human_s=30, offline_s=30))
         self.assertIn("Human help 30s · Connection downtime 30s", str(monitor.ai_lines(r)))
         self.assertNotIn("offline_s", str(monitor.public(r)))
+        self.assertEqual(monitor.fleet_report(r)["controller_time"], r["controller_time"])
         log.write_text(log.read_text().replace("idle,1,1,1", "idle,0,1,1"))
         with self.assertRaisesRegex(ValueError, "controller.csv"):
             self.scan(now)
