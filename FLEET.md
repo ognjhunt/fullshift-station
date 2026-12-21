@@ -1,0 +1,131 @@
+# Automatic shift reports for a self-managed site
+
+A site can manage its own robots without posting a marketplace job or hiring
+an operator. Fleet reports are private to the site's email link. They never
+trigger payments or populate a shared job summary.
+
+## Connect to the Fullshift website
+
+1. On Sign in, enter the site email and choose **Email me a link to manage my fleet**.
+   An existing **Your jobs** link also has **Manage your fleet**.
+2. Open the private email link. Anyone with this link can manage your fleet and
+   access jobs held by that address. Keep it private.
+3. Enter one name per station and job, such as **Bench 1 · Packing**, and select
+   **Add station**. Save the displayed FLEET_URL and one-time FLEET_TOKEN in the
+   reporting service environment. Never paste the key into chat.
+4. Preview the first date and shift locally, then start automatic uploads.
+   Replace the job filename stem, first date and hours with yours.
+
+   ```sh
+   ./fullshift fleet preview stack-all-cubes 2026-12-19 22:00-06:00
+   ./fullshift fleet watch stack-all-cubes 2026-12-19 22:00-06:00
+   ```
+
+5. Keep watch running with your startup service. It checks every five minutes.
+   Select **Refresh shifts** on the website. The website keeps the latest 30
+   reported shifts per connection. Your local files keep the full history.
+   **Disconnect** disables uploads and keeps past reports. **Reconnect** issues
+   a new key. Stop the watcher when you disconnect.
+
+## Where AI runs
+
+Your chosen assistant compares before and after pictures against the job
+instructions. Its provider and settings determine where those images are
+processed and what usage costs. Check your site's data policy before using
+cloud vision. The Python counter, log reader and uploader run locally without
+AI. The fleet page stores and displays summaries without calling a model.
+
+## Alternative for a site hosting its own receiver
+
+1. On the site server, choose a private persistent database path. Set
+   `FLEET_PASSWORD` to a long random password through your service manager.
+   From the Station folder run the following commands. The first prints a secret
+   upload token once. Give it only to the reporting process for that station and job.
+
+   ```sh
+   python3 fleet_server.py fleet.sqlite enroll "Bench 1 / Packing"
+   python3 fleet_server.py fleet.sqlite serve
+   ```
+
+2. Open http://127.0.0.1:8765/ on that computer and sign in as `fleet` with
+   the dashboard password. For remote stations use a private HTTPS reverse proxy
+   with a trusted certificate, request timeouts, body limits and rate limiting.
+   Forward GET / and POST /shifts to loopback. Keep authorization headers out
+   of logs. All dashboard viewers can see this site's entire history.
+3. On the station, preview the approved job, first shift date and local hours.
+   Replace the example job with the filename in jobs/ without .json.
+   Check the station clock, timezone, totals and categories against one known shift.
+
+   ```sh
+   ./fullshift fleet preview stack-all-cubes 2026-12-19 22:00-06:00
+   ```
+
+4. Once approved, set `FLEET_URL` to the HTTPS origin (or
+   `http://127.0.0.1:8765` for same-machine testing) and `FLEET_TOKEN` to the
+   enrollment secret in the station service environment. Keep secrets out of
+   commands, chat, station notes and source control. Run the following with
+   the station's existing startup service, restarting on failure.
+
+   ```sh
+   ./fullshift fleet watch stack-all-cubes 2026-12-19 22:00-06:00
+   ```
+
+   On Windows use `python fullshift`. Use one process per non-overlapping
+   window and a distinct enrollment label per station and job. The start
+   date is inclusive. A shift ending at midnight belongs to the day it began.
+   The process checks every five minutes. It retries connection failures and
+   sends changed results, including late reviews. Use `send` instead of `watch`
+   for one pass or a scheduled task. Restarting replays available history.
+   A station, date and hours identify one replaceable report. Keep records
+   and event exports locally. Removing a local file does not retract a report.
+5. Stop the process and disable its startup entry to pause. To revoke access run
+   `python3 fleet_server.py fleet.sqlite revoke "Bench 1 / Packing"` on the server.
+   Enrolling the same name rotates its token. Restart the receiver after changing
+   its dashboard password. Reports persist in SQLite until the site removes them.
+
+## What the numbers mean
+
+Only checked work is counted. The newest check and any human decision stand.
+A separate retry with a new attempt ID is another attempt. Compare against
+unique site orders before using the counts for fulfillment. Rates divide
+delivered attempts by scheduled hours. Missing or undated work can make
+counts incomplete. Check reporter warnings and reconcile with the robot log.
+No row appears for an empty shift without an operations export.
+The setup column shows the latest available checks for the active job at sync,
+including the last arm check. It is neither a live signal nor a calibration
+certificate. No motion or recalibration commands are available.
+
+### Failures
+
+On a failed attempt, record one observed cause in `facts.failure_category` from
+`grip`, `placement`, `vision`, `material`, `equipment`, `other` or `unknown`.
+Missing or unrecognized reasons count as unknown. An unclear outcome stays pending.
+
+### Downtime, faults and interventions
+
+Have the controller or its log exporter write a complete JSON array for each
+finished shift, with stable event IDs, under
+`operations/<job>/YYYY-MM-DD-HHMM.json` using the shift's local start.
+For the example above use `operations/stack-all-cubes/2026-12-19-2200.json`.
+Write to a temporary file then rename it into place. Use timestamps with offsets
+across clock changes. For example, a three-minute stop with one fault and one assist
+would look like this.
+
+```json
+[
+  {"id":"f7","kind":"fault","at":"2026-12-19T23:01:00"},
+  {"id":"s7","kind":"downtime","at":"2026-12-19T23:01:00","until":"2026-12-19T23:04:00"},
+  {"id":"h7","kind":"intervention","at":"2026-12-19T23:02:00"}
+]
+```
+
+Count each new fault and each human assist once. Exclude planned breaks.
+Include stops crossing a shift boundary in both exports. Station clips
+and merges overlapping intervals. Identical events count once. Conflicting
+IDs or incomplete intervals cause a sync error. Omit the file if coverage
+is incomplete. An empty array means all three measures were observed and zero.
+Idle time, gaps in photos and human reviews alone establish none of these events.
+
+Only shift dates, hours, minutes, outcome and category totals, operations totals,
+setup check flags and setup time leave the station. Photos, raw events, free text,
+attempt IDs and equipment details remain local.

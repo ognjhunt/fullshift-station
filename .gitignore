@@ -6,3 +6,6 @@ summary.json
 site-station.json
 pack.zip
 __pycache__/
+
+operations/
+*.sqlite*

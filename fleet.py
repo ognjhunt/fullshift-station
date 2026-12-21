@@ -1,0 +1,174 @@
+"""Aggregate one job locally. Only the fixed report fields cross the network."""
+import argparse
+import hashlib
+import http.client
+import json
+import os
+import sys
+import time
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone
+from urllib.parse import urlsplit
+
+CAUSES = ("grip", "placement", "vision", "material", "equipment", "other", "unknown")
+CHECKS = ("set up", "arm check", "rehearsal", "bad case")
+
+
+def timestamp(value):
+    if not isinstance(value, str) or len(value.strip()) <= 10:
+        raise ValueError("Expected a timestamp with date and time")
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+
+
+def operations(path, start, end):
+    """One complete export per shift. Merge overlapping stops before summing."""
+    if not path.exists():
+        return None
+    events = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(events, list):
+        raise ValueError("Expected a list of events")
+    seen, stops = {}, []
+    counts = {"fault": 0, "intervention": 0}
+    for event in events:
+        key = event["id"]
+        if not isinstance(key, str) or not key or (key in seen and seen[key] != event):
+            raise ValueError("Missing or conflicting event ID")
+        if key in seen:
+            continue
+        seen[key] = event
+        at = timestamp(event["at"])
+        kind = event["kind"]
+        if kind == "downtime":
+            until = timestamp(event["until"])
+            if until <= at:
+                raise ValueError("Downtime must end after it begins")
+            if at < end and until > start:
+                stops.append((max(start, at), min(end, until)))
+        elif kind in counts:
+            counts[kind] += int(start <= at < end)
+        else:
+            raise ValueError("Unknown event kind")
+    seconds, cursor = 0, start
+    for left, right in sorted(stops):
+        if right > cursor:
+            seconds += (right - max(cursor, left)).total_seconds()
+            cursor = right
+    return dict(counts, seconds=int(seconds))
+
+
+def reports(station, job, since, hours, now):
+    if job not in station.jobs():
+        raise ValueError("Unknown job")
+    first, last = [datetime.strptime(t, "%H:%M").time() for t in hours.split("-")]
+    saved, counted = station.everything()
+    look = station.latest_station()
+    checks = None
+    if look and (look.get("job") or {}).get("id") == job:
+        checks = {k: v == "done" for k, v in station.steps(look).items()}
+    if station.UNREADABLE:
+        raise ValueError("Unreadable station records. Repair before reporting.")
+    by_day = {}
+    missing = 0
+    for one in saved:
+        if one["id"] not in counted or station.kind_of(one) != "work" or (one.get("job") or {}).get("id") != job:
+            continue
+        try:
+            at = timestamp(station.happened(one)).astimezone()
+        except ValueError:
+            missing += 1
+            continue
+        day = at.date() - timedelta(days=int(at.time() < first))
+        by_day.setdefault(day, []).append((at, one))
+    if missing:
+        print(f"{missing} attempts without usable times excluded for this job", file=sys.stderr)
+    folder = station.HOME / "operations" / job
+    days = set(by_day)
+    for path in folder.glob(f"????-??-??-{first:%H%M}.json"):
+        days.add(date.fromisoformat(path.name[:10]))
+    for day in sorted(days, reverse=True):
+        if day < since:
+            continue
+        start = datetime.combine(day, first).astimezone(timezone.utc)
+        end = datetime.combine(day + timedelta(days=int(last <= first)), last).astimezone(timezone.utc)
+        if end > now:
+            continue
+        if end <= start:
+            raise ValueError("Invalid local shift times")
+        outcomes, causes = Counter(), Counter()
+        for at, one in by_day.get(day, []):
+            if start <= at < end:
+                result = station.outcome(one)
+                outcomes[result] += 1
+                if result == "not delivered":
+                    facts = one.get("facts")
+                    category = facts.get("failure_category") if isinstance(facts, dict) else None
+                    causes[category if category in CAUSES else "unknown"] += 1
+        path = folder / f"{day}-{first:%H%M}.json"
+        ops = operations(path, start, end)
+        if outcomes or ops is not None:
+            yield {"day": str(day), "hours": hours, "minutes": int((end-start).total_seconds()/60),
+                   "delivered": outcomes["delivered"], "failed": outcomes["not delivered"],
+                   "pending": outcomes["cannot tell"], "causes": dict(causes), "operations": ops,
+                   "checks": checks, "checked": look["recorded_utc"] if checks else None}
+
+
+def send(url, token, report):
+    target = urlsplit(url)
+    if not target.hostname or target.username is not None or target.path not in ("", "/", "/api/fleet") or target.query or target.fragment:
+        raise ValueError("Use the fleet origin or Fullshift /api/fleet URL")
+    connection = http.client.HTTPSConnection
+    if target.scheme == "http" and target.hostname == "127.0.0.1":
+        connection = http.client.HTTPConnection
+    elif target.scheme != "https":
+        raise ValueError("HTTPS required outside loopback")
+    client = connection(target.hostname, target.port, timeout=15)
+    try:
+        client.request("POST", target.path.rstrip("/") + "/shifts", json.dumps(report), {"Authorization": "Bearer " + token,
+                                                             "Content-Type": "application/json"})
+        status = client.getresponse().status
+        if status != 204:
+            raise ValueError(f"Fleet refused report (HTTP {status})")
+    finally:
+        client.close()
+
+
+def run(station, words):
+    parser = argparse.ArgumentParser(prog="fullshift fleet")
+    parser.add_argument("mode", choices=("preview", "send", "watch"))
+    parser.add_argument("job")
+    parser.add_argument("since", type=date.fromisoformat)
+    parser.add_argument("hours", help="local shift, e.g. 08:00-16:00")
+    args = parser.parse_args(words)
+    try:
+        args.hours = "-".join(datetime.strptime(t, "%H:%M").strftime("%H:%M") for t in args.hours.split("-"))
+        if args.hours.count("-") != 1:
+            raise ValueError
+    except ValueError:
+        parser.error("Use local hours like 08:00-16:00")
+    if args.job not in station.jobs():
+        parser.error("Unknown job")
+    if args.mode != "preview" and not all(os.getenv(k) for k in ("FLEET_URL", "FLEET_TOKEN")):
+        parser.error("Set FLEET_URL and FLEET_TOKEN in the reporting process")
+    sent = {}
+    while True:
+        try:
+            station.UNREADABLE.clear()
+            total = 0
+            for report in reports(station, args.job, args.since, args.hours, station.now()):
+                if args.mode == "preview":
+                    print(json.dumps(report))
+                else:
+                    fingerprint = hashlib.sha256(json.dumps(report, sort_keys=True).encode()).digest()
+                    if sent.get(report["day"]) == fingerprint:
+                        continue
+                    send(os.environ["FLEET_URL"], os.environ["FLEET_TOKEN"], report)
+                    sent[report["day"]] = fingerprint
+                total += 1
+            print(f"{total} completed shifts processed", file=sys.stderr, flush=True)
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as error:
+            if args.mode != "watch":
+                station.stop(str(error))
+            print(f"Fleet sync failed, retrying in five minutes: {error}", file=sys.stderr, flush=True)
+        if args.mode != "watch":
+            break
+        time.sleep(300)

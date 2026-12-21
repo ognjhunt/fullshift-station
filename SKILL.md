@@ -181,3 +181,9 @@ The site, and Fullshift, can only trust what they can see. `./fullshift pack` wr
 `./fullshift shift` prints one day's count as two lines for the shift report box on the operator's job page on the Fullshift website, when they are asked for one. The column names are the website's: `shift` is which shift of the day it was, `accepted` and `rejects` are the units that came out delivered and not delivered, a person's word included. `test units` is how many of those you could answer from the pictures yourself, and `test passed` how many of them you called delivered. A unit accepted on a person's word alone is in `accepted` and not in `test passed`, so the site can see how much rests on pictures. Units still waiting for a person are not in the line: the command says how many there are, and you tell the operator.
 
 Where a station works more than one shift a day, or a shift runs past midnight, give the day the shift began, its hours and its number: `./fullshift shift 2026-12-19 22:00-06:00 3`. The line then holds only the units that ended in those hours, and the shift's length in minutes. Without the hours it is the whole day as shift 1, and the length is the operator's to add. Where two jobs were worked in one day, name the job after the day.
+
+## Optional fleet reporting
+
+For each failed work attempt put one supported cause in `facts.failure_category` when the evidence warrants it. Use `grip`, `placement`, `vision`, `material`, `equipment`, `other` or `unknown`. Never infer downtime from missing attempts or an intervention from a review decision.
+
+When the site asks for automatic reports, follow [FLEET.md](FLEET.md). Preview locally first. Send only to the site's authorized receiver for the agreed job, dates and hours. Keep credentials out of notes. Check for a complete operations export and tell the operator which metrics are unavailable. Scheduling checks alone does not enable uploads.
