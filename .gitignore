@@ -12,3 +12,10 @@ operations/
 
 .fleet.json
 .fleet-*
+runs/
+attempts.csv
+controller.csv
+orders.csv
+dist/
+build/
+*.spec

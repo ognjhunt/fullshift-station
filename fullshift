@@ -31,7 +31,7 @@ import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-HOME = Path(os.environ.get("FULLSHIFT_HOME") or Path(__file__).resolve().parent)
+HOME = Path(globals().get("STATION_DATA_ROOT") or os.environ.get("FULLSHIFT_HOME") or Path(__file__).resolve().parent)
 RECORDS = HOME / "records"
 SHARED = bool(os.environ.get("FULLSHIFT_SHARED"))     # building a copy to hand to someone else
 VERDICTS = {"delivered": "Delivered", "not delivered": "Not delivered", "cannot tell": "Can\u2019t tell"}
@@ -796,4 +796,5 @@ def main():
         print("fullshift: " + left_out(), file=sys.stderr)
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -1,5 +1,7 @@
 # Automatic shift reports for a self-managed site
 
+[Desktop setup](MONITOR.md) can replace the terminal steps below. Desktop reports can also include assigned, accepted, rejected, unresolved, missing and unlisted order totals. Automatic job submission is a separate opt-in.
+
 A site can manage its own robots without posting a marketplace job or hiring
 an operator. Fleet reports are private to the site's email link. They never
 trigger payments or populate a shared job summary.
