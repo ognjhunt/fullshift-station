@@ -1,0 +1,78 @@
+# The install steps of START-HERE.md, pasted exactly as written on a clean Windows, Linux and Mac machine.
+#
+# It goes as far as a person can go without an account: the agent is installed with the guide's own line, a new terminal
+# is opened, and the guide's own start line is run with --version where the chat would begin. Signing in is not tried.
+# On Linux and Mac the "new terminal" is a login shell with an empty home folder, so nothing the test machine's own
+# setup adds can hide a missing path. On Windows it is the search path a newly opened terminal would get.
+name: guide install steps
+on:
+  workflow_dispatch:
+  push:
+    branches: [tryouts]
+    paths: [".github/workflows/guide-install-steps.yml", "os/guide_steps.py"]
+jobs:
+  paste:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        agent: [claude, codex]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: station
+
+      - name: Paste the guide's lines (Linux, Mac)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          system=linux; shell=/bin/bash
+          if [ "$RUNNER_OS" = macOS ]; then system=mac; shell=/bin/zsh; fi
+          fresh="$RUNNER_TEMP/fresh-home"; mkdir -p "$fresh"
+          if [ -d /etc/skel ]; then cp -r /etc/skel/. "$fresh"/; fi
+          newterm() {
+            local out status
+            out="$(env -i HOME="$fresh" USER="$USER" LOGNAME="$USER" TERM=xterm-256color LANG=en_US.UTF-8 "$shell" -lic "$1" 2>&1)" && status=0 || status=$?
+            printf '%s\n' "$out" | grep -v "no job control\|cannot set terminal process group" || true
+            return $status
+          }
+          echo "::group::A new terminal, before anything is installed"
+          newterm 'echo "PATH=$PATH"; python3 --version || echo "NO python3"; git --version || echo "NO git"; curl --version | head -1 || echo "NO curl"' || true
+          echo "::endgroup::"
+          install="$(python3 os/guide_steps.py station/START-HERE.md install $system ${{ matrix.agent }})"
+          echo "The guide's install line: $install"
+          newterm "$install"
+          start="$(python3 os/guide_steps.py station/START-HERE.md start $system ${{ matrix.agent }}) --version"
+          echo "The guide's start line, in a new terminal: $start"
+          newterm "$start"
+          echo "Where it landed: $(newterm 'command -v ${{ matrix.agent }}')"
+          echo "::group::The folder, fetched and run the way an agent would"
+          newterm 'cd ~/fullshift && git clone -q https://github.com/ognjhunt/fullshift-station && cd fullshift-station && python3 fullshift | head -4'
+          echo "::endgroup::"
+
+      - name: Paste the guide's lines (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Output "Before anything is installed:"
+          try { python --version } catch { Write-Output "NO python" }
+          try { git --version } catch { Write-Output "NO git" }
+          $install = python os/guide_steps.py station/START-HERE.md install windows ${{ matrix.agent }}
+          Write-Output "The guide's install line: $install"
+          $global:LASTEXITCODE = 0
+          Invoke-Expression $install
+          if ($LASTEXITCODE -ne 0) { Write-Output "The install line ended with $LASTEXITCODE"; exit $LASTEXITCODE }
+          # What a newly opened terminal would search: the computer's path and this user's, as saved.
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          $start = (python os/guide_steps.py station/START-HERE.md start windows ${{ matrix.agent }}) + ' --version'
+          Write-Output "The guide's start line, in a new terminal: $start"
+          Invoke-Expression $start
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Output ("Where it landed: " + (Get-Command ${{ matrix.agent }}).Source)
+          Write-Output "The folder, fetched and run the way an agent would:"
+          git clone -q https://github.com/ognjhunt/fullshift-station
+          python fullshift-station/fullshift | Select-Object -First 4
