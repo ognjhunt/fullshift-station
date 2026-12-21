@@ -20,7 +20,7 @@ LINKS = {"fleet": monitor.upload, "jobLink": monitor.submit}
 
 def collect(config, now):
     data, issues = monitor.snapshot(Path(config["root"]), config, now)
-    missing = set(config.get("sources", [])) - set(data["sources"])
+    missing = set(config.get("sources", [])) - set(data["sources"]) - {"ai.csv"}
     if missing:
         raise ValueError("Restore the missing export: " + ", ".join(sorted(missing)))
     return data, issues
@@ -43,6 +43,7 @@ def describe(data, issues):
                      if c else "No site list for this shift. Order coverage unknown.")
         lines.append((f"{ops['fault']} faults · {ops['seconds']}s down · {ops['intervention']} assists")
                      if ops else "No continuous operations data.")
+        lines.extend(monitor.ai_lines(r))
         if r["checks"] is not None:
             gaps = [k for k, ok in r["checks"].items() if not ok]
             lines.append("Review " + ", ".join(gaps) if gaps else "Four setup checks passed.")
@@ -90,7 +91,7 @@ class Monitor:
 
     def form(self):
         self.clear("Monitor this station")
-        self.note("Choose the folder this robot saves work to. Use a separate folder for each station and job.")
+        self.note("Choose one robot data folder per job. Optional AI usage in ai.csv or run.json stays local.")
         self.folder = tk.StringVar(value=self.config.get("root", ""))
         self.job = tk.StringVar(value=self.config.get("job", "work"))
         self.hours = tk.StringVar(value=self.config.get("hours", "00:00-00:00"))
@@ -218,8 +219,9 @@ class Monitor:
             monitor.write(REPORT, {**data, "history": data["history"][:30]})
             errors = []
             # Watch any source that arrives after the initial setup too.
-            if self.config.get("sources") != data["sources"]:
-                self.config["sources"] = data["sources"]
+            known = set(self.config.get("sources", []))
+            if set(data["sources"]) - known:
+                self.config["sources"] = sorted(known.union(data["sources"]))
                 monitor.write(PREFS, self.config)
             for name, send in LINKS.items():
                 pairing = self.config.get(name)

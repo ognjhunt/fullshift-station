@@ -2,6 +2,8 @@
 
 **Already have robot logs or order exports?** [Open Station Monitor](MONITOR.md) to check work automatically without an AI account. Both sites and deployment companies can use it.
 
+**Want to know what the robot's AI costs?** [Add usage to the same runs](MONITOR.md#robot-ai). Station shows cost per accepted order, response time, errors, cloud use, human help and connection downtime locally. Keep the robot's current software and provider.
+
 Your own AI agent gets your robot station ready for a job, checks each attempt from your cameras and keeps an honest count: delivered, not delivered, or cannot tell. It checks the work. It does not teach or drive your robot.
 
 ## Get started with your agent
