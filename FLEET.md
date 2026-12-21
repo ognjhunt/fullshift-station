@@ -6,7 +6,7 @@ trigger payments or populate a shared job summary.
 
 ## Connect to the Fullshift website
 
-1. On Sign in, enter the site email and choose **Email me a link to manage my fleet**.
+1. On Sign in, enter the site email and choose **Email my fleet sign-in link**.
    An existing **Your jobs** link also has **Manage your fleet**.
 2. Open the private email link. Anyone with this link can manage your fleet and
    access jobs held by that address. Keep it private.
