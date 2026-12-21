@@ -1,0 +1,9 @@
+{
+"id":"clear-the-tray","title":"Clear the tray",
+"description":"Move every part from the white tray into the bin.",
+"unit":"One cleared tray.","counted_as":"tray",
+"needs":"An arm and gripper able to reach and handle each part. Clear views of the full tray, bin interior, transfer area and gripper.",
+"proof":"Compare both views before and after. Account for any parts already in the bin. Every starting part must be in the bin, the tray empty and the gripper clear. Compare the bin count with the site's part count at shift end, keeping parts separate from trays.",
+"reject":"Any part left in the tray, on the bench or floor, still in the gripper or otherwise outside the bin.",
+"test":"Leave one part in the tray and verify the result is not delivered."
+}

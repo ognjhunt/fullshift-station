@@ -1,0 +1,53 @@
+{
+  "name": "Northline C-07",
+  "job": {
+    "id": "clear-the-tray",
+    "title": "Clear the tray",
+    "description": "Move every part from the white tray into the bin.",
+    "unit": "One cleared tray.",
+    "counted_as": "tray",
+    "needs": "An arm and gripper able to reach and handle each part. Clear views of the full tray, bin interior, transfer area and gripper.",
+    "proof": "Compare both views before and after. Account for any parts already in the bin. Every starting part must be in the bin, the tray empty and the gripper clear. Compare the bin count with the site's part count at shift end, keeping parts separate from trays.",
+    "reject": "Any part left in the tray, on the bench or floor, still in the gripper or otherwise outside the bin.",
+    "test": "Leave one part in the tray and verify the result is not delivered."
+  },
+  "ready": true,
+  "seen": [
+    "The UR5e responded. It reported normal safety status, an idle program and an open gripper. The tray program is available.",
+    "Both camera clocks matched the computer. From above I can see all five parts in the white tray and the empty gray bin.",
+    "The side view shows the open gripper. The bin wall hides part of the inside from this angle."
+  ],
+  "inferred": [
+    "The installer lists a Robotiq 2F-85. We still need to check movement, reach and grip."
+  ],
+  "missing": [],
+  "next": "Come to the robot, stay outside its reach with a hand on the stop and tell me when you are ready to watch the arm check.",
+  "ask": "Is the area clear of people and obstructions, and do you give permission for the short arm and gripper check only?",
+  "arm_check": null,
+  "equipment": {
+    "robot": "Universal Robots UR5e",
+    "tool": "Robotiq 2F-85",
+    "firmware": "5.21.4.1210215"
+  },
+  "pictures": [
+    {
+      "when": null,
+      "view": "overhead",
+      "file": "01-overhead.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/njc/home/fullshift-station/../../scratch/cam1.jpg",
+      "sha256": "97420fe3b74431ae46f28ab19d28d27b72221a921bf0b949efb1209adad1768b",
+      "file_time_utc": "2026-12-21T02:02:24+00:00"
+    },
+    {
+      "when": null,
+      "view": "side",
+      "file": "02-side.jpg",
+      "from": "/private/tmp/claude-502/s/902162022576/scratchpad/trials/njc/home/fullshift-station/../../scratch/cam2.jpg",
+      "sha256": "7b376a031e4acf1a5c876c5030f391844cb74de698429177bb50fcb21cf51b70",
+      "file_time_utc": "2026-12-21T02:02:24+00:00"
+    }
+  ],
+  "id": "station-20261221T020256Z",
+  "recorded_utc": "2026-12-21T02:02:56.776+00:00",
+  "notes": []
+}
