@@ -1,5 +1,8 @@
 """Aggregate one job locally. Only the fixed report fields cross the network."""
 import argparse
+import getpass
+import re
+import tempfile
 import hashlib
 import http.client
 import json
@@ -143,10 +146,71 @@ def send(url, token, report, endpoint="/shifts"):
         client.request("POST", target.path.rstrip("/") + endpoint, json.dumps(report), {"Authorization": "Bearer " + token,
                                                              "Content-Type": "application/json"})
         status = client.getresponse().status
+        if status == 401 and url == HOSTED:
+            raise SystemExit("Station disconnected. Get a new code from Fleet and run ./fullshift connect.")
         if status != 204:
             raise ValueError(f"Fleet refused report (HTTP {status})")
     finally:
         client.close()
+
+
+HOSTED = "https://tryblueprint.io/api/fleet"
+
+
+def pair(code):
+    code = code.replace("-", "").strip().upper()
+    if not re.fullmatch("[A-F0-9]{16}", code):
+        raise ValueError("Paste the 16-character code shown in Fleet.")
+    target = urlsplit(HOSTED)
+    client = http.client.HTTPSConnection(target.hostname, timeout=15)
+    try:
+        client.request("POST", target.path + "/pair", "{}", {"Authorization": "Bearer " + code,
+                                                             "Content-Type": "application/json"})
+        response = client.getresponse()
+        if response.status != 200:
+            raise ValueError(f"Pairing failed (HTTP {response.status}). Request a fresh code in Fleet.")
+        token = json.loads(response.read(4096))["token"]
+        if not re.fullmatch(r"[0-9a-f]{64}\.[A-Za-z0-9_-]{43}", token):
+            raise ValueError("Invalid pairing response.")
+        return token
+    finally:
+        client.close()
+
+
+def connect(station, resume=False):
+    """One station folder per live job. Keep the write-only credential outside exported records."""
+    path = station.HOME / ".fleet.json"
+    try:
+        if resume:
+            if not path.exists():
+                raise ValueError("Run ./fullshift connect first.")
+            config = json.loads(path.read_text(encoding="utf-8"))
+        else:
+            look = station.latest_station() or {}
+            default = (look.get("job") or {}).get("id")
+            if not default:
+                print("Available jobs:", ", ".join(station.jobs()))
+                default = input("Job name: ").strip()
+            if default not in station.jobs():
+                raise ValueError("Set up this job in Station before connecting.")
+            print(f"Share {default} counts, operations and checks with Fullshift starting this shift.")
+            print("Photos, order IDs and raw logs stay out of reports.")
+            hours = input("Local shift hours [00:00-00:00 for all day]: ").strip() or "00:00-00:00"
+            start, end = [datetime.strptime(part, "%H:%M").time() for part in hours.split("-")]
+            local = station.now().astimezone()
+            day = local.date() - timedelta(days=int(end <= start and local.time() < end))
+            if path.exists() and input("Replace this station's saved connection? [y/N] ").lower() != "y":
+                return
+            token = pair(getpass.getpass("Fleet pairing code: "))
+            config = dict(token=token, job=default, since=str(day), hours=f"{start:%H:%M}-{end:%H:%M}")
+            with tempfile.NamedTemporaryFile(mode="w", dir=station.HOME, prefix=".fleet-", delete=False) as f:
+                json.dump(config, f)
+            os.replace(f.name, path)
+        os.environ.update(FLEET_URL=HOSTED, FLEET_TOKEN=config["token"])
+        print("Starting reports. Keep this open. Restart with ./fullshift sync.", flush=True)
+        run(station, ["live", config["job"], config["since"], config["hours"]])
+    except (OSError, http.client.HTTPException, KeyError, TypeError, ValueError, EOFError) as error:
+        station.stop(str(error))
 
 
 def run(station, words):

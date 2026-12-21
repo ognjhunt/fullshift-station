@@ -6,26 +6,13 @@ trigger payments or populate a shared job summary.
 
 ## Connect to the Fullshift website
 
-1. On Sign in, enter the site email and choose **Email my fleet sign-in link**.
-   An existing **Your jobs** link also has **Manage your fleet**.
-2. Open the private email link. Anyone with this link can manage your fleet and
-   access jobs held by that address. Keep it private.
-3. Enter one name per station and job, such as **Bench 1 · Packing**, and select
-   **Add station**. Save the displayed FLEET_URL and one-time FLEET_TOKEN in the
-   reporting service environment. Never paste the key into chat.
-4. Preview the first date and shift locally, then start automatic uploads.
-   Replace the job filename stem, first date and hours with yours.
+1. Open [Fullshift Fleet](https://tryblueprint.io/sign-in?fleet=1) and sign in with the site email. Keep the private link safe. It also grants access to that address’s jobs.
+2. Choose **Add station** with the site and station names. On the station computer, open the Station folder and run `./fullshift connect` (Windows `python fullshift connect`).
+3. Check the job and shift hours, then paste the pairing code at the prompt. The code expires in ten minutes and works once. Never share it in chat. Leave the command running. No server setup is needed.
 
-   ```sh
-   ./fullshift fleet preview stack-all-cubes 2026-12-19 22:00-06:00
-   ./fullshift fleet watch stack-all-cubes 2026-12-19 22:00-06:00
-   ```
+The station sends status and counts every minute starting with the current shift, plus completed shift reports. The website keeps the last 30 completed shifts. Reports omit images, raw logs and order IDs. Your normal local checks and controller export must still run.
 
-5. Keep watch running with your startup service. It checks every five minutes.
-   Select **Refresh shifts** on the website. The website keeps the latest 30
-   reported shifts per connection. Your local files keep the full history.
-   **Disconnect** disables uploads and keeps past reports. **Reconnect** issues
-   a new key. Stop the watcher when you disconnect.
+Stop with Ctrl+C. Use `./fullshift sync` to resume, including in your existing startup scheduler. The upload credential lives in `.fleet.json` in this folder. Protect the station account, especially on shared computers. Use one folder per active station and job. **Disconnect** in Fleet revokes access and keeps history. **Reconnect** creates a fresh code.
 
 ## Where AI runs
 
@@ -147,4 +134,4 @@ Open http://127.0.0.1:8765/ with username `fleet` and that password. For remote 
 5. For live operations totals, update the existing shift event file atomically with all events observed so far. Include only measured intervals with start and end times. Without that coverage omit the export. No downtime is inferred from silence.
 6. V2 refreshes every ten seconds. After three minutes without a report it marks the connection offline. When the server itself is unreachable it marks the state unknown. The panel retains the latest known numbers. Disconnect in V2 to revoke the key and keep shift history. Stop the local process too.
 
-The V1 website accepts completed shifts only. Use live mode with the V2 receiver origin, not the V1 /api/fleet URL.
+The same status and operations input formats apply to hosted Fleet. Use connect and sync for Fullshift hosting.

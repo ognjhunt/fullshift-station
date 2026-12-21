@@ -89,4 +89,4 @@ The folder is free. Each check is a look by your agent and uses your own plan wi
 
 ## Automatic fleet reporting
 
-For a site running its own robots, ask “Show me a preview of last night's shift for our fleet.” After the site connects its [fleet receiver](FLEET.md), the station can report completed shifts automatically. This is separate from sending a pack or sharing a job report on the website.
+For a site running its own robots, ask “Show me a preview of last night's shift for our fleet.” Follow [Connect to Fullshift](FLEET.md) to pair once and report current and completed shifts automatically. This is separate from sending a pack or sharing a job report on the website.

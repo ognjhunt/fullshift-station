@@ -157,3 +157,39 @@ class Fleet(unittest.TestCase):
         self.assertEqual(fleet.heartbeat(*args, now)["state"], "fault")
         self.assertEqual(fleet.heartbeat(*args, now + timedelta(seconds=90))["state"], "unknown")
         self.assertIsNone(fleet.heartbeat(*args, now + timedelta(hours=3))["current"])
+
+    def test_connect_and_resume_without_cloud_keys_in_exports(self):
+        from datetime import datetime
+        from unittest.mock import Mock, patch
+        station = Mock(HOME=self.home)
+        station.latest_station.return_value = {"job": {"id": self.args[0]}}
+        station.jobs.return_value = [self.args[0]]
+        station.now.return_value = datetime(2020, 1, 2, 3).astimezone()
+        connection = Mock()
+        response = connection.getresponse.return_value
+        response.status = 200
+        token = "a"*64 + "." + "b"*43
+        response.read.return_value = json.dumps({"token": token}).encode()
+        with patch.dict(os.environ), patch("fleet.http.client.HTTPSConnection",return_value=connection), \
+                patch("fleet.getpass.getpass",return_value="0123-4567-89ab-cdef"), \
+                patch("builtins.input",return_value="22:00-06:00"), patch("fleet.run") as run:
+            fleet.connect(station)
+            self.assertEqual(connection.request.call_args.args[1], "/api/fleet/pair")
+            self.assertEqual(os.environ["FLEET_TOKEN"],token)
+            self.assertEqual(run.call_args.args[1],["live",self.args[0],"2020-01-01","22:00-06:00"])
+            del os.environ["FLEET_TOKEN"]
+            fleet.connect(station, resume=True)
+            self.assertEqual(os.environ["FLEET_TOKEN"],token)
+            connection.request.assert_called_once()
+            self.assertNotIn("0123", (self.home/".fleet.json").read_text())
+        self.assertEqual(self.run_it("pack").returncode,0)
+        import zipfile
+        with zipfile.ZipFile(self.home / "pack.zip") as archive:
+            self.assertNotIn(".fleet.json",archive.namelist())
+
+    def test_rejected_pairing(self):
+        from unittest.mock import patch
+        with patch("fleet.http.client.HTTPSConnection") as client:
+            client.return_value.getresponse.return_value.status = 401
+            with self.assertRaisesRegex(ValueError, "fresh code"):
+                fleet.pair("0123456789abcdef")
