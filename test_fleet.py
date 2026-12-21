@@ -3,6 +3,7 @@ import http.client
 import json
 import os
 import sqlite3
+import sys
 import threading
 import unittest
 from unittest.mock import patch
@@ -87,7 +88,14 @@ class Fleet(unittest.TestCase):
                         self.assertEqual(done.returncode, 0, done.stderr)
                     self.run_it("decide", self.saved()[0]["id"], "delivered", "private verification")
                     self.assertEqual(self.run_it("fleet", "send", *self.args).returncode, 0)
+                fleet.send(origin, token, {"state": "idle", "current": self.preview()}, "/live")
+                with self.assertRaisesRegex(ValueError, "400"):
+                    fleet.send(origin, token, {"state": "fault", "current": None, "photo": "private"}, "/live")
                 with sqlite3.connect(path) as reader:
+                    row, = fleet_server.fleet_rows(reader)
+                    self.assertEqual(row["live"]["state"], "idle")
+                    self.assertEqual(len(row["history"]), 1)
+                    self.assertNotIn(token, json.dumps(row))
                     only, = reader.execute("select report from shifts").fetchall()
                     self.assertEqual(json.loads(only[0])["delivered"], 1)
                     self.assertNotIn("private", only[0])
@@ -129,3 +137,23 @@ class Fleet(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 fleet.run(station, ["watch", *self.args])
             self.assertEqual([c.args[2] for c in post.call_args_list], [original, original, corrected])
+
+    def test_current_shift_and_stale_controller(self):
+        from datetime import datetime, timedelta
+        import runpy
+        import types
+        self.work()
+        self.work(attempt="later", ended="2020-01-02T05:00:00")
+        with patch.dict(os.environ, FULLSHIFT_HOME=str(self.home)), patch.object(sys, "argv", ["fullshift", "count"]):
+            station = types.SimpleNamespace(**runpy.run_path(str(test_fullshift.HERE / "fullshift")))
+        now = datetime(2020, 1, 2, 3).astimezone()
+        args = station, self.args[0], datetime(2020, 1, 1).date(), self.args[2]
+        r = fleet.heartbeat(*args, now)
+        self.assertEqual(r["current"]["delivered"], 1)
+        self.assertEqual(r["state"], "unknown")
+        self.events([])
+        status = self.home / "operations" / self.args[0] / "status.json"
+        status.write_text(json.dumps({"at": now.isoformat(), "state": "fault"}))
+        self.assertEqual(fleet.heartbeat(*args, now)["state"], "fault")
+        self.assertEqual(fleet.heartbeat(*args, now + timedelta(seconds=90))["state"], "unknown")
+        self.assertIsNone(fleet.heartbeat(*args, now + timedelta(hours=3))["current"])

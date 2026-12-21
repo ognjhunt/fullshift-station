@@ -1,4 +1,4 @@
-"""Single-site pilot receiver. Bind only to loopback behind an HTTPS proxy."""
+"""Single-organization pilot receiver. Bind only to loopback behind an HTTPS proxy."""
 import argparse
 import base64
 import hashlib
@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 import sqlite3
+from pathlib import Path
 from datetime import date, datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -18,6 +19,7 @@ def database(path):
     db = sqlite3.connect(path)
     db.executescript("""
     CREATE TABLE IF NOT EXISTS stations(name TEXT PRIMARY KEY, credential TEXT UNIQUE);
+    CREATE TABLE IF NOT EXISTS live(name TEXT PRIMARY KEY, status TEXT, received REAL);
     CREATE TABLE IF NOT EXISTS shifts(
         name TEXT, day TEXT, hours TEXT, report TEXT, received TEXT,
         PRIMARY KEY(name, day, hours));
@@ -32,6 +34,7 @@ def digest(token):
 def enroll(db, name):
     token = secrets.token_urlsafe(32)
     with db:
+        db.execute("DELETE FROM live WHERE name=?", (name,))
         db.execute("INSERT OR REPLACE INTO stations VALUES (?,?)", (name, digest(token)))
     return token
 
@@ -109,41 +112,92 @@ def dashboard(db):
     Reports do not establish current robot health or calibration.</p></html>"""
 
 
+def fleet_rows(db):
+    rows = []
+    for name, active, status, received in db.execute("""
+            SELECT s.name, s.credential IS NOT NULL, l.status, l.received
+            FROM stations s LEFT JOIN live l USING(name) ORDER BY s.name"""):
+        history = [json.loads(r[0]) for r in db.execute(
+            "SELECT report FROM shifts WHERE name=? ORDER BY day DESC, hours DESC LIMIT 30", (name,))]
+        rows.append(dict(name=name, active=bool(active), live=json.loads(status) if status else None,
+                         received=received, history=history))
+    return rows
+
+
 class Handler(BaseHTTPRequestHandler):
-    def reply(self, code, body=""):
+    timeout = 10
+
+    def reply(self, code, body="", content="text/plain"):
         self.send_response(code)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", content + "; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                         "img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'self'; "
+                         "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         if code == 401 and self.command == "GET":
             self.send_header("WWW-Authenticate", 'Basic realm="Fullshift fleet"')
         self.end_headers()
         self.wfile.write(body.encode())
 
-    def do_GET(self):
-        if self.path != "/":
-            return self.reply(404)
+    def owner(self):
         expected = b"Basic " + base64.b64encode(("fleet:" + self.server.password).encode())
-        if not secrets.compare_digest(self.headers.get("Authorization", "").encode(), expected):
+        return secrets.compare_digest(self.headers.get("Authorization", "").encode(), expected)
+
+    def do_GET(self):
+        if self.path not in ("/", "/stations"):
+            return self.reply(404)
+        if not self.owner():
             return self.reply(401)
-        self.reply(200, dashboard(self.server.db))
+        if self.path == "/stations":
+            return self.reply(200, json.dumps(dict(rows=fleet_rows(self.server.db),
+                                                  now=datetime.now(timezone.utc).timestamp())), "application/json")
+        self.reply(200, getattr(self.server, "v2", None) or dashboard(self.server.db), "text/html")
+
+    def manage(self, db, data):
+        if not self.owner() or self.headers.get("X-Fleet") != "manage":
+            return self.reply(403)
+        name, action = data["name"], data["action"]
+        if not isinstance(name, str) or not name.strip() or len(name) > 160:
+            return self.reply(400)
+        if action == "disconnect":
+            with db:
+                db.execute("UPDATE stations SET credential=NULL WHERE name=?", (name,))
+                db.execute("DELETE FROM live WHERE name=?", (name,))
+            return self.reply(204)
+        if action != "add":
+            return self.reply(400)
+        if db.execute("SELECT 1 FROM stations WHERE name=? AND credential IS NOT NULL", (name,)).fetchone():
+            return self.reply(409)
+        self.reply(200, json.dumps(dict(token=enroll(db, name))), "application/json")
 
     def do_POST(self):
-        if self.path != "/shifts":
+        if self.path not in ("/shifts", "/live", "/stations"):
             return self.reply(404)
-        auth = self.headers.get("Authorization", "")
         db = self.server.db
+        auth = self.headers.get("Authorization", "")
         station = db.execute("SELECT name FROM stations WHERE credential=?", (digest(auth[7:]),)).fetchone()
-        if not auth.startswith("Bearer ") or not station:
+        if self.path != "/stations" and (not auth.startswith("Bearer ") or not station):
             return self.reply(401)
         try:
             size = int(self.headers.get("Content-Length", "0"))
             if not 0 < size <= 4096:
                 return self.reply(413)
             r = json.loads(self.rfile.read(size))
+            if self.path == "/stations":
+                return self.manage(db, r)
+            if self.path == "/live":
+                if (not isinstance(r, dict) or set(r) != {"state", "current"} or
+                        r["state"] not in ("running", "idle", "fault", "calibration", "unknown") or
+                        (r["current"] is not None and not validate(r["current"]))):
+                    return self.reply(400)
+                with db:
+                    db.execute("INSERT OR REPLACE INTO live VALUES(?,?,?)",
+                               (station[0], json.dumps(r), datetime.now(timezone.utc).timestamp()))
+                return self.reply(204)
             if not validate(r):
                 return self.reply(400)
-        except (TypeError, ValueError, OverflowError, RecursionError):
+        except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
             return self.reply(400)
         with db:
             db.execute("""INSERT INTO shifts VALUES(?,?,?,?,?)
@@ -157,6 +211,7 @@ if __name__ == "__main__":
     parser.add_argument("database")
     parser.add_argument("action", choices=["enroll", "revoke", "serve"])
     parser.add_argument("name", nargs="?")
+    parser.add_argument("--v2", type=Path, help="Trusted Fullshift-V2.html dashboard")
     args = parser.parse_args()
     db = database(args.database)
     if args.action == "serve":
@@ -165,6 +220,10 @@ if __name__ == "__main__":
             parser.error("Set a strong FLEET_PASSWORD of at least 16 characters")
         with HTTPServer(("127.0.0.1", 8765), Handler) as server:
             server.db, server.password = db, password
+            if args.v2:
+                page = args.v2.read_text(encoding="utf-8")
+                server.v2 = page.replace("connect-src 'none'", "connect-src 'self'", 1).replace(
+                    "<body>", '<body data-fleet="connected">', 1)
             server.serve_forever()
     elif not args.name:
         parser.error("Provide a station / job label")

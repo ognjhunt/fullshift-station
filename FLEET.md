@@ -129,3 +129,22 @@ Idle time, gaps in photos and human reviews alone establish none of these events
 Only shift dates, hours, minutes, outcome and category totals, operations totals,
 setup check flags and setup time leave the station. Photos, raw events, free text,
 attempt IDs and equipment details remain local.
+
+## Live V2 dashboard on your own server
+
+Use the trusted V2 build from your organization. Set a strong FLEET_PASSWORD in the receiver's environment and run:
+
+```sh
+python3 fleet_server.py fleet.sqlite serve --v2 ../Fullshift-V2/demo/Fullshift-V2.html
+```
+
+Open http://127.0.0.1:8765/ with username `fleet` and that password. For remote stations put it behind a private HTTPS proxy as described above. This receiver is for one trusted organization. Everyone with the password can see and manage all its sites. Only serve an HTML build you trust with that access. The hosted review copy stays offline and uses simulated reports.
+
+1. Select **Add station** in V2. Give it the site and station names. Use a distinct connection for each job and shift schedule.
+2. Set FLEET_TOKEN and FLEET_URL on the station computer from the displayed values. For another computer use the site's private HTTPS receiver origin. Keep both credentials out of chat.
+3. Use `./fullshift fleet live stack-all-cubes 2026-12-19 08:00-16:00` with your job, start date and local hours. Use this in place of watch for that connection. It sends a current shift snapshot every minute and retries completed shifts from local records. It does not run the robot or perform camera checks. Keep your normal check process running.
+4. For machine status, have the controller adapter atomically refresh `operations/<job>/status.json` at least once a minute. For example, write `{"at":"2026-12-19T10:15:00-06:00","state":"running"}` with the actual reading time. Supported states are `running`, `idle`, `fault` and `calibration` (alignment needs review). Without a reading less than 90 seconds old, V2 shows only that the station is reporting. This is monitoring only.
+5. For live operations totals, update the existing shift event file atomically with all events observed so far. Include only measured intervals with start and end times. Without that coverage omit the export. No downtime is inferred from silence.
+6. V2 refreshes every ten seconds. After three minutes without a report it marks the connection offline. When the server itself is unreachable it marks the state unknown. The panel retains the latest known numbers. Disconnect in V2 to revoke the key and keep shift history. Stop the local process too.
+
+The V1 website accepts completed shifts only. Use live mode with the V2 receiver origin, not the V1 /api/fleet URL.

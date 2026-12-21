@@ -4,7 +4,7 @@
     ./fullshift station  [file.json]      what this station shows right now, and whether it is ready for a job
     ./fullshift record   [file.json]      the answer for one attempt, with its pictures
     ./fullshift decide   RECORD "delivered"|"not delivered" "why"     a person's final word
-    ./fullshift fleet preview|send|watch JOB SINCE 08:00-16:00    report completed shifts
+    ./fullshift fleet preview|send|watch|live JOB SINCE 08:00-16:00    report completed shifts
     ./fullshift count                     units per day and job, as JSON
     ./fullshift checked                   which attempts already have an answer
     ./fullshift shift [DAY] [JOB] [22:00-06:00] [N]    a day's count, or one shift's, as a summary the Fullshift website can import

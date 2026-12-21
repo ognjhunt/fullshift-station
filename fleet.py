@@ -56,7 +56,7 @@ def operations(path, start, end):
     return dict(counts, seconds=int(seconds))
 
 
-def reports(station, job, since, hours, now):
+def reports(station, job, since, hours, now, live=False):
     if job not in station.jobs():
         raise ValueError("Unknown job")
     first, last = [datetime.strptime(t, "%H:%M").time() for t in hours.split("-")]
@@ -85,18 +85,21 @@ def reports(station, job, since, hours, now):
     days = set(by_day)
     for path in folder.glob(f"????-??-??-{first:%H%M}.json"):
         days.add(date.fromisoformat(path.name[:10]))
+    if live:
+        local = now.astimezone()
+        days = {local.date() - timedelta(days=int(local.time() < first))}
     for day in sorted(days, reverse=True):
         if day < since:
             continue
         start = datetime.combine(day, first).astimezone(timezone.utc)
         end = datetime.combine(day + timedelta(days=int(last <= first)), last).astimezone(timezone.utc)
-        if end > now:
+        if live != (start <= now < end) or start > now:
             continue
         if end <= start:
             raise ValueError("Invalid local shift times")
         outcomes, causes = Counter(), Counter()
         for at, one in by_day.get(day, []):
-            if start <= at < end:
+            if start <= at < end and at <= now:
                 result = station.outcome(one)
                 outcomes[result] += 1
                 if result == "not delivered":
@@ -104,15 +107,29 @@ def reports(station, job, since, hours, now):
                     category = facts.get("failure_category") if isinstance(facts, dict) else None
                     causes[category if category in CAUSES else "unknown"] += 1
         path = folder / f"{day}-{first:%H%M}.json"
-        ops = operations(path, start, end)
-        if outcomes or ops is not None:
+        ops = operations(path, start, min(now, end))
+        if live or outcomes or ops is not None:
             yield {"day": str(day), "hours": hours, "minutes": int((end-start).total_seconds()/60),
                    "delivered": outcomes["delivered"], "failed": outcomes["not delivered"],
                    "pending": outcomes["cannot tell"], "causes": dict(causes), "operations": ops,
                    "checks": checks, "checked": look["recorded_utc"] if checks else None}
 
 
-def send(url, token, report):
+def heartbeat(station, job, since, hours, now):
+    current = next(reports(station, job, since, hours, now, live=True), None)
+    # Only an explicit fresh controller reading can claim motion or a fault.
+    state = "unknown"
+    path = station.HOME / "operations" / job / "status.json"
+    if path.exists():
+        status = json.loads(path.read_text(encoding="utf-8"))
+        if 0 <= (now - timestamp(status["at"])).total_seconds() < 90:
+            state = status["state"]
+            if state not in ("running", "idle", "fault", "calibration"):
+                raise ValueError("Invalid controller state")
+    return {"current": current, "state": state}
+
+
+def send(url, token, report, endpoint="/shifts"):
     target = urlsplit(url)
     if not target.hostname or target.username is not None or target.path not in ("", "/", "/api/fleet") or target.query or target.fragment:
         raise ValueError("Use the fleet origin or Fullshift /api/fleet URL")
@@ -123,7 +140,7 @@ def send(url, token, report):
         raise ValueError("HTTPS required outside loopback")
     client = connection(target.hostname, target.port, timeout=15)
     try:
-        client.request("POST", target.path.rstrip("/") + "/shifts", json.dumps(report), {"Authorization": "Bearer " + token,
+        client.request("POST", target.path.rstrip("/") + endpoint, json.dumps(report), {"Authorization": "Bearer " + token,
                                                              "Content-Type": "application/json"})
         status = client.getresponse().status
         if status != 204:
@@ -134,7 +151,7 @@ def send(url, token, report):
 
 def run(station, words):
     parser = argparse.ArgumentParser(prog="fullshift fleet")
-    parser.add_argument("mode", choices=("preview", "send", "watch"))
+    parser.add_argument("mode", choices=("preview", "send", "watch", "live"))
     parser.add_argument("job")
     parser.add_argument("since", type=date.fromisoformat)
     parser.add_argument("hours", help="local shift, e.g. 08:00-16:00")
@@ -153,6 +170,9 @@ def run(station, words):
     while True:
         try:
             station.UNREADABLE.clear()
+            if args.mode == "live":
+                send(os.environ["FLEET_URL"], os.environ["FLEET_TOKEN"],
+                     heartbeat(station, args.job, args.since, args.hours, station.now()), "/live")
             total = 0
             for report in reports(station, args.job, args.since, args.hours, station.now()):
                 if args.mode == "preview":
@@ -166,9 +186,9 @@ def run(station, words):
                 total += 1
             print(f"{total} completed shifts processed", file=sys.stderr, flush=True)
         except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as error:
-            if args.mode != "watch":
+            if args.mode not in ("watch", "live"):
                 station.stop(str(error))
-            print(f"Fleet sync failed, retrying in five minutes: {error}", file=sys.stderr, flush=True)
-        if args.mode != "watch":
+            print(f"Fleet sync failed, will retry: {error}", file=sys.stderr, flush=True)
+        if args.mode not in ("watch", "live"):
             break
-        time.sleep(300)
+        time.sleep(60 if args.mode == "live" else 300)
