@@ -4,7 +4,7 @@ Your own AI agent gets your robot station ready for a job, checks each attempt f
 
 ## Get started with your agent
 
-Paste this into Claude Code or Codex, on the computer next to your robot:
+Paste this into your AI agent, on the computer next to your robot:
 
 ```text
 Get the Fullshift Station folder from https://github.com/ognjhunt/fullshift-station, read its AGENTS.md, and walk me through setting up my station.
@@ -13,6 +13,8 @@ Get the Fullshift Station folder from https://github.com/ognjhunt/fullshift-stat
 Requires a robot that can already attempt the job with its own software, cameras that see the work area, and Python 3 on that computer. Your agent leads from there. Your robot's own software makes every move, and only after you say yes.
 
 Know the job already? Add it after the sentence, in your own words or pasted from the site. Your agent checks the station against that job.
+
+Any agent that can run commands on that computer and look at pictures should work. It has been tried with Claude Code and Codex.
 
 **No agent yet?** [Start here](START-HERE.md): open a terminal, paste one line, paste one sentence.
 
