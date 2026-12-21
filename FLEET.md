@@ -1,18 +1,18 @@
-# Automatic shift reports for a self-managed site
+# Automatic shift reports for sites and operators
 
 [Desktop setup](MONITOR.md) can replace the terminal steps below. Desktop reports can also include assigned, accepted, rejected, unresolved, missing and unlisted order totals. Automatic job submission is a separate opt-in.
 
 A site can manage its own robots without posting a marketplace job or hiring
-an operator. Fleet reports are private to the site's email link. They never
+an operator. Fleet reports are visible to the station owner and people the owner adds under **Team access**. They never
 trigger payments or populate a shared job summary.
 
 ## Connect to the Fullshift website
 
-1. Open [Fullshift Fleet](https://tryblueprint.io/sign-in?fleet=1) and sign in with the site email. Keep the private link safe. It also grants access to that address’s jobs.
+1. Open [Fullshift Fleet](https://tryblueprint.io/sign-in?fleet=1) and sign in with your own email. Keep the private link safe. It also grants access to that address’s jobs.
 2. Choose **Add station** with the site and station names. On the station computer, open the Station folder and run `./fullshift connect` (Windows `python fullshift connect`).
 3. Check the job and shift hours, then paste the pairing code at the prompt. The code expires in ten minutes and works once. Never share it in chat. Leave the command running. No server setup is needed.
 
-The station sends status and counts every minute starting with the current shift, plus completed shift reports. The website keeps the last 30 completed shifts. Reports omit images, raw logs and order IDs. Your normal local checks and controller export must still run.
+The station sends status and counts every minute starting with the current shift, plus completed shift reports. With [robot usage exports](MONITOR.md#robot-ai) in the station folder, the desktop app and hosted `./fullshift connect` or `./fullshift sync` also send AI costs, provider and model names, and reliability totals. Use one uploader per station. To share one station with a site or operator, grant their email Viewer access under **Team access**. The website keeps the last 30 completed shifts. Reports omit images, raw logs and order IDs. Your normal local checks and controller export must still run.
 
 Stop with Ctrl+C. Use `./fullshift sync` to resume, including in your existing startup scheduler. The upload credential lives in `.fleet.json` in this folder. Protect the station account, especially on shared computers. Use one folder per active station and job. **Disconnect** in Fleet revokes access and keeps history. **Reconnect** creates a fresh code.
 

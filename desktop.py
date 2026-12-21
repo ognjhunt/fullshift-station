@@ -18,14 +18,6 @@ REPORT = HOME / "Reports" / "shift.json"
 LINKS = {"fleet": monitor.upload, "jobLink": monitor.submit}
 
 
-def collect(config, now):
-    data, issues = monitor.snapshot(Path(config["root"]), config, now)
-    missing = set(config.get("sources", [])) - set(data["sources"]) - {"ai.csv"}
-    if missing:
-        raise ValueError("Restore the missing export: " + ", ".join(sorted(missing)))
-    return data, issues
-
-
 def describe(data, issues):
     state = data["state"]
     advice = {"unknown": "Controller status unavailable. Check its export.",
@@ -91,7 +83,7 @@ class Monitor:
 
     def form(self):
         self.clear("Monitor this station")
-        self.note("Choose one robot data folder per job. Optional AI usage in ai.csv or run.json stays local.")
+        self.note("Choose one robot data folder per job. Connected Fleet members can see AI costs and usage from ai.csv or run.json.")
         self.folder = tk.StringVar(value=self.config.get("root", ""))
         self.job = tk.StringVar(value=self.config.get("job", "work"))
         self.hours = tk.StringVar(value=self.config.get("hours", "00:00-00:00"))
@@ -138,7 +130,7 @@ class Monitor:
                 raise ValueError("Choose the robot's data folder first.")
             cfg = dict(format="fullshift-setup-1", mode=self.mode.get(), job=self.job.get().strip(),
                        hours=self.hours.get().strip(), root=self.folder.get(), login=self.login.get())
-            data, _ = collect(cfg, datetime.now(timezone.utc))
+            data, _ = monitor.collect(cfg, datetime.now(timezone.utc))
             cfg["sources"] = data["sources"]
             for link in LINKS:
                 if link in self.config and all(cfg[k] == self.config[k] for k in ("root","mode","hours","job")):
@@ -189,7 +181,7 @@ class Monitor:
                 return
             del cfg[key]
         else:
-            prompt = ("Fleet · Send live counts, order totals, checks and operations from this shift. "
+            prompt = ("Fleet · Share shift totals, checks, operations and AI costs, provider and model with this station's team. "
                       "Get a code from Add station in your private Fleet." if key == "fleet" else
                       "Job · Automatically submit completed, reconciled shifts starting this shift for site review. "
                       "Use the code from the agreed job. Verify the job and shift before connecting.")
@@ -215,7 +207,7 @@ class Monitor:
     def check(self):
         try:
             now = datetime.now(timezone.utc)
-            data, review = collect(self.config, now)
+            data, review = monitor.collect(self.config, now)
             monitor.write(REPORT, {**data, "history": data["history"][:30]})
             errors = []
             # Watch any source that arrives after the initial setup too.

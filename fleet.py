@@ -1,5 +1,6 @@
 """Aggregate one job locally. Only the fixed report fields cross the network."""
 import argparse
+import csv
 import getpass
 import re
 import tempfile
@@ -196,7 +197,7 @@ def connect(station, resume=False):
                 default = input("Job name: ").strip()
             if default not in station.jobs():
                 raise ValueError("Set up this job in Station before connecting.")
-            print(f"Share {default} counts, operations and checks with Fullshift starting this shift.")
+            print(f"Share {default} counts, checks, operations and any AI costs, usage and model names with your Fleet team starting this shift.")
             print("Photos, order IDs and raw logs stay out of reports.")
             hours = input("Local shift hours [00:00-00:00 for all day]: ").strip() or "00:00-00:00"
             start, end = [datetime.strptime(part, "%H:%M").time() for part in hours.split("-")]
@@ -234,9 +235,24 @@ def run(station, words):
     if args.mode != "preview" and not all(os.getenv(k) for k in ("FLEET_URL", "FLEET_TOKEN")):
         parser.error("Set FLEET_URL and FLEET_TOKEN in the reporting process")
     sent = {}
+    hosted = args.mode == "live" and os.environ["FLEET_URL"] == HOSTED
+    config = None
     while True:
         try:
             station.UNREADABLE.clear()
+            # With robot exports, use exactly the desktop reader and Fleet upload.
+            if hosted and (config or any((station.HOME / name).exists() for name in
+                                         ("ai.csv", "attempts.csv", "runs", "controller.csv"))):
+                import monitor
+                if config is None:
+                    config = dict(format="fullshift-setup-1", mode="site", root=station.HOME, job=args.job,
+                                  hours=args.hours, since=str(args.since), token=os.environ["FLEET_TOKEN"])
+                    sent.clear()
+                data, _ = monitor.collect(config, station.now())
+                config["sources"] = sorted(set(config.get("sources", [])) | set(data["sources"]))
+                monitor.upload(data, config, sent)
+                time.sleep(60)
+                continue
             if args.mode == "live":
                 send(os.environ["FLEET_URL"], os.environ["FLEET_TOKEN"],
                      heartbeat(station, args.job, args.since, args.hours, station.now()), "/live")
@@ -252,7 +268,7 @@ def run(station, words):
                     sent[report["day"]] = fingerprint
                 total += 1
             print(f"{total} completed shifts processed", file=sys.stderr, flush=True)
-        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as error:
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, csv.Error) as error:
             if args.mode not in ("watch", "live"):
                 station.stop(str(error))
             print(f"Fleet sync failed, will retry: {error}", file=sys.stderr, flush=True)

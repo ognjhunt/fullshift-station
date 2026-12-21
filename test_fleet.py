@@ -158,6 +158,25 @@ class Fleet(unittest.TestCase):
         self.assertEqual(fleet.heartbeat(*args, now + timedelta(seconds=90))["state"], "unknown")
         self.assertIsNone(fleet.heartbeat(*args, now + timedelta(hours=3))["current"])
 
+    def test_hosted_live_uses_the_same_ai_summaries_as_desktop(self):
+        from datetime import datetime
+        from unittest.mock import Mock
+        import monitor
+        self.work()
+        (self.home / "ai.csv").write_text("attempt," + monitor.AI_FIELDS.replace(" ", ",") +
+                                          "\nprivate-id,Lab,Arm,2,1,0,80,0.015,0,0\n")
+        station = Mock(HOME=self.home)
+        station.jobs.return_value = [self.args[0]]
+        station.now.side_effect = [datetime(2020, 1, 2, h).astimezone() for h in (3, 7)]
+        with patch.dict(os.environ, FLEET_URL=fleet.HOSTED, FLEET_TOKEN="secret"), \
+                patch("fleet.send") as post, patch("fleet.time.sleep", side_effect=[None, KeyboardInterrupt]):
+            with self.assertRaises(KeyboardInterrupt):
+                fleet.run(station, ["live", *self.args])
+        usage = post.call_args_list[0].args[2]["current"]["ai"]
+        self.assertEqual(usage["micros"], 15000)
+        self.assertEqual(post.call_args.args[2]["ai"], usage)
+        self.assertNotIn("private-id", str(post.call_args_list))
+
     def test_connect_and_resume_without_cloud_keys_in_exports(self):
         from datetime import datetime
         from unittest.mock import Mock, patch
