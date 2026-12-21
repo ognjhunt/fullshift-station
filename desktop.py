@@ -184,6 +184,8 @@ class Monitor:
         if key in cfg:
             if not messagebox.askyesno("Stop sending?", "Stop local uploads? Revoke the connection on the website too."):
                 return
+            if not self.can_change():
+                return
             del cfg[key]
         else:
             prompt = ("Fleet · Send live counts, order totals, checks and operations from this shift. "
@@ -215,17 +217,23 @@ class Monitor:
             data, review = collect(self.config, now)
             monitor.write(REPORT, {**data, "history": data["history"][:30]})
             errors = []
+            # Watch any source that arrives after the initial setup too.
+            if self.config.get("sources") != data["sources"]:
+                self.config["sources"] = data["sources"]
+                monitor.write(PREFS, self.config)
             for name, send in LINKS.items():
                 pairing = self.config.get(name)
                 if pairing:
                     try:
                         if name == "jobLink" or now.timestamp() >= getattr(self, "next_upload", 0):
+                            before = pairing["sent"].copy()
                             send(data, pairing, pairing["sent"])
-                            monitor.write(PREFS, self.config)
+                            if before != pairing["sent"]:
+                                monitor.write(PREFS, self.config)
                             if name == "fleet":
                                 self.next_upload = now.timestamp() + 60
                     except (Exception, SystemExit) as exc:
-                        errors.append(name + " · " + str(exc))
+                        errors.append(("Job" if name == "jobLink" else "Fleet") + " · " + str(exc))
             self.messages.put((data, describe(data, review), " · ".join(errors)))
         except Exception as exc:
             self.messages.put((None, "", str(exc)))

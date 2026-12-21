@@ -236,6 +236,7 @@ def submit(snapshot, pairing, sent):
     """A distinct job key can submit a first report only. Never approve or replace a shared shift."""
     if snapshot["mode"] != "operator" or any(snapshot[k] != pairing[k] for k in ("job", "hours")):
         raise ValueError("Connect the agreed job again before sharing.")
+    conflicts = []
     for report in snapshot["history"]:
         day = report["day"]
         if day < pairing["since"]:
@@ -243,11 +244,13 @@ def submit(snapshot, pairing, sent):
         coverage = report["coverage"]
         if not coverage or any(coverage[k] for k in ("unresolved", "missing", "unexpected")) or report["pending"]:
             if day in sent:
-                raise ValueError(f"{day} changed after submission. Review the shared shift.")
+                conflicts.append(day)
             continue
         if day in sent:
             if sent[day] != public(report):
-                raise ValueError(f"{day} changed after submission. Review the shared shift.")
+                conflicts.append(day)
             continue
         fleet.send(fleet.HOSTED, pairing["token"], public(report), "/submit")
         sent[day] = public(report)
+    if conflicts:
+        raise ValueError(", ".join(conflicts) + " changed after submission. Review the shared shift.")

@@ -56,3 +56,20 @@ jobs:
             dist/*.exe
             dist/*.tar.gz
           if-no-files-found: error
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: desktop
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Fullshift-*
+          merge-multiple: true
+      - name: Publish tested desktop downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum Fullshift.exe Fullshift-mac.zip Fullshift-linux.tar.gz > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" --title "Fullshift Station $GITHUB_REF_NAME" --notes "Desktop preview for an existing working robot. Downloads are unsigned. Follow your site software policy. See https://github.com/ognjhunt/fullshift-station/blob/main/MONITOR.md for compatible exports, setup and limits. No robot controls or payments." Fullshift.exe Fullshift-mac.zip Fullshift-linux.tar.gz SHA256SUMS
