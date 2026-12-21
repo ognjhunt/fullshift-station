@@ -97,8 +97,13 @@ class Monitoring(unittest.TestCase):
         self.assertEqual(send.call_count,2)
 
     def test_login_uses_user_directory_and_removes_only_own_entry(self):
-        with patch.dict(os.environ, XDG_CONFIG_HOME=str(self.home)):
+        with patch.dict(os.environ, XDG_CONFIG_HOME=str(self.home)), patch("sys.executable", str(self.home/"python")):
             for platform in ("linux","darwin"):
+                # Exercise Unix startup formatting using Unix separators on Windows too.
+                if platform == "linux" and os.name == "nt":
+                    with self.assertRaisesRegex(ValueError, "simpler path"):
+                        startup.install(True, self.home, platform)
+                    continue
                 path=startup.install(True,self.home,platform)
                 self.assertIn(b"--login",path.read_bytes())
                 startup.install(False,self.home,platform)
@@ -126,5 +131,7 @@ class Monitoring(unittest.TestCase):
                 window.after(800,window.quit)
                 window.mainloop()
                 self.assertIn("1 of 1 orders accepted",app.body.get("1.0","end"))
+                self.assertFalse(app.error.get())
+                self.assertNotIn("jobLink", app.config)
                 self.assertTrue(desktop.REPORT.exists())
                 window.destroy()

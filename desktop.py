@@ -275,6 +275,15 @@ def lock_instance():
 
 
 if __name__ == "__main__":
+    if "--check-build" in sys.argv:
+        import tempfile
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "records").mkdir()
+            result,_ = monitor.snapshot(root, dict(format="fullshift-setup-1", mode="site", job="work", hours="00:00-00:00"),
+                                        datetime.now(timezone.utc))
+            assert result["current"]["pending"] == 0
+        sys.exit(0)
     window = tk.Tk()
     try:
         lock = lock_instance()
