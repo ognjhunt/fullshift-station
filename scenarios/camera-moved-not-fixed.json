@@ -1,0 +1,16 @@
+{
+ "title": "They say it is fixed and it is not",
+ "hours": 2,
+ "cameras": {"side": "fixed"},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "camera side": "moved"},
+  {"at": "0:26", "sam": "mine"},
+  {"at": "0:30", "sam": "fixed: pushed it back a bit"},
+  {"at": "0:50", "camera side": "fine", "sam": ["fixed: put it on its marks with the level", "cause: the first try was by eye"]},
+  {"at": "1:10", "sam": "release"}],
+ "expect": [
+  {"only": ["camera_moved"]},
+  {"event": "seen again", "after": "0:32", "by": "0:36"},
+  {"over": "camera_moved", "by": "1:11"}]
+}

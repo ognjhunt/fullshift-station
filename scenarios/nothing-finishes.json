@@ -1,0 +1,11 @@
+{
+ "title": "It says it is working and nothing gets finished",
+ "hours": 2,
+ "cameras": {},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "goods": false}],
+ "expect": [
+  {"only": ["attempt_stuck"]},
+  {"told": "sam", "by": "0:35"}]
+}

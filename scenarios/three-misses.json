@@ -1,0 +1,17 @@
+{
+ "title": "Three units in a row go wrong",
+ "hours": 2,
+ "cameras": {"side": "fixed", "top": "fixed", "wrist": "arm"},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "result": "not delivered"},
+  {"at": "0:28", "sam": "mine"},
+  {"at": "0:33", "result": "delivered"},
+  {"at": "0:40", "sam": "cause: a pallet of new boxes with a glossy side"},
+  {"at": "0:50", "sam": "release"}],
+ "expect": [
+  {"only": ["failing_run"]},
+  {"opened": "failing_run", "after": "0:21", "by": "0:25"},
+  {"told": "sam", "by": "0:27"},
+  {"over": "failing_run", "by": "0:51"}]
+}

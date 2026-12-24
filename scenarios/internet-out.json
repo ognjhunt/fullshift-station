@@ -1,0 +1,13 @@
+{
+ "title": "The internet goes and comes back: recorded here, told when it can be",
+ "hours": 2,
+ "cameras": {"side": "fixed"},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "internet": false},
+  {"at": "1:00", "internet": true}],
+ "expect": [
+  {"only": ["no_internet"]},
+  {"opened": "no_internet", "after": "0:30", "by": "0:36"},
+  {"over": "no_internet", "by": "1:08"}]
+}

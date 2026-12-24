@@ -1,0 +1,13 @@
+{
+ "title": "Smoke when no shift is on: hours do not matter",
+ "start": "12:00",
+ "hours": 1,
+ "cameras": {"side": "fixed", "top": "fixed", "wrist": "arm"},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "trouble": ["smoke_or_fire", "Smoke from the cabinet", "kim"]}],
+ "expect": [
+  {"told": "sam", "by": "0:21"},
+  {"told": "lee", "by": "0:21"},
+  {"told": "kim", "by": "0:21"}]
+}

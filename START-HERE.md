@@ -63,6 +63,10 @@ That is all you have to know. From here the agent tells you what it found and wh
 - **A Mac may show two boxes.** One asks whether Terminal may use the camera: allow it. One offers to install "command line developer tools": press Install, wait until it finishes, then tell the agent to carry on.
 - **The pictures it looks at go to the agent's maker,** as with anything you show an agent. Nothing goes to Fullshift unless you send it.
 
+## Leaving it with something watching
+
+Before you leave the robot to work, ask: **"Set up the watch and test that it can reach me."** Station then looks at the cameras and the robot all the time, calls you when something is wrong, and holds work it cannot trust. [What it does and who it calls](WATCH.md).
+
 ## Coming back later
 
 [What to say every day](USING.md) has the line that starts your agent again, and what operators say most.

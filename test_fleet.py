@@ -206,6 +206,128 @@ class Fleet(unittest.TestCase):
         with zipfile.ZipFile(self.home / "pack.zip") as archive:
             self.assertNotIn(".fleet.json",archive.namelist())
 
+    def test_one_yes_covers_cameras_and_trouble_and_says_what_is_never_sent(self):
+        from datetime import datetime
+        from unittest.mock import Mock
+        station = Mock(HOME=self.home)
+        station.latest_station.return_value = {"job": {"id": self.args[0]}}
+        station.jobs.return_value = [self.args[0]]
+        station.now.return_value = datetime(2020, 1, 2, 3).astimezone()
+        for answer, yes in (("y", True), ("", False), ("no", False), ("22:00-06:00", False)):
+            asked = []
+
+            def ask(question):
+                asked.append(question)
+                return "y" if "Replace" in question else answer if "Include" in question else "22:00-06:00"
+            with patch.dict(os.environ), patch("fleet.pair", return_value="a.b"), patch("fleet.getpass.getpass", return_value="code"), \
+                    patch("builtins.input", side_effect=ask), patch("fleet.run") as run, patch("builtins.print") as said:
+                fleet.connect(station)
+                fleet.connect(station, resume=True)
+            kept = json.loads((self.home / ".fleet.json").read_text())
+            self.assertEqual((kept["cameraAlerts"], kept["watch"]), (yes, yes))
+            self.assertEqual([call.kwargs for call in run.call_args_list], [dict(camera_alerts=yes, trouble=yes)] * 2)
+            self.assertEqual(sum("Include" in question for question in asked), 1)
+            words = "\n".join(str(call.args[0]) for call in said.call_args_list)
+            self.assertIn("Never sent: pictures, names, phone numbers, order IDs, robot logs", words)
+        # A connection from before the watch was never asked, so nothing about trouble leaves with it.
+        (self.home / ".fleet.json").write_text(json.dumps({key: value for key, value in dict(kept, cameraAlerts=True).items() if key != "watch"}))
+        with patch.dict(os.environ), patch("fleet.run") as run:
+            fleet.connect(station, resume=True)
+        self.assertEqual(run.call_args.kwargs, dict(camera_alerts=True, trouble=False))
+
+    def run_live(self, answers, trouble, hours=(7,), url=None):
+        """`fullshift fleet live` on records alone, one pass for each hour. Returns what was sent: [(path, body)]."""
+        import runpy
+        import types
+        from datetime import datetime
+        with patch.dict(os.environ, FULLSHIFT_HOME=str(self.home)), patch.object(sys, "argv", ["fullshift", "count"]), patch("builtins.print"):
+            station = types.SimpleNamespace(**runpy.run_path(str(test_fullshift.HERE / "fullshift")))
+        clock = iter([datetime(2020, 1, 2, hour).astimezone() for hour in hours for _ in range(2)])
+        station.now = lambda: next(clock)
+        with patch.dict(os.environ, FLEET_URL=url or fleet.HOSTED, FLEET_TOKEN="secret"), patch("fleet.send", side_effect=answers) as post, \
+                patch("fleet.time.sleep", side_effect=[None] * (len(hours) - 1) + [KeyboardInterrupt]), patch("sys.stderr"):
+            with self.assertRaises(KeyboardInterrupt):
+                fleet.run(station, ["live", *self.args], trouble=trouble)
+        return [(call.args[3], call.args[2]) for call in post.call_args_list]
+
+    def test_a_refused_moment_does_not_hold_back_finished_shifts(self):
+        def answers(url, token, body, endpoint):
+            if endpoint == "/live":
+                raise fleet.Refused(400)
+        self.work()
+        self.assertEqual([path for path, _ in self.run_live(answers, False)], ["/live", "/shifts"])
+
+    def test_records_alone_send_the_watch_only_after_a_yes(self):
+        facts = {"needed": None, "alone": 1, "by_person": 0, "held": 0, "help": None, "time": None, "back": None}
+        self.work()
+        with patch("share.facts", return_value=facts):
+            for trouble, there in ((False, False), (True, True)):
+                sent = self.run_live(None, trouble, hours=(3, 7, 8))
+                self.assertEqual([path for path, _ in sent], ["/live", "/live", "/shifts", "/live"])
+                self.assertEqual(["watch" in (body.get("current") or body) for _, body in sent], [there, False, there, False])
+                self.assertTrue(fleet_server.validate(sent[2][1]))
+
+            def older(url, token, body, endpoint):
+                if "watch" in (body.get("current") or body):
+                    raise fleet.Refused(400)
+            sent = self.run_live(older, True, hours=(3, 7, 8))
+            self.assertEqual([path for path, _ in sent], ["/live", "/live", "/live", "/shifts", "/live"])
+            self.assertEqual(sum("watch" in (body.get("current") or body) for _, body in sent), 1)
+        with patch("share.facts", side_effect=ValueError("damaged")):
+            self.assertNotIn("watch", self.run_live(None, True)[1][1])
+
+    def test_units_held_or_outside_the_shift_are_not_delivered(self):
+        from datetime import datetime, timedelta, timezone
+        import incidents
+        self.work()
+        self.work(attempt="decided")
+        self.work(attempt="late", ended="2020-01-02T12:00:00")
+        self.assertEqual(self.preview()["delivered"], 2)
+        begun = datetime(2020, 1, 2, 1).astimezone(timezone.utc)
+        name = incidents.open_incident(self.home, "camera_moved", begun, "It moved.")
+        self.assertEqual({key: self.preview()[key] for key in ("delivered", "failed", "pending")}, dict(delivered=0, failed=0, pending=2))
+        record, = [one for one in self.saved() if one["attempt"] == "decided"]
+        done = self.run_it("decide", record["id"], "delivered")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual({key: self.preview()[key] for key in ("delivered", "pending")}, dict(delivered=1, pending=1))
+        (self.home / "orders.csv").write_text("day,order,status,attempt\n2020-01-01,A,accepted,private-id\n")
+        self.assertEqual({key: self.preview()[key] for key in ("delivered", "pending")}, dict(delivered=2, pending=0))
+        incidents.add(self.home, name, "false alarm", begun + timedelta(minutes=5), who="person", by="sam", person="sam", why="It had not.")
+        (self.home / "orders.csv").unlink()
+        self.assertEqual(self.preview()["delivered"], 2)
+
+    def test_a_unit_that_a_person_finished_waits_for_the_site(self):
+        self.work(attempt="alone")
+        self.work(attempt="helped", facts={"finished_by": "person"})
+        self.work(attempt="helped-and-wrong", verdict="not delivered", facts={"finished_by": "person"})
+        counts = lambda: tuple(self.preview()[key] for key in ("delivered", "failed", "pending"))
+        self.assertEqual(counts(), (1, 1, 1))
+        for status, expected in (("accepted", (2, 1, 0)), ("rejected", (1, 1, 1))):
+            (self.home / "orders.csv").write_text(f"day,order,status,attempt\n2020-01-01,A,{status},helped\n")
+            self.assertEqual(counts(), expected)
+        (self.home / "orders.csv").unlink()
+        record, = [one for one in self.saved() if one["attempt"] == "helped"]
+        self.assertEqual(self.run_it("decide", record["id"], "delivered").returncode, 0)
+        self.assertEqual(counts(), (2, 1, 0))
+
+    def test_a_file_that_is_nested_without_end_is_only_a_damaged_file(self):
+        self.work()
+        path = self.home / "operations" / self.args[0] / "status.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("[" * 200_000)
+        with self.assertRaises(ValueError):
+            fleet.controller_state(path, None)
+        (self.home / "records" / "deep").mkdir()
+        (self.home / "records" / "deep" / "record.json").write_text("[" * 200_000)
+        done = self.run_it("fleet", "preview", *self.args)
+        self.assertEqual((done.returncode, done.stderr.strip()), (1, "fullshift: Unreadable station records. Repair before reporting."))
+
+    def test_a_damaged_key_is_never_shown(self):
+        for token in ("secret\nkey", "secret\u00e9", "", None):
+            with self.assertRaisesRegex(ValueError, "^The saved connection is damaged") as caught:
+                fleet.send("https://example.org", token, {})
+            self.assertNotIn("secret", str(caught.exception))
+
     def test_rejected_pairing(self):
         from unittest.mock import patch
         with patch("fleet.http.client.HTTPSConnection") as client:

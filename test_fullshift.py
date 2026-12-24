@@ -66,6 +66,33 @@ class Station(unittest.TestCase):
         self.assertIn("picture", refused.stderr)
         self.assertEqual(self.saved(), [])
 
+    def test_without_a_camera_another_record_can_show_it_and_the_robots_word_cannot(self):
+        for more, says in (({"settled_by": "scale"}, "reading"), ({"settled_by": "the robot", "reading": "done"}, "one of"), ({"reading": "412 g"}, "picture")):
+            with self.subTest(more):
+                refused = self.run_it("record", said=self.finding(pictures=[], **more))
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn(says, refused.stderr)
+        self.assertEqual(self.saved(), [])
+        done = self.run_it("record", said=self.finding(pictures=[], settled_by="scale", reading="412 g at 10:00:03"))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual((self.saved()[0]["verdict"], self.saved()[0]["reading"]), ("delivered", "412 g at 10:00:03"))
+        self.assertIn("No picture shows this. Settled by: scale", (self.home / "index.html").read_text(encoding="utf-8"))
+        look = {"job": "stack-all-cubes", "ready": True, "seen": ["the scale reads zero"]}
+        self.assertNotEqual(self.run_it("station", said=look).returncode, 0)
+        self.assertEqual(self.run_it("station", said=dict(look, settled_by="scale")).returncode, 0)
+
+    def test_the_watch_is_reached_from_the_same_command(self):
+        for words, says in ((["next"], "Next"), (["do"], "report"), (["now"], "never run"), (["trouble"], "Nothing is open"), (["practice"], "camera-moved"),
+                            (["report", "--help"], "may be left out"), (["connect-agent"], "codex"), (["layout", "pack orders"], "Recommended")):
+            with self.subTest(words):
+                done = self.run_it(*words)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn(says, done.stdout)
+        wrong = self.run_it("moonwalk")
+        self.assertNotEqual(wrong.returncode, 0)
+        self.assertIn("moonwalk", wrong.stderr)
+        self.assertNotIn("Traceback", wrong.stderr)
+
     def test_a_picture_that_is_not_there_is_named(self):
         pictures = self.finding()["pictures"]
         pictures[3]["path"] = str(self.shots / "nowhere.jpg")
@@ -262,6 +289,14 @@ class Station(unittest.TestCase):
 
     def page(self):
         return (self.home / "index.html").read_text(encoding="utf-8")
+
+    def test_only_pictures_are_kept_and_only_real_files_are_packed(self):
+        import runpy
+        old = runpy.run_path(str(Path(__file__).resolve().parent / "fullshift"))["is_picture"]
+        for head, fine in ((b"\xff\xd8\xff\xe0", True), (b"\x89PNG\r\n\x1a\n....", True), (b"\0\0\0\x18ftypisom", True), (b"RIFF....WEBPVP8 ", True),
+                           (b'{"app": "a key"}', False), (b"", False), (b"RIFF....WAVEfmt ", False)):
+            (self.shots / "x.jpg").write_bytes(head)
+            self.assertEqual(old(self.shots / "x.jpg"), fine, head)
 
     def both_views(self):
         return [{"view": view, "path": str(self.shots / f"start-{short}.jpg")} for view, short in (("overhead", "top"), ("side", "side"))]

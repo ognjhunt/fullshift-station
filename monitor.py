@@ -11,13 +11,19 @@ from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
+import common
 import fleet
 import camera_watch
+import incidents
+import share
 from controller import Controller
 
 
 def write(path, data):
-    """Replace whole files, including credentials, without leaving a partial export."""
+    """Replace whole files, including credentials, without leaving a partial export.
+
+    What begins with _ (snapshot) is for this program alone: V2 refuses a shift.json with keys it does not know."""
+    data = {key: value for key, value in data.items() if not key.startswith("_")}
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with tempfile.NamedTemporaryFile("w", encoding="utf8", dir=path.parent, delete=False) as tmp:
         json.dump(data, tmp, ensure_ascii=False)
@@ -25,7 +31,7 @@ def write(path, data):
 
 
 def read(path):
-    return json.loads(path.read_text(encoding="utf-8-sig"))
+    return common.parse(path.read_text(encoding="utf-8-sig"))
 
 
 def setup(data):
@@ -49,11 +55,13 @@ def shift_day(at, hours):
     return local.date() - timedelta(days=int(local.strftime("%H:%M") < hours[:5]))
 
 
-def rows(path, fields):
+def rows(path, fields, optional=""):
     with path.open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream, strict=True)
-        if not reader.fieldnames or set(reader.fieldnames) != set(fields.split()) or len(reader.fieldnames) != len(fields.split()):
-            raise ValueError(f"{path.name} needs columns {fields.replace(' ', ', ')}.")
+        names = reader.fieldnames or []
+        if not set(fields.split()) <= set(names) <= set((fields + " " + optional).split()) or len(names) != len(set(names)):
+            raise ValueError(f"{path.name} needs columns {fields.replace(' ', ', ')}"
+                             + (f" and may have {optional.replace(' ', ', ')}." if optional else "."))
         for row in reader:
             if None in row or None in row.values():
                 raise ValueError(f"Check line {reader.line_num} of {path.name}.")
@@ -173,7 +181,7 @@ def inputs(root, job):
     sources, usage = [], {}
     if (root / "attempts.csv").is_file():
         sources.append("attempts.csv")
-        for row in rows(root / "attempts.csv", "attempt order ended"):
+        for row in rows(root / "attempts.csv", "attempt order ended", "started setup"):
             unique(runs, row["attempt"], (identifier(row["order"]), fleet.timestamp(row["ended"])))
     if (root / "runs").is_dir():
         sources.append("runs")
@@ -215,14 +223,21 @@ def inputs(root, job):
                     or (item.get("job") or {}).get("id") != job):
                 continue
             key = identifier(item["attempt"])
-            at = fleet.timestamp(station.happened(item))
+            try:
+                at = fleet.timestamp(station.happened(item))
+            except ValueError:                               # "unknown" is an answer the recorder may give
+                at = None
             order = (item.get("facts") or {}).get("order")
             if key not in runs:
                 runs[key] = (identifier(order or key), at)
             elif order and order != runs[key][0]:
                 raise ValueError(f"Order mismatch for {key}.")
             category = (item.get("facts") or {}).get("failure_category")
-            checks[key] = (station.outcome(item), category if category in fleet.CAUSES else "unknown", at)
+            helped = fleet.by_person(item)                   # never the robot's work unless a person or the site says so
+            checks[key] = SimpleNamespace(result="cannot tell" if helped else station.outcome(item),
+                                          cause=category if category in fleet.CAUSES else "unknown",
+                                          why="A person finished it. The site decides whether it counts" if helped else "Check the attempt", at=at, recorded=item.get("recorded_utc"),
+                                          decided=bool(item.get("decision")))
     if not any(x in sources for x in ("attempts.csv", "runs", "records")):
         raise ValueError("Choose the folder containing runs, attempts.csv or Station records.")
     if (root / "ai.csv").is_file() and usage is not None:
@@ -237,6 +252,11 @@ def inputs(root, job):
     return runs, orders, checks, flags, checked, sources, usage
 
 
+def unsettled(why):
+    """In the place of a check: nobody knows yet how this unit came out, and `why` tells a person what it waits for."""
+    return SimpleNamespace(result="cannot tell", cause="unknown", why=why, at=None, decided=False)
+
+
 def reconcile(runs, orders, checks, covered):
     """Count attempts separately from orders. A retry can never earn two site receipts."""
     causes, counts = Counter(), Counter()
@@ -244,7 +264,8 @@ def reconcile(runs, orders, checks, covered):
     issues, accepted = [], set()
     attempted = set(runs.values())
     for key, order in runs.items():
-        result, cause, _ = checks.get(key, ("cannot tell", "unknown", None))
+        check = checks.get(key) or unsettled("Check the attempt")
+        result = check.result
         if result not in ("delivered", "not delivered", "cannot tell"):
             raise ValueError("Unknown Station verdict.")
         status, matched = orders.get(order, ("assigned", ""))
@@ -259,15 +280,15 @@ def reconcile(runs, orders, checks, covered):
                 if status == "accepted":
                     accepted.add(order)
         if result == "cannot tell":
-            issues.append(f"{order} / {key} · Check the attempt")
+            issues.append(f"{order} / {key} · {check.why}")
         if result == "not delivered":
-            causes[cause] += 1
+            causes[check.cause] += 1
         counts[result] += 1
     if covered:
         for order, (status, key) in orders.items():
             if order not in attempted:
                 coverage["missing"] += 1
-                issues.append(f"{order} · No recorded attempt")
+                issues.append(f"{order} · No attempt recorded in this shift")
             elif not key or runs.get(key) != order:
                 issues.append(f"{order} · Check the site receipt")
         extra = attempted - orders.keys()
@@ -278,7 +299,56 @@ def reconcile(runs, orders, checks, covered):
                 causes=dict(causes), coverage=coverage if covered else None), issues, accepted
 
 
+def place(runs, hours, now):
+    """Which shift each unit belongs to: {day: {attempt: order}}, and the units that belong to none: {day: [line]}.
+
+    Those are never dropped and never put into a shift they were not made in. Each keeps a line in the review of the shift it
+    came after. One of them says nothing about any other unit, so it does not stop the count.
+    """
+    inside, outside, today = defaultdict(dict), defaultdict(list), shift_day(now, hours)
+    for key, (order, at) in runs.items():
+        name = f"{order} / {key}"
+        if at is None:
+            outside[today].append(f"{name} · Nobody wrote down when it ended, so it is counted in no shift")
+            continue
+        day, said = shift_day(at, hours), f"{at.astimezone():%d %b}, {common.clock(at)}"
+        start, end = bounds(day, hours)
+        if at > now:
+            outside[today].append(f"{name} · Dated in the future ({said}), so it is not counted yet. Check the clock that wrote it")
+        elif not start <= at < end:
+            outside[day].append(f"{name} · Ended after the shift ({said}), so it is not counted in it")
+        else:
+            inside[day][key] = order
+    return inside, outside
+
+
+def holds(root, runs, orders, checks):
+    """The units that count for nothing yet because something was wrong when they were made: {attempt: what was wrong}.
+
+    The same units the watch holds (watch.units_since): by when the station's own answer says a unit ended, and not when a
+    person decided it, the site's receipt names it, or it was answered again after the trouble was over.
+    """
+    stretches = incidents.held(root)
+    titles = {one["id"]: one["title"] for _, _, one in stretches}
+    receipts = {key for _, _, key in orders.values() if key}
+    out = {}
+    for key, (_, at) in runs.items() if stretches else ():
+        check = checks.get(key) or unsettled("")
+        # An answer that does not say when its unit ended cannot say either that it came after the trouble. A unit with a
+        # receipt keeps its own answer: if the two disagree a person has to see that, and not only that it was held.
+        ended, recorded = (check.at, check.recorded) if check.at else (at, None)
+        name = ended and fleet.held(stretches, ended, recorded, key in receipts or check.decided)
+        if name:
+            out[key] = titles[name]
+    return out
+
+
 def snapshot(root, config, now):
+    """The current shift, the finished ones, and what a person has to look at in each.
+
+    Keys that begin with _ stay in this program: "_camera_count", "_watch" with what the watch knows of each shift, and
+    "_outside" with the units that are in no shift.
+    """
     settings = setup(config)
     hours, job = settings["hours"], settings["job"]
     watch = camera_watch.scan(root, job, now)
@@ -289,7 +359,11 @@ def snapshot(root, config, now):
             flags["set up"] = False
     if "ai.csv" in config.get("sources", []) and "ai.csv" not in sources:
         usage = None
-    per_day, site = defaultdict(dict), defaultdict(dict)
+    held = holds(root, runs, orders, checks)
+    per_day, outside = place(runs, hours, now)
+    for key, title in held.items():
+        checks[key] = unsettled(f"Held: {title}. It counts once a person decides it or the site's receipt does")
+    site = defaultdict(dict)
     today = shift_day(now, hours)
     ops = root / "operations" / job
     controller = None
@@ -297,31 +371,30 @@ def snapshot(root, config, now):
         controller = Controller(root / "controller.csv", now)
         sources.append("controller.csv")
     days = {today}
-    for key, (order, at) in runs.items():
-        day = shift_day(at, hours)
-        start, end = bounds(day, hours)
-        if not start <= at < end or at > now:
-            raise ValueError(f"{key} is outside shift hours or in the future. Check local times.")
-        if key in checks and not start <= checks[key][2] < end:
-            raise ValueError(f"{key} has a check from a different shift.")
-        per_day[day][key] = order
     for order, (day, status, key) in orders.items():
         site[day][order] = (status, key)
     days.update(per_day)
     days.update(site)
     days.update(date.fromisoformat(p.name[:10]) for p in ops.glob(f"????-??-??-{hours[:5].replace(':','')}.json"))
-    current, history, review, extra = None, [], {}, {}
+    current, history, review, extra, kept = None, [], {}, {}, {}
     for day in sorted(days, reverse=True):
         start, end = bounds(day, hours)
+        for key in per_day[day]:
+            if key in checks and checks[key].at and not start <= checks[key].at < end:
+                checks[key] = unsettled("Its check is from another shift. Check the attempt")
         path = ops / f"{day}-{hours[:5].replace(':', '')}.json"
         if start > now or (end <= now and not (per_day[day] or site[day] or path.exists())):
             continue
         # No manifest rows for this shift means unknown coverage, never zero assigned.
         result, issues, accepted = reconcile(per_day[day], site[day], checks, bool(site[day]))
         review[str(day)] = issues
+        seen = controller.totals(start, min(now, end)) if controller and not path.exists() else None
+        if seen and not seen["whole"]:
+            issues.append(partly(seen))
         report = dict(day=str(day), hours=hours, minutes=int((end-start).total_seconds()/60),
-                      operations=(controller.totals(start, min(now, end)) if controller and not path.exists()
-                                  else fleet.operations(path, start, min(now, end))),
+                      # The website takes whole totals only, so a part of one is shown here and never sent as if it were all.
+                      operations=({key: seen[key] for key in ("seconds", "fault", "intervention")} if seen and seen["whole"] else
+                                  None if controller and not path.exists() else fleet.operations(path, start, min(now, end))),
                       checks=flags if now < end else None, checked=checked if now < end else None, **result)
         if watch and camera_watch.blocks(watch, start, end):
             report["camera_review"] = True
@@ -334,9 +407,15 @@ def snapshot(root, config, now):
                 extra["_camera_count"] = (i["id"], count)
             issues.insert(0, "Camera incident · Shift held locally pending order review")
         # Keep the hosted operations contract unchanged. Never add overlapping timers.
-        ops_data = report["operations"]
-        if ops_data and "human_s" in ops_data:
-            report["controller_time"] = {key: ops_data.pop(key) for key in ("human_s", "offline_s")}
+        if seen and seen["whole"]:
+            report["controller_time"] = {key: seen[key] for key in ("human_s", "offline_s")}
+        try:
+            found = share.facts(root, start, end, now)
+        except (OSError, ValueError, KeyError, TypeError):   # a damaged sheet costs its own numbers and nothing else
+            found = None
+            issues.append("What the watch knows of this shift could not be read")
+        if found:
+            kept[str(day)] = found
         if usage is None:
             report["ai_error"] = True
         elif usage:
@@ -348,10 +427,25 @@ def snapshot(root, config, now):
             current = report
         else:
             history.append(report)
+    shown = [report["day"] for report in ([current] if current else []) + history]
+    for day, lines in outside.items():                       # a shift with nothing else in it has no page of its own
+        review.setdefault(str(day) if str(day) in review else shown[0] if shown else str(day), []).extend(lines)
+    if outside:
+        extra["_outside"] = [line for lines in outside.values() for line in lines]
+    if kept:
+        extra["_watch"] = kept
     state = controller.state if controller else fleet.controller_state(ops / "status.json", now)
     return dict(format="fullshift-report-1", mode=settings["mode"], job=job, hours=hours,
                 captured=int(now.timestamp()), state=state, current=current, history=history,
                 sources=sources, **extra), review
+
+
+def partly(seen):
+    """What a controller with gaps does show, for this computer only."""
+    why = (f"No reading for {common.spoken(seen['unknown_s'])}" if seen["unknown_s"] else
+           "Something was already going on at the first reading")
+    return (f"Controller · {why}, so this shift has no totals. Seen in the rest: faults {seen['fault']}, "
+            f"down {common.spoken(seen['seconds'])}, assists {seen['intervention']}, help {common.spoken(seen['human_s'])}")
 
 
 def collect(config, now):
@@ -369,11 +463,13 @@ def public(report):
     return {k: report[k] for k in "day hours minutes delivered failed pending causes operations checks checked coverage".split()}
 
 
-def fleet_report(report):
-    """Only per-shift totals and display labels go to authorized station members."""
+def fleet_report(report, watch=None):
+    """Only per-shift totals and display labels go to authorized station members. `watch` is share.facts(), when it may be told."""
     if report is None:
         return None
     data = public(report)
+    if watch:
+        data["watch"] = watch
     if report.get("controller_time"):
         data["controller_time"] = {k: report["controller_time"][k] for k in ("human_s", "offline_s")}
     if report.get("ai_error"):
@@ -399,23 +495,36 @@ def upload_camera(config, pairing, watch, confirmed=None):
 
 
 def upload(snapshot, pairing, sent):
+    """Send this moment, then every finished shift that is new or has changed. One that is refused never holds back the others."""
     if any(snapshot[k] != pairing[k] for k in ("job", "hours", "mode")):
         raise ValueError("Pair this setup again before sharing.")
-    token = pairing["token"]
+    token, now, refused = pairing["token"], datetime.fromtimestamp(snapshot["captured"], timezone.utc), None
+
+    def told(report):
+        return fleet_report(report, snapshot.get("_watch", {}).get(report["day"]) if report and share.wanted(pairing, now) else None)
     current = snapshot["current"]
     if current and current["day"] < pairing["since"]:
         current = None
     if current and current.get("camera_review"):
         current = None
-    fleet.send(fleet.HOSTED, token, dict(current=fleet_report(current), state=snapshot["state"]), "/live")
+    try:
+        share.send_report(fleet.HOSTED, token, dict(current=told(current), state=snapshot["state"]), "/live", pairing, now)
+    except fleet.Refused as problem:
+        refused = problem
     for report in snapshot["history"][:30]:  # Fleet retains the latest 30 completed shifts.
         if report.get("camera_review"):
             continue
         day = report["day"]
-        data = fleet_report(report)
+        data = told(report)
         if day >= pairing["since"] and sent.get(day) != data:
-            fleet.send(fleet.HOSTED, token, data)
-            sent[day] = data
+            try:
+                sent[day] = share.send_report(fleet.HOSTED, token, data, "/shifts", pairing, now)
+            except fleet.Refused as problem:
+                if problem.status != 400:                    # it is not about this shift: the website takes nothing right now
+                    raise
+                refused = refused or problem
+    if refused:
+        raise refused
 
 
 def submit(snapshot, pairing, sent):

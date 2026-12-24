@@ -12,7 +12,10 @@ from pathlib import Path
 from datetime import date, datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+import common
 from fleet import CAUSES, CHECKS, timestamp
+
+BIGGEST = 16384              # bytes: a report with everything in it, or twenty incidents and twelve cameras, is under 5000
 
 
 def database(path):
@@ -20,6 +23,7 @@ def database(path):
     db.executescript("""
     CREATE TABLE IF NOT EXISTS stations(name TEXT PRIMARY KEY, credential TEXT UNIQUE);
     CREATE TABLE IF NOT EXISTS live(name TEXT PRIMARY KEY, status TEXT, received REAL);
+    CREATE TABLE IF NOT EXISTS watch(name TEXT PRIMARY KEY, packet TEXT, at INTEGER);
     CREATE TABLE IF NOT EXISTS shifts(
         name TEXT, day TEXT, hours TEXT, report TEXT, received TEXT,
         PRIMARY KEY(name, day, hours));
@@ -31,19 +35,92 @@ def digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def forget(db, name):
+    """What was true of a station's last moment is not true of the next one that connects under its name. Its shifts stay."""
+    for table in ("live", "watch"):
+        db.execute(f"DELETE FROM {table} WHERE name=?", (name,))
+
+
 def enroll(db, name):
     token = secrets.token_urlsafe(32)
     with db:
-        db.execute("DELETE FROM live WHERE name=?", (name,))
+        forget(db, name)
         db.execute("INSERT OR REPLACE INTO stations VALUES (?,?)", (name, digest(token)))
     return token
 
 
-def validate(r):
-    def count(n):
-        return type(n) is int and 0 <= n <= 10_000_000
+def count(n, most=10_000_000):
+    return type(n) is int and 0 <= n <= most
 
-    if not isinstance(r, dict) or set(r) - {"coverage"} != set("day hours minutes delivered failed pending causes operations checks checked".split()):
+
+def fits(d, known, perhaps="", most=10_000_000):
+    """A dict with exactly these keys. `known` are whole counts, `perhaps` are counts or null for what nobody could know."""
+    return (isinstance(d, dict) and set(d) == set((known + " " + perhaps).split()) and all(count(d[k], most) for k in known.split())
+            and all(d[k] is None or count(d[k], most) for k in perhaps.split()))
+
+
+def usage(r):
+    """The AI totals and measured times that connected stations send: the same limits as on the Fullshift website."""
+    times, ai, limit = r.get("controller_time"), r.get("ai"), r["minutes"] * 60
+    if "ai_error" in r and (r["ai_error"] is not True or ai is not None):
+        return False
+    if "controller_time" in r and not (fits(times, "human_s", "offline_s") and r["operations"] and times["human_s"] <= limit
+                                       and (times["offline_s"] or 0) <= r["operations"]["seconds"]):
+        return False
+    if ai is None:
+        return True
+    tried = r["delivered"] + r["failed"] + r["pending"]
+    return (isinstance(ai, dict) and all(isinstance(ai.get(k), str) and re.fullmatch(r"(?!sk-|bearer )[\w .+()/-]{0,64}", ai[k], re.I)
+                                         and ai[k] == ai[k].strip() for k in ("provider", "model")) and ai["provider"] != ""
+            and fits({k: v for k, v in ai.items() if k not in ("provider", "model")},
+                     "tracked calls errors cloud_calls cloud_attempts elapsed_ms", "micros human_s offline_s unassisted", 2**53 - 1)
+            and 1 <= ai["tracked"] <= tried and max(ai["errors"], ai["cloud_calls"]) <= ai["calls"]
+            and ai["cloud_attempts"] <= min(ai["tracked"], ai["cloud_calls"])
+            and bool(ai["cloud_attempts"]) == bool(ai["cloud_calls"])
+            and (ai["calls"] > 0 or not ai["elapsed_ms"]) and max(ai["human_s"] or 0, ai["offline_s"] or 0) <= limit
+            and (ai["unassisted"] is None or (ai["tracked"] == tried and ai["human_s"] is not None
+                                              and ai["unassisted"] <= (r.get("coverage") or {"accepted": 0})["accepted"])))
+
+
+def watched(w):
+    """The "watch" key of a report. It is counted by another part of Station, so nothing in it is checked against the units."""
+    if not isinstance(w, dict) or set(w) != set("needed alone by_person held help time back".split()):
+        return False
+    return (fits({k: w[k] for k in ("needed", "alone", "by_person", "held")}, "by_person held", "needed alone")
+            and (w["help"] is None or fits(w["help"], "here afar unsaid seconds"))
+            and (w["time"] is None or (fits(w["time"], "working site idle stopped by_hand planned unknown")
+                                       and sum(w["time"].values()) <= 1560 * 60))
+            and (w["back"] is None or fits(w["back"], "middle longest times")))
+
+
+def right_now(p, now):
+    """The body of POST /watch: what is wrong at a station at this moment. `now` in milliseconds. Nothing in it is free text."""
+    def time(n):
+        return count(n, 2**53 - 1)
+
+    if not isinstance(p, dict) or set(p) != set("at until state incidents held cameras round".split()):
+        return False
+    if (not time(p["at"]) or not now - 180_000 <= p["at"] <= now + 30_000 or not (p["until"] is None or time(p["until"]))
+            or p["state"] not in ("running", "paused", "by hand", "fault", "unknown") or not (p["held"] is None or count(p["held"]))):
+        return False
+    incidents, cameras, last = p["incidents"], p["cameras"], p["round"]
+    if not isinstance(incidents, list) or len(incidents) > 20 or not isinstance(cameras, list) or len(cameras) > 12:
+        return False
+    for one in incidents:
+        if (set(one) != set("id kind level opened step again held".split()) or not re.fullmatch("[A-Za-z0-9-]{1,60}", one["id"])
+                or not re.fullmatch("[a-z_]{1,40}", one["kind"]) or one["level"] not in ("danger", "now", "today")
+                or not time(one["opened"]) or one["opened"] > p["at"] or one["step"] not in ("open", "owned", "checking", "release")
+                or not count(one["again"], 1000) or type(one["held"]) is not bool):
+            return False
+    return (len({one["id"] for one in incidents}) == len(incidents)
+            and all(set(one) == {"view", "state"} and one["view"] in ("overhead", "side", "wrist", "other")
+                    and one["state"] in ("fine", "trouble", "cannot tell") for one in cameras)
+            and (last is None or (time(last["at"]) and fits({k: v for k, v in last.items() if k != "at"}, "passed failed unknown"))))
+
+
+def validate(r):
+    if (not isinstance(r, dict) or set(r) - {"coverage", "watch", "controller_time", "ai", "ai_error"}
+            != set("day hours minutes delivered failed pending causes operations checks checked".split())):
         return False
     if not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]-(?:[01][0-9]|2[0-3]):[0-5][0-9]", r["hours"]):
         return False
@@ -65,6 +142,8 @@ def validate(r):
     ops = r["operations"]
     if ops is not None and (not isinstance(ops, dict) or set(ops) != {"fault", "intervention", "seconds"}
                             or not all(map(count, ops.values())) or ops["seconds"] > r["minutes"] * 60):
+        return False
+    if not usage(r) or ("watch" in r and not watched(r["watch"])):
         return False
     checks = r["checks"]
     if checks is None:
@@ -120,13 +199,13 @@ def dashboard(db):
 
 def fleet_rows(db):
     rows = []
-    for name, active, status, received in db.execute("""
-            SELECT s.name, s.credential IS NOT NULL, l.status, l.received
-            FROM stations s LEFT JOIN live l USING(name) ORDER BY s.name"""):
+    for name, active, status, received, packet in db.execute("""
+            SELECT s.name, s.credential IS NOT NULL, l.status, l.received, w.packet
+            FROM stations s LEFT JOIN live l USING(name) LEFT JOIN watch w USING(name) ORDER BY s.name"""):
         history = [json.loads(r[0]) for r in db.execute(
             "SELECT report FROM shifts WHERE name=? ORDER BY day DESC, hours DESC LIMIT 30", (name,))]
         rows.append(dict(name=name, active=bool(active), live=json.loads(status) if status else None,
-                         received=received, history=history))
+                         watch=json.loads(packet) if packet else None, received=received, history=history))
     return rows
 
 
@@ -169,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
         if action == "disconnect":
             with db:
                 db.execute("UPDATE stations SET credential=NULL WHERE name=?", (name,))
-                db.execute("DELETE FROM live WHERE name=?", (name,))
+                forget(db, name)
             return self.reply(204)
         if action != "add":
             return self.reply(400)
@@ -178,7 +257,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, json.dumps(dict(token=enroll(db, name))), "application/json")
 
     def do_POST(self):
-        if self.path not in ("/shifts", "/live", "/stations"):
+        if self.path not in ("/shifts", "/live", "/watch", "/stations"):
             return self.reply(404)
         db = self.server.db
         auth = self.headers.get("Authorization", "")
@@ -187,11 +266,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(401)
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 4096:
+            if not 0 < size <= BIGGEST:
                 return self.reply(413)
-            r = json.loads(self.rfile.read(size))
+            r = common.parse(self.rfile.read(size))
             if self.path == "/stations":
                 return self.manage(db, r)
+            if self.path == "/watch":
+                if not right_now(r, datetime.now(timezone.utc).timestamp() * 1000):
+                    return self.reply(400)
+                with db:                                     # an older one that arrives late is taken and changes nothing
+                    db.execute("""INSERT INTO watch VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET packet=excluded.packet, at=excluded.at
+                        WHERE excluded.at > watch.at""", (station[0], json.dumps(r), r["at"]))
+                return self.reply(204)
             if self.path == "/live":
                 if (not isinstance(r, dict) or set(r) != {"state", "current"} or
                         r["state"] not in ("running", "idle", "fault", "calibration", "unknown") or
@@ -238,3 +324,4 @@ if __name__ == "__main__":
     else:
         with db:
             db.execute("UPDATE stations SET credential=NULL WHERE name=?", (args.name,))
+            forget(db, args.name)

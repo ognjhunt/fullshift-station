@@ -1,0 +1,15 @@
+{
+ "title": "A cell whose robot tells nobody anything: two cameras and the units",
+ "hours": 2,
+ "cameras": {"side": "fixed", "top": "fixed"},
+ "units": 60,
+ "robot": false,
+ "then": [
+  {"at": "0:20", "camera side": "moved"},
+  {"at": "0:26", "sam": "mine"},
+  {"at": "0:40", "camera side": "fine", "sam": ["fixed: put it back", "cause: knocked"]},
+  {"at": "0:55", "sam": "release"}],
+ "expect": [
+  {"only": ["camera_moved"]},
+  {"over": "camera_moved", "by": "0:56"}]
+}

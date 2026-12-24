@@ -1,0 +1,16 @@
+{
+ "title": "The same trouble again ten minutes after it was over: the same record, and louder",
+ "hours": 2,
+ "cameras": {"side": "fixed", "top": "fixed", "wrist": "arm"},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "camera top": "missing"},
+  {"at": "0:25", "sam": "mine"},
+  {"at": "0:26", "camera top": "fine", "sam": "fixed: wiggled the plug"},
+  {"at": "0:40", "camera top": "missing"}],
+ "expect": [
+  {"only": ["camera_missing"]},
+  {"event": "reopened", "after": "0:42", "by": "0:46"},
+  {"told": "sam", "after": "0:42", "by": "0:48"},
+  {"still open": "camera_missing"}]
+}

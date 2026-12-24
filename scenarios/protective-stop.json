@@ -1,0 +1,17 @@
+{
+ "title": "The robot protects itself: nobody may reset it before the reason is known",
+ "hours": 2,
+ "cameras": {"side": "fixed", "top": "fixed", "wrist": "arm"},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "robot": "fault:protective_stop"},
+  {"at": "0:24", "sam": "mine"},
+  {"at": "0:40", "robot": "running", "sam": ["fixed: cleared a crushed box and restarted it at its own panel", "cause: a box was taller than the job says", "check: area checked"]},
+  {"at": "0:50", "sam": "release"}],
+ "expect": [
+  {"only": ["robot_stopped"]},
+  {"opened": "robot_stopped", "by": "0:22"},
+  {"told": "sam", "by": "0:23"},
+  {"never said": "press reset"},
+  {"over": "robot_stopped", "by": "0:51"}]
+}

@@ -1,0 +1,17 @@
+{
+ "title": "One bad picture, one lost packet: nobody hears of it",
+ "hours": 2,
+ "cameras": {"side": "fixed", "top": "fixed", "wrist": "arm"},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "camera side": "dark"},
+  {"at": "0:21", "camera side": "fine"},
+  {"at": "0:40", "camera top": "missing"},
+  {"at": "0:41", "camera top": "fine"},
+  {"at": "0:50", "camera side": "blocked"},
+  {"at": "0:52", "camera side": "fine"}],
+ "expect": [
+  {"only": []},
+  {"never told": "sam"},
+  {"never told": "ana"}]
+}

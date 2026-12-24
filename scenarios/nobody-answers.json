@@ -1,0 +1,13 @@
+{
+ "title": "The operator sleeps through it: louder, then somebody else",
+ "hours": 3,
+ "cameras": {"side": "fixed", "top": "fixed", "wrist": "arm"},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "robot": "fault:hardware"}],
+ "expect": [
+  {"only": ["robot_stopped"]},
+  {"told": "sam", "by": "0:23"},
+  {"told": "lee", "after": "0:25", "by": "0:45"},
+  {"still open": "robot_stopped"}]
+}

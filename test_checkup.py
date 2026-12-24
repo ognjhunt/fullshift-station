@@ -1,0 +1,64 @@
+"""The one look over everything: it finds what is wrong, says what to do, and one broken part never hides the rest."""
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import checkup
+import common
+
+NOW = datetime(2026, 3, 3, 23, 0, tzinfo=timezone.utc)
+
+
+class Checkup(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+
+    def look(self, said="", system="Linux"):
+        return {one["what"]: one for one in checkup.run(self.root, NOW, ask=lambda *_, **__: SimpleNamespace(stdout=said), system=system)}
+
+    def test_an_empty_folder_says_what_is_missing_and_never_passes_what_it_cannot_see(self):
+        found = self.look()
+        self.assertEqual({name: found[name]["answer"] for name in ("the watch", "somebody to call", "cameras", "the robot", "shift hours", "the agent on call", "the website", "sleep")},
+                         {"the watch": "failed", "somebody to call": "failed", "cameras": "could not check", "the robot": "could not check", "shift hours": "could not check",
+                          "the agent on call": "could not check", "the website": "could not check", "sleep": "could not check"})
+        for one in found.values():
+            self.assertTrue(one["says"].endswith((".", "!")), one)
+            self.assertEqual(bool(one["do"]), one["answer"] != "passed", one)
+
+    def test_a_damaged_file_is_named_and_the_rest_is_still_looked_at(self):
+        (self.root / "watch").mkdir()
+        for name in ("cameras", "people", "agent", "site", "sources"):
+            (self.root / "watch" / f"{name}.json").write_text("{ not whole", encoding="utf-8")
+        found = self.look()
+        said = checkup.says(list(found.values()))
+        for name in ("cameras", "agent", "site", "sources"):
+            self.assertIn(f"{name}.json", said)
+        self.assertIn("disk", found)
+
+    def test_sleep_is_read_on_each_system(self):
+        windows = "Minimum: 0x00000000\r\n    Hoechste: 0xffffffff\r\n    Netzbetrieb: 0x{:08x}\r\n    Akku: 0x00000258\r\n"
+        for system, said, answer in (("Darwin", " displaysleep 10\n sleep                0 (sleep prevented)\n", "passed"), ("Darwin", " sleep                1\n", "failed"),
+                                     ("Windows", windows.format(0), "passed"), ("Windows", windows.format(1800), "failed"), ("Windows", "nothing", "could not check"),
+                                     ("Linux", "'nothing'\n", "passed"), ("Linux", "'suspend'\n", "failed"), ("Linux", "", "could not check")):
+            with self.subTest(system=system, said=said):
+                self.assertEqual(self.look(said, system)["sleep"]["answer"], answer)
+
+    def test_a_watch_that_stopped_is_told_from_one_that_runs(self):
+        for ago, answer in (("2026-03-03T22:59:50+00:00", "passed"), ("2026-03-03T22:30:00+00:00", "failed")):
+            common.write(self.root / "watch" / "now.json", {"at": ago, "problems": ["the sources: gone"]})
+            found = self.look()
+            self.assertEqual(found["the watch"]["answer"], answer)
+        self.assertNotIn("inside the watch", found)
+
+    def test_what_is_wrong_comes_first(self):
+        said = checkup.says(list(self.look().values())).splitlines()
+        self.assertRegex(said[0], r"^\d+ failed, \d+ could not check")
+        self.assertTrue(said[1].startswith("FAILED"))
+
+
+if __name__ == "__main__":
+    unittest.main()

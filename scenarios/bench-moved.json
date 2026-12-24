@@ -1,0 +1,14 @@
+{
+ "title": "A pallet jack shifts the bench: every camera sees it, and none of them moved",
+ "hours": 2,
+ "cameras": {"side": "fixed", "top": "fixed", "wrist": "arm"},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "camera side": "moved", "camera top": "moved"},
+  {"at": "0:28", "sam": "mine"}],
+ "expect": [
+  {"only": ["bench_moved"]},
+  {"opened": "bench_moved", "by": "0:24"},
+  {"told": "sam", "by": "0:26"},
+  {"still open": "bench_moved"}]
+}

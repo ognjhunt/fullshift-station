@@ -16,8 +16,17 @@
     ./fullshift pack                      write pack.zip for the site: the page, the answers and their pictures
     ./fullshift page                      rebuild index.html (and days/, one page per earlier day)
 
+    ./fullshift next                      the one next thing to do here, from the first day to every shift
+    ./fullshift watch                     keep the watch: look, notice trouble, call people, prove that it is over
+    ./fullshift keep-watch [off]          have this computer keep the watch by itself, also after a restart
+    ./fullshift now | trouble | doctor    how things stand, what is open, and whether everything is in order
+    ./fullshift do                        everything else you can do with the watch, one line each. NAME --help says more
+    ./fullshift secret NAME               keep a key or a password, typed here where nobody sees it
+    ./fullshift practice [NAME]           play a made-up night with something going wrong, and see what Station does
+    ./fullshift mcp                       serve all of this to an agent program. `connect-agent` says how to add it
+
 `station` and `record` read JSON from the file, or from standard input. SKILL.md shows the shape.
-Python standard library only. Nothing here can talk to a robot.
+Python standard library only. Nothing here can move, stop, start or reset a robot.
 """
 import hashlib
 import html
@@ -36,6 +45,7 @@ HOME = Path(globals().get("STATION_DATA_ROOT") or os.environ.get("FULLSHIFT_HOME
 RECORDS = HOME / "records"
 SHARED = bool(os.environ.get("FULLSHIFT_SHARED"))     # building a copy to hand to someone else
 VERDICTS = {"delivered": "Delivered", "not delivered": "Not delivered", "cannot tell": "Can\u2019t tell"}
+SETTLED_BY = ("site record", "scale", "machine", "person")     # what can show how a unit came out when no camera can
 KINDS = ("work", "rehearsal", "test")       # only work is counted; a test is a deliberately bad case
 # The words the Fullshift website takes for one unit of work. Its import drops a line's counts when the unit is any other word.
 SITE_UNITS = ("order", "item", "box", "piece", "pallet", "part", "tray", "load", "package", "carton", "crate", "case", "tote",
@@ -73,7 +83,7 @@ def said(words):
     text = Path(words[0]).read_text(encoding="utf-8") if words else sys.stdin.buffer.read().decode("utf-8")
     try:
         value = json.loads(text)
-    except ValueError as problem:
+    except (ValueError, RecursionError) as problem:
         stop(f"that is not JSON ({problem})")
     if not isinstance(value, dict):
         stop("expected one JSON object")
@@ -93,7 +103,7 @@ def read(path):
         value = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(value, dict) and value.get("id"):
             return value
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         pass
     name = f"{path.parent.name}/{path.name}"
     if name not in UNREADABLE:
@@ -126,6 +136,17 @@ def all_there(pictures):
     absent = [str(p.get("path")) for p in pictures if not Path(str(p.get("path"))).is_file()]
     if absent:
         stop("these pictures are not there: " + ", ".join(absent))
+    strange = [str(p["path"]) for p in pictures if not is_picture(p["path"])]
+    if strange:                                              # what is kept here is handed to the site
+        stop("these are not pictures or videos: " + ", ".join(strange))
+
+
+def is_picture(path):
+    """A picture or a video by its first bytes, whatever its name says."""
+    with open(path, "rb") as file:
+        head = file.read(12)
+    return head.startswith((b"\xff\xd8", b"\x89PNG\r\n\x1a\n", b"GIF8", b"BM", b"II*\0", b"MM\0*", b"\x1aE\xdf\xa3")) or head[4:8] == b"ftyp" or (
+        head[:4] == b"RIFF" and head[8:12] in (b"WEBP", b"AVI "))
 
 
 def keep(folder, pictures):
@@ -147,12 +168,29 @@ def keep(folder, pictures):
     return kept, notes
 
 
+def other_proof(given):
+    """How a unit is known to be good without a picture. An answer also needs what that record said, word for word or number."""
+    way = given.get("settled_by")
+    if way is None:
+        return False
+    if way not in SETTLED_BY:
+        stop('"settled_by" is one of: ' + ", ".join(SETTLED_BY) + ".")
+    if "verdict" in given and not str(given.get("reading") or "").strip():
+        stop(f'"settled_by": "{way}" also needs "reading": what it said about this very attempt, and when.')
+    if way == "person" and "verdict" in given:
+        import common
+        if not common.is_person(given.get("checked_by")):
+            stop('"settled_by": "person" also needs that person\'s name in "checked_by". An agent never says it for them.')
+    return True
+
+
 def station(look):
     job = job_called(look["job"]) if look.get("job") else None
     pictures = look.get("pictures") or []
     all_there(pictures)
-    if look.get("ready") and not pictures:
-        stop('"ready" needs a fresh picture from each camera the job relies on. Without one, say what is missing.')
+    if look.get("ready") and not pictures and not other_proof(look):
+        stop('"ready" needs a fresh picture from each camera the job relies on. Without one, say what is missing. A station with no camera '
+             'says in "settled_by" how a unit is known to be good: ' + ", ".join(SETTLED_BY) + ".")
     folder = fresh(RECORDS / f"station-{now():%Y%m%dT%H%M%SZ}")
     folder.mkdir(parents=True)
     kept, notes = keep(folder, pictures)
@@ -175,8 +213,9 @@ def record(finding):
         stop("kind must be one of: " + ", ".join(KINDS))
     pictures = finding.get("pictures") or []
     all_there(pictures)
-    if verdict == "delivered" and not any(p.get("when") == "end" for p in pictures):
-        stop('"delivered" needs a picture of the end that shows it. Without one the honest answer is "cannot tell".')
+    if verdict == "delivered" and not any(p.get("when") == "end" for p in pictures) and not other_proof(finding):
+        stop('"delivered" needs a picture of the end that shows it. Without one the honest answer is "cannot tell", unless something else '
+             'shows it: then give "settled_by", one of ' + ", ".join(SETTLED_BY) + ', and "reading", its own words or number.')
     ended = finding.get("ended")
     if ended is not None and str(ended).strip().lower() != "unknown":
         try:
@@ -204,7 +243,7 @@ def record(finding):
         "source": finding.get("source"), "verdict": verdict, "because": finding.get("because") or [],
         "ended": finding.get("ended"),
         "ask": finding.get("ask"), "facts": finding.get("facts") or {}, "claimed": finding.get("claimed"),
-        "checked_by": finding.get("checked_by"), "pictures": kept, "notes": notes, "decision": None})
+        "settled_by": finding.get("settled_by"), "reading": finding.get("reading"), "checked_by": finding.get("checked_by"), "pictures": kept, "notes": notes, "decision": None})
     page()
     print(f"Saved {folder.name}: {verdict}.")
     for note in notes:
@@ -212,17 +251,17 @@ def record(finding):
     print("Page:", HOME / "index.html")
 
 
-def decide(words):
+def decide(words, by="a person"):
     if len(words) < 2 or words[1] not in ("delivered", "not delivered"):
         stop('use: ./fullshift decide RECORD "delivered"|"not delivered" "why"')
     path = RECORDS / words[0] / "record.json"
-    if not path.is_file():
+    if re.search(r"[\\/:]|^\.", words[0]) or not path.is_file():
         names = sorted(p.parent.name for p in RECORDS.glob("*/record.json"))
         stop(f"no record called {words[0]!r}. Records here: {', '.join(names) or 'none yet'}")
     saved = read(path)
     if saved is None:
         stop(f"{words[0]} could not be read: its file is damaged. Check that attempt again and decide on the new answer.")
-    saved["decision"] = {"decision": words[1], "note": " ".join(words[2:]) or None, "by": "a person",
+    saved["decision"] = {"decision": words[1], "note": " ".join(words[2:]) or None, "by": by,
                          "utc": now().isoformat(timespec="seconds")}
     save(path, saved)
     page()
@@ -301,8 +340,9 @@ def tally(only=None, under=None):
         row["attempts"] += 1
         row[outcome(one) if outcome(one) in ("delivered", "not delivered") else "waiting for a person"] += 1
         if outcome(one) in ("delivered", "not delivered"):     # what the agent itself could answer, whatever a person said after
-            row["checked from pictures"] += one.get("verdict") in ("delivered", "not delivered")
-            row["of those delivered"] += one.get("verdict") == "delivered"
+            seen = one.get("verdict") in ("delivered", "not delivered") and any(p.get("when") == "end" for p in one.get("pictures") or [])
+            row["checked from pictures"] += seen
+            row["of those delivered"] += seen and one["verdict"] == "delivered"
     return sorted(days.values(), key=lambda row: (row["day"], row["job"] or ""), reverse=True)
 
 
@@ -446,7 +486,7 @@ def equipment():
     looks = sorted((one for one in all_stations() if isinstance(one.get("equipment"), dict)), key=lambda one: one.get("recorded_utc", ""))
     taken, refused = {}, []
     for key, value in (looks[-1]["equipment"] if looks else {}).items():
-        text = str(value).strip()
+        text = re.sub(r"\s*,\s*", " ", re.sub(r"(?<=\w)/(?=\w)", "-", str(value).strip()))      # CRX-10iA/L is CRX-10iA-L on the website
         if key not in SITE_STATION:
             refused.append(f"{key} (not one of the website's: {', '.join(SITE_STATION)})")
         elif not (0 < len(text) <= 56 and re.fullmatch(r"[a-z0-9][a-z0-9 ._+()-]*", text, re.I | re.A) and not NOT_A_MODEL.search(text)
@@ -573,6 +613,8 @@ def station_card():
         parts.append(f'<p class="decided"><b>Arm check {word}</b> \u00b7 {e(when(checks[-1].get("recorded_utc")))}{note}</p>')
     if look.get("missing"):
         parts.append(f'<div class="col bad"><h4>Missing</h4><ul>{lines(look["missing"])}</ul></div>')
+    if look.get("settled_by"):
+        parts.append(f'<p class="decided">No camera shows how a unit came out here. It is settled by: <b>{e(look["settled_by"])}</b></p>')
     parts.append(shots(look["id"], look.get("pictures")))
     for note in look.get("notes") or []:
         parts.append(f'<p class="note">{e(note)}</p>')
@@ -614,6 +656,8 @@ def attempt_card(saved, counts=True, up=""):
         parts.append(f'<p class="decided"><b>A person decided: {e(decision["decision"])}</b>{note}'
                      f' <span class="quiet">The agent had said: {e(saved.get("verdict"))}.</span></p>')
     parts.append(shots(saved["id"], saved.get("pictures"), dated=not saved.get("ended"), up=up))
+    if saved.get("settled_by"):
+        parts.append(f'<p class="decided"><b>No picture shows this. Settled by: {e(saved["settled_by"])}</b> \u2014 {e(saved.get("reading") or "")}</p>')
     parts.append(f'<ul class="why">{lines(saved.get("because"))}</ul>')
     for note in saved.get("notes") or []:
         parts.append(f'<p class="note">{e(note)}</p>')
@@ -749,6 +793,10 @@ ASK_BOX = ('<div id="say"><span class="quiet">Say this to your own agent:</span>
 PAGE = PAGE.replace("{{ASK_BUTTON}}", ASK_BUTTON).replace("{{ASK_BOX}}", ASK_BOX)
 
 
+def links(folder, names):
+    return [name for name in names if (Path(folder) / name).is_symlink()]
+
+
 def pack():
     """One file to hand to the site: the page, the summary, and every answer with its pictures.
 
@@ -758,6 +806,8 @@ def pack():
     with tempfile.TemporaryDirectory() as folder:
         copy = Path(folder)
         for path in sorted(RECORDS.glob("*/*")):
+            if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+                continue                                     # a link could carry any file of this computer out with the page
             target = copy / "records" / path.parent.name / path.name
             target.parent.mkdir(parents=True, exist_ok=True)
             if path.suffix == ".json":
@@ -768,8 +818,8 @@ def pack():
             else:
                 shutil.copy(path, target)
         if (HOME / "assets").is_dir():
-            shutil.copytree(HOME / "assets", copy / "assets")
-        shutil.copytree(HOME / "jobs", copy / "jobs")
+            shutil.copytree(HOME / "assets", copy / "assets", ignore=links)
+        shutil.copytree(HOME / "jobs", copy / "jobs", ignore=links)
         shutil.copy(HOME / "summary.json", copy / "summary.json")
         subprocess.run([sys.executable, str(Path(__file__).resolve()), "page"], check=True, capture_output=True,
                        env={**os.environ, "FULLSHIFT_HOME": str(copy), "FULLSHIFT_SHARED": "1"})
@@ -779,6 +829,85 @@ def pack():
                     out.write(path, path.relative_to(copy).as_posix())
             count = len(out.namelist())
     print(f"Wrote {HOME / 'pack.zip'}: {count} files, the page with every answer and its pictures.")
+
+
+# ------------------------------------------------------------------------------------------------ the watch
+
+def keep_the_watch(words):
+    import watch
+    print(f"Keeping the watch over {HOME}. Leave this open. Ctrl+C stops it.", flush=True)
+    try:
+        watch.run(HOME)
+    except ValueError as problem:
+        stop(str(problem))
+    except KeyboardInterrupt:
+        print("The watch has stopped. Nobody is told of anything until it runs again.")
+
+
+def keep_by_itself(words):
+    import startup
+    try:
+        print(startup.keep(words[:1] != ["off"], HOME, Path(__file__).resolve()))
+    except (OSError, ValueError) as problem:
+        stop(str(problem))
+
+
+def everything_else(words):
+    import actions
+    for name, one in actions.ACTIONS.items():
+        print(f"  {name.replace('_', '-'):<14} {one['title']}{'  (a person decides)' if one['person'] else ''}")
+    print("\nNAME --help says what each one takes. Values go in that order, or as field=value.")
+
+
+def keep_secret(words):
+    import getpass
+    import people
+    if not words:
+        stop("use: ./fullshift secret NAME [WHERE-IT-MAY-GO ...], such as: ./fullshift secret mailbox smtp.gmail.com imap.gmail.com")
+    try:
+        people.keep_secret(HOME, words[0], getpass.getpass(f"{words[0]} (nothing shows while you type; empty forgets it): "), words[1:])
+    except (ValueError, EOFError) as problem:
+        stop(str(problem) or "nothing was typed")
+    print(f"Kept on this computer under the name {words[0]}. Use that name in the settings, never the key."
+          + (f" It is only ever sent to {', '.join(words[1:])}." if words[1:] else " A login for a camera, a robot or a mailbox also needs where it may go."))
+
+
+def play_a_night(words):
+    import common
+    import practice
+    nights = {path.stem: path for path in sorted((Path(__file__).resolve().parent / "scenarios").glob("*.json"))}
+    if not words:
+        print("Made-up nights to try. Nothing real is touched and nobody is called:")
+        for name, path in nights.items():
+            print(f"  {name:<26} {common.read(path).get('title', '')}")
+        return
+    if words[0] not in nights:
+        stop(f"there is no night called {words[0]!r}. Run it without a name to see them all.")
+    practice.main([nights[words[0]]])
+
+
+def serve_agents(words):
+    import actions
+    import agent_link
+    agent_link.serve(actions.tools(HOME))
+
+
+def connect_agent(words):
+    import agent_link
+    try:
+        if words[:1] == ["here"]:
+            print(f"Wrote {agent_link.write_project(HOME)}. An agent program opened in this folder now finds Station by itself.")
+        elif words:
+            print(agent_link.register(words[0], agent_link.this_python(), Path(__file__).resolve()))
+        else:
+            print("Which agent program? ./fullshift connect-agent NAME\n" + "\n".join(f"  {name:<14} {title}" for name, title in agent_link.AGENTS.items())
+                  + "\n  here           write this folder's own .mcp.json, for programs that are opened in this folder")
+    except ValueError as problem:
+        stop(str(problem))
+
+
+OF_THE_WATCH = {"watch": keep_the_watch, "keep-watch": keep_by_itself, "do": everything_else, "secret": keep_secret, "practice": play_a_night, "mcp": serve_agents,
+                "connect-agent": connect_agent}
 
 
 def main():
@@ -820,6 +949,16 @@ def main():
     elif command == "page":
         page()
         print("Page:", HOME / "index.html")
+    elif command in OF_THE_WATCH:
+        OF_THE_WATCH[command](words[1:])
+    elif command and command not in ("-h", "--help", "help"):
+        import actions
+        if command.replace("-", "_") not in actions.ACTIONS:
+            stop(f"there is no {command!r}. Run it without anything for help.")
+        try:
+            actions.main(HOME, command, words[1:])
+        except (ValueError, OSError) as problem:
+            stop(str(problem))
     else:
         print(__doc__)
     if UNREADABLE:

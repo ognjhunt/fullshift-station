@@ -1,0 +1,17 @@
+{
+ "title": "The robot's policy is changed in the middle of the shift",
+ "hours": 2,
+ "cameras": {"side": "fixed", "top": "fixed", "wrist": "arm"},
+ "units": 60,
+ "setup": {"policy": "v3", "tool": "soft pads"},
+ "then": [
+  {"at": "0:20", "change": ["policy", "v4"]},
+  {"at": "0:30", "next": ["rehearsal", "delivered"]},
+  {"at": "0:35", "next": ["test", "not delivered"]},
+  {"at": "0:37", "result": "delivered"},
+  {"at": "0:45", "sam": "release"}],
+ "expect": [
+  {"only": ["changed"]},
+  {"opened": "changed", "by": "0:21"},
+  {"over": "changed", "by": "0:46"}]
+}

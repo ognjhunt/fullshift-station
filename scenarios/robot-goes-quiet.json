@@ -1,0 +1,14 @@
+{
+ "title": "The controller stops answering and nothing else is wrong",
+ "hours": 2,
+ "cameras": {"side": "fixed"},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "robot": "silent", "takes": 0},
+  {"at": "0:35", "sam": "mine"},
+  {"at": "0:40", "robot": "running", "takes": 60, "sam": "fixed: plugged the network cable in again"}],
+ "expect": [
+  {"only": ["robot_silent"]},
+  {"opened": "robot_silent", "by": "0:26"},
+  {"over": "robot_silent", "by": "0:46"}]
+}

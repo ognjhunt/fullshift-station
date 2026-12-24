@@ -1,0 +1,15 @@
+{
+ "title": "The lights go off over the cell: one message to the floor, not one for each camera",
+ "hours": 2,
+ "cameras": {"side": "fixed", "top": "fixed"},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "camera side": "dark", "camera top": "dark"},
+  {"at": "0:30", "ana": "mine"},
+  {"at": "0:33", "camera side": "fine", "camera top": "fine"}],
+ "expect": [
+  {"only": ["lights_out"]},
+  {"told": "ana", "by": "0:25"},
+  {"at most": 2, "to": "ana", "by": "0:29"},
+  {"over": "lights_out", "by": "0:45"}]
+}
