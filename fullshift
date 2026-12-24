@@ -1040,7 +1040,7 @@ def page():
         # A day's page is only written when something on it is new. What it was made from stands in its last line.
         made_from = [SHAPE, rows, [(one["id"], one["mark"]) for one in by_day[day]], [state.get(one["id"]) for one in by_day[day]],
                      [one["decision"] for one in by_day[day] if one.get("decision")]]
-        last = f"<!-- {hashlib.sha256(repr(made_from).encode()).hexdigest()} -->\n"
+        last = f"<!-- {hashlib.sha256(repr(made_from).encode()).hexdigest()} -->"          # no line end: Windows writes another one
         if ends_with(path, last):
             continue
         path.parent.mkdir(exist_ok=True)
