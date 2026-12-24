@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -137,17 +138,22 @@ class Station(unittest.TestCase):
     def test_a_person_decides_and_the_agents_answer_stays(self):
         self.run_it("record", said=self.finding())
         name = self.saved()[0]["id"]
-        done = self.run_it("decide", name, "not delivered", "There were six cubes; one is behind the base.")
+        done = self.run_it("decide", name, "not delivered", "Ana Silva", "There were six cubes; one is behind the base.")
         self.assertEqual(done.returncode, 0, done.stderr)
         record, = self.saved()
         self.assertEqual(record["verdict"], "delivered")                       # what the agent said stays
         self.assertEqual(record["decision"]["decision"], "not delivered")
         self.assertIn("There were six cubes", (self.home / "index.html").read_text(encoding="utf-8"))
-        self.assertIn("delivered", self.run_it("decide", name, "maybe").stderr)
+        self.assertEqual(record["decision"]["by"], "Ana Silva")
+        self.assertIn("delivered", self.run_it("decide", name, "maybe", "Ana Silva", "why").stderr)
+        for nobody in ("agent", "the operator", ""):
+            self.assertIn("name of the person", self.run_it("decide", name, "delivered", nobody, "It looks fine.").stderr, nobody)
+        self.assertIn('by="Ana Silva"', self.run_it("decide", name, "delivered", "Ana", "Silva").stderr)      # half a name signs nothing
+        self.assertEqual(self.saved()[0]["decision"]["decision"], "not delivered")
 
     def test_a_persons_word_still_stands_when_the_attempt_is_checked_again(self):
         self.run_it("record", said=self.finding(attempt="run-1", verdict="not delivered"))
-        self.run_it("decide", self.saved()[0]["id"], "delivered", "I looked: the extra block was mine.")
+        self.run_it("decide", self.saved()[0]["id"], "delivered", "Ana Silva", "I looked: the extra block was mine.")
         self.run_it("record", said=self.finding(attempt="run-1", verdict="not delivered"))      # the agent looks again later
         day, = self.count()
         self.assertEqual((day["attempts"], day["delivered"], day["not delivered"]), (1, 1, 0))
@@ -168,7 +174,7 @@ class Station(unittest.TestCase):
         self.assertEqual((day["job"], day["attempts"]), ("stack-all-cubes", 3))
         self.assertEqual((day["delivered"], day["not delivered"], day["waiting for a person"]), (1, 1, 1))
         third = [r["id"] for r in self.saved() if r["attempt"] == "run-3"][0]
-        self.run_it("decide", third, "delivered", "I looked: it is clear.")
+        self.run_it("decide", third, "delivered", "Ana Silva", "I looked: it is clear.")
         day, = self.count()
         self.assertEqual((day["delivered"], day["waiting for a person"]), (2, 0))
 
@@ -497,7 +503,7 @@ class Station(unittest.TestCase):
             self.assertEqual(self.run_it(command).returncode, 0, command)
         self.assertEqual(json.loads((self.home / "summary.json").read_text(encoding="utf-8"))["could_not_be_read"],
                          [f"{broken.parent.name}/record.json"])
-        refused = self.run_it("decide", broken.parent.name, "delivered")
+        refused = self.run_it("decide", broken.parent.name, "delivered", "Ana Silva", "I looked.")
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("could not be read", refused.stderr)
         self.assertNotIn("Traceback", refused.stderr)
@@ -554,7 +560,7 @@ class Station(unittest.TestCase):
         self.two_days(verdict="cannot tell", ask="Is the fifth cube behind the base?")
         self.assertIn("Is the fifth cube behind the base?", self.page())
         waiting, = [one["id"] for one in self.saved() if one["attempt"] == "run-1"]
-        self.run_it("decide", waiting, "delivered", "I looked.")
+        self.run_it("decide", waiting, "delivered", "Ana Silva", "I looked.")
         self.assertNotIn("Is the fifth cube behind the base?", self.page())
         self.assertIn("I looked.", (self.home / "days" / "2026-12-10.html").read_text(encoding="utf-8"))
 
@@ -612,8 +618,8 @@ class Station(unittest.TestCase):
         self.run_it("record", said=self.finding(attempt="run-2", verdict="cannot tell", ask="No pictures."))  # nobody could check it
         self.run_it("record", said=self.finding(attempt="run-3", verdict="not delivered"))                  # the pictures show a miss
         names = {one["attempt"]: one["id"] for one in self.saved()}
-        self.run_it("decide", names["run-2"], "delivered", "I watched it.")
-        self.run_it("decide", names["run-3"], "delivered", "I watched it.")
+        self.run_it("decide", names["run-2"], "delivered", "Ana Silva", "I watched it.")
+        self.run_it("decide", names["run-3"], "delivered", "Ana Silva", "I watched it.")
         day = self.count()[0]
         done = self.run_it("shift")
         # All three are accepted on the operator's word. Two could be checked from pictures, and one of those passed:
@@ -626,6 +632,33 @@ class Station(unittest.TestCase):
         page = (self.home / "index.html").read_text(encoding="utf-8")
         self.assertNotIn("<script>alert(1)", page)
         self.assertNotIn("<img src=x", page)
+
+    def test_asking_about_a_command_never_runs_it(self):
+        before = sorted(self.home.rglob("*"))
+        for command in ("watch", "keep-watch", "secret", "practice", "mcp", "connect-agent", "station", "record", "page", "pack", "sync", "decide", "checked"):
+            done = self.run_it(command, "--help")
+            self.assertEqual(done.returncode, 0, (command, done.stderr))
+            self.assertIn({"decide": "settles one unit", "checked": "waits for one"}.get(command, f"./fullshift {command}"
+                          if command != "connect-agent" else "connect-agent"), done.stdout, command)
+        self.assertEqual(sorted(self.home.rglob("*")), before)
+        self.assertIn("keep-watch off", self.run_it("keep-watch", "of").stderr)                # a slip must not switch it on
+
+    def test_what_is_missing_is_said_in_plain_words(self):
+        self.assertIn("cannot read look.json", self.run_it("station", "look.json").stderr)
+        self.assertIn(str(self.home / "jobs"), self.run_it("record", said=self.finding(job="fold-towels")).stderr)
+        shutil.rmtree(self.home / "jobs")
+        done = self.run_it("pack")
+        self.assertEqual((done.returncode, "Traceback" in done.stderr), (0, False), done.stderr)
+
+    def test_an_agent_program_is_pointed_at_this_stations_own_folder(self):
+        said = self.run_it("connect-agent", "other").stdout
+        start = json.loads(said[said.index("{"):said.rindex("}") + 1])["mcpServers"]["fullshift-station"]
+        self.assertEqual([Path(one).resolve() for one in (start["args"][0], start["args"][2])], [HERE / "fullshift", self.home.resolve()])
+        asked = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}},
+                 {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "jobs", "arguments": {}}}]
+        env = {key: value for key, value in os.environ.items() if key != "FULLSHIFT_HOME"}
+        done = subprocess.run([start["command"], *start["args"]], input="".join(json.dumps(one) + "\n" for one in asked), capture_output=True, encoding="utf-8", env=env, timeout=30)
+        self.assertIn("stack-all-cubes", done.stdout)
 
 
 if __name__ == "__main__":

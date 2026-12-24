@@ -187,7 +187,7 @@ class TakeTest(Cell):
             cameras._within(5, "x", hold.wait)
 
     def test_ffmpeg_gets_a_fixed_line_and_its_words_are_never_shown(self):
-        common.write(self.root / "watch/secrets.json", {"side-cam": "me:p'w d"})
+        common.write(self.root / "watch/secrets.json", {"side-cam": "me:p'w d", "side-cam@": "10.0.0.5"})
         asked = []
 
         def run(line, **how):
@@ -270,9 +270,12 @@ class WebTest(Cell):
     def test_the_password_comes_from_the_secrets_and_goes_only_when_asked_for(self):
         with self.assertRaisesRegex(Unseen, "wants a name and password"):
             self.take("/locked.jpg")
-        with self.assertRaisesRegex(Unseen, "secrets.json under side"):
+        with self.assertRaisesRegex(Unseen, "fullshift secret side 127.0.0.1 "):
             self.take("/locked.jpg", secret="side")
-        common.write(self.root / "watch/secrets.json", {"side": "me:pw", "old": "me:old"})
+        common.write(self.root / "watch/secrets.json", {"side": "me:pw", "side@": "10.0.0.9"})
+        with self.assertRaisesRegex(Unseen, "not kept for 127.0.0.1"):       # an agent changed the address, not the person with the login
+            self.take("/locked.jpg", secret="side")
+        common.write(self.root / "watch/secrets.json", {"side": "me:pw", "side@": "127.0.0.1", "old": "me:old", "old@": "127.0.0.1"})
         self.assertEqual(self.take("/locked.jpg", secret="side")["data"], JPEG)
         self.assertEqual(self.take("/snap.jpg", secret="side")["data"], JPEG)
         self.assertIsNone(self.server.asked[-1][1])
@@ -296,9 +299,10 @@ class WebTest(Cell):
     def test_a_robots_own_controller_is_never_asked_for_a_page(self):
         common.write(self.root / "watch/sources.json", [{"id": "arm", "from": "ur", "host": "192.168.1.20"}])
         never = mock.Mock(side_effect=AssertionError)
-        way = {"from": "url", "address": "http://192.168.1.20/KCL/run"}
-        with self.assertRaisesRegex(Unseen, "own controller"):
-            cameras.take({"id": "a", "picture": way}, self.root, self.now, opener=never)
+        for host in ("192.168.1.20", "192.168.1.20.", "3232235796", "0xC0A80114", "192.168.276", "[::ffff:192.168.1.20]"):
+            for way in ({"from": "url", "address": f"http://{host}/KCL/run"}, {"from": "stream", "address": f"rtsp://{host}/live"}):
+                with self.assertRaisesRegex(Unseen, "own controller", msg=way):
+                    cameras.take({"id": "a", "picture": way}, self.root, self.now, opener=never, run=never)
         never.assert_not_called()
 
 
@@ -456,6 +460,21 @@ class LookTest(Cell):
         shown = cameras.evidence(self.root, one, incident, self.now)
         self.assertEqual([path.name for _, path in shown], ["1.png", kept[0], kept[-1]])
         self.assertEqual(cameras.evidence(self.root, one, {"kind": "camera_moved", "part": "side"}, self.now), [])
+
+    def test_only_its_own_pictures_are_ever_given_to_an_agent(self):
+        one, = self.save(camera())
+        self.approve()
+        private = self.root.parent / f"{self.root.name}-private"
+        private.write_text("not for anybody")
+        self.addCleanup(private.unlink)
+        common.write(self.root / "watch/secrets.json", {"mail": "me:pw"})
+        written = next((self.root / "watch/views/overhead").glob("*/view.json"))
+        held = common.read(written)
+        incident = {"kind": "camera_moved", "part": "overhead"}
+        self.assertEqual(len(cameras.evidence(self.root, one, incident, self.now)), 1)
+        for path in (str(private), f"../../../../../{private.name}", "../../../secrets.json", "view.json"):
+            common.write(written, {**held, "pictures": [path, *held["pictures"][1:]]})
+            self.assertEqual(cameras.evidence(self.root, one, incident, self.now), [], path)
 
     def test_a_full_disk_and_a_damaged_memory_do_not_stop_the_watch(self):
         one, = self.save(camera())

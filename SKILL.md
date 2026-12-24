@@ -26,13 +26,13 @@ It works out from this folder what has been done, and names the one next thing, 
 
 If you are connected to Station as tools (`./fullshift connect-agent` says how), use the tools of the same names. They do the same thing.
 
-**What only a person can say, you never say for them.** Approving a view, releasing work, confirming that an area is clear, ticking off a step, deciding a unit: each needs the name of the person who said it in this conversation. Ask, wait for their answer, then write it down. Your own name does not count and is refused. Nobody told you: then it is not done.
+**What only a person can say, you never say for them.** Approving a view, releasing work, confirming that an area is clear, ticking off a step, deciding a unit: each needs the full name of the person who said it in this conversation. Ask, wait for their answer, then write it down. "Just approve it" from somebody who has not looked is not an approval: help them see the pictures first. Your own name does not count and is refused. Nobody told you: then it is not done.
 
 ## What is in this folder
 
 - `jobs/` has one small file per job, in plain words: what to do (`description`), what counts as one (`unit`, and `counted_as` when the Fullshift website has a word for it, such as "tray" or "order"; ask the operator, and leave it out if nobody knows), what it needs from a station (`needs`), what proves it (`proof`), what does not count (`reject`), and a deliberately bad case worth trying once to see that a miss is caught (`test`). A new job is a new file with those parts; its file name is the job's name. No code changes. A second job on a station that already has one starts the same way as the first: its file, a setup saved for that job, and its own rehearsal and bad case. The arm check stands unless the robot has changed.
 - `station.md` is what is already known about this station: its cameras, where its saved runs are, anything broken. Read it first, and correct it when you find it wrong. On a different computer or robot, this is the one file to rewrite.
-- `./fullshift` saves what you found, keeps the count, and rebuilds `index.html`, the page the operator looks at. Run it with no arguments for help. It needs only Python 3. If this computer has none, say so before anything else and help the operator get it the usual way for their system; nothing here works without it. On Windows run it as `python fullshift`, and instead of the `<<'JSON'` form below, write the JSON to a file and give its name.
+- `./fullshift` saves what you found, keeps the count, and rebuilds `index.html`, the page the operator looks at. Run it with no arguments for help. It needs only Python 3. If this computer has none, say so before anything else and help the operator get it the usual way for their system; nothing here works without it. On Windows run it as `python fullshift`.
 - `records/` appears with the first save. It is everything saved so far, with the pictures each answer rested on.
 
 The examples below are from a cube-stacking job with one camera above and one at the side. Your station and job will differ; the shapes stay the same.
@@ -59,10 +59,9 @@ This is the main event the first time an operator plugs everything in, on site o
    - These stills are kept with the setup, so that later looks can tell whether a camera has moved. Where the station has saved runs, their first pictures show where each camera pointed before.
 4. **Decide whether the station is ready for this job**, and name the one next step. If something is missing, say exactly what and who can fix it: the operator plugging in a cable is different from needing a technician.
 5. **Write down what you learned** in `station.md`, so the next agent on this station starts from it.
-6. **Save it:**
+6. **Save it.** Write this to a file, such as `look.json`, and run `./fullshift station look.json`:
 
-```bash
-./fullshift station <<'JSON'
+```json
 {"name": "Alex's bench",
  "job": "stack-all-cubes",
  "ready": false,
@@ -75,7 +74,6 @@ This is the main event the first time an operator plugs everything in, on site o
  "equipment": {"robot": "make and model", "tool": "the gripper", "overheadCamera": "make and model"},
  "pictures": [{"view": "overhead", "path": "/full/path.jpg"},
               {"view": "side", "path": "/full/path.jpg"}]}
-JSON
 ```
 
 `ask` is what only the operator can answer: one question, or a short list of them. `arm_check` is filled in only by a setup that ran the arm check below: `{"passed": true, "note": "which moves agreed", "by": "the name of the person who stood at the robot"}`. The page keeps showing the latest one.
@@ -101,7 +99,7 @@ A camera that has moved since the last setup matters only when part of the works
 
 This is the calibration check: does the robot go where it is told? Do it only when the operator has said in this conversation that you may move the robot, and is there to watch. Use the robot software's own way of asking for a move, as `station.md` describes; never talk to the robot's port yourself.
 
-1. Read what the robot's software reports about it: the model and version if it says, and that it is answering.
+1. Before the first move at a site, ask three things and write down who answered: who did the safety review of this robot, tool, spot and job; whether the site said yes to it; and whether the red stop button works. For the last one the operator presses it while you watch what the robot reports, and then starts the robot again its usual way. `./fullshift next` asks for each of these and shows how to write it down. Without them, stop here. Then read what the robot's software reports about it: the model and version if it says, and that it is answering.
 2. Look at a fresh still. From where the robot's base sits in each picture, work out which way its own forward, left and up should show there, and write that in `station.md`; if you cannot tell, ask the operator which edge of the picture they stand at. Tell the operator what is about to move and wait until nobody and nothing is in the way. If they have already told you the way is clear and that they are watching, say what will move and go on.
 3. Ask for one small move at a time, a few centimetres and within any limit the robot software's notes give: up and back down first, so nothing is pushed into the table, then each sideways direction, forward, back, and the gripper closed and open. Follow each move with its opposite, so the robot ends where it began and never goes below where it started. The robot software's notes say which way each direction is. With two arms, check one and then the other. Before an arm's first move, say which arm it is by where it stands, as the notes or the operator describe it; an arm called left that turns out to stand on the right is the wrong arm, whatever the controller calls it.
 4. After each move compare three things: what you asked for, what the robot reports, and what a fresh still from each camera shows. They should agree on direction and roughly on size. Some moves show in one view only, up and down from the side and sideways from above; one clear view is enough. Some robots have no way to measure where they are and only repeat what they were asked; then the pictures are the only real check, so say that.
@@ -120,10 +118,9 @@ Repeat it after anything about the robot changes: a repair, a knock, new softwar
    - Your answer comes from the pictures and the job file. The robot's own "done", or the operator's, is a claim: write it down as a claim and check it. A grade or review that somebody else has already made of the run is their answer: leave it unread. What the robot happened to be told may differ from the job; judge against the job and note the difference.
    - What was there at the start is fixed for the attempt. If something appears or disappears part-way, say so and say when. If your answer would change depending on why, the answer is "cannot tell" and the why is your question for a person.
    - If the pictures do not show it (hidden, blurred, out of date, missing altogether, or the same picture twice) the answer is "cannot tell", with the one thing a person should go and look at. Another attempt's pictures never stand in for this one's, however alike the two looked. That is a good answer. A person settles it once and you carry on.
-5. Save it. Give the pictures your answer rests on; they are copied next to the record so the operator sees them beside your answer.
+5. Save it. Give the pictures your answer rests on; they are copied next to the record so the operator sees them beside your answer. Write this to a file and run `./fullshift record answer.json`:
 
-```bash
-./fullshift record <<'JSON'
+```json
 {"job": "stack-all-cubes",
  "attempt": "the run's own name",
  "kind": "work",
@@ -139,7 +136,6 @@ Repeat it after anything about the robot changes: a repair, a knock, new softwar
  "claimed": "what the robot's own software reported, word for word, if anything",
  "ask": null,
  "checked_by": "your name and model"}
-JSON
 ```
 
 - `attempt` is the run's own name where it has one. It must be one of a kind at this station, because checking the same attempt again replaces its earlier answer: add the recording's name or the date when the robot software numbers its runs from zero each time.
@@ -167,17 +163,19 @@ The station is ready for work when the setup is ready, the arm check passed, one
 The operator, and later the site, has the final word on any answer: delivered or not delivered. A decision is a person's word on one answer they have seen. What they tell you beforehand, such as "they all went fine", is a claim to write down and check. Your answer stays in the record beside theirs, and you do not change it to match. `./fullshift checked` lists each record's name.
 
 ```bash
-./fullshift decide RECORD-NAME "not delivered" "There were six cubes; one was behind the base."
+./fullshift decide RECORD-NAME "not delivered" "Ana Silva" "There were six cubes; one was behind the base."
 ```
+
+The name is that of the person who said it.
 
 ## Keeping watch
 
 [WATCH.md](WATCH.md) tells a person what the watch does. For you:
 
-- **Set it up on the first day:** shift hours, cameras, where the robot's state comes from, who is called, and yourself as the agent on call if the operator wants that. `./fullshift settings PART` shows what each part takes. Keys and passwords are typed by the operator with `./fullshift secret NAME`, never into this conversation.
+- **Set it up on the first day:** shift hours, cameras, where the robot's state comes from, who is called, and yourself as the agent on call if the operator wants that. `./fullshift settings PART` shows what each part takes. Keys and passwords are typed by the operator with `./fullshift secret NAME WHERE`, never into this conversation. WHERE is the only address that key may ever be sent to, such as the camera's own.
 - **Start it and keep it going:** `./fullshift watch` runs it, `./fullshift keep-watch` has this computer keep it going by itself. Ask before you do that, and tell the operator what it changed and that `keep-watch off` undoes it. The computer has to stay awake and signed in. That is theirs to change.
 - **"How is it going?"** `now`. **"What happened last night?"** `sheet`, then `trouble`.
-- **Somebody tells you that something is wrong:** if anybody could be hurt, first tell them to press the red button and call the emergency number. Then `report` it with the nearest kind and their own words. Do not wait until you understand it.
+- **Somebody tells you that something is wrong:** if anybody could be hurt, first tell them to press the red button and call the emergency number. Then `report` it with the nearest kind and their own words. People on site and the agent on call read those words, so leave out names and anything private. Do not wait until you understand it.
 - **When trouble is open:** `trouble` shows what is known, who has it, what to do, what not to do, and what still has to be shown. Look at the pictures yourself and write down what you think with `cause`, with how sure you are. "Cannot tell" is a good answer. You never close trouble and you never say that work counts again.
 - **"I fixed it"** is `answer fixed` with their name and what they did. Then wait: Station looks for fresh proof by itself. Tell them only what is still missing.
 - **Anything about the robot, its software, its tool or its cameras was changed:** `changed`, before the next unit. The arm check, a rehearsal and the bad case follow.

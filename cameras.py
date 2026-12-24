@@ -131,8 +131,7 @@ def _checked_address(text, schemes):
     if not host or parts.scheme not in schemes or re.search(r"""[\s'"\\<>^`{|}]""", text) or not text.isascii():
         raise ValueError(f'"address" is a whole address that starts with {" or ".join(one + "://" for one in schemes)}.')
     if parts.username is not None or re.search(r"(?i)pass|pwd|token|secret|api_?key", parts.query):
-        raise ValueError('Leave names and passwords out of the address. Put "user:password" in watch/secrets.json under a name of your own, '
-                         'and write that name here as "secret".')
+        raise ValueError(f'Leave names and passwords out of the address. {keep("NAME", host)} Then write that NAME here as "secret".')
     if port in COMMAND_PORTS:
         raise ValueError(f"Port {port} takes commands on some robots, so Station does not open it.")
 
@@ -216,6 +215,7 @@ def take(camera, root, now, opener=None, run=subprocess.run, system=sys.platform
         data, taken = _within(QUICK + 2, (str(root), camera["id"]), lambda: _fetch(root, way["address"], login, opener)), None
     elif kind == "stream":
         login = _login(root, way)
+        _within(QUICK, (str(root), camera["id"]), lambda: _no_controller(root, common.host_of(way["address"])))
         data, taken = _rtsp(way["address"], login, run), None
     else:
         data, taken = _device(way["device"], run, system), stamp(now)
@@ -303,15 +303,24 @@ def _latest(places, name, wanted):
     return [Path(path) for _, path in found]
 
 
+def keep(name, host):
+    """How a person gives Station the login of a camera, and says that it may go to this camera only."""
+    return f'At this computer type: ./fullshift secret {name} {host}  and then the login, written as user:password.'
+
+
 def _login(root, way):
     if "secret" not in way:
         return None
+    name, host = way["secret"], common.host_of(way["address"])
     try:
-        held = (common.read(folder(root, "secrets.json"), {}) or {}).get(way["secret"])
+        kept = common.read(folder(root, "secrets.json"), {}) or {}
+        held = kept.get(name)
     except (ValueError, OSError, AttributeError):
         raise Unseen("watch/secrets.json cannot be read, so Station cannot sign in to this camera.") from None
     if not isinstance(held, str) or ":" not in held:
-        raise Unseen(f'It needs a name and password. Put "user:password" in watch/secrets.json under {way["secret"]}.')
+        raise Unseen(f"It needs a name and password. {keep(name, host)}")
+    if not common.belongs(kept, name, host):
+        raise Unseen(f"The login {name} was not kept for {host}, so it is not sent there. If that is right, {keep(name, host)[0].lower()}{keep(name, host)[1:]}")
     return held.split(":", 1)
 
 
@@ -331,9 +340,8 @@ def _fetch(root, address, login, opener=None, timer=time.monotonic):
     """One picture from a web address: a snapshot, or the first whole picture of a stream of JPEGs. The feed is then closed."""
     parts = urlsplit(address)
     host = parts.hostname
-    if host in _controllers(root) and (parts.port, parts.path) not in ROBOT_PICTURES:
-        raise Unseen(f"{host} is the robot's own controller, and Station sends a controller nothing but its own fixed questions. "
-                     "Use the camera's own address, or have the robot's software save its pictures to a folder.")
+    if (parts.port, parts.path) not in ROBOT_PICTURES:
+        _no_controller(root, host)
     if opener is None:
         handlers = [urllib.request.ProxyHandler({}), _SameHost()]            # a camera is on site: never through a proxy
         if login:
@@ -364,8 +372,7 @@ def _fetch(root, address, login, opener=None, timer=time.monotonic):
         problem.close()
         if problem.code in (401, 403):
             raise Unseen(f"{host} does not accept the name and password." if login else
-                         f'{host} wants a name and password. Put "user:password" in watch/secrets.json and '
-                         "name it in its settings.") from None
+                         f'{host} wants a name and password. {keep("NAME", host)} Then put "secret": "NAME" in its settings.') from None
         raise Unseen(f"{host} answers, but gives no picture at that address (it says {problem.code}). "
                      "Check the camera's snapshot address.") from None
     except ValueError:                                       # a way of signing in that Python does not know
@@ -377,18 +384,23 @@ def _fetch(root, address, login, opener=None, timer=time.monotonic):
                  f"{STOP}check its network cable.")
 
 
-def _controllers(root):
+def _no_controller(root, host):
+    """Refuse the robot's own controller, however its address is written: on some, opening a page is a command."""
     try:
         listed = common.read(folder(root, "sources.json"), [])
     except (ValueError, OSError):
-        return set()
-    hosts = {str(one.get("host")).lower() for one in listed if isinstance(one, dict)} if isinstance(listed, list) else set()
-    return hosts - {"localhost", "127.0.0.1"}                # this computer itself may well serve a camera
+        listed = []
+    here = {"localhost", "127.0.0.1", "::1"}                 # this computer itself may well serve a camera
+    robots = {place for one in (listed if isinstance(listed, list) else []) if isinstance(one, dict) and one.get("host")
+              for place in common.addresses(one["host"], True)} - here
+    if robots & common.addresses(host, True):
+        raise Unseen(f"{host} is the robot's own controller, and Station sends a controller nothing but its own fixed questions. "
+                     "Use the camera's own address, or have the robot's software save its pictures to a folder.")
 
 
 # What ffmpeg says, and what a person can do about it. Its own words are never shown: they can hold the password.
 SAYS = (
-    (("401 unauthorized", "403 forbidden"), 'It does not accept the name and password. Check them in watch/secrets.json, as "user:password".'),
+    (("401 unauthorized", "403 forbidden"), "It does not accept the name and password. Type them again with ./fullshift secret, as user:password."),
     (("404 not found", "404 stream"), "It answers, but has no stream at that address. Check the address in the camera's manual."),
     (("no such file", "no such device", "could not find", "not found", "cannot find"),
      f"This computer does not see that camera. Check its name in the settings. {STOP}check its cable and plug."),
@@ -449,7 +461,6 @@ def _device(name, run, system):
 
 # ------------------------------------------------------------------------------------------------ the approved view
 
-NOBODY = {"agent", "ai", "assistant", "bot", "robot", "station", "system", "watch"}
 BRACKET = (f"{STOP}put patterned tape or a printed marker on a part of the gripper or bracket that this camera always sees and that does "
            "not open or close. Or have the robot's software stop at one named pose in each cycle and report it.")
 BENCH = f"{STOP}put patterned tape or a printed marker at two or more corners of the bench, fixed to it and not to anything that moves"
@@ -466,9 +477,9 @@ def approve(root, camera_id, pictures, now, by, pose=None):
     camera = next((one for one in load(root) if one["id"] == camera_id), None)
     if not camera or camera.get("broken"):
         raise ValueError(camera["broken"] if camera else f"There is no camera called {words(camera_id, 60)} in the settings.")
-    by = words(by, 60) if isinstance(by, str) else ""
-    if not re.sub(r"\W", "", by) or set(re.findall(r"\w+", by.lower())) <= NOBODY:
+    if not common.is_person(by):
         raise ValueError("Accepting a view is a person's decision. Give that person's name.")
+    by = words(by, 60)
     if not 1 <= len(pictures) <= 12:
         raise ValueError("Give from one to twelve pictures of this view. Four to eight are best.")
     rides = camera["mount"] != "fixed"
@@ -956,7 +967,11 @@ def measured(root, camera, now, value, limit, unit, by):
 
 
 def evidence(root, camera, incident, now):
-    """[(what it is, the picture's path)] for somebody who looks into an incident: the approved view, before, and now."""
+    """[(what it is, the picture's path)] for somebody who looks into an incident: the approved view, before, and now.
+
+    An agent may read these, and its maker is a company outside. So only pictures that Station itself put away are ever given,
+    whatever path a changed file in the watch folder names.
+    """
     if str(incident.get("kind")).startswith("camera_") and incident.get("part") not in (None, camera["id"]):
         return []
     root, name, out = Path(root), camera["id"], []
@@ -969,7 +984,18 @@ def evidence(root, camera, incident, now):
     earlier = [one for one in kept if (times[one] <= moment(good) if good else times[one] < opened)]
     for one in dict.fromkeys(earlier[-1:] + kept[-1:]):
         out.append((f"{name}, {'before' if one in earlier else 'after'}, at {clock(times[one])}", root / one))
-    return [(label, path) for label, path in out if path.is_file()]
+    return [(label, path) for label, path in out if _a_kept_picture(root, path)]
+
+
+def _a_kept_picture(root, path):
+    try:
+        real = path.resolve(strict=True)
+        if not any(folder(root, part).resolve() in real.parents for part in ("views", "looks")):
+            return False
+        with real.open("rb") as file:
+            return suffix(file.read(2)) != ".picture"
+    except OSError:
+        return False
 
 
 # ------------------------------------------------------------------------------------------------ any layout
@@ -1006,7 +1032,7 @@ CALLED = (("wrist", "wrist hand gripper tool"), ("head", "head chest torso body"
           ("bin", "bin box tote inside tray shelf carton"), ("door", "door gate entrance"), ("side", "side front back rear left right low"))
 
 
-def _kind_of_view(camera):
+def kind_of_view(camera):
     if camera.get("mount") in ("arm", "moving"):
         return "wrist" if camera["mount"] == "arm" else "head"
     said = set(re.findall(r"[a-z]+", str(camera.get("view")).lower()))
@@ -1026,7 +1052,7 @@ def shows(cameras, needs):
     out = []
     for need in _known(needs):
         tell, proof = NEEDS[need]
-        here = [(one["id"], *SHOWS[_kind_of_view(one)]) for one in cameras if not one.get("broken")]
+        here = [(one["id"], *SHOWS[kind_of_view(one)]) for one in cameras if not one.get("broken")]
         full = [name for name, sure, _ in here if need in sure]
         partly = [{"camera": name, "if": some[need]} for name, sure, some in here if need in some]
         out.append({"need": need, "cameras": full, "partly": partly, "otherwise": None if full else (
@@ -1053,7 +1079,7 @@ def recommend(needs, have=(), records=()):
     owned = {}
     for one in have:
         if not one.get("broken"):
-            owned.setdefault(_kind_of_view(one), one["id"])
+            owned.setdefault(kind_of_view(one), one["id"])
     choices = list(dict.fromkeys(["overhead", "side", "wrist", *owned]))
     sets = [chosen for size in range(len(choices) + 1) for chosen in combinations(choices, size)
             if all(any(need in SHOWS[kind][0] for kind in chosen) for need in seen)]

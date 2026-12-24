@@ -183,6 +183,10 @@ def host_of(address):
     """The computer an address means: of https://ntfy.example/x, smtp.example:587 and robot.local alike."""
     text = str(address or "").strip()
     try:
+        return str(ipaddress.ip_address(text.strip("[]")))
+    except ValueError:
+        pass
+    try:
         return (urlsplit(text if "//" in text else "//" + text).hostname or "").lower()
     except ValueError:
         return ""

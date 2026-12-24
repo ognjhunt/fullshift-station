@@ -185,7 +185,8 @@ def _people(root, now):
     if not book["people"]:
         return [one("somebody to call", FAILED, "Nobody is on the list, so nobody is told when something goes wrong.", "Add the operator first: settings person")]
     found = people.reachable(book, now)
-    return [one("somebody to call", PASSED if found["ok"] else FAILED, found["say"] or "Somebody who has answered a test alert can be reached for the next 12 hours.",
+    late = any(each["why"] for each in found["people"])      # one who has never answered cannot be counted on, whoever else can
+    return [one("somebody to call", FAILED if not found["ok"] else UNCHECKED if late else PASSED, found["say"] or "Somebody who has answered a test alert can be reached for the next 12 hours.",
                 "; ".join(f"{each['name']} {each['why']}" for each in found["people"] if each["why"]) + ". Then: test-call WHO" if any(each["why"] for each in found["people"]) else "Add somebody for those hours.")]
 
 

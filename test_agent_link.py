@@ -389,6 +389,10 @@ class Connecting(unittest.TestCase):
             entry = written["mcpServers"]["fullshift-station"]
             self.assertEqual(entry["command"], agent_link.this_python())
             self.assertEqual(entry["args"], [str(home/"fullshift"), "mcp"])
+            data = home/"night cell"                                       # one program can serve a station that keeps its data elsewhere
+            agent_link.write_project(home, data)
+            entry = json.loads(path.read_text())["mcpServers"]["fullshift-station"]
+            self.assertEqual(entry["args"], [str(home/"fullshift"), "mcp", str(data)])
             for damaged in ("{", "[]", '{"mcpServers": []}'):
                 path.write_text(damaged)
                 with self.assertRaises(ValueError):

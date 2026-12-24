@@ -86,7 +86,7 @@ class Fleet(unittest.TestCase):
                     for _ in range(2):
                         done = self.run_it("fleet", "send", *self.args)
                         self.assertEqual(done.returncode, 0, done.stderr)
-                    self.run_it("decide", self.saved()[0]["id"], "delivered", "private verification")
+                    self.run_it("decide", self.saved()[0]["id"], "delivered", "Ana Silva", "private verification")
                     self.assertEqual(self.run_it("fleet", "send", *self.args).returncode, 0)
                 fleet.send(origin, token, {"state": "idle", "current": self.preview()}, "/live")
                 with self.assertRaisesRegex(ValueError, "400"):
@@ -287,7 +287,7 @@ class Fleet(unittest.TestCase):
         name = incidents.open_incident(self.home, "camera_moved", begun, "It moved.")
         self.assertEqual({key: self.preview()[key] for key in ("delivered", "failed", "pending")}, dict(delivered=0, failed=0, pending=2))
         record, = [one for one in self.saved() if one["attempt"] == "decided"]
-        done = self.run_it("decide", record["id"], "delivered")
+        done = self.run_it("decide", record["id"], "delivered", "Ana Silva", "seen on the bench")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual({key: self.preview()[key] for key in ("delivered", "pending")}, dict(delivered=1, pending=1))
         (self.home / "orders.csv").write_text("day,order,status,attempt\n2020-01-01,A,accepted,private-id\n")
@@ -307,7 +307,7 @@ class Fleet(unittest.TestCase):
             self.assertEqual(counts(), expected)
         (self.home / "orders.csv").unlink()
         record, = [one for one in self.saved() if one["attempt"] == "helped"]
-        self.assertEqual(self.run_it("decide", record["id"], "delivered").returncode, 0)
+        self.assertEqual(self.run_it("decide", record["id"], "delivered", "Ana Silva", "seen on the bench").returncode, 0)
         self.assertEqual(counts(), (2, 1, 0))
 
     def test_a_file_that_is_nested_without_end_is_only_a_damaged_file(self):

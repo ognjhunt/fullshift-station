@@ -51,7 +51,7 @@ Some sixty kinds of trouble. It finds these by itself, as far as this station's 
 - **The robot:** stopped and why, gone quiet, in manual, stuck on one attempt, busy without finishing anything, slower than usual, failing more than usual, the same stop again and again.
 - **Around it:** lights off, power cut, internet out, disk full, clocks that disagree, this computer asleep, records that stopped.
 
-People, or your agent when it looks at a picture, report the rest: a jam, a spill, a smell, wrong goods, nothing left to work on, somebody hurt. Say it in your own words. **If anybody may be hurt, press the red button and call the emergency number first.**
+People, or your agent when it looks at a picture, report the rest: a jam, a spill, a smell, wrong goods, nothing left to work on, somebody hurt. Say it in your own words, without names: people on site and the agent on call read them. **If anybody may be hurt, press the red button and call the emergency number first.**
 
 A camera that moved and a bench that moved look the same to one camera. Two cameras tell them apart. When it cannot tell, it says so.
 
@@ -95,6 +95,8 @@ It answers with the views that job is best watched with, what is missing here, w
 - **Only wrist cameras:** a wrist camera moves with the arm, so it is compared by the parts of the gripper it always sees, or at one named pose if the robot's software says when it is there.
 - **No cameras:** each unit is settled by the site's own scan, a scale, the machine, or a named person. The answer then carries what that record said.
 - A camera can be a file or a folder the robot's software writes to, a web or video address, or a USB camera that nothing else uses.
+- A camera that wants a login gets it with `./fullshift secret NAME WHERE`, where WHERE is that camera's own address. It is sent nowhere else.
+- Keep network cameras on a network of their own where the site can do that. A camera somebody has tampered with could otherwise lead this computer's video program on to another machine.
 
 Show Station the view once it is right, four to eight looks with the arm in different places, and have a person approve it. From then on it notices a shift of less than one percent of the picture's width.
 

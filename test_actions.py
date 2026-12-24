@@ -160,6 +160,16 @@ class Actions(unittest.TestCase):
         with self.assertRaises(ValueError):
             actions.main(self.root, "report", ["nonsense", "x"])
 
+    def test_half_a_name_never_signs_and_half_becomes_what_was_found(self):
+        for typed in (["review", "Cory", "Roy"], ["samples", "Ana", "Silva", "they", "are", "not", "here", "yet"]):
+            with self.assertRaisesRegex(ValueError, f'by="{typed[1]} {typed[2]}"'):
+                actions.main(self.root, "tick", typed)
+        self.assertFalse((self.root / "oneday.jsonl").exists() or list(self.root.glob("watch/oneday*")))
+
+    def test_the_missing_cause_is_asked_for_by_name(self):
+        one = {"step": "checking", "fixed": {}, "missing": ["cause written down"], "id": "x"}
+        self.assertIn("cause CAUSE WHY SURE", actions._what_next(dict(one, fixed=True)))
+
     def test_every_kind_can_be_reported(self):
         for kind in kinds.KINDS:
             with self.subTest(kind):

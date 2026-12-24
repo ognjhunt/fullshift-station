@@ -454,20 +454,22 @@ def this_python():
     return str(here.with_name("python.exe") if here.name.lower() == "pythonw.exe" else here)      # the w kind has no output
 
 
-def register(agent, python, station):
+def register(agent, python, station, home=None):
     """The command or the settings text that connects one agent program to Station, to show to a person. Changes nothing.
 
-    python and station are the whole paths of this computer's Python and of Station's `fullshift` file.
+    python and station are the whole paths of this computer's Python and of Station's `fullshift` file. home is the folder with
+    this station's data when that is another one: an agent program does not see the settings of the terminal it was added from.
     """
     if agent not in AGENTS:
         raise ValueError(f"{common.words(agent, 40)!r} is not on the list. Use one of {', '.join(AGENTS)}.")
     python, station = str(python), str(station)
-    for path in (python, station):
+    for path in (python, station, *([str(home)] if home else [])):
         if not PurePosixPath(path).is_absolute() and not PureWindowsPath(path).is_absolute():
             raise ValueError(f"{common.words(path)!r}: give the whole path, starting at the top of the disk.")
-    start = typed([python, station, "mcp"], PureWindowsPath(python).is_absolute())
-    launch = {"command": python, "args": [station, "mcp"]}
-    py, st = (json.dumps(path, ensure_ascii=False) for path in (python, station))        # JSON, YAML and Python all read these
+    after = [station, "mcp", *([str(home)] if home else [])]
+    start = typed([python, *after], PureWindowsPath(python).is_absolute())
+    launch = {"command": python, "args": after}
+    py, rest = (json.dumps(each, ensure_ascii=False) for each in (python, after))        # JSON, YAML and Python all read these
 
     def once(command):
         return f"Type this once in a terminal, then start {AGENTS[agent]} again:\n\n{command}\n"
@@ -499,17 +501,17 @@ def register(agent, python, station):
         return ("Put this in goose's config.yaml (.config/goose in your home folder, or %APPDATA%\\Block\\goose\\config on "
                 "Windows). If there is already an extensions: line, add only what is below it. Then start goose again.\n\n"
                 f"extensions:\n  {SERVER}:\n    name: Fullshift Station\n    type: stdio\n    cmd: {py}\n"
-                f"    args: [{st}, \"mcp\"]\n    enabled: true\n    timeout: 60\n")
+                f"    args: {rest}\n    enabled: true\n    timeout: 60\n")
     if agent == "openai-agents":                                # its own limit is 5 seconds, too short to look at a camera
         return ("Use this in your own program:\n\nfrom agents import Agent\nfrom agents.mcp import MCPServerStdio\n\n"
                 f"async with MCPServerStdio(name=\"Fullshift Station\", client_session_timeout_seconds=60,\n"
-                f"                          params={{\"command\": {py}, \"args\": [{st}, \"mcp\"]}}) as station:\n"
+                f"                          params={{\"command\": {py}, \"args\": {rest}}}) as station:\n"
                 "    agent = Agent(name=\"Station agent\", mcp_servers=[station])\n")
     if agent == "langchain":
         return ("Use this in your own program (pip install langchain-mcp-adapters):\n\n"
                 "from langchain_mcp_adapters.client import MultiServerMCPClient\n\n"
                 f"station = MultiServerMCPClient({{\"{SERVER}\": {{\n"
-                f"    \"transport\": \"stdio\", \"command\": {py}, \"args\": [{st}, \"mcp\"]}}}})\n"
+                f"    \"transport\": \"stdio\", \"command\": {py}, \"args\": {rest}}}}})\n"
                 "tools = await station.get_tools()\n")
     return settings("the settings where your agent program lists its MCP servers",
                     {"type": "stdio"}, f"If it asks for a command instead, that is: {start}")
@@ -522,10 +524,11 @@ def typed(command, windows):
     return " ".join(map(shlex.quote, command))
 
 
-def write_project(folder):
+def write_project(folder, home=None):
     """Write the Station folder's own .mcp.json, which the agent programs opened in that folder read by themselves.
 
-    It holds the path of this computer's Python, so it is made here and never shipped. Other servers in it are left alone.
+    It holds the path of this computer's Python, so it is made here and never shipped. Other servers in it are left alone. home is
+    the folder with this station's data when that is another one.
     """
     folder = Path(os.path.abspath(folder))
     if not (folder / "fullshift").is_file():
@@ -534,7 +537,7 @@ def write_project(folder):
     settings = common.read(path, {})
     if not isinstance(settings, dict) or not isinstance(settings.setdefault("mcpServers", {}), dict):
         raise ValueError(f"{path} is not a list of MCP servers. Move it away and try again.")
-    settings["mcpServers"][SERVER] = {"type": "stdio", "command": this_python(), "args": [str(folder / "fullshift"), "mcp"],
-                                      "tools": ["*"]}
+    settings["mcpServers"][SERVER] = {"type": "stdio", "command": this_python(), "tools": ["*"],
+                                      "args": [str(folder / "fullshift"), "mcp", *([os.path.abspath(home)] if home else [])]}
     common.write(path, settings)
     return path

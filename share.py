@@ -51,7 +51,7 @@ def packet(root, now):
     open_ = sorted((one for one in incidents.every(root, still_open=True) if one["level"] in LEVELS and one["level"] != "record"),
                    key=lambda one: (LEVELS.index(one["level"]), one["opened"]))
     mounts = {one.get("id"): one.get("mount") for one in common.read(root / "watch" / "cameras.json", []) if isinstance(one, dict)}
-    seen = [{"view": VIEWS.get(cameras._kind_of_view({"view": one["view"], "mount": mounts.get(one["id"])}), "other"),
+    seen = [{"view": VIEWS.get(cameras.kind_of_view({"view": one["view"], "mount": mounts.get(one["id"])}), "other"),
              "state": _camera(one, at)} for one in state["cameras"]]
     return {
         "at": _ms(at),

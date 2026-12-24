@@ -3,13 +3,13 @@
 
     ./fullshift station  [file.json]      what this station shows right now, and whether it is ready for a job
     ./fullshift record   [file.json]      the answer for one attempt, with its pictures
-    ./fullshift decide   RECORD "delivered"|"not delivered" "why"     a person's final word
+    ./fullshift decide   RECORD "delivered"|"not delivered" "FIRST LAST" "why"     a person's final word, by name
     ./fullshift connect                   pair with Fullshift using the code from Fleet and start reports
     ./fullshift sync                      resume automatic reports
     ./fullshift fleet preview|send|watch|live JOB SINCE 08:00-16:00    report completed shifts
     ./fullshift cameras --help            local camera baselines, checks and recovery records
     ./fullshift count                     units per day and job, as JSON
-    ./fullshift checked                   which attempts already have an answer
+    ./fullshift checked                   which attempts already have an answer, and which wait for one
     ./fullshift shift [DAY] [JOB] [22:00-06:00] [N]    a day's count, or one shift's, as a summary the Fullshift website can import
     ./fullshift site-station              write site-station.json: the station's makes and models, as the website's station page imports them
     ./fullshift summary                   write summary.json for the site: answers and count, no pictures
@@ -21,7 +21,7 @@
     ./fullshift keep-watch [off]          have this computer keep the watch by itself, also after a restart
     ./fullshift now | trouble | doctor    how things stand, what is open, and whether everything is in order
     ./fullshift do                        everything else you can do with the watch, one line each. NAME --help says more
-    ./fullshift secret NAME               keep a key or a password, typed here where nobody sees it
+    ./fullshift secret NAME [WHERE]       keep a key or a password, typed here where nobody sees it, and the only place it may go
     ./fullshift practice [NAME]           play a made-up night with something going wrong, and see what Station does
     ./fullshift mcp                       serve all of this to an agent program. `connect-agent` says how to add it
 
@@ -80,7 +80,12 @@ def fresh(path):
 
 def said(words):
     # Read as UTF-8 whatever this computer's own text encoding is.
-    text = Path(words[0]).read_text(encoding="utf-8") if words else sys.stdin.buffer.read().decode("utf-8")
+    try:
+        text = Path(words[0]).read_text(encoding="utf-8-sig") if words else sys.stdin.buffer.read().decode("utf-8")
+    except UnicodeDecodeError:
+        stop("that is not plain text. Save it as UTF-8.")
+    except OSError as problem:
+        stop(f"cannot read {words[0]}: {problem.strerror or 'no such file'}. Give the name of a file that holds the JSON.")
     try:
         value = json.loads(text)
     except (ValueError, RecursionError) as problem:
@@ -128,7 +133,7 @@ def jobs():
 
 def job_called(name):
     if name not in jobs():
-        stop(f"no job called {name!r}. Jobs here: {', '.join(jobs()) or 'none yet'}")
+        stop(f"no job called {name!r} in {HOME / 'jobs'}. Jobs there: {', '.join(jobs()) or 'none yet'}")
     return {**json.loads(jobs()[name].read_text(encoding="utf-8")), "id": name}     # the file's name is the job's id
 
 
@@ -253,7 +258,7 @@ def record(finding):
 
 def decide(words, by="a person"):
     if len(words) < 2 or words[1] not in ("delivered", "not delivered"):
-        stop('use: ./fullshift decide RECORD "delivered"|"not delivered" "why"')
+        stop('use: ./fullshift decide RECORD "delivered"|"not delivered" "FIRST LAST" "why"')
     path = RECORDS / words[0] / "record.json"
     if re.search(r"[\\/:]|^\.", words[0]) or not path.is_file():
         names = sorted(p.parent.name for p in RECORDS.glob("*/record.json"))
@@ -819,7 +824,8 @@ def pack():
                 shutil.copy(path, target)
         if (HOME / "assets").is_dir():
             shutil.copytree(HOME / "assets", copy / "assets", ignore=links)
-        shutil.copytree(HOME / "jobs", copy / "jobs", ignore=links)
+        if (HOME / "jobs").is_dir():
+            shutil.copytree(HOME / "jobs", copy / "jobs", ignore=links)
         shutil.copy(HOME / "summary.json", copy / "summary.json")
         subprocess.run([sys.executable, str(Path(__file__).resolve()), "page"], check=True, capture_output=True,
                        env={**os.environ, "FULLSHIFT_HOME": str(copy), "FULLSHIFT_SHARED": "1"})
@@ -846,8 +852,10 @@ def keep_the_watch(words):
 
 def keep_by_itself(words):
     import startup
+    if words not in ([], ["off"]):
+        stop("use: ./fullshift keep-watch, or: ./fullshift keep-watch off")
     try:
-        print(startup.keep(words[:1] != ["off"], HOME, Path(__file__).resolve()))
+        print(startup.keep(not words, HOME, Path(__file__).resolve()))
     except (OSError, ValueError) as problem:
         stop(str(problem))
 
@@ -889,16 +897,18 @@ def play_a_night(words):
 def serve_agents(words):
     import actions
     import agent_link
-    agent_link.serve(actions.tools(HOME))
+    agent_link.serve(actions.tools(Path(words[0]) if words else HOME))
 
 
 def connect_agent(words):
     import agent_link
+    program = Path(__file__).resolve()
+    home = None if HOME.resolve() == program.parent else HOME.resolve()
     try:
         if words[:1] == ["here"]:
-            print(f"Wrote {agent_link.write_project(HOME)}. An agent program opened in this folder now finds Station by itself.")
+            print(f"Wrote {agent_link.write_project(program.parent, home)}. An agent program opened in this folder now finds Station by itself.")
         elif words:
-            print(agent_link.register(words[0], agent_link.this_python(), Path(__file__).resolve()))
+            print(agent_link.register(words[0], agent_link.this_python(), program, home))
         else:
             print("Which agent program? ./fullshift connect-agent NAME\n" + "\n".join(f"  {name:<14} {title}" for name, title in agent_link.AGENTS.items())
                   + "\n  here           write this folder's own .mcp.json, for programs that are opened in this folder")
@@ -910,18 +920,27 @@ OF_THE_WATCH = {"watch": keep_the_watch, "keep-watch": keep_by_itself, "do": eve
                 "connect-agent": connect_agent}
 
 
+OLDER = ("station", "record", "connect", "sync", "count", "shift", "site-station", "summary", "pack", "page")
+
+
+def explain(command):
+    """What the list of commands says about this one."""
+    lines_, about = __doc__.splitlines(), re.compile(rf"    \./fullshift (?:.*\| )?{re.escape(command)}\b")
+    print("\n".join(line.strip() for line in lines_ if about.match(line)) or __doc__)
+
+
 def main():
     for stream in (sys.stdout, sys.stderr):                  # the same output on every computer
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     words = sys.argv[1:]
     command = words[0] if words else ""
-    if command == "station":
+    if {"-h", "--help"} & set(words[1:]) and (command in OF_THE_WATCH or command in OLDER):
+        explain(command)                                     # asking about a command never runs it
+    elif command == "station":
         station(said(words[1:]))
     elif command == "record":
         record(said(words[1:]))
-    elif command == "decide":
-        decide(words[1:])
     elif command in ("connect", "sync"):
         import fleet
         fleet.connect(sys.modules[__name__], resume=command == "sync")
@@ -936,8 +955,6 @@ def main():
             stop("Camera watch unavailable. " + str(exc))
     elif command == "count":
         print(json.dumps(tally(), indent=1))
-    elif command == "checked":
-        checked()
     elif command == "shift":
         shift(words[1:])
     elif command == "site-station":

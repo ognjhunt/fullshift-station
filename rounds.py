@@ -48,7 +48,7 @@ def wrong(key, value):
             return str(problem)
     if key in ("notice_min", "travel_min", "units_needed", "ready_min") and not whole(value):
         return f"{key} is a whole number, 0 or more."
-    if key in ("escort", "help_recorded") and not isinstance(value, bool):
+    if key in ("escort", "help_recorded", "standing") and not isinstance(value, bool):
         return f"{key} is true or false."
     if key == "closed" and not (isinstance(value, list) and all(re.fullmatch(r"\d{4}-\d\d-\d\d", str(day)) for day in value)):
         return 'closed is a list of days such as ["2026-12-25"].'
@@ -223,6 +223,16 @@ def by_hand(root, now, name, answer, by, says=""):
                                                            "items": [item(name, answer, says or "Said by a person.")]})
 
 
+def _answered(root):
+    """Since when has everybody on the list answered a test alert? None when somebody has not."""
+    try:
+        listed = (common.read(Path(root) / "watch" / "people.json") or {}).get("people") or []
+        when = [common.dated(one.get("drilled") or "") for one in listed]
+    except (ValueError, OSError, AttributeError):            # a damaged list is told elsewhere
+        return None
+    return min(when) if when and all(when) else None
+
+
 def due(root, now, checks=None):
     """What a person still has to do, the longest overdue first. Something done within its time is not asked for again.
 
@@ -236,6 +246,9 @@ def due(root, now, checks=None):
         if one.get("round") == "by hand":
             for thing in one["items"]:
                 last[thing.get("item")] = one["at"]
+    answered = _answered(root)
+    if answered and answered >= (common.dated(last.get("test call") or "") or answered):
+        last["test call"] = stamp(answered)
     out = []
     for name, (days, _) in BY_HAND.items():
         age = common.since(last.get(name), now)

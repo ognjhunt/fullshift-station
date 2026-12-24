@@ -78,8 +78,9 @@ def next_(root, now):
     plan = oneday.plan(root, now)
     if plan["stage"] != "running":
         by_hand = plan["now"] and plan["now"]["by_hand"]
-        return oneday.says(plan) + (f"\n\nWhen a person says that it is done: tick {plan['now']['id']} THEIR-NAME WHAT-THEY-FOUND" if by_hand else "")
-    again = [f"- {one['title']}. {one['how']}" for one in plan["steps"] if one["id"] in ("cameras", "arm", "first", "bad", "trials") and not one["done"]]
+        return oneday.says(plan) + (f"\n\nWhen a person says how it went: tick {plan['now']['id']} by=\"FIRST LAST\" passed=true note=\"WHAT THEY FOUND\"  "
+                                    "(passed=false when it is not right)" if by_hand else "")
+    again = [f"- {one['title']}. {one['how']}" for one in plan["steps"] if one["id"] in oneday.NEEDS["work"] and one["id"] != "watch" and not one["done"]]
     return "\n".join(["This station is set up."] + (["Something changed since it was shown to work. Before the next unit counts:", *again, ""] if again else [])
                      + ["What the day needs:", *_due(root, now), "", now_(root, now)])
 
@@ -92,10 +93,11 @@ def start_day(root, now, by, goes_on=False):
 
 
 @action("A setup step is done", "A person says that a step of the setup is done, or that it is not right. Only for what no file can show: the rest Station sees by itself.",
-        decides=True, step=text("The step's id, as `next` shows it.", True), by=BY, note=text("What they found, or the numbers the step asks for."), passed=yes("False when it is not right."))
-def tick(root, now, step, by, note="", passed=True):
+        decides=True, step=text("The step's id, as `next` shows it.", True), by=BY, note=text("What they found, or the numbers the step asks for."),
+        passed=yes("True when it is right, false when it is not. A step that keeps people safe always needs one of the two."))
+def tick(root, now, step, by, note="", passed=None):
     import oneday
-    return oneday.says(oneday.tick_off(root, now, step, by, note, passed))
+    return oneday.says(oneday.tick_off(root, now, step, by, note, **({} if passed is None else {"passed": passed})))
 
 
 def _due(root, now):
@@ -164,6 +166,9 @@ def _what_next(one):
     if not one["fixed"]:
         return "When somebody has it: answer mine. When it is put right: answer fixed. Then Station looks for the proof by itself."
     if one["missing"]:
+        if "cause written down" in one["missing"]:
+            return ("Station is proving it. Somebody has to write down why it happened: cause CAUSE WHY SURE. After a stop that protects people it has to be a person, "
+                    "by name. `trouble` lists what else is missing.")
         by_person = [name for name in one["missing"] if name not in proof.PROOFS]
         return "Station is proving it. " + (f"A person has to say: {', '.join(by_person)}. Use `confirm`." if by_person else "Nothing more is needed from anybody yet.")
     return "Everything is shown. A person at the station may now say that work counts again: `release`."
@@ -412,7 +417,7 @@ SITE = {"hours": 'when shifts are, such as "mon-fri 22:00-06:00" or "always"', "
         "escort": "true when a visitor may not walk in alone", "units_needed": "good units the site needs each shift", "help_recorded": "true when every time somebody helps is written down",
         "ready_min": "minutes before a shift that its first check begins", "robot": "what people on site call the robot", "language": "en or es, for messages to this station's own screen", "line": "how the edge nobody may cross looks, such as \"the yellow line\"",
         "emergency": "the emergency number at this site", "settled_by": f"how a unit is known to be good without a camera, any of {', '.join(layouts.INSTEAD)}",
-        "stop_by": "the time by which the setup day must end, such as 17:00"}
+        "stop_by": "the time by which the setup day must end, such as 17:00", "standing": "true when the robot already stands where it will work"}
 PARTS = ("site", "camera", "source", "person", "agent")
 
 
@@ -454,7 +459,7 @@ HELP = {
                        "  roles: " + "; ".join(f"{name}, {what}" for name, what in people.ROLES.items()), "  may, what the site lets them do: " + ", ".join(people.MAY), "  language: en or es",
                        "  channels:", *(f"    {name}: {one['title']}. {one['how']}" + (" Needs: " + ", ".join(need["field"] + (" (a kept key)" if need["secret"] else "") for need in one["needs"] if not need["optional"]) if one["needs"] else "")
                                         for name, one in channels.CHANNELS.items() if name not in ("screen", "ping")),
-                       "  A key is never typed into a chat: the person runs ./fullshift secret NAME at this computer, and NAME goes in the settings."],
+                       "  A key is never typed into a chat: the person runs ./fullshift secret NAME WHERE at this computer, where WHERE is the only address it may be sent to (leave it out for a key that names no address), and NAME goes in the settings."],
     "agent": lambda: [f'The agent on call: {{"agent": one of {", ".join(oncall.AGENTS)}, "minutes": 4, "usd": 1.0, "a_day": 40, "checks_units": false, "units_a_day": 200}}',
                       "  It is started by the watch when there is something to look at. It can read what it is given and answer, and nothing else.",
                       "  checks_units: also answer every finished unit from pictures that the watch takes when it begins and ends. It starts once the station is ready for work.",
@@ -626,9 +631,10 @@ def checked(root, now):
     old = station(root)
     with contextlib.redirect_stdout(out):
         old.checked()
-    answered = {str(one.get("attempt")) for one in old.everything()[0]}
-    memory = (common.read(root / "watch" / "state.json", {}) or {}).get("sources") or {}
-    ended = {name: one for name, one in sources.attempts(root, memory).items() if one.get("ended") and name not in answered}
+    answered, ended = {str(one.get("attempt")) for one in old.everything()[0]}, {}
+    with contextlib.suppress(ValueError, OSError):           # a damaged setting is told by `now` and `doctor`; the answers are still there
+        memory = (common.read(root / "watch" / "state.json", {}) or {}).get("sources") or {}
+        ended = {name: one for name, one in sources.attempts(root, memory).items() if one.get("ended") and name not in answered}
     waiting = sorted(ended, key=lambda name: ended[name]["ended"])
     return out.getvalue().rstrip() + (f"\n\nEnded, and no answer yet ({len(waiting)}): {', '.join(waiting[-40:])}" + (" and earlier ones" if len(waiting) > 40 else "") + "." if waiting else "")
 
@@ -685,7 +691,7 @@ def _kinds():
 def main(root, name, rest):
     """./fullshift NAME value value field=value. A value of - is read from standard input."""
     one = ACTIONS[name.replace("-", "_")]
-    order, given = list(one["input"]), {}
+    order, given, bare = list(one["input"]), {}, None
     if {"-h", "--help"} & set(rest):
         print(f"{one['title']}. {one['description']}\n" + "\n".join(
             f"  {field}{'' if spec.get('required') else ' (may be left out)'}: {spec['description']}" + (f" One of: {', '.join(spec['enum'])}." if "enum" in spec and len(spec["enum"]) < 20 else "")
@@ -701,8 +707,11 @@ def main(root, name, rest):
         field, equals, value = word.partition("=")
         if not equals or (field not in order and f"{field}_" not in order):
             field, value = next((key for key in order if key not in given), None), word
+            if bare and " " not in value:                    # or half a name would sign, and the other half be what was found
+                raise ValueError(f'Put the whole name in quotes: by="{bare} {value}". When {value} is no part of the name, give it as {field or "note"}="{value}".')
             if field is None:
                 raise ValueError(f"That is too much. {name} takes: {', '.join(order) or 'nothing'}.")
+            bare = value if field == "by" and " " not in value.strip() else None
         field = field if field in order else f"{field}_"
         value = sys.stdin.buffer.read().decode("utf-8") if value == "-" else value
         if field == "value" and not value.lstrip().startswith("{") and len(value) < 1000:      # JSON in a file: no shell can spoil its quotes

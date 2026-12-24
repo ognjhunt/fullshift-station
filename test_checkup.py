@@ -1,9 +1,11 @@
 """The one look over everything: it finds what is wrong, says what to do, and one broken part never hides the rest."""
+import json
 import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import checkup
 import common
@@ -53,6 +55,16 @@ class Checkup(unittest.TestCase):
             found = self.look()
             self.assertEqual(found["the watch"]["answer"], answer)
         self.assertNotIn("inside the watch", found)
+
+    def test_somebody_who_never_answered_is_named_even_when_another_can_be_reached(self):
+        found = {"ok": True, "say": None, "people": [{"name": "Ana", "why": None}, {"name": "Tom", "why": "has never answered a test alert"}]}
+        with mock.patch.object(checkup.people, "check", return_value=[]), mock.patch.object(checkup.people, "load", return_value={"people": [{}]}), \
+                mock.patch.object(checkup.people, "reachable", return_value=found):
+            line, = checkup._people(self.root, NOW)
+            self.assertEqual(line["answer"], checkup.UNCHECKED)
+            self.assertIn("Tom has never answered a test alert. Then: test-call WHO", json.dumps(line))
+            found["people"].pop()
+            self.assertEqual(checkup._people(self.root, NOW)[0]["answer"], checkup.PASSED)
 
     def test_what_is_wrong_comes_first(self):
         said = checkup.says(list(self.look().values())).splitlines()

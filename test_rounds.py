@@ -140,6 +140,19 @@ class Rounds(Folder):
                 rounds.by_hand(self.root, at(2, 9), name, answer, "sam")
 
 
+    def test_a_test_alert_that_everybody_answered_is_not_asked_for_again(self):
+        now = at(22, 12)
+        book = {"people": [{"id": "ana", "drilled": stamp(now - timedelta(days=2))}, {"id": "tom", "drilled": stamp(now - timedelta(days=9))}]}
+        common.write(self.root / "watch/people.json", book)
+        self.assertNotIn("test call", rounds.due(self.root, now))
+        self.assertIn("test call", rounds.due(self.root, now + timedelta(days=22)))        # the one who answered longest ago counts
+        for broken in ({"people": [*book["people"], {"id": "new"}]}, {"people": []}, {"people": ["x"]}, []):
+            common.write(self.root / "watch/people.json", broken)
+            self.assertIn("test call", rounds.due(self.root, now), broken)
+        rounds.by_hand(self.root, now, "test call", rounds.PASSED, "Ana Silva")
+        self.assertNotIn("test call", rounds.due(self.root, now + timedelta(days=1)))
+
+
 class Sheet(Folder):
     def setUp(self):
         super().setUp()
