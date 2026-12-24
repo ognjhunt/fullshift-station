@@ -6,6 +6,8 @@ A site can manage its own robots without posting a marketplace job or hiring
 an operator. Fleet reports are visible to the station owner and people the owner adds under **Team access**. They never
 trigger payments or populate a shared job summary.
 
+For optional camera status and remote email alerts, see [Camera review](CAMERAS.md#remote-updates-through-fleet).
+
 ## Connect to the Fullshift website
 
 1. Open [Fullshift Fleet](https://tryblueprint.io/sign-in?fleet=1) and sign in with your own email. Keep the private link safe. It also grants access to that address’s jobs.

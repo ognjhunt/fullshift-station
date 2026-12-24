@@ -191,3 +191,7 @@ When the site asks for automatic reports, follow [FLEET.md](FLEET.md). Preview l
 For customers with compatible saved runs or site receipts, offer [Station Monitor](MONITOR.md) before scheduling visual checks. Keep its input folder dedicated to one station, one job and one schedule. Never guess an order ID, approval, unplanned stop or human assist. When known, put the site order ID in `facts.order` and use the recorder's exact attempt ID. The customer enters private codes in Station only. A job connection and a private Fleet connection are separate choices.
 
 For robot AI costs and reliability, look for the [optional usage export](MONITOR.md#robot-ai). Leave missing amounts and durations unknown. Use the robot's actual provider data, separate from your verification work. Never request its API key or treat its telemetry as evidence of success.
+
+## Optional camera review
+
+When a station is enrolled, read [CAMERAS.md](CAMERAS.md) and check its current status before relying on any image. Use the provider’s permitted read-only export. Never substitute a reference still for current evidence. Treat unavailable or affected work as uncertain until independently reviewed. Never record an approval on someone’s behalf or infer access from an operator assignment. Recording a repair, external authorization, observed operation and reviewing work are separate steps.

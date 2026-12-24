@@ -7,6 +7,7 @@
     ./fullshift connect                   pair with Fullshift using the code from Fleet and start reports
     ./fullshift sync                      resume automatic reports
     ./fullshift fleet preview|send|watch|live JOB SINCE 08:00-16:00    report completed shifts
+    ./fullshift cameras --help            local camera baselines, checks and recovery records
     ./fullshift count                     units per day and job, as JSON
     ./fullshift checked                   which attempts already have an answer
     ./fullshift shift [DAY] [JOB] [22:00-06:00] [N]    a day's count, or one shift's, as a summary the Fullshift website can import
@@ -363,6 +364,17 @@ def shift(words):
     if len(newest) > 1:
         stop("more than one job that day. Name one after the day: " + ", ".join(row["job"] for row in newest))
     row = newest[0]
+    if (HOME / ".camera-watch.sqlite").exists() or (HOME / "camera-feed").exists():
+        import camera_watch
+        try:
+            watch = camera_watch.scan(HOME, row["job"], now())
+            if not hours:
+                start = datetime.fromisoformat(row["day"])
+                end = start + timedelta(days=1)
+            if camera_watch.blocks(watch, start, end):
+                stop("Camera incident. Review affected orders and reconcile before exporting this shift.")
+        except camera_watch.BAD + (OSError, camera_watch.sqlite3.Error):
+            stop("Camera evidence unavailable. Review before exporting.")
     unit = [job_called(row["job"])["counted_as"]] if row["job"] in jobs() and job_called(row["job"]).get("counted_as") else []
     if unit and not {str(unit[0]).strip().lower()[:-n or None] for n in (0, 1, 2)} & set(SITE_UNITS):
         print(f'The job\'s "counted_as" is {unit[0]!r}, which is not one of the website\'s words for a unit ({", ".join(SITE_UNITS)}), '
@@ -396,7 +408,7 @@ def latest_station():
 STEPS = (("set up", "Set up"), ("arm check", "Arm check"), ("rehearsal", "Rehearsal"), ("bad case", "Bad case"))
 
 
-def steps(look):
+def steps(look, camera=True):
     """The four things a station does once before real work. Each is "done", "not yet", or what went wrong.
 
     Set up: the latest look says an attempt could start and be checked. Arm check: the latest one passed.
@@ -412,7 +424,18 @@ def steps(look):
     checks = sorted((one for one in all_stations() if isinstance(one.get("arm_check"), dict)),
                     key=lambda one: one.get("recorded_utc", ""))
     arm = checks[-1]["arm_check"].get("passed") if checks else None
-    return {"set up": "done" if (look or {}).get("ready") else "not yet",
+    setup = "done" if (look or {}).get("ready") else "not yet"
+    if SHARED:
+        saved_summary = read(HOME / "summary.json") or {}
+        setup = saved_summary.get("station", {}).get("steps", {}).get("set up", setup)
+    elif camera and job and ((HOME / ".camera-watch.sqlite").exists() or (HOME / "camera-feed").exists()):
+        import camera_watch
+        try:
+            if camera_watch.unavailable(camera_watch.scan(HOME, job, now())):
+                setup = "camera review required"
+        except camera_watch.BAD + (OSError, camera_watch.sqlite3.Error):
+            setup = "camera monitoring unavailable"
+    return {"set up": setup,
             "arm check": "not yet" if arm is None else "done" if arm else "did not pass",
             "rehearsal": {None: "not yet", "delivered": "done", "not delivered": "did not deliver"}.get(newest("rehearsal"), "waiting for a person"),
             "bad case": {None: "not yet", "not delivered": "done", "delivered": "was not caught"}.get(newest("test"), "waiting for a person")}
@@ -776,6 +799,12 @@ def main():
     elif command == "fleet":
         import fleet
         fleet.run(sys.modules[__name__], words[1:])
+    elif command == "cameras":
+        import camera_watch
+        try:
+            camera_watch.main(HOME, words[1:])
+        except camera_watch.BAD + (OSError, camera_watch.sqlite3.Error) as exc:
+            stop("Camera watch unavailable. " + str(exc))
     elif command == "count":
         print(json.dumps(tally(), indent=1))
     elif command == "checked":

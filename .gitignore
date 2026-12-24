@@ -20,3 +20,7 @@ orders.csv
 dist/
 build/
 *.spec
+camera-feed/
+.camera-watch.sqlite*
+camera-private/
+.camera-alert.json
