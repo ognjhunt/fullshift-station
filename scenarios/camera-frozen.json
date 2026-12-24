@@ -1,0 +1,15 @@
+{
+ "title": "A camera sends the same picture for an hour while the robot works on",
+ "hours": 2,
+ "cameras": {"side": "fixed", "top": "fixed", "wrist": "arm"},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "camera top": "frozen"},
+  {"at": "0:35", "sam": "mine"},
+  {"at": "0:36", "camera top": "fine", "sam": "fixed: restarted the program that saves the pictures"}],
+ "expect": [
+  {"only": ["camera_frozen"]},
+  {"opened": "camera_frozen", "by": "0:24"},
+  {"told": "sam", "by": "0:26"},
+  {"over": "camera_frozen", "by": "0:42"}]
+}

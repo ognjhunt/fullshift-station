@@ -14,6 +14,8 @@ from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
+import common
+
 CAUSES = ("grip", "placement", "vision", "material", "equipment", "other", "unknown")
 CHECKS = ("set up", "arm check", "rehearsal", "bad case")
 
@@ -28,7 +30,7 @@ def operations(path, start, end):
     """One complete export per shift. Merge overlapping stops before summing."""
     if not path.exists():
         return None
-    events = json.loads(path.read_text(encoding="utf-8"))
+    events = common.parse(path.read_text(encoding="utf-8"))
     if not isinstance(events, list):
         raise ValueError("Expected a list of events")
     seen, stops = {}, []
@@ -60,23 +62,30 @@ def operations(path, start, end):
     return dict(counts, seconds=int(seconds))
 
 
+def by_person(one):
+    """Did a person finish this unit, and has nobody yet said that it counts? Then it is not the robot's work. The site decides."""
+    facts = one.get("facts")
+    return isinstance(facts, dict) and facts.get("finished_by") == "person" and not one.get("decision") and one.get("verdict") == "delivered"
+
+
 def reports(station, job, since, hours, now, live=False):
     if job not in station.jobs():
         raise ValueError("Unknown job")
     first, last = [datetime.strptime(t, "%H:%M").time() for t in hours.split("-")]
     import camera_watch
+    import monitor
     watch = camera_watch.scan(station.HOME, job, now)
-    saved, counted = station.everything()
+    saved, counted, state = station.standing()
     look = station.latest_station()
     checks = None
-    if look and (look.get("job") or {}).get("id") == job:
-        checks = {k: v == "done" for k, v in station.steps(look, camera=False).items()}
+    if look and (look.get("job") or {}).get("id") == job and common.dated(look["recorded_utc"]):
+        checks = {k: v == "done" for k, v in station.steps(look, camera=False, found=(saved, counted)).items()}
     if watch and checks and camera_watch.unavailable(watch):
         checks["set up"] = False
-    if station.UNREADABLE:
+    if station.damaged():
         raise ValueError("Unreadable station records. Repair before reporting.")
     by_day = {}
-    missing = 0
+    missing = outside = 0
     for one in saved:
         if one["id"] not in counted or station.kind_of(one) != "work" or (one.get("job") or {}).get("id") != job:
             continue
@@ -86,11 +95,20 @@ def reports(station, job, since, hours, now, live=False):
             missing += 1
             continue
         day = at.date() - timedelta(days=int(at.time() < first))
+        start, end = monitor.bounds(day, hours)
+        if at > now or not start <= at < end:
+            outside += 1
+            continue
         by_day.setdefault(day, []).append((at, one))
     if missing:
         print(f"{missing} attempts without usable times excluded for this job", file=sys.stderr)
+    if outside:
+        print(f"{outside} attempts that ended after the shift, or in the future, excluded for this job", file=sys.stderr)
     folder = station.HOME / "operations" / job
-    days = set(by_day)
+    # A shift that lost its last unit, to a rehearsal or to another day, is told once more, or the website would keep the old count.
+    emptied = {monitor.shift_day(at, hours) for at in station.gone(saved, counted, job)
+               if at <= now and at < monitor.bounds(monitor.shift_day(at, hours), hours)[1]}
+    days = set(by_day) | emptied
     for path in folder.glob(f"????-??-??-{first:%H%M}.json"):
         days.add(date.fromisoformat(path.name[:10]))
     if live:
@@ -110,20 +128,19 @@ def reports(station, job, since, hours, now, live=False):
             continue
         outcomes, causes = Counter(), Counter()
         for at, one in by_day.get(day, []):
-            if start <= at < end and at <= now:
-                result = station.outcome(one)
-                outcomes[result] += 1
-                if result == "not delivered":
-                    facts = one.get("facts")
-                    category = facts.get("failure_category") if isinstance(facts, dict) else None
-                    causes[category if category in CAUSES else "unknown"] += 1
+            result, _ = state[one["id"]]                     # what is held, disputed or finished by a person waits here too
+            outcomes[result] += 1
+            if result == "not delivered":
+                facts = one.get("facts")
+                category = facts.get("failure_category") if isinstance(facts, dict) else None
+                causes[category if category in CAUSES else "unknown"] += 1
         path = folder / f"{day}-{first:%H%M}.json"
         ops = operations(path, start, min(now, end))
-        if live or outcomes or ops is not None:
+        if live or outcomes or ops is not None or day in emptied:
             yield {"day": str(day), "hours": hours, "minutes": int((end-start).total_seconds()/60),
                    "delivered": outcomes["delivered"], "failed": outcomes["not delivered"],
                    "pending": outcomes["cannot tell"], "causes": dict(causes), "operations": ops,
-                   "checks": checks, "checked": look["recorded_utc"] if checks else None}
+                   "checks": checks, "checked": common.dated(look["recorded_utc"]).isoformat(timespec="milliseconds") if checks else None}
 
 
 def heartbeat(station, job, since, hours, now):
@@ -135,7 +152,7 @@ def controller_state(path, now):
     # Only an explicit fresh controller reading can claim motion or a fault.
     state = "unknown"
     if path.exists():
-        status = json.loads(path.read_text(encoding="utf-8"))
+        status = common.parse(path.read_text(encoding="utf-8"))
         if 0 <= (now - timestamp(status["at"])).total_seconds() < 90:
             state = status["state"]
             if state not in ("running", "idle", "fault", "calibration"):
@@ -143,8 +160,22 @@ def controller_state(path, now):
     return state
 
 
+ABOUT_ONE = (400, 409)       # said about one shift: it does not fit, or it was settled with other numbers. Any other refusal is about all of them
+
+
+class Refused(ValueError):
+    """The website answered, and did not take it. `status` says why."""
+
+    def __init__(self, status):
+        super().__init__(f"Fleet refused report (HTTP {status})")
+        self.status = status
+
+
 def send(url, token, report, endpoint="/shifts"):
     target = urlsplit(url)
+    if not isinstance(token, str) or not re.fullmatch("[!-~]+", token):
+        # http.client would put the whole token into its own complaint about it.
+        raise ValueError("The saved connection is damaged. Get a new code from Fleet and connect again.")
     if not target.hostname or target.username is not None or target.path not in ("", "/", "/api/fleet") or target.query or target.fragment:
         raise ValueError("Use the fleet origin or Fullshift /api/fleet URL")
     connection = http.client.HTTPSConnection
@@ -160,7 +191,7 @@ def send(url, token, report, endpoint="/shifts"):
         if status == 401 and url == HOSTED:
             raise SystemExit("Station disconnected. Get a new code from Fleet and run ./fullshift connect.")
         if status != 204:
-            raise ValueError(f"Fleet refused report (HTTP {status})")
+            raise Refused(status)
     finally:
         client.close()
 
@@ -195,7 +226,7 @@ def connect(station, resume=False):
         if resume:
             if not path.exists():
                 raise ValueError("Run ./fullshift connect first.")
-            config = json.loads(path.read_text(encoding="utf-8"))
+            config = common.parse(path.read_text(encoding="utf-8"))
         else:
             look = station.latest_station() or {}
             default = (look.get("job") or {}).get("id")
@@ -212,21 +243,31 @@ def connect(station, resume=False):
             day = local.date() - timedelta(days=int(end <= start and local.time() < end))
             if path.exists() and input("Replace this station's saved connection? [y/N] ").lower() != "y":
                 return
-            share = input("Include camera incident times, camera types, fault categories, equipment status, "
-                          "review steps and confirmed counts for Fleet and optional team email alerts? [y/N] ")
+            print("Station can also tell Fleet when something is wrong here, and send optional team email alerts:")
+            print("- camera incident times, camera types, fault categories, equipment status, review steps and confirmed counts")
+            print("- what kind of trouble is open, since when, whether somebody has it, and how many units wait because of it")
+            print("- whether each camera is fine, how many of the last round's checks passed, and where each shift's time and help went")
+            print("Never sent: pictures, names, phone numbers, order IDs, robot logs, and anything a person or an agent wrote.")
+            share = input("Include trouble, camera state and check results? [y/N] ").strip().lower() == "y"
             token = pair(getpass.getpass("Fleet pairing code: "))
-            config = dict(cameraAlerts=share.strip().lower() == "y", token=token, job=default, since=str(day), hours=f"{start:%H:%M}-{end:%H:%M}")
+            config = dict(cameraAlerts=share, watch=share, token=token, job=default, since=str(day), hours=f"{start:%H:%M}-{end:%H:%M}")
             with tempfile.NamedTemporaryFile(mode="w", dir=station.HOME, prefix=".fleet-", delete=False) as f:
                 json.dump(config, f)
             os.replace(f.name, path)
         os.environ.update(FLEET_URL=HOSTED, FLEET_TOKEN=config["token"])
         print("Starting reports. Keep this open. Restart with ./fullshift sync.", flush=True)
-        run(station, ["live", config["job"], config["since"], config["hours"]], camera_alerts=config.get("cameraAlerts", False))
+        run(station, ["live", config["job"], config["since"], config["hours"]], camera_alerts=config.get("cameraAlerts", False),
+            trouble=config.get("watch") is True)
     except (OSError, http.client.HTTPException, KeyError, TypeError, ValueError, EOFError) as error:
         station.stop(str(error))
 
 
-def run(station, words, camera_alerts=False):
+def fingerprint(report):
+    return hashlib.sha256(json.dumps(report, sort_keys=True).encode()).digest()
+
+
+def run(station, words, camera_alerts=False, trouble=False):
+    """Send reports until stopped. `camera_alerts` and `trouble` are what the person who paired said yes to."""
     parser = argparse.ArgumentParser(prog="fullshift fleet")
     parser.add_argument("mode", choices=("preview", "send", "watch", "live"))
     parser.add_argument("job")
@@ -243,18 +284,32 @@ def run(station, words, camera_alerts=False):
         parser.error("Unknown job")
     if args.mode != "preview" and not all(os.getenv(k) for k in ("FLEET_URL", "FLEET_TOKEN")):
         parser.error("Set FLEET_URL and FLEET_TOKEN in the reporting process")
-    sent = {}
+    import monitor
+    import share
+    sent, outside, pairing = {}, [], {"watch": trouble}
     hosted = args.mode == "live" and os.environ["FLEET_URL"] == HOSTED
     config = None
+
+    def with_watch(report, now):
+        """The same report, with what the watch knows of that shift when it may be told."""
+        if not report or not share.wanted(pairing, now):
+            return report
+        try:
+            found = share.facts(station.HOME, *monitor.bounds(date.fromisoformat(report["day"]), report["hours"]), now)
+        except (OSError, ValueError, KeyError, TypeError):   # a damaged sheet costs its own numbers and nothing else
+            print(f"What the watch knows of {report['day']} could not be read", file=sys.stderr, flush=True)
+            found = None
+        return dict(report, watch=share.beside(found, report)) if found else report
+
     while True:
+        refused = None
         try:
             station.UNREADABLE.clear()
             # With robot exports, use exactly the desktop reader and Fleet upload.
             if hosted and (config or any((station.HOME / name).exists() for name in
-                                         ("ai.csv", "attempts.csv", "runs", "controller.csv", ".camera-watch.sqlite", "camera-feed"))):
-                import monitor
+                                         ("ai.csv", "attempts.csv", "orders.csv", "runs", "controller.csv", ".camera-watch.sqlite", "camera-feed"))):
                 if config is None:
-                    config = dict(format="fullshift-setup-1", mode="site", root=station.HOME, job=args.job,
+                    config = dict(format="fullshift-setup-1", mode="site", root=station.HOME, job=args.job, watch=trouble,
                                   hours=args.hours, since=str(args.since), token=os.environ["FLEET_TOKEN"])
                     sent.clear()
                 now = station.now()
@@ -273,24 +328,40 @@ def run(station, words, camera_alerts=False):
                 else:
                     data, _ = monitor.collect(config, now)
                 config["sources"] = sorted(set(config.get("sources", [])) | set(data["sources"]))
+                if data.get("_outside", []) != outside:
+                    outside = data.get("_outside", [])
+                    print("\n".join(outside) or "Every unit is in a shift again.", file=sys.stderr, flush=True)
                 monitor.upload(data, config, sent)
                 time.sleep(60)
                 continue
             if args.mode == "live":
-                send(os.environ["FLEET_URL"], os.environ["FLEET_TOKEN"],
-                     heartbeat(station, args.job, args.since, args.hours, station.now()), "/live")
-            total = 0
-            for report in reports(station, args.job, args.since, args.hours, station.now()):
+                try:
+                    now = station.now()
+                    beat = heartbeat(station, args.job, args.since, args.hours, now)
+                    share.send_report(os.environ["FLEET_URL"], os.environ["FLEET_TOKEN"],
+                                      dict(beat, current=with_watch(beat["current"], now)), "/live", pairing, now)
+                except (KeyError, TypeError, ValueError) as problem:     # this one moment never holds back finished shifts
+                    refused = problem
+            total, now = 0, station.now()
+            for report in reports(station, args.job, args.since, args.hours, now):
                 if args.mode == "preview":
                     print(json.dumps(report))
                 else:
-                    fingerprint = hashlib.sha256(json.dumps(report, sort_keys=True).encode()).digest()
-                    if sent.get(report["day"]) == fingerprint:
+                    report = with_watch(report, now)
+                    if sent.get(report["day"]) == fingerprint(report):
                         continue
-                    send(os.environ["FLEET_URL"], os.environ["FLEET_TOKEN"], report)
-                    sent[report["day"]] = fingerprint
+                    try:
+                        report = share.send_report(os.environ["FLEET_URL"], os.environ["FLEET_TOKEN"], report, "/shifts", pairing, now)
+                    except Refused as problem:
+                        if problem.status not in ABOUT_ONE:
+                            raise
+                        refused = refused or problem         # this shift only: the others still go
+                        continue
+                    sent[report["day"]] = fingerprint(report)
                 total += 1
             print(f"{total} completed shifts processed", file=sys.stderr, flush=True)
+            if refused:
+                raise refused
         except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, csv.Error) as error:
             if args.mode not in ("watch", "live"):
                 station.stop(str(error))

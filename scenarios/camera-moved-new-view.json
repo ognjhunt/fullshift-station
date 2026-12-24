@@ -1,0 +1,15 @@
+{
+ "title": "The camera cannot go back, so a person approves the new view",
+ "hours": 2,
+ "cameras": {"side": "fixed"},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "camera side": "moved"},
+  {"at": "0:26", "sam": "mine"},
+  {"at": "0:50", "camera side": "approved", "sam": ["fixed: approved the view from the new place", "cause: the old bracket broke"]},
+  {"at": "1:10", "sam": "release"}],
+ "expect": [
+  {"only": ["camera_moved"]},
+  {"event": "check", "after": "0:50", "by": "0:56"},
+  {"over": "camera_moved", "by": "1:11"}]
+}

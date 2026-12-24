@@ -1,0 +1,14 @@
+{
+ "title": "Somebody teaches the robot for half an hour: written down, nobody called",
+ "hours": 2,
+ "cameras": {"side": "fixed"},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "robot": "by hand"},
+  {"at": "0:50", "robot": "running"}],
+ "expect": [
+  {"only": ["robot_by_hand"]},
+  {"never told": "sam"},
+  {"never told": "ana"},
+  {"over": "robot_by_hand", "by": "0:57"}]
+}

@@ -1,0 +1,13 @@
+{
+ "title": "After a change the bad case is not caught: work does not count again",
+ "hours": 2,
+ "cameras": {"side": "fixed", "top": "fixed", "wrist": "arm"},
+ "units": 60,
+ "setup": {"policy": "v3"},
+ "then": [
+  {"at": "0:20", "change": ["policy", "v4"]},
+  {"at": "0:30", "next": ["test", "delivered"]},
+  {"at": "0:45", "sam": "release"}],
+ "expect": [
+  {"still open": "changed"}]
+}

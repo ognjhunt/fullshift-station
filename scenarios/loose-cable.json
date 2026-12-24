@@ -1,0 +1,20 @@
+{
+ "title": "A camera comes and goes: never long enough to count once, but four times in an hour is a loose plug",
+ "hours": 2,
+ "cameras": {"side": "fixed"},
+ "units": 60,
+ "then": [
+  {"at": "0:10", "camera side": "missing"},
+  {"at": "0:14", "camera side": "fine"},
+  {"at": "0:18", "camera side": "missing"},
+  {"at": "0:22", "camera side": "fine"},
+  {"at": "0:26", "camera side": "missing"},
+  {"at": "0:30", "camera side": "fine"},
+  {"at": "0:34", "camera side": "missing"},
+  {"at": "0:38", "camera side": "fine"},
+  {"at": "0:42", "camera side": "missing"},
+  {"at": "0:50", "camera side": "fine"}],
+ "expect": [
+  {"only": ["camera_missing"]},
+  {"told": "sam", "by": "0:40"}]
+}

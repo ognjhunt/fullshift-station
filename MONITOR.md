@@ -26,7 +26,15 @@ r1,A,2026-01-02T09:01:00
 r2,B,2026-01-02T09:02:00
 ```
 
+Two more columns are optional, in any order: `started`, when the attempt began, and `setup`, which setup it ran on. Counts and reports do not need them. [The watch](WATCH.md) reads `runs/` and `attempts.csv` by itself, and with `started` it also notices an attempt that got stuck.
+
+A unit that a person finished is not the robot's work. When Station's answer says so (`"finished_by": "person"` in its facts), it stays pending until the site's receipt or a person says that it counts.
+
+A unit that ended between two shifts, is dated in the future or has no usable time is counted in no shift. It is named under the shift it came after, and every other unit still counts. A unit made while something was wrong with the station is held: it stays pending, and keeps its shift from being submitted, until a person decides it, the site's receipt settles it, or it is checked again after the trouble was over.
+
 **Site list** — export the complete assigned order list as `orders.csv`, one row per order. Replace an assigned row with its final receipt. Use the exact attempt that earned it. Only matched, undisputed receipts earn site acceptance. Extra attempts need their own checks. A missing list means unknown coverage. A partial list can hide missing orders, so verify the upstream export is complete.
+
+A line that cannot be read as it stands (another word for the status, a date that is no date, one order with two answers) costs only what it names: that order waits, that day's coverage is not known, and the page and the desktop say which line it is. No shift is submitted to a job while there is such a line. When nothing of the list can be read, finished shifts wait until it can.
 
 ```csv
 day,order,status,attempt
@@ -35,7 +43,7 @@ day,order,status,attempt
 2026-01-02,C,assigned,
 ```
 
-**Controller** — use the existing [operations export](FLEET.md) or `controller.csv`. Have the controller log every transition and repeat its state at least once a minute, including the shift boundary. States are running, idle, fault and calibration. Down means measured unplanned downtime. Assisted means a person is intervening. Idle alone proves neither. Rising edges count once. Gaps of 90 seconds or more or missing initial coverage leave totals unknown. A fresh status can still show the current fault. Check alerts on this computer or in Fleet.
+**Controller** — use the existing [operations export](FLEET.md) or `controller.csv`. Have the controller log every transition and repeat its state at least once a minute, including the shift boundary. States are running, idle, fault and calibration. Down means measured unplanned downtime. Assisted means a person is intervening. Idle alone proves neither. Rising edges count once. Gaps of 90 seconds or more or missing initial coverage leave totals unknown: nothing is sent as a total, and this computer shows what was seen in the rest of the shift. A fresh status can still show the current fault. Check alerts on this computer or in Fleet.
 
 ```csv
 at,state,down,assisted
@@ -82,4 +90,4 @@ The helper measures counts and time. Supply actual AI charges from your provider
 
 ## Camera incidents
 
-For a compatible diagnostics feed, open **Camera review** and follow [the enrollment and recovery guide](CAMERAS.md). When pairing Fleet, opt in to share limited camera status with your approved team for dashboard updates and optional email alerts. Photos, order IDs and private evidence stay local. Job submissions receive no incident data. Held shifts require separate order review. Use an independent local equipment safety system and an external on-call plan.
+For a compatible diagnostics feed, open **Camera review** and follow [the enrollment and recovery guide](CAMERAS.md). When pairing Fleet, one yes shares [open trouble, camera state and check results](FLEET.md#when-something-is-wrong) with your approved team for dashboard updates and optional email alerts. Photos, order IDs and private evidence stay local. Job submissions receive no incident data. Held shifts require separate order review. Use an independent local equipment safety system and an external on-call plan.

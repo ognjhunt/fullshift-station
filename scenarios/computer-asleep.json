@@ -1,0 +1,12 @@
+{
+ "title": "The station's own computer slept for forty minutes",
+ "hours": 2,
+ "cameras": {"side": "fixed"},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "asleep": 40}],
+ "expect": [
+  {"only": ["station_was_off"]},
+  {"opened": "station_was_off", "after": "1:00", "by": "1:02"},
+  {"over": "station_was_off", "by": "1:10"}]
+}

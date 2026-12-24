@@ -1,0 +1,11 @@
+{
+ "title": "The same with no camera at all: it asks only for what this cell can show",
+ "hours": 2,
+ "cameras": {},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "asleep": 40}],
+ "expect": [
+  {"only": ["station_was_off"]},
+  {"over": "station_was_off", "by": "1:10"}]
+}

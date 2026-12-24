@@ -1,0 +1,13 @@
+{
+ "title": "The agent reads the pictures and the reason goes out with the message",
+ "hours": 2,
+ "cameras": {"side": "fixed"},
+ "units": 60,
+ "agent": {"agent": "claude"},
+ "then": [
+  {"at": "0:20", "agent says": {"cause": "a box leans on the camera post", "why": "It touches the post in the new picture.", "sure": "seen directly"}, "camera side": "moved"}],
+ "expect": [
+  {"event": "looked", "by": "0:24"},
+  {"told": "sam", "by": "0:25"},
+  {"said": "a box leans on the camera post"}]
+}

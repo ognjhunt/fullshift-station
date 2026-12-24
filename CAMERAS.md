@@ -1,5 +1,7 @@
 # Station camera review
 
+**Most stations want [the watch](WATCH.md) and not this page.** The watch notices a camera that moved, went dark, froze or was covered with any cameras and nothing to prepare but an approved view. This page is for a cell whose robot or vision software already measures its own camera calibration and can write those numbers down, and whose site wants separate people to assess, repair, verify and release. Where both run, the watch calls people about what this review finds, and each keeps its own record.
+
 This is an optional, local preview for one cell and job. It reads provider diagnostics, records incidents and holds affected shifts for review. It never opens a device, sends motion or stop commands, recalibrates equipment, grants access, authorizes a restart, dispatches a technician or moves money. Keep the provider’s local safety controls and site procedures independent of every part of Station, including its computer and network. A healthy camera report cannot establish safety.
 
 ## Try it without hardware

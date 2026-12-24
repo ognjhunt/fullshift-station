@@ -17,6 +17,7 @@ attempts.csv
 ai.csv
 controller.csv
 orders.csv
+.mcp.json
 dist/
 build/
 *.spec
@@ -24,3 +25,9 @@ camera-feed/
 .camera-watch.sqlite*
 camera-private/
 .camera-alert.json
+
+# What the watch keeps: people, keys, pictures and trouble of this one station.
+watch/
+incidents/
+shifts/
+outbox/

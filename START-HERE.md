@@ -1,7 +1,5 @@
 # Start here: no agent yet
 
-For ongoing shifts with compatible records, [Station Monitor](MONITOR.md) handles matching, sign-in startup, reporting and optional job submission.
-
 An AI agent is a program you talk to in plain words, in a window on your computer. Unlike a chat website, it can do things on that computer for you, such as take a picture from a camera, read a file or run a command. You install one once. Any agent that can do those things should work with this folder. Two have been tried and have their lines below: Claude Code and Codex.
 
 Requires a Mac, Windows or Linux computer next to your robot, and a paid plan with the agent's maker: [Claude Pro or higher](https://claude.com/pricing) for Claude Code, or [ChatGPT Plus or higher](https://chatgpt.com/pricing) for Codex. If you already pay for one of them, use that one. Fullshift never sees that account.
@@ -63,10 +61,16 @@ That is all you have to know. From here the agent tells you what it found and wh
 - **A Mac may show two boxes.** One asks whether Terminal may use the camera: allow it. One offers to install "command line developer tools": press Install, wait until it finishes, then tell the agent to carry on.
 - **The pictures it looks at go to the agent's maker,** as with anything you show an agent. Nothing goes to Fullshift unless you send it.
 
+## Leaving it with something watching
+
+Before you leave the robot to work, ask: **"Set up the watch and test that it can reach me."** Station then looks at the cameras and the robot all the time, calls you when something is wrong, and holds work it cannot trust. [What it does and who it calls](WATCH.md).
+
 ## Coming back later
 
 [What to say every day](USING.md) has the line that starts your agent again, and what operators say most.
 
 On a Mac, keep the `fullshift` folder where it is. Desktop, Documents and Downloads are guarded by the Mac, and that stops the agent from starting by itself later.
+
+The [desktop app](MONITOR.md) keeps the same watch with buttons instead of a terminal, and can send shift reports by itself.
 
 If the agent ever seems not to know what Fullshift Station is, say "Read AGENTS.md in this folder." To stop, close the window.

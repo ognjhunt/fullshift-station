@@ -1,0 +1,14 @@
+{
+ "title": "A person says nothing is wrong, and is not asked again",
+ "hours": 2,
+ "cameras": {"side": "fixed"},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "camera side": "blocked"},
+  {"at": "0:30", "ana": "false alarm: that stack belongs there tonight"}],
+ "expect": [
+  {"only": ["camera_blocked"]},
+  {"told": "ana", "by": "0:27"},
+  {"never told": "sam", "after": "0:31"},
+  {"over": "camera_blocked", "by": "0:31"}]
+}

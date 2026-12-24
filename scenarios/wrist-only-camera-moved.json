@@ -1,0 +1,15 @@
+{
+ "title": "Two wrist cameras and nothing else: one is knocked",
+ "hours": 2,
+ "cameras": {"left": "arm", "right": "arm"},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "camera left": "moved"},
+  {"at": "0:26", "sam": "mine"},
+  {"at": "0:45", "camera left": "fine", "sam": ["fixed: seated it in its bracket again", "cause: it hit the bin edge"]},
+  {"at": "1:00", "sam": "release"}],
+ "expect": [
+  {"only": ["camera_moved"]},
+  {"opened": "camera_moved", "part": "left", "by": "0:23"},
+  {"over": "camera_moved", "by": "1:01"}]
+}

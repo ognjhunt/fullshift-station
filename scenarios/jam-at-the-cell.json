@@ -1,0 +1,16 @@
+{
+ "title": "Somebody at the cell says something is stuck",
+ "hours": 2,
+ "cameras": {},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "trouble": ["jam", "A bag is wedged in the chute", "ana"]},
+  {"at": "0:20", "robot": "fault:protective_stop"},
+  {"at": "0:25", "sam": "mine"},
+  {"at": "0:55", "robot": "running", "sam": ["fixed: cleared it with the cell stopped", "check: area checked"]},
+  {"at": "1:05", "sam": "release"}],
+ "expect": [
+  {"only": ["jam"]},
+  {"told": "sam", "by": "0:22"},
+  {"over": "jam", "by": "1:06"}]
+}

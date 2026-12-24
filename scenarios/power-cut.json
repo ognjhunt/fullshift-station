@@ -1,0 +1,12 @@
+{
+ "title": "The power goes: one trouble, not nine",
+ "hours": 2,
+ "cameras": {"side": "fixed", "top": "fixed", "wrist": "arm"},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "camera side": "missing", "camera top": "missing", "camera wrist": "missing", "robot": "silent"},
+  {"at": "0:26", "trouble": ["power_cut", "Half the building is dark", "ana"]}],
+ "expect": [
+  {"only": ["power_cut"]},
+  {"still open": "power_cut"}]
+}

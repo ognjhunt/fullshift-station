@@ -1,0 +1,14 @@
+{
+ "title": "A good night: nobody hears anything",
+ "start": "21:00",
+ "hours": 10,
+ "cameras": {"side": "fixed", "top": "fixed", "wrist": "arm"},
+ "units": 60,
+ "then": [
+  ],
+ "expect": [
+  {"only": []},
+  {"never told": "sam"},
+  {"never told": "ana"},
+  {"never told": "lee"}]
+}

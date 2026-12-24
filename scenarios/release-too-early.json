@@ -1,0 +1,13 @@
+{
+ "title": "Somebody wants the work to count before anything was shown",
+ "hours": 2,
+ "cameras": {"side": "fixed"},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "robot": "fault:emergency_stop"},
+  {"at": "0:24", "sam": "mine"}],
+ "expect": [
+  {"only": ["robot_stopped"]},
+  {"step": "someone has it", "kind": "robot_stopped"},
+  {"still open": "robot_stopped"}]
+}

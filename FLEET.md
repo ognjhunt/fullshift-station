@@ -12,11 +12,23 @@ For optional camera status and remote email alerts, see [Camera review](CAMERAS.
 
 1. Open [Fullshift Fleet](https://tryblueprint.io/sign-in?fleet=1) and sign in with your own email. Keep the private link safe. It also grants access to that address’s jobs.
 2. Choose **Add station** with the site and station names. On the station computer, open the Station folder and run `./fullshift connect` (Windows `python fullshift connect`).
-3. Check the job and shift hours, then paste the pairing code at the prompt. The code expires in ten minutes and works once. Never share it in chat. Leave the command running. No server setup is needed.
+3. Check the job and shift hours, and say whether Fleet may also hear when [something is wrong](#when-something-is-wrong). Then paste the pairing code at the prompt. The code expires in ten minutes and works once. Never share it in chat. Leave the command running. No server setup is needed.
 
 The station sends status and counts every minute starting with the current shift, plus completed shift reports. With [robot usage exports](MONITOR.md#robot-ai) in the station folder, the desktop app and hosted `./fullshift connect` or `./fullshift sync` also send AI costs, provider and model names, and reliability totals. Use one uploader per station. To share one station with a site or operator, grant their email Viewer access under **Team access**. The website keeps the last 30 completed shifts. Reports omit images, raw logs and order IDs. Your normal local checks and controller export must still run.
 
 Stop with Ctrl+C. Use `./fullshift sync` to resume, including in your existing startup scheduler. The upload credential lives in `.fleet.json` in this folder. Protect the station account, especially on shared computers. Use one folder per active station and job. **Disconnect** in Fleet revokes access and keeps history. **Reconnect** creates a fresh code.
+
+## When something is wrong
+
+Pairing asks one question: **Include trouble, camera state and check results?** Say yes and, while [the watch](SKILL.md) runs on the station computer, Fleet hears about once a minute, and within seconds of a change:
+
+- what kind of trouble is open, how urgent it is, since when, whether somebody has it, and how many finished units wait because of it
+- whether each camera is fine (overhead, side, wrist or other, never its name), and how many of the last round's checks passed
+- for each shift, how many units were needed, came out right with no help, were finished by a person or are held, how often and how long people stepped in, where the time went, and how long it took to get back to work
+
+The same yes covers the [camera review](CAMERAS.md#remote-updates-through-fleet) updates and lets team members choose email alerts. Pictures, names, phone numbers, order IDs, robot logs, and anything a person or an agent wrote are never sent. What Station could not know is sent as not known, never as zero. When the watch stops, nothing is sent, and Fleet says that it has no word from this station.
+
+A connection made before this question existed goes on sending exactly what it did. To change the answer, disconnect and pair again. The numbers of a shift are only sent when the watch keeps the same hours as the paired shift. Fleet is not the on-call plan: the people to call are set up on the station itself, and a fire or an injury needs the site's own alarm and emergency number.
 
 ## Where AI runs
 
@@ -41,8 +53,10 @@ AI. The fleet page stores and displays summaries without calling a model.
 2. Open http://127.0.0.1:8765/ on that computer and sign in as `fleet` with
    the dashboard password. For remote stations use a private HTTPS reverse proxy
    with a trusted certificate, request timeouts, body limits and rate limiting.
-   Forward GET / and POST /shifts to loopback. Keep authorization headers out
-   of logs. All dashboard viewers can see this site's entire history.
+   Forward GET / and POST /shifts, /live and /watch to loopback, with bodies up to
+   16 KB. Keep authorization headers out of logs. All dashboard viewers can see this
+   site's entire history. The receiver takes the same reports as the website. Station
+   itself sends trouble (/watch) to the website only.
 3. On the station, preview the approved job, first shift date and local hours.
    Replace the example job with the filename in jobs/ without .json.
    Check the station clock, timezone, totals and categories against one known shift.
@@ -82,6 +96,11 @@ unique site orders before using the counts for fulfillment. Rates divide
 delivered attempts by scheduled hours. Missing or undated work can make
 counts incomplete. Check reporter warnings and reconcile with the robot log.
 No row appears for an empty shift without an operations export.
+A unit that ended between two shifts, or is dated in the future, is counted in none and
+named in a warning. A unit made while something was wrong with the station (from the
+last good evidence until a person let work count again) stays pending until a person
+decides it, the site's receipt settles it, or it is checked again with pictures taken
+after that.
 The setup column shows the latest available checks for the active job at sync,
 including the last arm check. It is neither a live signal nor a calibration
 certificate. No motion or recalibration commands are available.

@@ -36,10 +36,16 @@ If your agent put the folder somewhere else, it told you where. Go there instead
 
 | When | Say |
 |---|---|
-| The shift starts | "Set up my station." |
-| Work gets done | "Check every finished attempt that has no answer yet." |
-| Any time | "How many did it do today?" |
+| The shift starts | "What is next at my station?" |
+| Any time | "How is it going?" or "How many did it do today?" |
+| Something is wrong | "The feeder is jammed." Say it the way you see it. |
+| You are on it | "I have it." Then, when it is done: "I fixed it, I put the camera back." |
 | You looked yourself | "I looked myself: that one is delivered." |
+| You helped the robot | "I stepped in." |
+| Something was changed | "We put on a new gripper." |
+| The shift ends | "Read me the shift sheet." |
+
+**Somebody hurt, smoke or fire?** Press the red button and call the emergency number first. Then tell your agent.
 
 - **The start-of-shift setup is the short one:** what is attached, one fresh picture per camera, and whether anything has moved.
 - **Your agent can only check an attempt it has pictures of,** from before it and after it. Either your robot's software saves pictures or video of each attempt, or your agent is running and takes them.
@@ -58,9 +64,9 @@ If Fullshift's website asks you for a shift report or a station file, say "Give 
 
 ## Run by itself
 
-Say "Set this up to run by itself every shift." It asks when you work, sets up a schedule on your computer, and tells you how to stop it.
+Say "Keep the watch by yourself, also after a restart." It says what it will change on your computer, does it when you say yes, and tells you how to stop it. The computer has to stay awake and signed in.
 
-This part is new. The schedule has been tried on Windows, Linux and Mac test machines. It has not yet run over real shifts with a real agent. Until you have seen it work for a few shifts, say the first two "Every shift" lines yourself.
+Say "Who gets called when something goes wrong?" to set up the people, and "Send everybody a test alert" once a month. [The watch](WATCH.md) has the rest.
 
 ## A different job, robot or computer
 
@@ -74,7 +80,8 @@ This part is new. The schedule has been tried on Windows, Linux and Mac test mac
 - **Your robot saves its runs as video.** Your agent also needs a free program that cuts pictures out of video. It says so if that is missing.
 - **The agent cannot use the cameras.** Your computer gives camera access app by app. Allow it for the app your agent runs in.
 - **The agent says the cameras are missing, but they are plugged in.** Some agents keep themselves away from devices unless you allow it. If yours says so, allow it for the pictures only.
-- **A camera got knocked.** The next setup notices and asks whether to accept the new view or put the camera back.
+- **A camera got knocked.** The watch notices within minutes, holds the work made since, and tells somebody. Put the camera back, or show it the new view and approve it.
+- **You do not know what is wrong.** Say "Check everything." It looks at the disk, the cameras, the robot, the people and itself, and says what to do.
 - **It is meant to run by itself and nothing happens.** The computer has to be awake and signed in when a shift starts.
 - **You want a newer version of this folder.** Ask your agent to update the folder where it is. Your station's notes, answers and pictures stay. Do not replace the folder with a fresh copy: the answers live in it.
 

@@ -1,0 +1,12 @@
+{
+ "title": "The first person says they cannot",
+ "hours": 2,
+ "cameras": {"side": "fixed"},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "robot": "fault:hardware"},
+  {"at": "0:24", "sam": "cannot"}],
+ "expect": [
+  {"told": "sam", "by": "0:23"},
+  {"told": "lee", "after": "0:24", "by": "0:27"}]
+}

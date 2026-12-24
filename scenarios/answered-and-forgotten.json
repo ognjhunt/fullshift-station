@@ -1,0 +1,12 @@
+{
+ "title": "They have it, and then nothing happens for an hour",
+ "hours": 2,
+ "cameras": {"side": "fixed"},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "camera side": "moved"},
+  {"at": "0:24", "sam": "mine"}],
+ "expect": [
+  {"told": "sam", "kind": "still open", "after": "0:50", "by": "1:10"},
+  {"still open": "camera_moved"}]
+}

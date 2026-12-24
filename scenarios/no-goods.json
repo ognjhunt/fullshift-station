@@ -1,0 +1,16 @@
+{
+ "title": "The robot is fine and has nothing to work on",
+ "hours": 2,
+ "cameras": {"side": "fixed", "top": "fixed", "wrist": "arm"},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "goods": false},
+  {"at": "0:26", "trouble": ["out_of_supplies", "The input rack is empty", "the agent"]},
+  {"at": "0:32", "ana": "mine"},
+  {"at": "0:40", "goods": true, "ana": ["check: stock is there", "fixed: brought two pallets"]},
+  {"at": "0:42", "ana": "check: stock is there"}],
+ "expect": [
+  {"only": ["out_of_supplies"]},
+  {"told": "ana", "by": "0:28"},
+  {"over": "out_of_supplies", "by": "0:50"}]
+}

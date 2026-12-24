@@ -1,0 +1,11 @@
+{
+ "title": "The disk fills up during the night: it can wait for the morning, but not for ever",
+ "hours": 2,
+ "cameras": {"side": "fixed"},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "disk": 3}],
+ "expect": [
+  {"only": ["disk_low"]},
+  {"opened": "disk_low", "by": "0:40"}]
+}

@@ -1,0 +1,14 @@
+{
+ "title": "The agent is signed out: the fixed rules go on and say so",
+ "hours": 3,
+ "cameras": {"side": "fixed"},
+ "units": 60,
+ "agent": {"agent": "claude"},
+ "then": [
+  {"at": "0:01", "agent": false},
+  {"at": "0:20", "camera side": "moved"}],
+ "expect": [
+  {"opened": "agent_cannot_run"},
+  {"opened": "camera_moved", "by": "0:23"},
+  {"told": "sam", "by": "0:25"}]
+}
