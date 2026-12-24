@@ -27,7 +27,9 @@ jobs:
     needs: command
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # PyInstaller bundles Tcl but uses the target machine's glibc.
+        # Keep the desktop baseline stable when ubuntu-latest changes.
+        os: [ubuntu-24.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
