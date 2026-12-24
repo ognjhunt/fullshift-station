@@ -1,6 +1,8 @@
 """Having the computer keep the watch by itself: what is written, for whom, and that it can be undone."""
+import json
 import os
 import plistlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -50,6 +52,20 @@ class Keep(unittest.TestCase):
         self.assertIn("no longer", self.keep(False, "linux"))
         self.assertFalse(path.exists())
         self.assertIn("disable", self.ran[-1])
+
+    def test_an_agent_of_your_own_is_passed_on_to_the_watch(self):
+        line = ["python3", "/path/my agent.py", '50% "of" it\\']
+        (self.root / "watch" / "agent.json").write_text("{}", encoding="utf-8")
+        with patch.dict(os.environ, {"FULLSHIFT_AGENT": json.dumps(line, indent=1)}):
+            self.assertIn("does not reach the watch", self.keep(True, "linux"))
+            self.keep(True, "darwin")
+        text = (self.home / ".config/systemd/user/fullshift-watch.service").read_text(encoding="utf-8")
+        value = re.search(r'(?m)^Environment="FULLSHIFT_AGENT=(.*)"$', text).group(1)
+        self.assertEqual(json.loads(re.sub(r"\\(.)", r"\1", value).replace("%%", "%")), line)     # as systemd reads it
+        wanted = plistlib.loads((self.home / "Library/LaunchAgents/io.fullshift.fullshift-watch.plist").read_bytes())
+        self.assertEqual(json.loads(wanted["EnvironmentVariables"]["FULLSHIFT_AGENT"]), line)
+        with patch.dict(os.environ, {"FULLSHIFT_AGENT": "my-agent"}), self.assertRaisesRegex(ValueError, "FULLSHIFT_AGENT must be"):
+            self.keep(True, "linux")
 
     def test_a_computer_without_user_services_is_told_so(self):
         self.works = False

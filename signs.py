@@ -69,8 +69,9 @@ def _note(signs, one, now):
         if sign is None or sign.get("clear") or one.get("happened") and moment(at) > moment(sign["last"]):      # it happened once more
             starts = [at] + [then for then in (sign or {}).get("starts", []) if (now - moment(then)).total_seconds() < 3600]
             sign = signs[key] = {"kind": kind, "part": one.get("part"), "first": at, "looks": 0, "starts": starts[:12], "once": one_time(one),
+                                 "happened": bool(one.get("happened")),
                                  "told": bool(one.get("told")), "incident": (sign or {}).get("incident"),
-                                 "last_good": (sign or {}).get("last_good") if len(starts) >= COMES_AND_GOES else None}
+                                 "last_good": (sign or {}).get("last_good") if len(starts) >= COMES_AND_GOES and not (sign or {}).get("incident") else None}
         sign.update(looks=sign["looks"] + 1, last=at, seen=one["seen"], evidence=(one.get("evidence") or [])[:12],
                     numbers=one.get("numbers") or {}, last_good=sign.get("last_good") or good)
     elif sign is not None:
@@ -107,22 +108,39 @@ def _place(root, sign, signs, standing, now, shows, fixed_cameras):
     if mine and not one_time(sign):
         over = incidents.load(root, mine)
         # Somebody said this is nothing, or accepted it as it is. It has to go away once before it can be news again.
-        if over and over["why"] in ("false alarm", "released") and moment(sign["first"]) <= moment(over["closed"]):
+        # Where it had only been written into other trouble, nobody has said a word about it: then it is news.
+        same = over and ((over["kind"], over["part"]) == (kind, part) or _was_all_of_them(over, sign))
+        # What began again after the repair, a minute before somebody released it, nobody had seen: that is news as well.
+        known = over and (over["fixed"]["at"] if over["why"] == "released" and over["fixed"] else over["closed"])
+        if same and over["why"] in ("false alarm", "released") and moment(sign["first"]) <= moment(known):
             return None
+    if (one_time(sign) or sign.get("happened")) and _told_before(root, sign):
+        return None
 
     together = TOGETHER.get(kind)
     if together and len(fixed_cameras) >= 2:                 # every fixed view moved at once: then it was not the cameras
         others = [signs.get(f"{kind}|{name}") for name in fixed_cameras]
-        if all(other and not other.get("clear") for other in others):
+        # Pictures of another size show nothing about where anything is: one setting was changed for all of them.
+        # And where somebody has just said that it was nothing for all of them, one that had moved before that is alone again.
+        settled = [other for other in others if other and _was_all_of_them(incidents.load(root, other["incident"]) if other.get("incident") else None, other)]
+        if not [one for one in settled if one is not sign] and all(
+                other and not other.get("clear") and "wide" not in (other.get("numbers") or {}) for other in others):
             for other in others:
                 other["incident"] = None
             earlier = [one for one in standing.values() if one["kind"] == kind]
             found = [one["id"] for one in standing.values() if one["kind"] == together]
-            name = found[0] if found else _open(root, together, None, "Every fixed camera sees the same scene in another place.", sign, now, shows)
+            # The bench moved when the first of them saw it, whichever camera is looked at last.
+            begun = min(others, key=lambda one: moment(one.get("last_good") or one["first"]))
+            says = ("Every fixed camera went dark at about the same time." if together == "lights_out" else
+                    "Every fixed camera sees the same scene in another place.")
+            if found:
+                incidents.add(root, found[0], "seen again", now, kind=kind, seen=says, last_good=begun.get("last_good"), began=begun["first"])
+            name = found[0] if found else _open(root, together, None, says, dict(sign, last_good=begun.get("last_good"), first=begun["first"]),
+                                                now, shows)
             for other in others:
                 other["incident"] = name
             for one in earlier:
-                incidents.join(root, one["id"], name, now, "every view moved together")
+                incidents.join(root, one["id"], name, now, "it was the same in every fixed camera")
                 standing.pop(one["id"], None)
             standing[name] = incidents.load(root, name)
             _explain(root, name, signs, standing, now)
@@ -132,14 +150,15 @@ def _place(root, sign, signs, standing, now, shows, fixed_cameras):
         if (one["kind"] == kind and one["part"] == part) or kind in COVERS.get(one["kind"], ()):
             sign["incident"] = one["id"]
             incidents.add(root, one["id"], "seen again", now, kind=kind, part=part, seen=sign["seen"], evidence=sign["evidence"],
-                          last_good=sign.get("last_good"), trouble=bool(one["fixed"]) and one["kind"] == kind)
+                          last_good=sign.get("last_good"), began=sign["first"], trouble=bool(one["fixed"]) and one["kind"] == kind)
             _over_already(root, one["id"], now)
             return None
 
     before = _just_over(root, kind, part, now)
     if before:
         sign["incident"] = before["id"]
-        incidents.add(root, before["id"], "reopened", now, why=f"It came back after {spoken((now - moment(before['closed'])).total_seconds())}: {sign['seen']}")
+        incidents.add(root, before["id"], "reopened", now, began=sign["first"], last_good=sign.get("last_good"), seen=sign["seen"],
+                      why=f"It came back after {spoken((now - moment(before['closed'])).total_seconds())}: {sign['seen']}")
         _over_already(root, before["id"], now)
         return before["id"]
 
@@ -147,6 +166,14 @@ def _place(root, sign, signs, standing, now, shows, fixed_cameras):
     standing[name] = incidents.load(root, name)
     _explain(root, name, signs, standing, now)
     return name
+
+
+def _was_all_of_them(over, sign):
+    """Was this one sign of a thing that every fixed camera saw at once (the bench, the lights), and is that over? Trouble that this camera
+    had on its own before then is another matter: nobody has said a word about that."""
+    return bool(over and over["closed"] and over["kind"] == TOGETHER.get(sign["kind"]) and moment(sign["first"]) <= moment(over["closed"])
+                and not (over["why"] == "false alarm" and any(each["own"] and (each["kind"], each["part"]) == (sign["kind"], sign["part"])
+                                                              for each in over["also"])))
 
 
 def _explain(root, name, signs, standing, now):
@@ -161,14 +188,21 @@ def _explain(root, name, signs, standing, now):
 
 
 def _open(root, kind, part, seen, sign, now, shows):
-    count = len([one for one in sign["starts"]])
+    count = len(sign["starts"])
     if count >= COMES_AND_GOES:
         seen = f"{seen} It has come and gone {count} times within an hour."
-    name = incidents.open_incident(root, kind, now, seen, part=part, last_good=sign.get("last_good"), evidence=sign["evidence"],
+    name = incidents.open_incident(root, kind, now, seen, part=part, last_good=sign.get("last_good"), began=sign["first"], evidence=sign["evidence"],
                                    reason=(sign["numbers"] or {}).get("reason"), numbers=sign["numbers"], shows=shows,
                                    who="person" if sign.get("told") else "station", by=sign.get("by") or "Station")
     _over_already(root, name, now)
     return name
+
+
+def _told_before(root, sign):
+    """Is this thing that happened once already written down? After the watch lost its memory it reads old lines as if they were new."""
+    what = (sign["first"], sign["kind"], sign["part"])
+    return any((line.get("began"), line.get("kind") or one["kind"], line.get("part", one["part"])) == what
+               for one in incidents.every(root) for line in one["events"])
 
 
 def _over_already(root, name, now):

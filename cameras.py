@@ -20,6 +20,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import zlib
 from datetime import datetime, timedelta, timezone
 from itertools import combinations
 from pathlib import Path, PurePath
@@ -41,12 +42,17 @@ ADDED = ("approved", "marks", "pose", "broken")              # what load() adds 
 WAYS = {"file": ("path",), "newest": ("folder", "match"), "url": ("address",), "stream": ("address",), "device": ("device",)}
 KINDS = ("camera_missing", "camera_frozen", "camera_dark", "camera_swapped", "camera_moved", "camera_blocked", "camera_blurred",
          "camera_drifting")                                  # the order in which they are worth saying
+THERE = 5                                                    # seconds between "I am at that pose" and a picture that still shows it
 KEPT, KEPT_BYTES = 6, 64 << 20                               # pictures kept for each camera, beside the last good one
 RECORD = 8 << 20                                             # bytes in one camera's record of looks before a new one is begun
 
 
 class Unseen(Exception):
     """There is no picture. The text says what a person can go and look at."""
+
+
+class NoFile(Unseen):
+    """There is no saved picture at all. Some software keeps them only while the robot works, and clears them away after."""
 
 
 # ------------------------------------------------------------------------------------------------ settings
@@ -165,6 +171,14 @@ def save(root, cameras):
     listed = [checked(one) for one in cameras]
     if len({one["id"].lower() for one in listed}) < len(listed):
         raise ValueError("Give every camera a name of its own.")
+    plugged = {}
+    for one in listed:
+        device = one["picture"].get("device")
+        if device and plugged.setdefault(device, one["id"]) != one["id"]:
+            raise ValueError(
+                f"{one['id']} and {plugged[device]} are both {device}, so both would show the same camera. "
+                "Two of one make need their long names. On Windows that is the one that starts with @device_pnp_, below each camera in the "
+                "list that ffmpeg -list_devices true -f dshow -i dummy prints. On Linux it is the one in /dev/v4l/by-path.")
     common.write(folder(root, "cameras.json"), listed)
     return listed
 
@@ -235,16 +249,24 @@ def _take(camera, root, now, opener, run, system, wait):
     return {"data": data, "taken": taken, "from": kind}
 
 
+def outdated(camera, shot, now):
+    """Why a picture that was just fetched does not show how things are now, or None. The robot's software may have saved it long ago."""
+    age = since(shot["taken"], now) if shot["taken"] else 0
+    return f"Its newest picture is {spoken(age)} old. Nothing newer has been saved." if age > camera["late_s"] else None
+
+
 def _steady(paths, wait):
     """The first of these files that is a whole picture nobody is still writing: its bytes, and when it was written."""
     if not paths:
-        raise Unseen("There is no picture yet with the name its settings give. Is the robot's software saving them, and to that folder?")
+        raise NoFile("There is no picture yet with the name its settings give. Is the robot's software saving them, and to that folder?")
     problem = None
     for turn in range(4):
         for path in paths:
+            kind = Unseen
             try:
                 data, at, whole = _file(path)
             except FileNotFoundError:
+                kind = NoFile
                 problem = f"There is no file {path.name} where its settings point. Is the robot's software still saving its pictures there?"
             except PermissionError:
                 problem = f"This computer does not let Station read {path.name}. Allow this person's account to read that folder."
@@ -256,7 +278,7 @@ def _steady(paths, wait):
                 problem = f"{path.name} is empty or still being written. Is the disk full?"
         if turn < 3:
             wait(0.15)
-    raise Unseen(problem)
+    raise kind(problem)
 
 
 def _file(path):
@@ -293,7 +315,8 @@ def _newest(place, match):
             places = _latest(places, step, os.DirEntry.is_dir) if re.search(r"[*?\[]", step) else [one / step for one in places]
         return _latest([one for one in places if one.is_dir()] if steps else places, last, os.DirEntry.is_file)
     except (FileNotFoundError, NotADirectoryError):
-        raise Unseen("The folder its settings name is not there. Check the drive, and where the robot's software saves its pictures.") from None
+        raise NoFile("The folder its settings name is not there. Check the drive, and where the robot's software saves its "
+                     "pictures.") from None
     except PermissionError:
         raise Unseen("This computer does not let Station open that folder. Allow this person's account to read it.") from None
     except OSError as trouble:
@@ -433,6 +456,9 @@ SAYS = (
 )
 
 
+OVER_TCP = b"option rtsp_transport tcp\n"                    # over UDP a busy network loses parts of a picture
+
+
 def _ffmpeg(arguments, feed, run):
     tool = picture.ffmpeg()
     if not tool:
@@ -447,6 +473,8 @@ def _ffmpeg(arguments, feed, run):
                      f"{STOP}check its power and cable.") from None
     except OSError:
         raise Unseen("ffmpeg is on this computer but does not start. Install it again.") from None
+    if feed and OVER_TCP in feed and b"unknown keyword" in done.stderr:      # older than 5.0. Without that line it tries UDP, then TCP
+        return _ffmpeg(arguments, feed.replace(OVER_TCP, b""), run)
     if done.returncode or not done.stdout:
         said = re.sub(r"\S+://\S+", "", done.stderr.decode(errors="replace").lower())
         says = SAYS[:-1] if feed else SAYS                   # only a camera plugged in here can be held by another program
@@ -460,7 +488,7 @@ def _rtsp(address, login, run):
     could read the password. Only whole pictures are read, so a look never lands in a half-built one."""
     if login:
         address = address.replace("://", "://" + ":".join(quote(part, safe="") for part in login) + "@", 1)
-    feed = f"ffconcat version 1.0\nfile '{address}'\noption rtsp_transport tcp\n".encode()
+    feed = f"ffconcat version 1.0\nfile '{address}'\n".encode() + OVER_TCP
     return _ffmpeg(["-protocol_whitelist", "pipe,rtsp,rtp,tcp,udp", "-safe", "0", "-skip_frame", "nokey", "-f", "concat", "-i", "pipe:0"],
                    feed, run)
 
@@ -656,7 +684,9 @@ def look(root, camera, now, robot=None, taker=take):
         data = shot["data"]
         one = picture.read(data)
     except Unseen as problem:
-        found["camera_missing"] = True, f"No picture from the {name} camera. {problem}", {}
+        rests = isinstance(problem, NoFile) and robot.get("state") not in (None, "unknown", "running")
+        found["camera_missing"] = None if rests else True, f"No picture from the {name} camera. {problem}" + (
+            " The robot is not working either, so its software may only have stopped saving." if rests else ""), {}
     except picture.Unreadable as problem:
         found["camera_missing"] = True, f"The {name} camera gives something that is not a whole picture. {problem}", {}
     except (OSError, ValueError, MemoryError) as problem:    # whatever it was, it is not a camera that works
@@ -669,7 +699,7 @@ def look(root, camera, now, robot=None, taker=take):
         fresh = _fresh(found, camera, one, shot["from"], age, robot, memory, now)
         if fresh:
             _health(found, camera, one, held)
-            more = _where(found, root, camera, one, held, why, robot, memory, now)
+            more = _where(found, root, camera, one, held, why, robot, memory, now, age or 0)
     for kind in KINDS:
         found.setdefault(kind, (None, f"There is no {'new ' if one else ''}picture from the {name} camera to tell this from.", {}))
     _makers_word(found, memory)
@@ -677,6 +707,8 @@ def look(root, camera, now, robot=None, taker=take):
     wrong = [kind for kind in KINDS if found[kind][0]]
     result = {"camera": name, "at": at, "picture": None, "age_s": age, "shift": more.get("shift"), "answer": (
         wrong[0].replace("camera_", "") if wrong else "cannot tell" if found["camera_moved"][0] is None else "in place")}
+    if memory.get("behind", {"looks": 0})["looks"] >= 3 and memory["behind"]["age"] > camera["late_s"]:
+        result["behind"] = memory["behind"]["age"]
     try:
         if one:
             result["picture"] = _keep(root, name, data, memory, now, good=fresh and not wrong)
@@ -701,7 +733,7 @@ def _memory(root, name):
     held = held if isinstance(held, dict) else {}
     approval = place.name if place else None
     if held.get("approval") != approval:
-        held = {key: held[key] for key in ("off", "same", "kept", "before") if key in held}
+        held = {key: held[key] for key in ("off", "same", "still", "behind", "kept", "before") if key in held}
     return {**held, "approval": approval}
 
 
@@ -732,26 +764,60 @@ def _fresh(found, camera, one, source, age, robot, memory, now):
     """Is this a new picture, or an old one once more? Only a new one says anything about how things are now."""
     name, limit = camera["id"], camera["late_s"]
     same, this = memory.get("same") or {}, hashlib.sha256(one.data.tobytes()).hexdigest()[:24]
+    behind = _behind(same.get("is") not in (None, this), age, memory)
     if same.get("is") != this or since(same["since"], now) < 0:              # another picture, or the clock was put back
-        same = memory["same"] = {"is": this, "since": stamp(now)}
+        # What it shows was so at the last look that saw another one. It may have stuck a second after that.
+        same = memory["same"] = {"is": this, "since": stamp(now), "alive": same.get("seen") or stamp(now)}
+    same["seen"] = stamp(now)
     stuck = since(same["since"], now)
     working = None if robot.get("state") in (None, "unknown") else robot["state"] == "running"
     numbers = {"age_s": age, "same_s": round(stuck), "robot_working": working}
-    late = age is not None and age > limit
+    late, still = age is not None and age > limit and behind < 3, _still(one, memory, now)
     if not late and stuck < limit:
         found["camera_frozen"] = False, f"The {name} camera's picture is fresh.", numbers
-        return True
+        if still < limit or view.light(one)["bright"] < 12:
+            return True
+        # While the robot works more than that moves in front of a camera. While it rests a very still picture may be a live one.
+        found["camera_frozen"] = working or None, (
+            f"For {spoken(still)} only one small part of the {name} camera's picture has changed, as when a clock runs on over a picture "
+            "that is stuck."), dict(numbers, same_s=round(still), **({"good": memory["still"]["since"]} if working else {}))
+        return not working
     if not late and view.light(one)["contrast"] < 4:
         found["camera_frozen"] = None, f"The {name} camera shows one plain colour, which looks the same whether it is stuck or not.", numbers
         return True
     seen = (f"The newest picture from the {name} camera is {spoken(age)} old. Nothing newer has been saved." if late else
             f"The {name} camera has given exactly the same picture for {spoken(stuck)}. A live camera never does.")
-    if working is False and source in ("file", "newest"):
+    if behind > 1:
+        found["camera_frozen"] = None, seen + " But it is another one than at the last look, so its clock may be wrong.", numbers
+    elif working is False and source in ("file", "newest"):
         found["camera_frozen"] = None, seen + " The robot is not working either, so its software may only have stopped saving.", numbers
     else:
-        good = stamp(now - timedelta(seconds=age)) if late else same["since"]
+        good = stamp(now - timedelta(seconds=age)) if late else same.get("alive") or same["since"]
         found["camera_frozen"] = True, seen + (" The robot says it is working." if working else ""), dict(numbers, good=good)
     return False
+
+
+def _behind(other, age, memory):
+    """In how many looks in a row there was another picture, and each was as old as the ones before. Software that has stopped does not
+    do that: the clock of the computer that saves them is behind."""
+    before = memory.pop("behind", None)
+    if other and age and age > 60:
+        steady = before and abs(age - before["age"]) < 45
+        memory["behind"] = {"age": before["age"] if steady else age, "looks": before["looks"] + 1 if steady else 1}
+    return memory.get("behind", {"looks": 0})["looks"]
+
+
+def _still(one, memory, now):
+    """For how many seconds nothing has changed but one small part of the picture, a sixteenth of it at most."""
+    wide, high = math.ceil(one.width / 16), math.ceil(one.height / 9)
+    parts = [zlib.crc32(b"".join(one.row(y, left, min(left + wide, one.width)).tobytes() for y in range(top, min(top + high, one.height))))
+             for top in range(0, one.height, high) for left in range(0, one.width, wide)]
+    still = memory.get("still") or {"parts": [], "changed": []}
+    changed = sorted({*still["changed"], *(at for at, (a, b) in enumerate(zip(still["parts"], parts)) if a != b)})
+    if len(still["parts"]) != len(parts) or len(changed) > len(parts) // 16 or since(still["since"], now) < 0:
+        still, changed = {"parts": parts, "since": stamp(now)}, []
+    memory["still"] = dict(still, changed=changed)
+    return since(still["since"], now)
 
 
 def _health(found, camera, one, held):
@@ -759,7 +825,9 @@ def _health(found, camera, one, held):
     name, light = camera["id"], view.light(one)
     numbers = {key: light[key] for key in ("bright", "contrast", "crisp")}
     blank = light["contrast"] < 4
-    dim = light["bright"] < 12 or (held and light["bright"] < 0.35 * held["bright"] and light["contrast"] < 0.5 * held["contrast"])
+    # One lit window keeps the contrast up in a dark hall. The middle of all the brightnesses does not see it.
+    dim = light["bright"] < 12 or (held and light["bright"] < 0.35 * held["bright"] and (
+        light["contrast"] < 0.5 * held["contrast"] or median(one.data) < 0.2 * median(held["plate"].data)))
     dark = blank or bool(dim)
     found["camera_dark"] = dark, (
         f"The {name} camera shows one plain colour, as when it is covered or gets no signal." if blank and light["bright"] > 60 else
@@ -772,7 +840,7 @@ def _health(found, camera, one, held):
         found["camera_blurred"] = soft, f"The {name} camera's picture " + ("has gone soft." if soft else "is sharp enough."), numbers
 
 
-def _where(found, root, camera, one, held, why, robot, memory, now):
+def _where(found, root, camera, one, held, why, robot, memory, now, age=0):
     """Is the camera where it was approved? Answers moved, swapped, blocked and drifting, and returns what was measured."""
     name, limit = camera["id"], camera["limit"]
 
@@ -791,11 +859,17 @@ def _where(found, root, camera, one, held, why, robot, memory, now):
         unsure(f"The {name} camera rides on the robot and is compared only at {pose}. The robot "
                + (f"is at {words(robot['pose'], 60)}." if robot.get("pose") else "has not said that it is there."))
         return {}
+    if pose and robot.get("posed"):
+        # A robot at rest stays where it is. One that works says once that it is there, and is gone again seconds later.
+        first, last = (now - timedelta(seconds=age) - moment(at) for at in robot["posed"])
+        if first.total_seconds() < -THERE or robot.get("state") == "running" and last.total_seconds() > THERE:
+            unsure(f"The {name} camera is compared only at {pose}, and its picture was not made while the robot was there.")
+            return {}
     if (one.width, one.height) != (plate.width, plate.height):
         unsure(f"The {name} camera's picture has another size than the approved one.")
         found["camera_moved"] = True, (
             f"The {name} camera's picture is now {one.full[0]} by {one.full[1]} and was approved at {held['full'][0]} by {held['full'][1]}. "
-            "Its settings changed, or another camera is in its place."), {}
+            "Its settings changed, or another camera is in its place."), {"wide": one.full[0], "high": one.full[1]}
         return {}
 
     result = (view.compare(one, held["marks"], plate, _area(camera, held["marks"], plate, pose)) if held["marks"] else
@@ -806,6 +880,8 @@ def _where(found, root, camera, one, held, why, robot, memory, now):
         result = {"answer": answer, "why": "The parts of the robot it usually sees are not where it can find them."}
     numbers = {key: result[key] for key in ("shift", "right", "down", "turn", "zoom", "found", "marks") if result.get(key) is not None}
     numbers["limit"] = limit
+    if anywhere and answer == "placed":
+        memory["hidden"] = {"longest": max((memory.get("hidden") or {}).get("looks", 0), (memory.get("hidden") or {}).get("longest", 0))}
     if answer == "placed" and shift <= limit:
         memory.pop("away", None)
         found["camera_moved"] = False, f"The {name} camera is where it was approved.", numbers
@@ -845,39 +921,65 @@ def _where(found, root, camera, one, held, why, robot, memory, now):
         rides = f"The {name} camera rides on the robot. " if anywhere else ""
         unsure(f"{rides}Station cannot tell whether the {name} camera has moved. " + (result.get("why") or "The gripper's own parts are hidden."),
                "camera_moved", "camera_blocked")
+        lost = anywhere and _never_seen(one, memory, now)
+        if lost:
+            found["camera_moved"] = True, (
+                f"The gripper's own parts have not been seen in the last {lost['looks']} different pictures from the {name} camera, over "
+                f"{spoken(since(lost['since'], now))}. It has turned far, it is covered, or the gripper was changed."), numbers
+        elif not anywhere and answer == "cannot tell" and result.get("found"):
+            found["camera_moved"] = (*found["camera_moved"][:2], {"elsewhere": True})                      # what it sees has changed its place
     return numbers
 
 
 def _whose(root, camera, one):
-    """The other fixed camera whose approved view this is, if any."""
+    """The other camera whose approved view this is, if any. One that rides on the robot is known by the parts of the gripper it sees."""
     try:
         listed = load(root)
     except (ValueError, OSError):                            # somebody is changing the settings just now
         return None
     for other in listed:
-        if other["id"] == camera["id"] or other["mount"] != "fixed" or not other["marks"]:
+        # Two grippers of one make look the same, so what two cameras that ride on robots see tells nobody whose plug is whose.
+        if other["id"] == camera["id"] or not other["marks"] or camera["mount"] != "fixed" and other["mount"] != "fixed":
             continue
         held, _ = approved(root, other)
         if held and (one.width, one.height) == (held["plate"].width, held["plate"].height):
-            seen = view.compare(one, held["marks"], held["plate"], other.get("area"))
-            if seen["answer"] == "placed" and seen["shift"] <= 2 * other["limit"]:
+            seen = view.compare(one, held["marks"], held["plate"], _area(other, held["marks"], held["plate"], held["pose"]))
+            if seen["answer"] == "placed" and seen["shift"] <= 2 * other["limit"] and (other["mount"] == "fixed" or not seen.get("rough")):
                 return other["id"]
     return None
+
+
+def _another_scene(one, before):
+    """What this picture shows, very coarsely, when it is not what was there before. The same scene again adds nothing: the robot only
+    stood still."""
+    scene = [round(value) for value in picture.shrink(one.width, one.height, one.data, max(1, one.width // 16))[2]]
+    lighter = (sum(scene) - sum(before)) / len(scene) if len(before) == len(scene) else 0
+    return scene if len(before) != len(scene) or sum(abs(a - b - lighter) for a, b in zip(scene, before)) / len(scene) > 6 else None
+
+
+def _never_seen(one, memory, now):
+    """What is carried hides the gripper's own parts, but not in every picture. A camera that turned far never sees them again. So it takes
+    twenty different scenes in a row without them, over a quarter of an hour, and three times as many as there ever were before."""
+    hidden = memory.get("hidden") or {}
+    if not hidden.get("since") or since(hidden["since"], now) < 0:
+        hidden = {"since": stamp(now), "looks": 0, "scene": [], "longest": hidden.get("longest", 0)}
+    scene = _another_scene(one, hidden["scene"])
+    if scene:
+        hidden.update(looks=hidden["looks"] + 1, scene=scene)
+    memory["hidden"] = hidden
+    return hidden if hidden["looks"] >= max(20, 3 * hidden["longest"]) and since(hidden["since"], now) >= 900 else None
 
 
 def _stays_away(result, limit, one, memory, now):
     """(is it sure, looks so far). An open gripper is back in place within a cycle; a camera that turned never is. So it takes ten
     looks at different scenes over a quarter of an hour, all with the same shift and none in place."""
-    by = max(1, one.width // 16)
-    scene = [round(value) for value in picture.shrink(one.width, one.height, one.data, by)[2]]
     away = memory.get("away") or {}
     if (not away or since(away["since"], now) < 0
             or math.hypot(result["right"] - away["right"], result["down"] - away["down"]) > 2 * limit):
         away = {"since": stamp(now), "looks": 0, "right": result["right"], "down": result["down"], "scene": []}
-    before = away["scene"]
-    lighter = (sum(scene) - sum(before)) / len(scene) if len(before) == len(scene) else 0
-    if len(before) != len(scene) or sum(abs(a - b - lighter) for a, b in zip(scene, before)) / len(scene) > 6:
-        away.update(looks=away["looks"] + 1, scene=scene)    # the same scene again adds nothing: the robot only stood still
+    scene = _another_scene(one, away["scene"])
+    if scene:
+        away.update(looks=away["looks"] + 1, scene=scene)
     memory["away"] = away
     return away["looks"] >= 10 and since(away["since"], now) >= 900, away["looks"]
 
@@ -998,7 +1100,7 @@ def evidence(root, camera, incident, now):
     if held and incident.get("part") == name:
         out.append((f"{name}, the approved view", held["place"] / held["pictures"][0]))
     kept = sorted({*memory.get("kept", []), memory.get("before")} - {None})
-    good, opened = incident.get("last_good"), moment(incident.get("opened") or now)
+    good, opened = incident.get("last_good"), moment(incident.get("since") or incident.get("opened") or now)
     times = {one: datetime.strptime(Path(one).stem, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc) for one in kept}
     earlier = [one for one in kept if (times[one] <= moment(good) if good else times[one] < opened)]
     for one in dict.fromkeys(earlier[-1:] + kept[-1:]):

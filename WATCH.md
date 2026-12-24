@@ -68,7 +68,9 @@ You give it a short list of people: what each one does (runs the robot, stands i
 
 - **Nobody is woken for something they cannot change before morning.**
 - Each message says what is wrong, since when, what to do and what not to do. Buttons answer it: I have it, I cannot, it is fixed.
+- When a fix has not held, whoever said it was fixed hears so first. When only a person's word is missing, whoever has it gets one quiet message.
 - It reaches people through Pushover, ntfy, Telegram, email, Slack, Teams, Discord, a web address of your own, or text messages. ntfy is free and needs no account. English and Spanish.
+- Nobody's phone rings all night. After two loud calls to somebody in twelve hours the next one comes quietly, and rings after five minutes without an answer. Danger always rings.
 - **A person counts as reachable only after they have answered a test alert,** with their phone locked and on silent. Station says so before the night, not during it.
 - A computer that is off cannot call anybody. Connect it to [Fleet](FLEET.md) and the website notices the silence and emails you.
 
@@ -79,7 +81,9 @@ You give it a short list of people: what each one does (runs the robot, stands i
 3. **"It is fixed" is a claim.** Station then looks for fresh proof by itself: new pictures that match the approved view, a controller that answers, a good unit.
 4. **Work may count again.** For serious trouble a named person says so. This does not start the robot. Starting it stays with whoever runs it.
 
-What was held stays held until a person decides it or the site's own record does.
+What was held stays held until a person decides it, the site's own record does, or it is checked again from pictures taken after the trouble was over.
+
+Trouble that comes back is a new time of the same trouble. It starts again from the beginning, and what was made in between stays good.
 
 ## Any set of cameras
 
@@ -108,6 +112,8 @@ Ask your agent to connect it, or look at what each one needs with `./fullshift s
 - **Read from what your software already saves:** LeRobot datasets, ROS 2 bags, success and failure folders, behaviour tree logs, spreadsheets.
 - **Everything else:** one line in the robot's own program. `./fullshift robot-line python` prints it, and also for C++, the shell, PowerShell, a PLC and ROS 2.
 
+A counter that begins at 1 again every day gives many units the same name, and only one of them can count. Station says so. For a table with a line for each finished unit, add `"each_day": true` to its settings, and the date goes in front of each name.
+
 Without any of these Station still watches the cameras. It then says "not known" for time and stops, and never guesses.
 
 ## Any AI agent
@@ -121,6 +127,8 @@ The rules above need no AI. An agent adds judgement: it reads the pictures when 
 ## The first day
 
 `./fullshift next` leads a cell from the van to paid work in one day. Nobody drives before the list of things to do at home is done. At the site it always names one next step, for how long, and what your agent does meanwhile. It says when you are late and what to drop first, and what may never be dropped.
+
+If the robot already stands where it will work, say so, and it leaves out what is only for a robot that has to be brought. What was shown at the robot in the 24 hours before still counts, but nothing from between the handover at the last place and this start. A day that was not finished can go on another day, if a person says that nobody has touched the robot since. After another tool is fitted, the safety review and the walk round the cell are open again.
 
 A day ends with somebody beside the robot. Leaving it alone is a separate decision, on later evidence.
 
@@ -137,6 +145,10 @@ Held units are left out of the count until they are settled, so nobody is asked 
 ```
 
 It checks everything at once, from the disk to every phone, and says for each thing that is not right what to do about it. Your agent can run it too.
+
+- **A shift sheet can still change for two days.** An answer, a decision or the site's own list that comes later is taken in, and the sheet is written again.
+- **A file that a power cut damaged** costs only what was in the damaged part. The rest is still read, and Station names the file.
+- **The pages in `days/`** can be deleted. They are made again from the answers in `records/`, which must stay.
 
 ## What it cannot do
 

@@ -1,7 +1,10 @@
 """The record of one trouble: who has it, who says it is fixed, what proves it, and who lets work count again. And the table of kinds."""
+import json
+import os
 import re
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
@@ -156,7 +159,59 @@ class Record(unittest.TestCase):
         self.fix(name, 5, "fresh picture")
         now = self.add(name, "reopened", 15, who="station", why="It came back.")
         self.assertEqual((now["step"], now["again"], now["missing"], now["closed"]), ("noticed", 1, ["fresh picture"], None))
-        self.assertTrue(incidents.is_held(incidents.held(self.root), at(10)))
+        self.assertTrue(incidents.is_held(incidents.held(self.root), at(10)))                # nobody knows better: all since it was last shown to be right
+
+    def test_what_was_made_while_it_was_over_is_not_in_doubt(self):
+        name = self.open("camera_moved", last_good=-1)
+        self.fix(name, 5, "same view", "next unit good")
+        self.add(name, "released", 6, person="sam")
+        now = self.add(name, "reopened", 15, who="station", why="It came back.", seen="It hangs lower again.", last_good=stamp(at(13)))
+        held = incidents.held(self.root)
+        self.assertEqual([bool(incidents.is_held(held, at(minute))) for minute in (3, 10, 14)], [True, False, True])
+        self.assertIsNone(incidents.is_held(held, at(3), at(8)))                            # looked at again once it was over
+        self.assertEqual((now["seen"], now["owner"], now["cause"], now["since"], now["opened"]), ("It hangs lower again.", None, None, stamp(at(15)), stamp(at(0))))
+        self.assertEqual(incidents.spells(now, at(20)), [(at(0), at(6)), (at(15), at(20))])
+        self.assertIn("5 min so far", incidents.line(now, at(20)))
+
+    def test_a_damaged_line_costs_what_was_spoiled_in_it_and_nothing_else(self):
+        good = {"at": stamp(at(0)), "event": "opened", "who": "station", "by": "Station", "kind": "smoke_or_fire", "seen": "Smoke."}
+        name = f"{at(0).astimezone():%Y%m%d-%H%M}-smoke-or-fire"
+        for spoiled in ({"seen": None}, {"level": "dangr"}, {"last_good": "soon"}, {"began": "20:61"}, {"at": "soon"}, {"at": None}):
+            with self.subTest(spoiled):
+                line = {key: value for key, value in {**good, **spoiled}.items() if value is not None}
+                now = incidents.fold(name, [line, {"at": "later", "event": "has it", "person": "sam"}, {"at": stamp(at(2)), "event": "told"},
+                                            "not a line", {"at": stamp(at(3)), "event": "has it", "who": "person", "person": "lee"}])
+                self.assertEqual((now["level"], now["opened"], now["owner"]["person"], now["told"]), ("danger", stamp(at(0)), "lee", []))
+
+    def test_no_line_of_any_shape_stops_the_others(self):
+        name = self.open("someone_hurt")
+        path = self.root / "incidents" / name / "events.jsonl"
+        good = common.lines(path)[0]
+        odd = ([], {}, 5, True, ["a"], {"a": 1}, "")
+        for key in ("event", "kind", "part", "seen", "level", "needs", "evidence", "numbers", "last_good", "at", "who", "by", "reason"):
+            for value in odd:
+                path.write_text(json.dumps(dict(good, **{key: value})) + "\n", encoding="utf-8")
+                os.utime(path, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns + 1))
+                with self.subTest(key=key, value=value):
+                    now, = incidents.every(self.root, still_open=True)
+                    self.assertEqual((now["kind"], now["level"]), ("someone_hurt", "danger"))        # and people are called
+                    incidents.line(now, at(5))
+        for event, needs in incidents.EVENTS.items():
+            for key in needs if event != "opened" else ():
+                for value in odd:
+                    line = dict({"at": stamp(at(1)), "event": event, "who": "person", "by": "Sam"}, **{**{one: "x" for one in needs}, key: value})
+                    incidents.fold(name, [good, line, {"at": stamp(at(2)), "event": "note", "who": "person", "by": "Sam", "text": "x"}])
+
+    def test_trouble_whose_first_line_is_gone_is_what_its_folder_says(self):
+        name = self.open("someone_hurt")
+        path = self.root / "incidents" / name / "events.jsonl"
+        for left in ("\n", '{"at": "2026', json.dumps({"at": stamp(at(3)), "event": "has it", "who": "person", "by": "Sam", "person": "sam"}) + "\n"):
+            path.write_text(left, encoding="utf-8")          # the power went in the middle of the first save
+            now, = incidents.every(self.root, still_open=True)
+            self.assertEqual((now["kind"], now["level"], now["step"]), ("someone_hurt", "danger", "someone has it" if "has it" in left else "noticed"))
+        (self.root / "incidents" / "20261224-0500-notes").mkdir()
+        (self.root / "incidents" / "20261224-0500-notes" / "events.jsonl").write_text("", encoding="utf-8")
+        self.assertEqual(len(incidents.every(self.root)), 1)
 
     def test_trouble_that_is_back_while_its_fix_is_checked_ends_the_check(self):
         for who, failed, again in (("person", 1, 0), ("station", 0, 1)):            # what cleared by itself was nobody's bad repair
@@ -165,6 +220,23 @@ class Record(unittest.TestCase):
                 self.add(name, "fixed", 5, who=who, what="put it back, or it cleared")
                 now = self.add(name, "seen again", 8, who="station", seen="It has moved again.", trouble=True)
                 self.assertEqual((now["fixed"], now["failed_fixes"], now["again"]), (None, failed, again))
+
+    def test_whoever_said_it_was_fixed_is_remembered_until_somebody_takes_it_up_again(self):
+        failed = dict(event="check", who="station", check="same view", passed=False)
+        back = dict(event="seen again", who="station", seen="It has moved again.", trouble=True)
+        for number, how in enumerate((failed, back)):
+            with self.subTest(how["event"]):
+                name = self.open(part=str(number))
+                now = self.add(name, "fixed", 5, what="put it back", person="sam")
+                self.assertEqual(now["claimed"], {"person": "sam", "at": stamp(at(5))})
+                event = dict(how)
+                now = self.add(name, event.pop("event"), 8, **event)
+                self.assertEqual(now["unheld"], {"person": "sam", "at": stamp(at(5)), "seen": stamp(at(8))})
+                self.assertIsNone(self.add(name, "has it", 9, person="lee")["unheld"])
+        name = self.open(part="by itself")
+        self.add(name, "fixed", 5, who="station", what="it cleared")
+        now = self.add(name, "seen again", 8, who="station", seen="It is back.", trouble=True)
+        self.assertIsNone(now["unheld"])                                            # nobody claimed that
 
     # ---- what is held
 
@@ -200,6 +272,87 @@ class Record(unittest.TestCase):
     def test_when_nobody_knows_the_last_good_moment_it_is_held_from_when_it_was_noticed(self):
         self.open(minute=3)
         self.assertEqual(incidents.held(self.root)[0][0], at(3))
+        self.open("camera_dark", 9, began=at(1))             # it was seen first eight minutes before that was enough to call it trouble
+        self.assertEqual(incidents.held(self.root)[0][0], at(1))
+
+    def test_nothing_was_wrong_is_said_about_one_trouble_only(self):
+        """A jam that was none, with a robot that had stopped to protect somebody written into it: the stop was real."""
+        name = self.open("jam", 5)
+        self.add(name, "seen again", 6, who="station", kind="robot_stopped", seen="It protected itself.", last_good=stamp(at(2)))
+        self.add(name, "false alarm", 30, person="sam", why="no jam")
+        (start, until, one), = incidents.held(self.root)
+        self.assertEqual((start, until, one["title"]), (at(2), at(30), KINDS["robot_stopped"]["title"]))
+        moved = self.open("camera_moved", 40)
+        self.add(moved, "seen again", 41, who="station", kind="camera_moved", seen="Still.", last_good=stamp(at(35)))
+        self.add(moved, "false alarm", 50, person="sam", why="a shadow")            # and here all of it was nothing
+        self.assertEqual(len(incidents.held(self.root)), 1)
+
+    def test_a_false_alarm_does_not_free_an_earlier_time_that_was_real(self):
+        name = self.open(last_good=-30)
+        self.fix(name, 10, "same view", "next unit good")
+        self.add(name, "released", 20, person="sam")
+        self.add(name, "reopened", 25, who="station", why="It came back.")
+        self.add(name, "false alarm", 30, person="sam", why="this time it was a shadow")
+        self.assertEqual([one[:2] for one in incidents.held(self.root)], [(at(-30), at(20))])
+
+    def test_a_unit_that_ends_within_the_second_of_the_last_good_look_is_as_good_as_that_look(self):
+        self.open(last_good=0)
+        held = incidents.held(self.root)
+        self.assertIsNone(incidents.is_held(held, at(0) + timedelta(milliseconds=900)))
+        self.assertTrue(incidents.is_held(held, at(0) + timedelta(seconds=1)))
+
+    def test_a_joined_sign_holds_from_its_earliest_word(self):
+        """In manual since minute 40, and a fault with a good moment at 49: what was made at 45 was made in manual."""
+        hit = self.open("collision", 60)
+        self.add(hit, "seen again", 60, who="station", kind="robot_stopped", part="arm", seen="A fault.", last_good=stamp(at(49)), began=stamp(at(40)))
+        self.assertEqual(incidents.load(self.root, hit)["doubt"], stamp(at(40)))
+        self.assertTrue(incidents.is_held(incidents.held(self.root), at(45)))
+
+    def test_nothing_wrong_with_the_larger_trouble_frees_nothing_that_was_trouble_before(self):
+        for before, held in ((-30, True), (-2, False)):      # half an hour earlier, or only the first camera to say the same thing
+            self.setUp()
+            side, bench = self.open("camera_moved", before, part="side"), self.open("bench_moved", 0, last_good=before)
+            incidents.join(self.root, side, bench, at(0))
+            self.add(bench, "false alarm", 5, person="sam", why="It stands on its marks.")
+            self.assertEqual(bool(incidents.is_held(incidents.held(self.root), at(-1))), held)
+
+    def test_what_had_joined_a_trouble_is_not_lost_when_that_is_joined_too(self):
+        review = self.open("camera_review", 0)
+        self.add(review, "seen again", 0, who="station", kind="camera_missing", part="top", seen="No picture.")
+        moved = self.open("camera_moved", 20, part="side")
+        incidents.join(self.root, review, moved, at(20))
+        self.add(moved, "false alarm", 30, person="sam", why="It had not.")
+        self.assertTrue(incidents.is_held(incidents.held(self.root), at(10)))
+
+    def test_one_rule_says_what_a_unit_counts_as(self):
+        self.open(last_good=0)
+        held, title = incidents.held(self.root), KINDS["camera_moved"]["title"]
+        for want, why, given in (
+                ("delivered", None, dict(ended=at(-1), said="delivered")),
+                ("cannot tell", f"Held: {title}", dict(ended=at(5), said="delivered")),
+                ("cannot tell", f"Held: {title}", dict(ended=at(5), said="not delivered")),
+                ("delivered", None, dict(ended=at(5), said="delivered", person=True)),
+                ("delivered", None, dict(ended=at(5), said="delivered", receipt="accepted")),
+                ("delivered", None, dict(ended=at(5), said="cannot tell", receipt="accepted")),
+                ("cannot tell", "The site's record says not delivered and Station's answer says delivered",
+                 dict(ended=at(-1), said="delivered", receipt="rejected")),
+                ("cannot tell", "The site's record says delivered and Station's answer says not delivered",
+                 dict(ended=at(5), said="not delivered", person=True, receipt="accepted")),
+                ("cannot tell", "A person finished it. The site decides whether it counts", dict(ended=at(-1), said="delivered", helped=True)),
+                ("not delivered", None, dict(ended=at(-1), said="not delivered", helped=True)),
+                ("delivered", None, dict(ended=at(-1), said="delivered", helped=True, person=True)),
+                ("cannot tell", None, dict(ended=at(-1), said="cannot tell"))):
+            with self.subTest(given):
+                self.assertEqual(incidents.counts(held, **given), (want, why))
+
+    def test_whoever_asks_about_one_day_gets_only_the_trouble_that_reaches_into_it(self):
+        self.add(self.open(minute=0, last_good=-60), "false alarm", 1, person="sam", why="x")
+        name = self.open(minute=0, last_good=-60)
+        self.fix(name, 5, "same view", "next unit good")
+        self.add(name, "released", 10, person="sam")
+        held = incidents.held(self.root)
+        self.assertEqual([len(incidents.touching(held, at(first), at(last))) for first, last in ((-90, -60), (-90, -59), (-5, 5), (10, 20), (11, 20))],
+                         [0, 1, 1, 1, 0])
 
     def test_the_larger_trouble_takes_over_the_doubt_of_the_smaller(self):
         small = self.open("robot_stopped", 5, last_good=-20)
@@ -242,6 +395,11 @@ class Record(unittest.TestCase):
 
     def test_two_troubles_in_one_minute_have_two_names(self):
         self.assertEqual(len({self.open(), self.open(), self.open()}), 3)
+
+    def test_two_programs_that_open_trouble_at_the_same_moment_lose_none(self):
+        with ThreadPoolExecutor(8) as pool:
+            names = list(pool.map(lambda number: self.open("jam", part=str(number)), range(60)))
+        self.assertEqual((len(set(names)), len({one["part"] for one in incidents.every(self.root)})), (60, 60))
 
     def test_the_last_good_moment_cannot_be_still_to_come(self):
         with self.assertRaisesRegex(ValueError, "future"):

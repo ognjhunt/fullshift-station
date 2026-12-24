@@ -1,5 +1,6 @@
 """The one look over everything: it finds what is wrong, says what to do, and one broken part never hides the rest."""
 import json
+import os
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -7,8 +8,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import cameras
 import checkup
 import common
+import picture
 
 NOW = datetime(2026, 3, 3, 23, 0, tzinfo=timezone.utc)
 
@@ -30,6 +33,17 @@ class Checkup(unittest.TestCase):
         for one in found.values():
             self.assertTrue(one["says"].endswith((".", "!")), one)
             self.assertEqual(bool(one["do"]), one["answer"] != "passed", one)
+
+    def test_a_camera_whose_newest_picture_is_old_has_not_passed(self):
+        path = self.root / "side.png"
+        picture.write_png(path, 64, 48, [bytes(range(64))] * 48)
+        cameras.save(self.root, [{"id": "side", "view": "side", "mount": "fixed", "picture": {"from": "file", "path": "side.png"}}])
+        cameras.approve(self.root, "side", [path], NOW, "Alex")
+        for hours, says in ((0, "It gives a picture"), (14, "14 h old")):
+            os.utime(path, (NOW.timestamp() - hours * 3600,) * 2)
+            found = self.look()["camera side"]
+            self.assertIn(says, found["says"])
+            self.assertEqual(found["answer"], "could not check")
 
     def test_a_damaged_file_is_named_and_the_rest_is_still_looked_at(self):
         (self.root / "watch").mkdir()
@@ -65,6 +79,11 @@ class Checkup(unittest.TestCase):
             self.assertIn("Tom has never answered a test alert. Then: test-call WHO", json.dumps(line))
             found["people"].pop()
             self.assertEqual(checkup._people(self.root, NOW)[0]["answer"], checkup.PASSED)
+
+    def test_a_damaged_record_is_a_finding(self):
+        self.assertNotIn("the records", self.look())
+        common.write(self.root / "records" / "r1" / "record.json", {"id": "r1", "facts": ["3 cubes"]})
+        self.assertIn("r1/record.json", self.look()["the records"]["says"])
 
     def test_what_is_wrong_comes_first(self):
         said = checkup.says(list(self.look().values())).splitlines()

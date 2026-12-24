@@ -106,7 +106,7 @@ READERS = {
         "switch_on": "A page in your own robot software that shows the state as JSON and does nothing else when opened.",
         "tells": "Whatever that page says.",
         "cannot": "Whether the page is old, unless it gives its own time. No https: write to the outbox instead. " + _SOFTWARE,
-        "needs": {"path": "the page, such as /status", "value": _VALUE, "words": _WORDS},
+        "needs": {"path": "the page, such as /status. Its name has to say that it only shows something", "value": _VALUE, "words": _WORDS},
         "may": {"port": "when it is not 80", "time": _TIME, "program": _PROGRAM, "secret": _SECRET}},
     "mtconnect": {
         "title": "A machine or robot behind an MTConnect agent", "port": "5000, or the one you give",
@@ -165,7 +165,11 @@ CLEAR = "clear"          # a value that is fine and says nothing by itself
 # GET ought to be harmless and often is not: on many devices opening a page starts, stops or switches something.
 ACTS = frozenset("start stop run play pause resume reset restart reboot shutdown set write move jog go power on off toggle "
                  "open close unlock lock enable disable clear ack exec execute command commands cmd invoke trigger delete remove "
+                 "home init calibrate release grip pick place drop estop abort cancel kill load connect send do launch "
                  "kcl kcldo karel comet".split())
+# No list of words that act is ever whole, and robot software is written in many languages. So a page also has to say it shows.
+SHOWS = re.compile(r"(?!(re)?set|clear|toggle|write|change|update|delete|remove)"
+                   r".*(stat|health|info|current|latest|telemetry|monitor|overview|summary|report|data|value|metric|diagnos|\.(json|xml)$)")
 COMMAND_PORTS = (502, 29999, 30001, 30002, 30003)      # on some robot each of these takes commands
 
 
@@ -249,6 +253,10 @@ def _path(text):
     if acts:
         raise ValueError(f'"path" has the word {sorted(acts)[0]!r} in it. A page like that may do something when it is opened. '
                          "Give a page that only shows the state.")
+    last = text.rstrip("/").rpartition("/")[2].lower()
+    if last and not SHOWS.match(last):
+        raise ValueError(f'"path": Station would open this page every few seconds, and nothing in {words(last, 40)!r} says that it only '
+                         "shows something. Give a page such as /status or /state.json, or let the robot's software write to the outbox.")
     return text
 
 

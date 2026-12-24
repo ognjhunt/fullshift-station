@@ -180,7 +180,9 @@ def look_round(seen, now, cameras, robot_there):
             out.append(item("picture", UNCHECKED, "No look at it in the last ten minutes.", one["id"]))
             continue
         bad = [kind for kind in last["on"] if kind != "camera_moved"]
-        out.append(item("picture", FAILED if bad else PASSED, last["says"] if bad else "Fresh and clear.", one["id"]))
+        sure = "camera_frozen" in last["off"]                # it was new, and not an old one that is still lying there
+        answer = FAILED if bad else PASSED if sure else UNCHECKED
+        out.append(item("picture", answer, "Fresh and clear." if answer == PASSED else last["says"], one["id"]))
         if "camera_moved" in last["on"]:
             out.append(item("place", FAILED, last["says"], one["id"]))
         elif "camera_moved" in last["off"]:

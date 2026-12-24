@@ -33,8 +33,8 @@ def able(cameras, robot, work):
 def look_for(incident, seen, now):
     """[(check, passed, sentence)] for what can be told about this incident right now.
 
-    seen: "looks" {camera: [{"at","on": [kinds seen], "off": [kinds looked for and not seen]}]} oldest first,
-          "approved" {camera: when its view was last approved}, "fixed cameras" [names],
+    seen: "looks" {camera: [{"at","age_s": of its picture,"on": [kinds seen], "off": [kinds looked for and not seen]}]} oldest first,
+          "approved" {camera: when its view was last approved}, "fixed cameras" [names], "blind" [cameras without landmarks],
           "robot" {"at","state","fresh"} and "robot well since", "started" [when attempts began],
           "units" [{"result","started","ended","kind"}] oldest first, "setup" the newest setup or None,
           "clear" [signs of this incident that are off: when], "agent well at", "answered" {person: when}.
@@ -53,25 +53,37 @@ def _cameras(incident, seen):
     return [incident["part"]] if incident["part"] in seen["looks"] else list(seen["looks"])
 
 
+def _two_new(name, seen, since):
+    """The newest two looks at a picture that was itself taken since then, or []. A look at an old picture shows nothing new."""
+    new = [one for one in seen["looks"][name] if moment(one["at"]) - timedelta(seconds=one.get("age_s") or 0) > since][-2:]
+    return new if len(new) == 2 else []
+
+
+def _clear(looks):
+    return bool(looks) and all({"camera_missing", "camera_frozen"} <= set(one["off"]) and not set(one["on"]) & set(UNSEEN) for one in looks)
+
+
 def _fresh_picture(incident, seen, fixed, now):
     names = _cameras(incident, seen)
-    for name in names:
-        new = [one for one in seen["looks"][name] if moment(one["at"]) > fixed][-2:]
-        if len(new) < 2 or any(set(one["on"]) & set(UNSEEN) for one in new) or "camera_missing" not in new[-1]["off"]:
-            return None
+    if not all(_clear(_two_new(name, seen, fixed)) for name in names):
+        return None
     return (True, "New pictures from " + " and ".join(names) + ".") if names else None
 
 
 def _same_view(incident, seen, fixed, now):
     names = [name for name in _cameras(incident, seen) if name in seen["fixed cameras"] or name == incident["part"]]
+    began = moment(incident.get("since") or incident["opened"])                       # approved for the time before says nothing about this one
     for name in names:
-        since = max(fixed, moment(seen["approved"][name])) if seen["approved"].get(name) else fixed
-        new = [one for one in seen["looks"][name] if moment(one["at"]) > since][-2:]
-        if len(new) < 2 or not all("camera_moved" in one["off"] for one in new):
+        approved = moment(seen["approved"][name]) if seen["approved"].get(name) else None
+        new = _two_new(name, seen, max(fixed, approved) if approved else fixed)
+        if name in seen.get("blind", ()):                    # nothing in it can show that it is in place: a person has said so since
+            if not approved or approved < began or not _clear(new) or any("camera_moved" in one["on"] for one in new):
+                return None
+        elif not new or not all("camera_moved" in one["off"] for one in new):
             return None
     if not names:
         return None
-    again = [name for name in names if seen["approved"].get(name) and moment(seen["approved"][name]) > fixed]
+    again = [name for name in names if name in seen.get("blind", ()) or (moment(seen["approved"][name]) if seen["approved"].get(name) else began) > fixed]
     return True, ("The new view was approved and holds." if again else "Two new pictures match the approved view.")
 
 
@@ -87,7 +99,10 @@ def _running(incident, seen, fixed, now):
     robot = seen["robot"]
     if robot.get("fresh") and robot.get("state") == "running" and moment(robot["at"]) > fixed:
         return True, "The robot says it is working."
-    return (True, "A new attempt has begun.") if any(moment(at) > fixed for at in seen["started"]) else None
+    if any(moment(at) > fixed for at in seen["started"]):
+        return True, "A new attempt has begun."
+    done = any(one["kind"] in ("work", "rehearsal") and (one.get("started") or one["ended"]) > fixed for one in seen["units"])
+    return (True, "A unit was finished after it.") if done else None
 
 
 def _unit(kind, good, bad):
@@ -121,7 +136,7 @@ def _gone(sentence):
 
 def _versions(incident, seen, fixed, now):
     setup = seen.get("setup")
-    if setup and moment(setup["at"]) >= moment(incident["opened"]) - timedelta(minutes=10) and any(one.get("to") for one in setup["changed"].values()):
+    if setup and moment(setup["at"]) >= moment(incident.get("since") or incident["opened"]) - timedelta(minutes=10) and any(one.get("to") for one in setup["changed"].values()):
         return True, f"Setup {setup['id']} is written down."
     return None
 

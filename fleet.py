@@ -15,7 +15,6 @@ from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 import common
-import incidents
 
 CAUSES = ("grip", "placement", "vision", "material", "equipment", "other", "unknown")
 CHECKS = ("set up", "arm check", "rehearsal", "bad case")
@@ -63,21 +62,6 @@ def operations(path, start, end):
     return dict(counts, seconds=int(seconds))
 
 
-def held(stretches, ended, recorded=None, settled=False):
-    """The trouble that holds a finished unit, or None. The watch asks incidents.is_held the same question (watch.units_since).
-
-    `stretches` is incidents.held(root). `recorded` is the "recorded_utc" of the station's own answer: without a usable one
-    nobody can say that it came after the trouble, and the unit stays held. `settled`: a person decided the unit, or the
-    site's own receipt did. The watch keeps whole seconds, so this does too: a unit at the very edge of a stretch must never
-    be held there and counted here.
-    """
-    try:
-        answered = timestamp(recorded)
-    except ValueError:
-        answered = None
-    return incidents.is_held(stretches, ended.replace(microsecond=0), answered, settled)
-
-
 def by_person(one):
     """Did a person finish this unit, and has nobody yet said that it counts? Then it is not the robot's work. The site decides."""
     facts = one.get("facts")
@@ -91,14 +75,14 @@ def reports(station, job, since, hours, now, live=False):
     import camera_watch
     import monitor
     watch = camera_watch.scan(station.HOME, job, now)
-    saved, counted = station.everything()
+    saved, counted, state = station.standing()
     look = station.latest_station()
     checks = None
-    if look and (look.get("job") or {}).get("id") == job:
-        checks = {k: v == "done" for k, v in station.steps(look, camera=False).items()}
+    if look and (look.get("job") or {}).get("id") == job and common.dated(look["recorded_utc"]):
+        checks = {k: v == "done" for k, v in station.steps(look, camera=False, found=(saved, counted)).items()}
     if watch and checks and camera_watch.unavailable(watch):
         checks["set up"] = False
-    if station.UNREADABLE:
+    if station.damaged():
         raise ValueError("Unreadable station records. Repair before reporting.")
     by_day = {}
     missing = outside = 0
@@ -120,12 +104,11 @@ def reports(station, job, since, hours, now, live=False):
         print(f"{missing} attempts without usable times excluded for this job", file=sys.stderr)
     if outside:
         print(f"{outside} attempts that ended after the shift, or in the future, excluded for this job", file=sys.stderr)
-    stretches, receipts = incidents.held(station.HOME), {}
-    if (stretches or any(map(by_person, saved))) and (station.HOME / "orders.csv").is_file():
-        receipts = {row["attempt"]: {"accepted": "delivered", "rejected": "not delivered"}.get(row["status"])
-                    for row in monitor.rows(station.HOME / "orders.csv", "day order status attempt")}
     folder = station.HOME / "operations" / job
-    days = set(by_day)
+    # A shift that lost its last unit, to a rehearsal or to another day, is told once more, or the website would keep the old count.
+    emptied = {monitor.shift_day(at, hours) for at in station.gone(saved, counted, job)
+               if at <= now and at < monitor.bounds(monitor.shift_day(at, hours), hours)[1]}
+    days = set(by_day) | emptied
     for path in folder.glob(f"????-??-??-{first:%H%M}.json"):
         days.add(date.fromisoformat(path.name[:10]))
     if live:
@@ -145,11 +128,7 @@ def reports(station, job, since, hours, now, live=False):
             continue
         outcomes, causes = Counter(), Counter()
         for at, one in by_day.get(day, []):
-            result = station.outcome(one)
-            # A receipt that says something else settles nothing: that unit still waits for a person.
-            settled = bool(one.get("decision")) or receipts.get(one.get("attempt")) == result
-            if held(stretches, at, one.get("recorded_utc"), settled) or by_person(one) and not settled:
-                result = "cannot tell"
+            result, _ = state[one["id"]]                     # what is held, disputed or finished by a person waits here too
             outcomes[result] += 1
             if result == "not delivered":
                 facts = one.get("facts")
@@ -157,11 +136,11 @@ def reports(station, job, since, hours, now, live=False):
                 causes[category if category in CAUSES else "unknown"] += 1
         path = folder / f"{day}-{first:%H%M}.json"
         ops = operations(path, start, min(now, end))
-        if live or outcomes or ops is not None:
+        if live or outcomes or ops is not None or day in emptied:
             yield {"day": str(day), "hours": hours, "minutes": int((end-start).total_seconds()/60),
                    "delivered": outcomes["delivered"], "failed": outcomes["not delivered"],
                    "pending": outcomes["cannot tell"], "causes": dict(causes), "operations": ops,
-                   "checks": checks, "checked": look["recorded_utc"] if checks else None}
+                   "checks": checks, "checked": common.dated(look["recorded_utc"]).isoformat(timespec="milliseconds") if checks else None}
 
 
 def heartbeat(station, job, since, hours, now):
@@ -179,6 +158,9 @@ def controller_state(path, now):
             if state not in ("running", "idle", "fault", "calibration"):
                 raise ValueError("Invalid controller state")
     return state
+
+
+ABOUT_ONE = (400, 409)       # said about one shift: it does not fit, or it was settled with other numbers. Any other refusal is about all of them
 
 
 class Refused(ValueError):
@@ -317,7 +299,7 @@ def run(station, words, camera_alerts=False, trouble=False):
         except (OSError, ValueError, KeyError, TypeError):   # a damaged sheet costs its own numbers and nothing else
             print(f"What the watch knows of {report['day']} could not be read", file=sys.stderr, flush=True)
             found = None
-        return dict(report, watch=found) if found else report
+        return dict(report, watch=share.beside(found, report)) if found else report
 
     while True:
         refused = None
@@ -325,7 +307,7 @@ def run(station, words, camera_alerts=False, trouble=False):
             station.UNREADABLE.clear()
             # With robot exports, use exactly the desktop reader and Fleet upload.
             if hosted and (config or any((station.HOME / name).exists() for name in
-                                         ("ai.csv", "attempts.csv", "runs", "controller.csv", ".camera-watch.sqlite", "camera-feed"))):
+                                         ("ai.csv", "attempts.csv", "orders.csv", "runs", "controller.csv", ".camera-watch.sqlite", "camera-feed"))):
                 if config is None:
                     config = dict(format="fullshift-setup-1", mode="site", root=station.HOME, job=args.job, watch=trouble,
                                   hours=args.hours, since=str(args.since), token=os.environ["FLEET_TOKEN"])
@@ -368,7 +350,13 @@ def run(station, words, camera_alerts=False, trouble=False):
                     report = with_watch(report, now)
                     if sent.get(report["day"]) == fingerprint(report):
                         continue
-                    report = share.send_report(os.environ["FLEET_URL"], os.environ["FLEET_TOKEN"], report, "/shifts", pairing, now)
+                    try:
+                        report = share.send_report(os.environ["FLEET_URL"], os.environ["FLEET_TOKEN"], report, "/shifts", pairing, now)
+                    except Refused as problem:
+                        if problem.status not in ABOUT_ONE:
+                            raise
+                        refused = refused or problem         # this shift only: the others still go
+                        continue
                     sent[report["day"]] = fingerprint(report)
                 total += 1
             print(f"{total} completed shifts processed", file=sys.stderr, flush=True)

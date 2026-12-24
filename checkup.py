@@ -31,8 +31,10 @@ def run(root, now, ask=subprocess.run, system=None):
     """Everything at once, and never longer than about twenty-five seconds: a slow camera must not hide the rest."""
     root = Path(root)
     jobs = [lambda: _computer(root, system or platform.system(), ask), lambda: _watch(root, now), lambda: _site(root, now), lambda: _cameras(root, now),
-            lambda: _robot(root, now), lambda: _people(root, now), lambda: _agent(root, now), lambda: _website(root)]
-    names = ("this computer", "the watch", "shift hours", "cameras", "the robot", "somebody to call", "the agent", "the website")
+            lambda: _robot(root, now), lambda: _people(root, now), lambda: _agent(root, now), lambda: _website(root),
+            lambda: _records(root)]
+    names = ("this computer", "the watch", "shift hours", "cameras", "the robot", "somebody to call", "the agent", "the website",
+             "the records")
     results = [None] * len(jobs)
 
     def go(place, job):
@@ -145,9 +147,12 @@ def _cameras(root, now):
     def look(camera):
         name = f"camera {camera['id']}"
         try:
-            cameras.take(camera, root, now)
+            old = cameras.outdated(camera, cameras.take(camera, root, now), now)
         except Exception as problem:
             out[camera["id"]] = one(name, FAILED, words(problem, 300) or type(problem).__name__, "Look at its cable and power first, then at its settings: settings camera")
+            return
+        if old:
+            out[camera["id"]] = one(name, UNCHECKED, old, "While the robot works its software should save one each minute. Try again then.")
             return
         held, why = cameras.approved(root, camera)
         blind = next((each["cannot"] for each in cameras.watchable([camera]) if not camera.get("marks")), None)
@@ -207,6 +212,13 @@ def _website(root):
         return [one("the website", UNCHECKED, "This folder is not connected to Fullshift. The desktop app keeps its own connection.", "Get a code from Fleet on the website, then: ./fullshift connect")]
     return [one("the website", PASSED, f"Connected for {words(pairing.get('job') or 'a job', 60)} since {words(pairing.get('since') or '', 20)}"
                 + (", trouble included." if pairing.get("watch") else ". Trouble is not shared, so the website cannot call anybody about it."))]
+
+
+def _records(root):
+    import watch
+    old = watch.older(root)
+    old.everything(), old.all_stations()
+    return [one("the records", FAILED, old.left_out(), "Until then the count and the reports are not whole.")] if old.UNREADABLE else []
 
 
 if __name__ == "__main__":

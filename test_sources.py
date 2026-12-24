@@ -4,6 +4,7 @@ import sqlite3
 import struct
 import tempfile
 import threading
+import time
 import types
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -103,7 +104,8 @@ class Sources(unittest.TestCase):
                          ("fault", "protective_stop", common.stamp(stopped), "arm"))
         one = [one for one in self.signals() if one["kind"] == "robot_stopped"][0]
         self.assertEqual((one["on"], one["numbers"], one["at"], one["last_good"]),
-                         (True, {"reason": "protective_stop", "code": "C153A0"}, common.stamp(stopped), common.stamp(stopped - timedelta(seconds=5))))
+                         (True, {"reason": "protective_stop", "code": "C153A0"}, common.stamp(self.now),
+                          common.stamp(stopped - timedelta(seconds=5))))
         self.say("help", on=True, where="at the robot")
         self.reading = {"state": "by hand", "says": "Somebody has it."}
         self.poll()
@@ -154,6 +156,21 @@ class Sources(unittest.TestCase):
         self.assertEqual(len(said), 1)
         self.assertFalse((self.root / "watch" / "robot.csv").exists())
 
+    def test_a_robot_that_is_dead_behind_a_page_that_still_answers_has_gone_quiet(self):
+        self.arm()
+        self.reading = {"state": "running", "says": "It is working."}
+        self.poll()
+        self.reading = {"state": "unknown", "says": "The last word is 2 min old, so what the robot is doing now is unknown."}
+        self.poll(60)
+        self.assertEqual(self.on("robot_silent"), False)
+        self.poll(60)
+        one, = [one for one in self.signals() if one["kind"] == "robot_silent"]
+        self.assertEqual((one["on"], one["last_good"]), (True, common.stamp(NOW + timedelta(seconds=5))))
+        self.assertIn("The last word is 2 min old", one["seen"])
+        self.reading = {"state": "idle", "says": "No program is running."}
+        self.poll()
+        self.assertEqual(self.on("robot_silent"), False)
+
     def test_silence_counts_from_the_moment_a_fast_clock_is_set_right(self):
         self.arm()
         self.reading = {"state": "running", "says": "It works."}
@@ -177,6 +194,26 @@ class Sources(unittest.TestCase):
         self.assertEqual((robot["state"], robot["by"], robot["pose"], robot["code"]), ("fault", "outbox/robot", "home", "G7"))
         self.assertIn("gripper lost its air", robot["says"])
         self.assertEqual((self.on("robot_stopped", "outbox/robot"), self.on("robot_stopped", "left")), (True, False))
+
+    def test_how_long_a_robot_has_been_at_a_pose(self):
+        self.say("state", state="running", pose="home")
+        first = common.stamp(self.now)
+        self.assertEqual(self.poll(1)["robot"]["posed"], [first, first])
+        self.say("alive")
+        self.assertEqual(self.poll(20)["robot"]["posed"], [first, first])          # still running, and it may have gone on
+        self.say("state", state="running", pose="home")
+        again = common.stamp(self.now)
+        self.assertEqual(self.poll(1)["robot"]["posed"], [first, again])
+        self.say("state", state="running", pose="bin")
+        self.assertNotIn(first, self.poll(1)["robot"]["posed"])
+        self.say("state", state="running")
+        self.assertIsNone(self.poll(1)["robot"]["posed"])
+        for behind in (20, 42):                              # the robot's clock is behind, and when it stood there is said by this one
+            self.setUp()
+            for _ in range(12):
+                self.say("state", state="running", pose="home", ago=behind)
+                posed = self.poll(5)["robot"]["posed"]
+            self.assertLess(common.since(posed[1], self.now), 10)
 
     def test_a_writer_is_only_missed_when_it_used_to_say_that_it_is_alive(self):
         self.say("state", state="running")
@@ -283,6 +320,36 @@ class Sources(unittest.TestCase):
         self.assertEqual(found["events"], [])
         self.assertIn("used for two attempts", found["problems"][0]["seen"])
 
+    def test_a_counter_that_begins_at_one_again_is_said(self):
+        self.put("line.csv", "Cycle,Time\n")
+        self.connect({"id": "line", "from": "table", "path": "line.csv", "columns": {"attempt": "Cycle", "ended": "Time"}})
+        def shift(units):
+            found = []
+            for number in range(units):
+                self.now += timedelta(seconds=60)
+                with (self.root / "line.csv").open("a") as out:
+                    out.write(f"{number},{common.stamp(self.now)}\n")
+                said = self.poll()
+                found += [one["seen"] for one in said["problems"]]
+                for one in said["events"]:                   # as work.log keeps them
+                    common.append(self.root / "watch" / "log" / f"{one['at'][:10]}.jsonl", one)
+            return found
+        self.assertEqual(shift(12), [])
+        self.now += timedelta(hours=8)
+        self.assertIn("The name 0 was used for two attempts, and only one of them is counted.", shift(3)[0])
+        self.memory["attempts"], self.memory["said"] = {}, {}                       # long since only in the log
+        self.assertIn("The name 0 was used for two attempts", shift(3)[0])
+        self.assertTrue(self.on("source_broken", "line"))    # a robot that works well, and not one unit of it counts
+        self.assertIn('"each_day": true', next(one["seen"] for one in self.signals() if one["part"] == "line" and one["on"]))
+        self.assertIsNot(self.on("no_work_done"), True)
+        self.connect({"id": "line", "from": "table", "path": "line.csv", "each_day": True, "columns": {"attempt": "Cycle", "ended": "Time"}})
+        self.now += timedelta(days=1)
+        self.assertEqual(shift(3), [])                       # with the date in front each name is its own
+        self.assertFalse(self.on("source_broken", "line"))
+        self.assertIn(f"{self.now.astimezone():%Y-%m-%d}-2", self.memory["attempts"])
+        with self.assertRaisesRegex(ValueError, "a line for each finished attempt"):
+            self.connect({"id": "line", "from": "table", "path": "line.csv", "each_day": True, "columns": {"attempt": "Cycle", "event": "What", "at": "Time"}})
+
     def cycle(self, name, took=30, rest=10):
         self.say("start", attempt=name)
         self.now += timedelta(seconds=took)
@@ -330,6 +397,23 @@ class Sources(unittest.TestCase):
         self.reading = {"state": "running", "says": "It is working."}
         self.poll()
         self.assertEqual(self.on("no_work_done"), False)                           # the break before does not count against it
+
+    def test_trouble_that_goes_on_is_seen_again_and_not_only_when_it_began(self):
+        """Or it would never lie after a fix that somebody reported, and nobody would be called again."""
+        for number in range(6):
+            self.cycle(f"r{number}")
+        self.say("start", attempt="r9")
+        self.say("state", state="running")
+        for _ in range(8):
+            self.poll(60)
+            self.say("state", state="running")
+        said = self.now
+        for _ in range(5):
+            self.poll(60)
+            self.say("state", state="running")
+        for kind in ("attempt_stuck", "no_work_done"):
+            one, = [one for one in self.signals() if one["kind"] == kind]
+            self.assertTrue(one["on"] and one["at"] > common.stamp(said), one)
 
     def test_happenings_are_repeated_for_a_while_and_never_taken_back(self):
         self.arm()
@@ -391,6 +475,42 @@ class Sources(unittest.TestCase):
         self.poll()
         self.assertEqual(self.on("clock_wrong"), True)
 
+    def test_a_robot_whose_clock_is_behind_is_still_heard(self):
+        for ago in (45, 120, 26 * 3600):
+            with self.subTest(ago):
+                self.setUp()
+                self.say("alive", ago=ago)
+                self.poll()
+                for _ in range(4):
+                    self.say("state", state="fault", reason="protective_stop", ago=ago)
+                    self.poll(30)
+                self.assertEqual((self.on("robot_stopped"), self.on("clock_wrong")), (True, True if ago > 60 else "absent"))
+                self.say("problem", kind="collision", ago=ago)
+                self.poll()
+                self.assertEqual(self.on("collision"), True)
+
+    def test_a_file_that_is_replaced_is_no_news(self):
+        self.say("state", state="fault", ago=9)
+        self.poll()
+        self.say("alive")
+        self.poll()
+        self.put("outbox/robot.jsonl", "".join(json.dumps(one) + "\n" for one in (
+            {"at": common.stamp(self.now - timedelta(days=3)), "event": "problem", "kind": "collision"},
+            {"at": common.stamp(self.now - timedelta(days=3)), "event": "state", "state": "fault"})))
+        self.poll()
+        self.assertEqual((self.on("collision"), self.on("robot_stopped"), self.on("clock_wrong")), ("absent", None, "absent"))
+
+    def test_a_line_cannot_come_from_the_future(self):
+        """A minute or two ahead is enough for a unit's pictures to be taken when the next one is on the bench."""
+        self.say("alive", ago=-90)
+        self.poll()
+        self.say("end", attempt="r1", ago=-90)
+        event, = self.poll()["events"]
+        self.assertEqual((event["at"], self.on("clock_wrong")), (common.stamp(self.now), True))
+        self.say("end", attempt="r2", ago=-9)
+        event, = self.poll()["events"]
+        self.assertEqual((event["at"], self.on("clock_wrong")), (common.stamp(self.now), "absent"))
+
     def test_a_writer_that_is_wrong_every_time_is_a_broken_source(self):
         self.put("outbox/robot.jsonl", "state=running\n" * 2)
         self.poll()
@@ -402,6 +522,19 @@ class Sources(unittest.TestCase):
         self.say("alive")
         self.poll()
         self.assertEqual(self.on("source_broken", "outbox/robot"), False)
+
+    def test_a_stop_holds_no_work_from_before_the_last_sign_that_all_was_well(self):
+        """Many programs write "running" once, when the shift begins, and from then on only that they are alive."""
+        self.say("state", state="running")
+        for _ in range(6):
+            self.poll(60)
+            self.say("alive")
+        well = common.stamp(self.now)
+        self.poll(20)
+        self.say("state", state="fault", reason="protective_stop")
+        self.poll()
+        one = next(one for one in self.signals() if one["kind"] == "robot_stopped" and one["on"])
+        self.assertEqual(one["last_good"], well)
 
     # ---- the list
 
@@ -441,6 +574,67 @@ class Sources(unittest.TestCase):
             on = [one["on"] for one in sources.signals(self.memory, self.now) if one["kind"] == "no_work_done"]
             self.assertEqual(bool(on and on[0]), expected, seconds)
 
+    def two_robots(self, minutes, fast=True, slow=True):
+        """One needs 10 seconds and says what it does, the other 6 minutes and says nothing. What was on in between."""
+        on = set()
+        for _ in range(minutes * 4):
+            self.now += timedelta(seconds=15)
+            count = int((self.now - NOW).total_seconds() / 15)
+            self.say("state", writer="fast", state="running" if fast is not None else "idle")
+            self.say("state", writer="other", state="running")
+            if fast:
+                self.say("start", writer="fast", attempt=f"f{count}", ago=12)
+                self.say("end", writer="fast", attempt=f"f{count}", ago=2)
+            if slow and count % 24 == 0:
+                self.say("end", writer="slow", attempt=f"s{count - 24}")
+                self.say("start", writer="slow", attempt=f"s{count}")
+            self.poll(0)
+            on |= {one["kind"] for one in self.signals() if one["on"]}
+        return on
+
+    def test_two_robots_are_measured_each_by_its_own_time(self):
+        self.poll()
+        self.assertEqual(self.two_robots(45), set())
+        self.assertEqual(self.two_robots(20, fast=None), set())                    # one rests, and the other goes on
+        self.assertEqual(self.two_robots(1), set())
+        self.assertEqual(self.two_robots(5, fast=False), {"no_work_done"})         # it says that it works, and finishes nothing
+        self.assertEqual(self.two_robots(20, slow=False), {"attempt_stuck"})
+
+    def test_units_that_are_written_down_in_one_go_are_not_missed_before(self):
+        self.arm()
+        self.put("line.csv", "Cycle,Time\n")
+        self.connect({"id": "arm", "from": "ur", "host": "192.168.0.10"},
+                     {"id": "line", "from": "table", "path": "line.csv", "columns": {"attempt": "Cycle", "ended": "Time"}})
+        self.reading = {"state": "running", "says": "It is working."}
+        def shift(day, units=60):
+            seen, rows = set(), []
+            for number in range(units):
+                self.poll(60)
+                rows.append(f"{day}-{number},{common.stamp(self.now)}\n")
+                seen.add(self.on("no_work_done"))
+            with (self.root / "line.csv").open("a") as out:
+                out.writelines(rows)
+            self.assertEqual(len(self.poll()["events"]), units)
+            return seen
+        self.assertEqual(shift(1), {None})
+        self.assertEqual(shift(2), {False, None})
+        for _ in range(3):                                                         # and now each at once
+            shift(self.now, 1)
+        self.poll(400)
+        self.assertEqual(self.on("no_work_done"), True)
+
+    def test_a_log_in_the_time_of_another_country_is_said(self):
+        self.put("line.csv", "Cycle,Time\n")
+        self.connect({"id": "line", "from": "table", "path": "line.csv", "columns": {"attempt": "Cycle", "ended": "Time"}})
+        self.now += timedelta(hours=3)
+        for late, expected in ((3600, True), (5, "absent"), (900, "absent")):
+            for number in range(5):
+                self.poll(60)
+                with (self.root / "line.csv").open("a") as out:
+                    out.write(f"{late}-{number},{common.stamp(self.now - timedelta(seconds=late))}\n")
+                self.poll()
+            self.assertEqual(self.on("clock_wrong", "line"), expected, late)
+
     def test_the_list_is_checked_with_what_to_change(self):
         (self.root / "runs").mkdir()
         runs = {"id": "a", "from": "runs", "path": "runs"}
@@ -469,6 +663,15 @@ class Sources(unittest.TestCase):
         (self.root / "watch" / "sources.json").unlink()                            # gone is not the same as empty
         self.poll()
         self.assertEqual((len(self.asked), self.on("source_broken", "sources.json")), (4, True))
+        self.put("watch/sources.json", [{"id": "arm", "from": "ur"}, {"id": "press", "from": "ur", "host": "192.168.0.11"}])
+        self.poll()                                          # one wrong entry stops no other, and the one from before is read in its place
+        self.assertEqual(([one for one, _ in self.asked[4:]], self.on("source_broken", "sources.json")), (["arm", "press"], True))
+        def newer(one):
+            if one["id"] == "arm":
+                raise ValueError("this page may move something")
+        with patch.object(sources._robots(), "check", newer):          # what was right before and is refused by now is not read on
+            self.poll()
+        self.assertEqual([one for one, _ in self.asked[6:]], ["press"])
         self.connect()
         self.poll()
         self.assertEqual((self.on("source_broken", "sources.json"), self.on("robot_silent")), (False, "absent"))
@@ -511,6 +714,28 @@ class Sources(unittest.TestCase):
         stuck.set()
         self.assertEqual(self.poll()["problems"], [])
 
+    def test_a_network_folder_that_answers_late_is_read_all_the_same(self):
+        self.poll()
+        self.connect({"id": "a", "from": "runs", "path": "."})
+        found, look, waits = [{"at": common.stamp(self.now), "event": "end", "attempt": "r1"}], sources._look, []
+        def read(path, source, mine, after, now):
+            time.sleep(0.3)
+            mine["looks"] = mine.get("looks", 0) + 1
+            return found, []
+        def quick(*given):
+            begun = time.monotonic()
+            try:
+                return look(*given, patience=0.2)
+            finally:
+                waits.append(time.monotonic() - begun > 0.1)
+        with patch.dict(sources.ADAPTERS, {"runs": (read, True, ())}), patch("sources._look", quick):
+            self.assertEqual((self.poll()["events"], self.memory["sources"]["a"]["failed"]), ([], 1))
+            time.sleep(0.4)
+            self.assertEqual(self.names(self.poll()), [("end", "r1", None)])
+            self.assertEqual((self.memory["sources"]["a"]["read"], self.memory["sources"]["a"]["failed"]), ({"looks": 1}, 0))
+            self.poll()
+        self.assertEqual(waits, [True, False, False])        # and holds up the turn only the first time
+
     # ---- what robot software saves
 
     def names(self, found):
@@ -526,15 +751,16 @@ class Sources(unittest.TestCase):
         info("old", 51, 15300)
         found = self.poll()["events"]
         self.assertEqual([(one["event"], one["attempt"], one["at"][11:19], one["clock"], one["by"]) for one in found],
-                         [("start", "old-episode-50", "02:00:55", "station", "pick"), ("end", "old-episode-50", "02:01:05", "station", "pick")])
+                         [("start", "pick-old-episode-50", "02:00:55", "station", "pick"),
+                          ("end", "pick-old-episode-50", "02:01:05", "station", "pick")])
         info("new", 0, 0)
         self.poll()
         self.put("data/new/meta/info.json", '{"fps": 30, "total_epi')              # caught while it is being rewritten
         self.assertEqual((self.poll()["problems"], self.on("source_broken", "pick")), ([], None))
         info("new", 2, 600)
-        self.assertEqual(self.names(self.poll()), [("end", "new-episode-0", None), ("end", "new-episode-1", None)])
+        self.assertEqual(self.names(self.poll()), [("end", "pick-new-episode-0", None), ("end", "pick-new-episode-1", None)])
         info("new", 1, 300)                                                        # the folder was wiped and recorded again
-        self.assertEqual(self.names(self.poll())[-1], ("end", "new-again-2-episode-0", None))
+        self.assertEqual(self.names(self.poll())[-1], ("end", "pick-new-again-2-episode-0", None))
         info("new", 10**12, 10**15)                                                # a damaged number must not keep us busy all night
         self.assertEqual(self.poll()["events"], [])
         info("theirs", 206, 9000)
@@ -542,6 +768,24 @@ class Sources(unittest.TestCase):
         found = self.poll()
         self.assertEqual(found["events"], [])
         self.assertIn("was downloaded", found["problems"][0]["seen"])
+
+    def test_an_edited_or_copied_lerobot_set_is_no_new_work(self):
+        def info(name, count, ago=0):
+            self.put(f"data/{name}/meta/info.json", {"fps": 30, "total_episodes": count, "total_frames": count * 900}, ago)
+        info("pack", 50)
+        self.connect({"id": "pick", "from": "lerobot", "path": "data"})
+        self.poll()
+        info("pack", 49)                                                           # its own tool took one out, and left the old set there
+        info("pack_old", 50, ago=600)
+        found = self.poll()
+        self.assertEqual(found["events"], [])
+        self.assertIn("pack was downloaded, copied or edited with its 49 episodes", found["problems"][0]["seen"])
+        info("pack", 50)
+        self.assertEqual(self.names(self.poll(30))[-1], ("end", "pick-pack-again-2-episode-49", None))         # a name of its own
+        info("copied", 50, ago=600)                                                # while this computer was off
+        self.assertEqual(self.poll(7200)["events"], [])
+        info("tonight", 20)                                                        # recorded while this computer was off
+        self.assertEqual(len(self.poll(7200)["events"]), 20)
 
     def test_runs_as_monitor_py_reads_them(self):
         (self.root / "runs").mkdir()
@@ -670,6 +914,49 @@ class Sources(unittest.TestCase):
             out.writelines(f"{local()};{n};odd{n};\n" for n in range(100, 120))
         self.assertLessEqual(len(self.poll()["problems"]), 5)                      # twenty odd words do not become twenty messages
 
+    def test_a_table_that_is_written_anew_loses_nothing_and_says_nothing_twice(self):
+        """attempts.csv is replaced whole (MONITOR.md), and a row may be there before its attempt has an end."""
+        rows, found, heads = [], [], ",".join(["attempt", "started", "ended"] + [f"torque_of_screw_{n}" for n in range(20)])
+        self.poll()
+        def look(seconds):
+            self.put("attempts.csv", "\n".join([heads] + [",".join(row) for row in rows]) + "\n")
+            self.now += timedelta(seconds=seconds - 5)
+            events = self.poll()["events"]
+            found.extend((one["event"], one["attempt"]) for one in events)
+            for one in events:                                                     # as work.log keeps them
+                common.append(self.root / "watch" / "log" / f"{one['at'][:10]}.jsonl", one)
+        for number in range(12):
+            rows.append([f"r{number}", common.stamp(self.now), ""])
+            look(20)
+            rows[-1][2] = common.stamp(self.now)
+            look(40)
+            self.memory["attempts"].pop(f"r{number - 7}", None)                    # long since only in the log
+        self.assertEqual(found, [(event, f"r{number}") for number in range(12) for event in ("start", "end")])
+        rows[:] = [[f"x{number}", common.stamp(self.now), common.stamp(self.now)] for number in range(40)]         # and longer than before
+        look(600)
+        self.assertEqual(len([one for one in found if one[0] == "end"]), 52)
+        rows.append(["last", common.stamp(self.now), ""])
+        look(20)
+        look(1200)
+        self.assertEqual(self.on("attempt_stuck", "attempts.csv"), True)
+
+    def test_a_table_of_states_that_is_written_anew_does_not_fill_the_disk(self):
+        """The end of a line is filled in when the next state begins, so the whole file is new each time, with all its old lines."""
+        self.put("states.csv", "Start,End,State\n")
+        self.connect({"id": "plc", "from": "table", "path": "states.csv", "columns": {"at": "Start", "state": "State"}})
+        rows, taken = [], []
+        for number in range(40):
+            rows += [[common.stamp(self.now), "", "running" if number % 2 else "idle"]]
+            rows[-2:-1] = [[one[0], common.stamp(self.now), one[2]] for one in rows[-2:-1]]
+            self.put("states.csv", "Start,End,State\n" + "".join(",".join(row) + "\n" for row in rows))
+            taken += [(one["at"], one["state"]) for one in self.poll(60)["events"]]
+        self.assertEqual(taken, [(row[0], row[2]) for row in rows])
+        rows += [[common.stamp(self.now), "", "running"], [common.stamp(self.now), "", "fault"]]           # two within one second
+        for _ in range(3):
+            self.put("states.csv", "Start,End,State\n" + "".join(",".join(row) + "\n" for row in rows))
+            self.assertEqual(self.poll()["robot"]["state"], "fault")
+            rows[-1][1] += "."
+
     def test_a_table_of_states_in_json_lines(self):
         self.put("state.jsonl", "")
         self.connect({"id": "plc", "from": "table", "path": "state.jsonl", "columns": {"at": "t", "state": "s", "code": "alarm"},
@@ -691,7 +978,9 @@ class Sources(unittest.TestCase):
         self.put("cycles.csv", "Time,Cycle\n2026-12-24T01:00:00Z,7\n")
         table = {"id": "t", "from": "table", "path": "cycles.csv", "columns": {"attempt": "Cycle", "ended": "Time"}}
         found = sources.test(table, NOW, self.root)
-        self.assertEqual((found["ok"], found["says"], found["sample"]["attempt"]), (True, "Found 1 finished attempt, the last one 7.", "7"))
+        self.assertEqual((found["ok"], found["sample"]["attempt"]), (True, "7"))
+        self.assertRegex(found["says"], r"^Found 1 finished attempt, the last one 7\. It ended 2\d December \d\d:00, 1 h ago\.$")
+        self.assertIn("still to come", sources.test(table, NOW - timedelta(hours=2), self.root)["says"])
         found = sources.test({**table, "columns": {"attempt": "Number", "ended": "Time"}}, NOW, self.root)
         self.assertEqual((found["ok"], found["says"]), (False, "the log has no column called Number. It has: Time, Cycle"))
 

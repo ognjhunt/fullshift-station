@@ -14,6 +14,7 @@ from pathlib import Path
 
 import common
 from common import moment, stamp
+from incidents import spells
 from kinds import KINDS
 
 # "idle" stays "idle" until something shows why: a robot that stands still beside waiting goods is not waiting for the site.
@@ -49,8 +50,20 @@ MEASURES = {
 # ------------------------------------------------------------------------------------------------ the log of the day
 
 def log(root, events, now):
-    """Keep what the sources said, one file per UTC day. Everything below is worked out from this, and it stays on this computer."""
+    """Keep what the sources said, one file per UTC day. Everything below is worked out from this, and it stays on this computer.
+
+    Some software repeats itself every second. Of the same word again and again within one look only the first is kept, and of a number
+    only the newest and what was over its limit: a year of the rest would fill the disk."""
+    said, newest = {}, {(one.get("by"), one.get("name"), one.get("camera")): one for one in events if one.get("event") == "measure"}
     for one in events:
+        if one.get("event") == "state":
+            word = [one.get(key) for key in ("state", "reason", "code")]
+            if said.get(one.get("by")) == word:
+                continue
+            said[one.get("by")] = word
+        elif one.get("event") == "measure" and one is not newest[one.get("by"), one.get("name"), one.get("camera")] and (
+                one.get("limit") is None or one["value"] <= one["limit"]):
+            continue
         at = one.get("at") or stamp(now)
         common.append(Path(root) / "watch" / "log" / f"{moment(at):%Y-%m-%d}.jsonl", dict(one, at=stamp(moment(at)), read=stamp(now)))
 
@@ -124,7 +137,7 @@ def sides(incidents, start, end, planned=()):
         if name == "planned":
             mine = list(planned)
         else:
-            mine = [(moment(one["opened"]), moment(one["closed"]) if one["closed"] else end) for one in incidents
+            mine = [spell for one in incidents for spell in spells(one, end)
                     if one["level"] in ("danger", "now") and one["why"] != "false alarm" and stops_work(one["kind"])
                     and ((one["kind"] in kinds) if kinds else one["kind"] not in SITE + ROBOT)]
         mine = merged([(max(a, first), min(b, last)) for a, b in mine for first, last in left])
@@ -147,20 +160,28 @@ def stops_work(kind):
 # ------------------------------------------------------------------------------------------------ units and help
 
 def helped(events, start, end):
-    """Stretches of help that touch this time: [(from, until, "remote" or "at the robot")]. Help that never ended lasts to the end."""
-    out, open_at = [], None
+    """Stretches of help that touch this time: [(from, until, "remote" or "at the robot")]. Help that never ended lasts to the end.
+
+    Each writer is followed apart: a hand at the robot is still there when somebody far away lets go.
+    """
+    out, going = [], {}
     for one in events:
         if one.get("event") != "help":
             continue
-        at = moment(one["at"])
-        if one.get("on") and open_at is None:
-            open_at = (at, "at the robot" if one.get("where") == "at the robot" else "remote" if one.get("where") == "remote" else "not said")
-        elif not one.get("on") and open_at is not None:
-            out.append((open_at[0], at, open_at[1]))
-            open_at = None
-    if open_at:
-        out.append((open_at[0], end, open_at[1]))
-    return [one for one in out if one[0] < end and one[1] > start]
+        at, by = moment(one["at"]), one.get("by")
+        if one.get("on") and by not in going:
+            going[by] = (at, "at the robot" if one.get("where") == "at the robot" else "remote" if one.get("where") == "remote" else "not said")
+        elif not one.get("on") and by in going:
+            began, where = going.pop(by)
+            out.append((began, at, where))
+    out += [(began, end, where) for began, where in going.values()]
+    return sorted(one for one in out if one[0] < end and one[1] > start)
+
+
+def still_helped(root, start):
+    """The help that robot software began in the day before this moment and has not ended: the shift begins with somebody helping."""
+    last = {one.get("by"): one for one in logged(root, start - timedelta(days=1), start) if one.get("event") == "help"}
+    return [one for one in last.values() if one.get("on")]
 
 
 def outcome(result, started, ended, help_, by_person=False, held=False):
@@ -198,7 +219,7 @@ def middle(values):
 
 
 def shift(start, end, now, samples, units, events, incidents, planned=(), help_known=False, needed=None):
-    """The facts of one shift. `units` is [{"result","started","ended","by_person","held"}], `samples` is [(when, state)].
+    """The facts of one shift. `units` is [{"result","started","ended","by_person","held","disputed"}], `samples` is [(when, state)].
 
     `help_known` is true only when something that records help was running, or a person confirmed it for this shift. A robot
     that reports "running" says nothing about who was helping it. `needed` is how many units the site wanted.
@@ -214,21 +235,24 @@ def shift(start, end, now, samples, units, events, incidents, planned=(), help_k
     ends = sorted(one["ended"] for one in units if one.get("ended"))
     for one in units:
         began = one.get("started") or one.get("ended") and max((at for at in ends if at < one["ended"]), default=start)
-        counts[outcome(one["result"], began, one.get("ended"), help_, one.get("by_person"), one.get("held"))] += 1
+        counts[outcome(one["result"], began, one.get("ended"), help_, one.get("by_person"), one.get("held") or one.get("disputed"))] += 1
         held += bool(one.get("held"))
     touching = [one for one in incidents if one["why"] != "false alarm" and moment(one["opened"]) < until
                 and (not one["closed"] or moment(one["closed"]) > start)]
     hands = [one for one in touching if one["help"] == "at the robot" and moment(one["opened"]) >= start]
     afar = [one for one in touching if one["help"] == "remote" and moment(one["opened"]) >= start]
     # Help the sources saw that belongs to no incident is one time each as well.
-    covered = [(moment(one["opened"]), moment(one["closed"]) if one["closed"] else until) for one in hands + afar]
+    covered = [spell for one in hands + afar for spell in spells(one, until)]
     loose = [one for one in help_ if one[0] >= start and not any(first <= one[1] and one[0] <= last for first, last in covered)]
-    took = lambda where: int(sum((min(b, until) - max(a, start)).total_seconds() for a, b, place in help_ if place == where))
+    # The robot's software and the person themselves may both have written down the same help. It was given once.
+    loose = [(first, last, place) for place in dict.fromkeys(one[2] for one in loose)
+             for first, last in merged([(a, b) for a, b, where in loose if where == place])]
+    took = lambda where: int(overlap([(a, b) for a, b, place in help_ if place == where], start, until))
     stepped = {"at the robot": len(hands) + sum(where == "at the robot" for _, _, where in loose),
                "from afar": len(afar) + sum(where == "remote" for _, _, where in loose),
                "not said where": sum(where == "not said" for _, _, where in loose),
                "seconds": {"at the robot": took("at the robot"), "from afar": took("remote"), "not said where": took("not said")}}
-    site_waits = [(moment(one["opened"]), moment(one["closed"]) if one["closed"] else until) for one in touching if one["kind"] in WAITS]
+    site_waits = [spell for one in touching if one["kind"] in WAITS for spell in spells(one, until)]
     waited = min(seconds["idle"], int(sum(overlap(site_waits, a, b) for a, b, state in
                                           spans([(at, WORDS.get(state, "not known")) for at, state in samples], start, until) if state == "idle")))
     seconds.update({"idle": seconds["idle"] - waited, "waiting for the site": seconds["waiting for the site"] + waited})
@@ -245,8 +269,9 @@ def shift(start, end, now, samples, units, events, incidents, planned=(), help_k
         unsure.append(f"the robot worked for {common.spoken(seconds['working'])} and no unit was written down, so what it made is not known")
     if not help_known:
         unsure.append("nothing here records help, so units done alone cannot be told from units with help")
-    back = [(moment(one["closed"]) - moment(one["opened"])).total_seconds() for one in touching
-            if one["closed"] and stops_work(one["kind"]) and not (one["why"] or "").startswith("part of ")]      # that was not over: it went on under another name
+    # "part of" another one was not over: it went on under another name.
+    back = [(last - first).total_seconds() for one in touching if stops_work(one["kind"]) and not (one["why"] or "").startswith("part of ")
+            for first, last in spells(one, until)[:None if one["closed"] else -1] if last > start]
     hours = (whole - planned_s) / 3600
     return {
         "from": stamp(start), "until": stamp(until), "seconds": seconds, "units": counts, "held": held, "needed": needed,

@@ -128,6 +128,30 @@ class Files(unittest.TestCase):
         self.assertEqual(len(common.words("long " * 100)), 300)
         self.assertEqual(common.words(None), "None")
 
+    def test_what_can_be_somebodys_name(self):
+        for by in ("Ana Silva", "Li", "Will Person", "Ela", "Nadia"):
+            self.assertTrue(common.is_person(by), by)
+        for by in ("--by", "-Ana", "FIRST LAST", "THEIR-NAME", "WHO", "el operador", "la persona", "Nadie", "agente", "asistente",
+                   "Claude", "", None):
+            self.assertFalse(common.is_person(by), by)
+
+    def test_a_file_from_powershell_can_be_read(self):
+        for coding in ("utf-8", "utf-8-sig", "utf-16"):
+            self.assertEqual(common.typed('{"name": "Jos\u00e9"}'.encode(coding)), '{"name": "Jos\u00e9"}')
+
+    def test_only_one_program_at_a_time_changes_the_settings(self):
+        with tempfile.TemporaryDirectory() as root:
+            with common.changing(root), common.changing(root):                       # one inside the other is one program
+                with self.assertRaises(BlockingIOError):
+                    common.locked(Path(root) / "watch" / "settings.lock")
+            common.locked(Path(root) / "watch" / "settings.lock").close()
+            other = common.locked(Path(root) / "watch" / "settings.lock")
+            with self.assertRaisesRegex(ValueError, "Another program"), common.changing(root, wait=0.1):
+                self.fail("two at once")
+            other.close()
+            with common.changing(root):
+                pass
+
     def test_a_name_can_never_lead_out_of_its_folder(self):
         self.assertEqual(common.plain_id("20261224-0214-jam-2"), "20261224-0214-jam-2")
         for name in ("..", "../x", "a/b", "a\\b", "", "-x", "a b", "x" * 61, None, "a\n"):

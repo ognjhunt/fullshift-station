@@ -28,6 +28,8 @@
 `station` and `record` read JSON from the file, or from standard input. SKILL.md shows the shape.
 Python standard library only. Nothing here can move, stop, start or reset a robot.
 """
+import contextlib
+import gc
 import hashlib
 import html
 import json
@@ -37,9 +39,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+import common
 
 HOME = Path(globals().get("STATION_DATA_ROOT") or os.environ.get("FULLSHIFT_HOME") or Path(__file__).resolve().parent)
 RECORDS = HOME / "records"
@@ -69,19 +75,22 @@ def slug(text):
     return re.sub(r"[^A-Za-z0-9]+", "-", str(text)).strip("-") or "x"
 
 
-def fresh(path):
-    """The path itself, or the same name with -2, -3 … when it is taken."""
+def new_folder(path):
+    """Make this folder, or the same name with -2, -3 … when it is taken. Two programs may save in the same second: each gets its own."""
     choice, count = path, 1
-    while choice.exists():
-        count += 1
-        choice = path.with_name(f"{path.stem}-{count}{path.suffix}")
-    return choice
+    while True:
+        try:
+            choice.mkdir(parents=True)
+            return choice
+        except FileExistsError:
+            count += 1
+            choice = path.with_name(f"{path.name}-{count}")
 
 
 def said(words):
-    # Read as UTF-8 whatever this computer's own text encoding is.
+    import common                                            # it reads the same text whatever this computer's own encoding is
     try:
-        text = Path(words[0]).read_text(encoding="utf-8-sig") if words else sys.stdin.buffer.read().decode("utf-8")
+        text = common.typed(Path(words[0]).read_bytes() if words else sys.stdin.buffer.read())
     except UnicodeDecodeError:
         stop("that is not plain text. Save it as UTF-8.")
     except OSError as problem:
@@ -95,18 +104,68 @@ def said(words):
     return value
 
 
+def put(path, text):
+    """All of it or nothing. A power cut or a full disk in the middle costs this save, and never what was there before."""
+    part = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.part")
+    try:
+        with part.open("w", encoding="utf-8") as file:
+            file.write(text)
+            file.flush()
+            os.fsync(file.fileno())
+        for tries in range(5):
+            try:
+                os.replace(part, path)
+                break
+            except PermissionError:                          # Windows, while somebody is reading it
+                if tries == 4:
+                    raise
+                time.sleep(0.1)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            part.unlink()
+        raise
+
+
 def save(path, value):
-    path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    put(path, json.dumps(value, indent=2, ensure_ascii=False) + "\n")
 
 
+@contextlib.contextmanager
+def saving(folder):
+    """What a save that fails has put in its folder goes with it: pictures without an answer only fill the disk."""
+    try:
+        yield
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+
+
+SITE_LIST = "orders.csv"
 UNREADABLE = []         # saved files that could not be read this time: left out, and said so wherever the count is shown
+
+
+def misshapen(value):
+    """What the page and the count could not read in an answer or a look, in words, or None."""
+    for key, kind, what in (("pictures", list, 'a list with one { "when", "view", "path" } for each'),
+                            ("facts", dict, 'one { }, such as {"cubes at start": 5}'),
+                            *((key, (list, str), "a list of sentences") for key in ("because", "notes", "missing", "seen", "inferred"))):
+        given = value.get(key) or []
+        if given and not isinstance(given, kind) or key == "pictures" and not all(isinstance(one, dict) for one in given):
+            return f'"{key}" must be {what}.'
+    return None
 
 
 def read(path):
     """A saved record or look, or None when the file is damaged. A power cut in the middle of a save can leave one cut short."""
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(value, dict) and value.get("id"):
+        for key in ("because", "notes", "missing", "seen", "inferred") if isinstance(value, dict) else ():
+            if value.get(key) and not isinstance(value[key], (list, str)):
+                value[key] = [str(value[key])]               # an older Station took it like this, and the answer beside it still stands
+        if (isinstance(value, dict) and value.get("id") and not misshapen(value)
+                and all(isinstance(value.get(key) or {}, dict) for key in ("job", "decision"))):
+            if value.get("attempt") is not None:
+                value["attempt"] = str(value["attempt"]).strip()     # 12 and "12" are one unit
             return value
     except (OSError, ValueError, RecursionError):
         pass
@@ -116,9 +175,41 @@ def read(path):
     return None
 
 
+def damaged():
+    """The saved answers and looks that could not be read. The site's own list is not one of them: what it names waits by itself."""
+    return [name for name in UNREADABLE if not name.startswith(SITE_LIST)]
+
+
+def made_again(readable):
+    """A damaged answer or look is not missed any more once that attempt was checked, or the station looked at, again: the newer one stands.
+    A folder's name holds only the letters and digits of the attempt's name. Where two names share them, only the file itself can say
+    whose it was: no unit is ever lost without a word."""
+    newest, names = {}, {}
+    for name, one in readable.items():
+        when, _, what = name.removeprefix("station-").partition("-")
+        what = "a look" if name.startswith("station-") else what
+        newest[what] = max(when, newest.get(what, ""))
+        names.setdefault(what, set()).add(one.get("attempt"))
+    for path in damaged():
+        name = path.partition("/")[0]
+        when, _, what = name.removeprefix("station-").partition("-")
+        what = "a look" if name.startswith("station-") else what
+        if when < newest.get(what, ""):
+            try:
+                said = re.search(r'"attempt": ("(?:[^"\\]|\\.)*")', (RECORDS / path).read_text(encoding="utf-8", errors="replace"))
+                said = said and json.loads(said[1])
+            except (OSError, ValueError):
+                said = None
+            if what == "a look" or (said in names[what] if said else len(names[what]) == 1):
+                UNREADABLE.remove(path)
+
+
 def left_out():
-    return (f"Left out because the file is damaged and could not be read: {', '.join(sorted(UNREADABLE))}. "
-            "Check that attempt, or look at the station, again.")
+    lines = [name for name in UNREADABLE if name.startswith(SITE_LIST)]
+    return " ".join([f"Left out because the file is damaged and could not be read: {', '.join(sorted(damaged()))}. "
+                     "Check that attempt, or look at the station, again. If that is no longer possible, move its folder out of records: "
+                     "until then no report goes to the website."] * bool(damaged())
+                    + [f"The site's list cannot be read as it is. {'; '.join(lines)}. Export it again."] * bool(lines))
 
 
 def moment(text):
@@ -132,7 +223,7 @@ def jobs():
 
 
 def job_called(name):
-    if name not in jobs():
+    if not isinstance(name, str) or name not in jobs():
         stop(f"no job called {name!r} in {HOME / 'jobs'}. Jobs there: {', '.join(jobs()) or 'none yet'}")
     return {**json.loads(jobs()[name].read_text(encoding="utf-8")), "id": name}     # the file's name is the job's id
 
@@ -190,17 +281,19 @@ def other_proof(given):
 
 
 def station(look):
+    if misshapen(look):
+        stop(misshapen(look))
     job = job_called(look["job"]) if look.get("job") else None
     pictures = look.get("pictures") or []
     all_there(pictures)
     if look.get("ready") and not pictures and not other_proof(look):
         stop('"ready" needs a fresh picture from each camera the job relies on. Without one, say what is missing. A station with no camera '
              'says in "settled_by" how a unit is known to be good: ' + ", ".join(SETTLED_BY) + ".")
-    folder = fresh(RECORDS / f"station-{now():%Y%m%dT%H%M%SZ}")
-    folder.mkdir(parents=True)
-    kept, notes = keep(folder, pictures)
-    save(folder / "station.json", {**look, "id": folder.name, "recorded_utc": now().isoformat(timespec="milliseconds"),
-                                   "job": job, "pictures": kept, "notes": notes})
+    folder = new_folder(RECORDS / f"station-{now():%Y%m%dT%H%M%SZ}")
+    with saving(folder):
+        kept, notes = keep(folder, pictures)
+        save(folder / "station.json", {**look, "id": folder.name, "recorded_utc": now().isoformat(timespec="milliseconds"),
+                                       "job": job, "pictures": kept, "notes": notes})
     page()
     print(f"Saved {folder.name}.")
     for note in notes:
@@ -208,7 +301,52 @@ def station(look):
     print("Page:", HOME / "index.html")
 
 
-def record(finding):
+MONTH = timedelta(days=31)
+OTHER = timedelta(minutes=30)    # two ends of one name further apart than this are two units, or a time that was written down wrong
+
+
+def answers_of(attempt):
+    """Every saved answer about this attempt, whatever its job and kind."""
+    mine = re.compile(rf"\w+-{re.escape(slug(attempt))}(-\d+)?")
+    for name in (os.listdir(RECORDS) if attempt and RECORDS.is_dir() else ()):
+        one = read(RECORDS / name / "record.json") if mine.fullmatch(name) else None
+        if one and one.get("attempt") == attempt:
+            yield one
+
+
+def used_before(job, attempt, kind, new):
+    """Refuse a name that another unit had: saved as one unit, the earlier of the two would vanish from the count. Where one of them has
+    no time, whoever saves it is asked too: only they can say whether it is the same unit."""
+    def when(one):
+        with contextlib.suppress(ValueError):
+            return moment(happened(one)).astimezone(), len(happened(one).strip()) <= 10        # and is that only a day
+        return moment(one["recorded_utc"]).astimezone(), False
+    for one in answers_of(attempt):
+        if ((one.get("job") or {}).get("id"), kind_of(one)) == (job, kind):
+            (then, whole_day), (at, day_too) = when(one), when(new)
+            far = then.date() != at.date() if whole_day or day_too else abs(at - then) > OTHER
+            if far:
+                ended = happened(one).strip()
+                stop(f"attempt {attempt!r} already has an answer, for work that {f'ended {ended}' if ended[:1].isdigit() else 'has no time'}. "
+                     "Is this the same attempt, checked again? "
+                     f'Then add "same_attempt": true. If it is another one, give it a name that is never used again: put its date in front, '
+                     f"like {at:%Y-%m-%d}-{attempt}, or its time too.")
+
+
+def record(finding, show=True):
+    """Save one answer, and `show` it on the page. The watch leaves that for later: after a year it takes a few seconds.
+
+    With "unless_answered" it is only saved while nobody has said anything about this attempt since the day before it ended."""
+    if misshapen(finding):
+        stop(misshapen(finding))
+    attempt = str("" if finding.get("attempt") is None else finding["attempt"]).strip()
+    if not attempt:                                          # without one, every such answer would replace the one before
+        stop('"attempt" is the run\'s own name. When it has none, give the time it ended, such as "2026-12-19 10:15:38".')
+    if finding.get("unless_answered"):
+        ended = common.dated(finding.get("ended"))
+        if any(not ended or common.dated(one.get("recorded_utc")) is None or common.dated(one["recorded_utc"]) > ended - timedelta(days=1)
+               for one in answers_of(attempt)):
+            return
     job = job_called(finding.get("job"))
     verdict = finding.get("verdict")
     if verdict not in VERDICTS:
@@ -229,26 +367,27 @@ def record(finding):
             stop(f'"ended" is when the attempt ended, written like 2026-12-19T10:15:38, or "unknown" when the station\'s own '
                  f'records do not say. This was given: {ended!r}')
 
-    ends = {}                                                # end pictures already saved for other attempts
-    for one in everything()[0]:
-        if one.get("attempt") != finding.get("attempt"):
-            for picture in one.get("pictures") or []:
-                if picture.get("when") == "end":
-                    ends.setdefault(picture.get("sha256"), one.get("attempt"))
-    folder = fresh(RECORDS / f"{now():%Y%m%dT%H%M%SZ}-{slug(finding.get('attempt') or 'attempt')}")
-    folder.mkdir(parents=True)
-    kept, notes = keep(folder, pictures)
-    for picture in kept:                                     # one picture cannot show the end of two attempts
-        if picture.get("when") == "end" and picture["sha256"] in ends:
-            notes.append(f"The end {picture.get('view') or ''} picture is the same picture as one saved as the end of attempt "
-                         f"{ends[picture['sha256']]}.".replace("  ", " "))
-    save(folder / "record.json", {
-        "id": folder.name, "recorded_utc": now().isoformat(timespec="milliseconds"),
-        "job": job, "attempt": finding.get("attempt"), "kind": kind,
-        "source": finding.get("source"), "verdict": verdict, "because": finding.get("because") or [],
-        "ended": finding.get("ended"),
-        "ask": finding.get("ask"), "facts": finding.get("facts") or {}, "claimed": finding.get("claimed"),
-        "settled_by": finding.get("settled_by"), "reading": finding.get("reading"), "checked_by": finding.get("checked_by"), "pictures": kept, "notes": notes, "decision": None})
+    ends = {end: one.get("attempt") for one in answers(f"{now() - MONTH:%Y%m%d}").values() if one.get("attempt") != attempt
+            for end in one["ends"]}                          # the end pictures already saved for other attempts
+    folder = new_folder(RECORDS / f"{now():%Y%m%dT%H%M%SZ}-{slug(attempt)}")
+    with saving(folder):
+        kept, notes = keep(folder, pictures)
+        if not finding.get("same_attempt"):
+            used_before(job["id"], attempt, kind, {"ended": ended, "pictures": kept, "recorded_utc": now().isoformat(timespec="seconds")})
+        for picture in kept:                                 # one picture cannot show the end of two attempts
+            if picture.get("when") == "end" and picture["sha256"][:16] in ends:
+                notes.append(f"The end {picture.get('view') or ''} picture is the same picture as one saved as the end of attempt "
+                             f"{ends[picture['sha256'][:16]]}.".replace("  ", " "))
+        save(folder / "record.json", {
+            "id": folder.name, "recorded_utc": now().isoformat(timespec="milliseconds"),
+            "job": job, "attempt": attempt, "kind": kind,
+            "source": finding.get("source"), "verdict": verdict, "because": finding.get("because") or [],
+            "ended": finding.get("ended"),
+            "ask": finding.get("ask"), "facts": finding.get("facts") or {}, "claimed": finding.get("claimed"),
+            "settled_by": finding.get("settled_by"), "reading": finding.get("reading"), "checked_by": finding.get("checked_by"),
+            "pictures": kept, "notes": notes, "decision": None})
+    if not show:                                             # nor does it print: the watch has threads, and one window
+        return
     page()
     print(f"Saved {folder.name}: {verdict}.")
     for note in notes:
@@ -262,7 +401,8 @@ def decide(words, by="a person"):
     path = RECORDS / words[0] / "record.json"
     if re.search(r"[\\/:]|^\.", words[0]) or not path.is_file():
         names = sorted(p.parent.name for p in RECORDS.glob("*/record.json"))
-        stop(f"no record called {words[0]!r}. Records here: {', '.join(names) or 'none yet'}")
+        stop(f"no record called {words[0]!r}. Records here: {', '.join(names[-40:]) or 'none yet'}"
+             + (" and earlier ones" if len(names) > 40 else ""))
     saved = read(path)
     if saved is None:
         stop(f"{words[0]} could not be read: its file is damaged. Check that attempt again and decide on the new answer.")
@@ -287,8 +427,8 @@ def kind_of(saved):
 def happened(saved):
     """When the work was done: what the station's own record says if the agent gave it ("ended"), else the time of
     the end picture, else of the newest picture, else when it was checked."""
-    if saved.get("ended"):
-        return str(saved["ended"])
+    if saved.get("ended") or "happened" in saved:            # a brief one has worked it out already
+        return str(saved.get("ended") or saved["happened"])
     pictures = saved.get("pictures") or []
     times = ([p.get("file_time_utc") or "" for p in pictures if p.get("when") == "end"]
              or [p.get("file_time_utc") or "" for p in pictures])
@@ -306,57 +446,203 @@ def instant(saved):
 
 def day_of(saved):
     """The day the work was done, by this computer's clock."""
+    if "day" in saved:                                       # everything() has worked it out already
+        return saved["day"]
     try:
-        return moment(happened(saved)).astimezone().strftime("%Y-%m-%d")
+        return moment(happened(saved)).astimezone().date().isoformat()
     except ValueError:
         return "unknown day"
 
 
+def rests_on(saved):
+    """When the newest thing this answer rests on was seen: its newest picture, or the answer itself where something else settled it.
+    An answer that comes late is no better than its pictures. And a still that was cut out of a saved run shows what was there when the
+    run was made, whatever the time of its file: only pictures that are said to be live can be newer than the unit's own end."""
+    if "rests_on" in saved:
+        return saved["rests_on"]
+    recorded, ended = saved.get("recorded_utc") or "", instant(saved)
+    times = [one["file_time_utc"] for one in saved.get("pictures") or [] if one.get("file_time_utc")]
+    if saved.get("settled_by") or not times:
+        return recorded
+    return min(recorded, max(times), *([ended] if ended and "live" not in str(saved.get("source")).lower() else []))
+
+
+def brief(saved):
+    """What counting needs of one answer. Its words and its pictures stay in its own file."""
+    facts = saved.get("facts") if isinstance(saved.get("facts"), dict) else {}
+    out = {key: saved[key] for key in ("id", "recorded_utc", "attempt", "verdict", "ended", "decision") if saved.get(key) is not None}
+    return dict(out, job={key: (saved.get("job") or {}).get(key) for key in ("id", "title")}, kind=kind_of(saved),
+                nobody=saved.get("checked_by") == "nobody",
+                happened=happened(saved), rests_on=rests_on(saved),
+                ends=[str(one.get("sha256"))[:16] for one in saved.get("pictures") or [] if one.get("when") == "end"],
+                facts={key: facts[key] for key in ("order", "finished_by", "failure_category") if key in facts})
+
+
+# A kept day of another shape is made again. Give it another number when something in it, or on a day's page, comes to mean something else.
+SHAPE = [2, *brief({})]
+
+
+def answers(since=""):
+    """{record: its answer in brief}, always as the records are now. `since` (20261224) leaves out what was saved on earlier days.
+
+    Reading a year of them takes a minute, so what counting needs of a day that is over is kept in days/20261224.json. It is only a
+    shorter copy: every record it speaks of is looked at, and one that is new, gone or changed since is read again itself. The file can
+    be deleted at any time.
+    """
+    days, out, today = {}, {}, f"{now():%Y%m%d}"
+    for name in sorted(os.listdir(RECORDS)) if RECORDS.is_dir() else ():
+        if name[:8] >= since and not name.startswith("station-"):
+            days.setdefault(name[:8], []).append(name)
+    gc.disable()                                             # it would go through a year of answers again and again while they are read
+    try:
+        for day, names in days.items():
+            path, kept, found = HOME / "days" / f"{day}.json", {}, {}
+            over = day.isdigit() and day < today and not SHARED
+            if over:
+                with contextlib.suppress(OSError, ValueError, AttributeError, KeyError, TypeError):
+                    copy = common.read(path, {})
+                    kept = {name: one for name, one in copy["answers"].items() if one["mark"]} if copy.get("shape") == SHAPE else {}
+            for name in names:
+                try:
+                    stat = os.stat(f"{RECORDS}/{name}/record.json")
+                except OSError:                              # its pictures are being put there this moment, or it is no answer at all
+                    continue
+                mark, one = f"{stat.st_mtime_ns}-{stat.st_size}", kept.get(name)
+                if not one or one["mark"] != mark:
+                    one = read(RECORDS / name / "record.json")
+                    one = one and dict(brief(one), mark=mark)
+                if one:
+                    found[name] = one
+            if over and found != kept:
+                with contextlib.suppress(OSError):           # without it everything is only slower
+                    path.parent.mkdir(exist_ok=True)
+                    put(path, json.dumps({"shape": SHAPE, "answers": found}, ensure_ascii=False, separators=(",", ":")))
+            out.update(found)
+    finally:
+        gc.enable()
+    return out
+
+
+def whole(one):
+    """An answer with its words and its pictures, and the person's word that stands for it."""
+    return {**(read(RECORDS / one["id"] / "record.json") or one), "decision": one.get("decision")}
+
+
 def everything(since=""):
-    """All records newest first, and the names of the ones that stand: the newest answer per attempt, job and kind.
-    `since` (20261224T0400) leaves out older folders unread, for a watch that looks every few seconds."""
-    saved = sorted((one for one in map(read, (path for path in RECORDS.glob("*/record.json") if path.parent.name >= since)) if one),
-                   key=lambda r: (r.get("recorded_utc", ""), r.get("id", "")), reverse=True)
-    counts, decided = {}, {}
+    """All answers in brief, newest first, and the names of the ones that stand: the newest answer per attempt, job and kind.
+    One attempt is one kind of thing. When it was saved as work and as a rehearsal, with the same end, the newest word for it stands.
+    `since` (20261224T0400) leaves out older ones, for a watch that looks every few seconds."""
+    found = answers(since[:8])
+    made_again(found)
+    saved = sorted((one for name, one in found.items() if name >= since),
+                   key=lambda one: (one.get("recorded_utc", ""), one["id"]), reverse=True)
+    counts, decided, kinds = {}, {}, {}
+    looked = {one.get("attempt") for one in saved if not one["nobody"]}
     for one in saved:
-        key = ((one.get("job") or {}).get("id"), one.get("attempt"), kind_of(one))
+        one["day"] = day_of(one)
+        if one["nobody"] and one.get("attempt") in looked:   # "nobody has looked" is true until somebody has, whatever job they said it was
+            continue
+        key = (one["job"]["id"], one.get("attempt"), one["kind"])
+        newer = kinds.setdefault(key[:2], one)
+        # An agent's later word on what kind of thing it was does not undo a person's word that it counts either.
+        if (newer["kind"] != one["kind"] and key[1] and one.get("ended") and instant(newer) == instant(one) is not None
+                and not (one.get("decision") and not newer.get("decision"))):
+            continue
         counts.setdefault(key, one)
-        if one.get("decision"):
-            decided.setdefault(key, one["decision"])          # the newest word a person gave on this attempt
-    for key, one in counts.items():                           # a later check by the agent does not undo a person's word
-        if not one.get("decision") and key in decided:
-            one["decision"] = decided[key]
+        given = one.get("decision")
+        if given and (key not in decided or str(given.get("utc") or "") > str(decided[key].get("utc") or "")):
+            decided[key] = given                             # the newest word a person gave on this attempt, whichever answer they gave it on
+    for key, decision in decided.items():                    # a later check by the agent does not undo a person's word
+        counts[key]["decision"] = decision
     return saved, {one["id"] for one in counts.values()}
 
 
-def tally(only=None, under=None):
-    """Units of work per day and job. `only` picks the units; `under` files them all under one day, for a shift that
-    runs past midnight."""
+def gone(saved, counted, job):
+    """When the units ended that were saved as work of this job and are not counted there any more: checked again since, or no work after all."""
+    ends = (instant(one) for one in saved if one["id"] not in counted and kind_of(one) == "work" and one["job"]["id"] == job)
+    return [common.moment(at) for at in ends if at]
+
+
+def site_says():
+    """What the site's own list says of each attempt (monitor.site_list). What is wrong with that list is said wherever the count is."""
+    if not (HOME / SITE_LIST).is_file():
+        return {}
+    import monitor
+    said = monitor.site_list(HOME)
+    UNREADABLE.extend(line for line in (f"{SITE_LIST}: {one}" for one in said.odd) if line not in UNREADABLE)
+    return said
+
+
+def states(saved, counted):
+    """{record: (what it counts as, why it waits for a person or None)} for every answer that stands: delivered, not delivered or cannot
+    tell. The page, the count and the report to the website take it from here, so that a held unit is never "delivered" in one of them."""
+    if SHARED:                                               # the copy for the site holds no trouble and no names. summary() wrote this down
+        told = {(one["job"], one["attempt"], one["kind"]): (one["outcome"], one.get("waiting"))
+                for one in common.read(HOME / "summary.json", {}).get("attempts", [])}
+        return {one["id"]: told.get((one["job"]["id"], one.get("attempt"), one["kind"]), (outcome(one), None))
+                for one in saved if one["id"] in counted}
+    import incidents
+    stretches, receipts, near, out = incidents.held(HOME), site_says(), {}, {}
+
+    def day_from(day):
+        first = moment(day).astimezone(timezone.utc)
+        return incidents.touching(stretches, first, first + timedelta(hours=26))
+    for one in saved:
+        if one["id"] not in counted:
+            continue
+        said, day = outcome(one), one["day"]
+        if kind_of(one) != "work":
+            out[one["id"]] = (said, None)
+            continue
+        if day == "unknown day":                             # made before it was saved, and nobody knows how long before
+            day = moment(one["recorded_utc"]).astimezone().date().isoformat()
+        if day not in near:                                  # most days had no trouble, and their units need no second look
+            near[day] = day_from(day)
+        decided, ended = bool(one.get("decision")), near[day] and instant(one)
+        ended, answered = (common.moment(ended), common.dated(rests_on(one))) if ended else (None, None)
+        receipt = incidents.site_word(receipts, one.get("attempt"), one["facts"].get("order") or one.get("attempt"))
+        state = incidents.counts(near[day], ended, said, answered, decided, one["facts"].get("finished_by") == "person", receipt)
+        if state[0] != "cannot tell" and not decided and not receipt and near[day] and not ended:
+            state = "cannot tell", "Something was wrong that day, and nobody wrote down when this one ended"
+        out[one["id"]] = state
+    return out
+
+
+def standing():
+    """Everything that is counted, looked at once: all answers, the ones that stand, and what each of those counts as."""
     saved, counted = everything()
+    return saved, counted, states(saved, counted)
+
+
+def tally(only=None, under=None, found=None):
+    """Units of work per day and job. `only` picks the units; `under` files them all under one day, for a shift that
+    runs past midnight. `found` is standing(), for whoever has asked already."""
+    saved, counted, state = found or standing()
     days = {}
     for one in saved:
         if one["id"] not in counted or kind_of(one) != "work" or (only and not only(one)):
             continue
-        day, job = under or day_of(one), one.get("job") or {}
+        day, job, came = under or day_of(one), one["job"], state[one["id"]][0]
         row = days.setdefault((day, job.get("id")), {"day": day, "job": job.get("id"), "title": job.get("title"),
                                                     "attempts": 0, "delivered": 0, "not delivered": 0,
                                                     "waiting for a person": 0,
                                                     "checked from pictures": 0, "of those delivered": 0})
         row["attempts"] += 1
-        row[outcome(one) if outcome(one) in ("delivered", "not delivered") else "waiting for a person"] += 1
-        if outcome(one) in ("delivered", "not delivered"):     # what the agent itself could answer, whatever a person said after
-            seen = one.get("verdict") in ("delivered", "not delivered") and any(p.get("when") == "end" for p in one.get("pictures") or [])
+        row[came if came in ("delivered", "not delivered") else "waiting for a person"] += 1
+        if came in ("delivered", "not delivered"):           # what the agent itself could answer, whatever a person said after
+            seen = one.get("verdict") in ("delivered", "not delivered") and bool(one["ends"])
             row["checked from pictures"] += seen
             row["of those delivered"] += seen and one["verdict"] == "delivered"
     return sorted(days.values(), key=lambda row: (row["day"], row["job"] or ""), reverse=True)
 
 
 def checked():
-    saved, counted = everything()
+    saved, counted, state = standing()
     for one in saved:
         if one["id"] in counted:
-            print(f"{one.get('attempt')}  |  {kind_of(one)}  |  {(one.get('job') or {}).get('id')}  |  {outcome(one)}"
-                  f"{' (a person decided)' if one.get('decision') else ''}  |  {one['id']}")
+            came, why = state[one["id"]]
+            note = f" ({why})" if why else " (a person decided)" if one.get("decision") else ""
+            print(f"{one.get('attempt')}  |  {kind_of(one)}  |  {one['job']['id']}  |  {came}{note}  |  {one['id']}")
     if not saved:
         print("Nothing checked yet.")
 
@@ -442,7 +728,10 @@ def asks(value):
 
 
 def all_stations():
-    return [one for one in map(read, RECORDS.glob("station-*/station.json")) if one]
+    names = sorted(name for name in os.listdir(RECORDS) if name.startswith("station-")) if RECORDS.is_dir() else ()
+    looks = {name: read(RECORDS / name / "station.json") for name in names if (RECORDS / name / "station.json").exists()}
+    made_again({name: one for name, one in looks.items() if one})
+    return [one for one in looks.values() if one]
 
 
 def latest_station():
@@ -453,18 +742,19 @@ def latest_station():
 STEPS = (("set up", "Set up"), ("arm check", "Arm check"), ("rehearsal", "Rehearsal"), ("bad case", "Bad case"))
 
 
-def steps(look, camera=True):
+def steps(look, camera=True, found=None):
     """The four things a station does once before real work. Each is "done", "not yet", or what went wrong.
 
     Set up: the latest look says an attempt could start and be checked. Arm check: the latest one passed.
     Rehearsal: the newest rehearsal of this job was delivered. Bad case: the newest deliberately bad case was caught.
     """
     job = ((look or {}).get("job") or {}).get("id")
-    saved, counted = everything()
+    saved, counted = found or everything()
 
     def newest(kind):
         mine = [one for one in saved if one["id"] in counted and kind_of(one) == kind and (one.get("job") or {}).get("id") == job]
-        return outcome(mine[0]) if mine else None
+        # The bad case tests the check itself. A person who puts its answer right has not made it catch anything.
+        return (mine[0].get("verdict") if kind == "test" else outcome(mine[0])) if mine else None
 
     checks = sorted((one for one in all_stations() if isinstance(one.get("arm_check"), dict)),
                     key=lambda one: one.get("recorded_utc", ""))
@@ -517,9 +807,9 @@ def site_station():
 
 def summary():
     """What the operator may choose to send to the site: answers, reasons and the count. No pictures, no paths."""
-    saved, counted = everything()
+    saved, counted, state = standing()
     look = latest_station() or {}
-    progress = steps(look)
+    progress = steps(look, found=(saved, counted))
     out = {"made_utc": now().isoformat(timespec="seconds"),
            "station": {"name": look.get("name"), "job": (look.get("job") or {}).get("id"), "ready": look.get("ready"),
                        "steps": progress, "ready_for_work": all(state == "done" for state in progress.values()),
@@ -527,15 +817,15 @@ def summary():
                        "missing": look.get("missing") or [], "next": look.get("next"), "ask": asks(look.get("ask")),
                        "looked_at_utc": look.get("recorded_utc"),
                        "picture_sha256": [p["sha256"] for p in look.get("pictures") or []]},
-           "count": tally(), "could_not_be_read": sorted(UNREADABLE),
+           "count": tally(found=(saved, counted, state)), "could_not_be_read": sorted(UNREADABLE),
            "attempts": [{"attempt": one.get("attempt"), "kind": kind_of(one), "job": (one.get("job") or {}).get("id"),
-                         "outcome": outcome(one), "agent_said": one.get("verdict"),
+                         "outcome": state[one["id"]][0], "waiting": state[one["id"]][1], "agent_said": one.get("verdict"),
                          "decided_by_a_person": bool(one.get("decision")), "source": one.get("source"),
                          "happened": happened(one), "day": day_of(one), "happened_utc": instant(one),
                          "checked_utc": one.get("recorded_utc"),
                          "because": one.get("because") or [], "ask": asks(one.get("ask")), "notes": one.get("notes") or [],
                          "picture_sha256": [p["sha256"] for p in one.get("pictures") or []]}
-                        for one in saved if one["id"] in counted]}
+                        for one in (whole(each) for each in saved if each["id"] in counted)]}
     save(HOME / "summary.json", out)
     print(f"Wrote {HOME / 'summary.json'}: {len(out['attempts'])} attempts, no pictures and no file paths.")
 
@@ -585,14 +875,14 @@ def shots(folder, pictures, dated=True, up=""):
     return "".join(parts) + "</div>"
 
 
-def station_card():
+def station_card(found):
     look = latest_station()
     if not look:
         return '<section class="card"><h2>Station</h2><p class="quiet">Not looked at yet.</p></section>'
     job = look.get("job") or {}
     state, tone, progress = "", "", None
     if job and look.get("ready") is not None:
-        progress = steps(look)
+        progress = steps(look, found=found)
         failed = any(value not in ("done", "not yet", "waiting for a person") for value in progress.values())
         if all(value == "done" for value in progress.values()):
             state, tone = f'Ready for work: {job.get("title")}', " delivered"
@@ -632,8 +922,9 @@ def station_card():
     return "".join(parts)
 
 
-def attempt_card(saved, counts=True, up=""):
-    job, verdict, kind = saved.get("job") or {}, outcome(saved), kind_of(saved)
+def attempt_card(saved, state=None, up=""):
+    """One answer. `state` is what it counts as and why it waits (see states), or None when a later answer took its place."""
+    job, kind, counts, (verdict, waits) = saved.get("job") or {}, kind_of(saved), state is not None, state or (outcome(saved), None)
     shown, tone, label = VERDICTS.get(verdict, verdict), slug(verdict), ""
     if kind == "rehearsal":
         label = '<span class="tag">Rehearsal \u00b7 not counted as work</span>'
@@ -643,6 +934,8 @@ def attempt_card(saved, counts=True, up=""):
             shown, tone = "Bad case caught", "delivered"
         elif verdict == "delivered":
             shown, tone = "Bad case passed", "not-delivered"
+    if waits:
+        shown = "Waiting for a person"
     older = "" if counts else " older"
     parts = [f'<article class="card {tone}{older}"><div class="row"><span class="verdict">{e(shown)}</span>'
              f'<h3>{e(job.get("title") or job.get("id"))}</h3>{label}<span class="tag">{e(saved.get("source") or "")}</span></div>'
@@ -651,6 +944,10 @@ def attempt_card(saved, counts=True, up=""):
              + f' \u00b7 checked {e(when(saved.get("recorded_utc")))}</p>']
     for question in asks(saved.get("ask")):
         parts.append(f'<p class="next"><b>Needs you</b> {e(question)}</p>')
+    if waits:
+        parts.append(f'<p class="next"><b>Waiting for a person</b> {e(waits)}. The answer itself was: {e(outcome(saved))}.</p>')
+    elif verdict != outcome(saved):
+        parts.append(f'<p class="decided"><b>The site\u2019s own record says: {e(verdict)}</b></p>')
     if kind == "test" and verdict == "delivered":
         parts.append('<p class="note">A deliberately bad case came out as delivered. Count nothing until that is understood.</p>')
     if not counts:
@@ -712,34 +1009,53 @@ def filled(up, top, summary, table, cards, ask):
 def page():
     """index.html: the station, the count of every day, and the newest day's answers. Each earlier day gets a page of
     its own under days/, so that months of work stay quick to open. A question nobody has answered stays in front."""
-    top = station_card()
-    saved, counted = everything()
-    days = tally()
+    saved, counted, state = found = standing()
+    top = station_card((saved, counted))
+    days = tally(found=found)
     by_day = {}
     for one in saved:
         by_day.setdefault(day_of(one), []).append(one)
     order = sorted(by_day, key=lambda day: (day != "unknown day", day), reverse=True)        # newest first, undated last
     front, earlier = (order[0] if order else None), order[1:]
-    open_questions = [one for day in earlier for one in by_day[day]
-                      if one["id"] in counted and outcome(one) not in ("delivered", "not delivered")]
+    waiting = [one for day in earlier for one in by_day[day]
+               if one["id"] in counted and state[one["id"]][0] not in ("delivered", "not delivered")]
+    open_questions = [one for one in waiting if not one["nobody"]]
     table = count_table(days, earlier)
+    if len(waiting) > len(open_questions):                   # hundreds of cards with nothing to see would bury the questions
+        table += (f'<p class="quiet">{len(waiting) - len(open_questions)} of the units that wait were never looked at, and no picture shows them. '
+                  "Each is on the page of its day.</p>")
     uncounted = [day for day in earlier if day not in {row["day"] for row in days}]       # rehearsals and tests only
     if uncounted:
         table += '<p class="quiet">Earlier days with nothing counted: ' + " \u00b7 ".join(
             f'<a href="days/{e(slug(day))}.html">{e(pretty(day))}</a>' for day in uncounted) + "</p>"
     if UNREADABLE:                                           # every saved file has been read by now
         table += f'<p class="note">{e(left_out())}</p>'
-    cards = "".join(attempt_card(r, r["id"] in counted) for r in open_questions + by_day.get(front, []))
-    (HOME / "index.html").write_text(filled("", top, totals(days), table, cards or '<p class="quiet">Nothing checked yet.</p>',
-                                            ask=not SHARED), encoding="utf-8")
+
+    def cards(answers_, up=""):
+        return "".join(attempt_card(whole(one), state.get(one["id"]), up) for one in answers_)
+    shown = cards(open_questions + by_day.get(front, [])) or '<p class="quiet">Nothing checked yet.</p>'
+    put(HOME / "index.html", filled("", top, totals(days), table, shown, ask=not SHARED))
     for day in earlier:
-        (HOME / "days").mkdir(exist_ok=True)
+        path, rows = HOME / "days" / f"{slug(day)}.html", [row for row in days if row["day"] == day]
+        # A day's page is only written when something on it is new. What it was made from stands in its last line.
+        made_from = [SHAPE, rows, [(one["id"], one["mark"]) for one in by_day[day]], [state.get(one["id"]) for one in by_day[day]],
+                     [one["decision"] for one in by_day[day] if one.get("decision")]]
+        last = f"<!-- {hashlib.sha256(repr(made_from).encode()).hexdigest()} -->\n"
+        if ends_with(path, last):
+            continue
+        path.parent.mkdir(exist_ok=True)
         back = (f'<section class="card"><div class="row"><h2>{e(pretty(day))}</h2>'
                 '<a href="../index.html">Back to the station</a></div></section>')
-        rows = [row for row in days if row["day"] == day]
-        (HOME / "days" / f"{slug(day)}.html").write_text(
-            filled("../", back, totals(rows), count_table(rows),
-                   "".join(attempt_card(r, r["id"] in counted, up="../") for r in by_day[day]), ask=False), encoding="utf-8")
+        put(path, filled("../", back, totals(rows), count_table(rows), cards(by_day[day], "../"), ask=False) + last)
+
+
+def ends_with(path, text):
+    try:
+        with path.open("rb") as file:
+            file.seek(-len(text), os.SEEK_END)
+            return file.read() == text.encode()
+    except OSError:                                          # not there yet, or shorter than that
+        return False
 
 
 PAGE = """<!doctype html>
@@ -811,7 +1127,7 @@ def pack():
     with tempfile.TemporaryDirectory() as folder:
         copy = Path(folder)
         for path in sorted(RECORDS.glob("*/*")):
-            if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+            if path.is_symlink() or path.parent.is_symlink() or not path.is_file() or path.suffix == ".part":
                 continue                                     # a link could carry any file of this computer out with the page
             target = copy / "records" / path.parent.name / path.name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -840,12 +1156,17 @@ def pack():
 # ------------------------------------------------------------------------------------------------ the watch
 
 def keep_the_watch(words):
+    import common
     import watch
     print(f"Keeping the watch over {HOME}. Leave this open. Ctrl+C stops it.", flush=True)
     try:
         watch.run(HOME)
     except ValueError as problem:
         stop(str(problem))
+    except OSError as problem:
+        if not common.cannot_write(problem, HOME):
+            raise
+        stop("NOBODY IS WATCHING. " + common.cannot_write(problem, HOME))
     except KeyboardInterrupt:
         print("The watch has stopped. Nobody is told of anything until it runs again.")
 
@@ -970,12 +1291,13 @@ def main():
         OF_THE_WATCH[command](words[1:])
     elif command and command not in ("-h", "--help", "help"):
         import actions
+        import common
         if command.replace("-", "_") not in actions.ACTIONS:
             stop(f"there is no {command!r}. Run it without anything for help.")
         try:
             actions.main(HOME, command, words[1:])
         except (ValueError, OSError) as problem:
-            stop(str(problem))
+            stop(isinstance(problem, OSError) and common.cannot_write(problem, HOME) or str(problem))
     else:
         print(__doc__)
     if UNREADABLE:
@@ -983,4 +1305,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except OSError as wrong:
+        import common
+        if not common.cannot_write(wrong, HOME):
+            raise
+        stop(common.cannot_write(wrong, HOME))

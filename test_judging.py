@@ -48,8 +48,8 @@ class Judging(unittest.TestCase):
             while self.side:
                 key, answer, problem = self.side.pop(0)
                 what, _, name = key.partition(" ")
-                said.append(judging.take_in(self.root, self.memory, what, name, answer, problem, self.save, "claude"))
-            judging.turn(self.root, self.now, self.io, self.memory, self.attempts, [{"id": "above", "view": "overhead"}], self.chosen, self.on, self.answered)
+                said.append(judging.take_in(self.root, self.memory, what, name, answer, problem, self.save, "claude", self.answered))
+            self.says = judging.turn(self.root, self.now, self.io, self.memory, self.attempts, [{"id": "above", "view": "overhead"}], self.chosen, self.on, self.answered)
         return [one for one in said if one]
 
     def attempt(self, name="a1", lasts=60, **more):
@@ -95,6 +95,52 @@ class Judging(unittest.TestCase):
         self.go(10, 6)
         self.assertEqual(self.asked, [])
 
+    def test_the_next_units_picture_never_stands_for_the_end_of_this_one(self):
+        """Units that follow one another within seconds. By the time a picture is taken, the next one lies on the bench."""
+        for gap, checked in ((0, 0), (3, 0), (40, 5)):
+            with self.subTest(gap):
+                self.setUp()
+                for number in range(5):                      # the robot's lines are read a few seconds late, with the next unit's among them
+                    begins = BEGIN + number * timedelta(seconds=60 + gap)
+                    self.attempts[f"a{number}"] = {"started": stamp(begins), "ended": None}
+                    while self.now < begins + timedelta(seconds=60 + gap):
+                        if self.now >= begins + timedelta(seconds=60):
+                            self.attempts[f"a{number}"]["ended"] = stamp(begins + timedelta(seconds=60))
+                        self.go(10)
+                    self.attempts[f"a{number}"]["ended"] = stamp(begins + timedelta(seconds=60))
+                self.attempts["last"] = {"started": stamp(self.now), "ended": None}
+                self.go(10, 12)
+                self.assertEqual(len(self.saved), checked)
+                if not checked:
+                    self.assertIn("The next unit had begun before there was a picture of the end", self.says)
+
+    def test_another_robot_beside_this_one_works_in_its_own_time(self):
+        for number in range(20):                             # every 30 seconds one of the two begins, and each rests for 20 after a unit
+            for robot, late in (("a", 0), ("b", 30)):
+                begins = BEGIN + timedelta(seconds=60 * number + late)
+                self.attempts[f"{robot}{number}"] = {"started": stamp(begins), "ended": stamp(begins + timedelta(seconds=40)), "from": robot}
+        whole, self.attempts = self.attempts, {}
+        for _ in range(130):
+            said = stamp(self.now)
+            self.attempts = {name: dict(one, ended=one["ended"] if one["ended"] <= said else None) for name, one in whole.items() if one["started"] <= said}
+            self.go(10)
+        self.assertEqual({one["attempt"] for one in self.saved}, set(whole))
+
+    def test_an_answer_that_comes_after_somebody_elses_does_not_take_its_place(self):
+        self.attempt()
+        while not self.asked:
+            self.go(10)
+        self.answered = ["a1"]                               # somebody looked at the cell while the agent was still reading
+        self.assertEqual(self.go(10, 6), [])
+        self.assertEqual((self.saved, self.memory["judging"]["open"]), ([], {}))
+
+    def test_a_turn_never_waits_for_the_count_of_a_year(self):
+        started = []
+        self.io.ready = lambda _: self.fail("this goes through every answer there is")
+        self.io.later = lambda key, *_: started.append(key) or True
+        self.go(5, 20)
+        self.assertEqual(started, ["job", "job"])            # beside the turns, and once a minute at most
+
     def test_an_agent_that_cannot_answer_is_asked_twice_and_the_unit_stays_open(self):
         self.answer = None
         self.attempt()
@@ -107,6 +153,16 @@ class Judging(unittest.TestCase):
             self.attempt(name)
             self.go(10, 4)
         self.assertEqual([one["attempt"] for one in self.saved], ["a1", "a2"])
+        self.assertIn("as many as it may in one day", self.says)                            # or the last ones would wait for nobody knows what
+
+    def test_one_camera_that_gives_nothing_does_not_stop_the_checking(self):
+        def take(camera, *_):
+            if camera["id"] == "gone":
+                raise judging.cameras.Unseen("Nobody answers at that address.")
+            return {"data": b"\xff\xd8 picture", "taken": self.taken(), "from": "file"}
+        with patch.object(judging.cameras, "take", take):
+            got = judging.stills(self.root, [{"id": "gone"}, {"id": "above"}], "a1", "ended", now=lambda: self.now)
+        self.assertEqual([one["camera"] for one in got], ["above"])
 
     def test_an_answer_that_cannot_be_saved_holds_up_no_other_unit(self):
         def refuse(_, one):
@@ -135,7 +191,7 @@ class Judging(unittest.TestCase):
     def test_the_last_units_of_a_shift_are_still_answered(self):
         self.attempt("a1")
         self.on = False                                      # it ended in the last seconds
-        self.attempts["later"] = {"started": stamp(self.now), "ended": None}
+        self.attempts["later"] = {"started": stamp(self.now + timedelta(seconds=30)), "ended": None}
         self.go(10, 12)
         self.assertEqual([one["attempt"] for one in self.saved], ["a1"])
         self.assertEqual(self.memory["judging"]["open"], {})

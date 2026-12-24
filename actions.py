@@ -11,11 +11,12 @@ program is told to ask before each call, and an agent that types commands is tol
 import contextlib
 import io
 import json
+import os
 import re
 import runpy
 import sys
 import threading
-from datetime import timedelta
+from datetime import timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -77,17 +78,17 @@ def next_(root, now):
     import oneday
     plan = oneday.plan(root, now)
     if plan["stage"] != "running":
-        by_hand = plan["now"] and plan["now"]["by_hand"]
-        return oneday.says(plan) + (f"\n\nWhen a person says how it went: tick {plan['now']['id']} by=\"FIRST LAST\" passed=true note=\"WHAT THEY FOUND\"  "
-                                    "(passed=false when it is not right)" if by_hand else "")
-    again = [f"- {one['title']}. {one['how']}" for one in plan["steps"] if one["id"] in oneday.NEEDS["work"] and one["id"] != "watch" and not one["done"]]
+        return oneday.says(plan)
+    again = [f"- {one['title']}. {one['how']}" + (f" Then: {oneday._hint(oneday.BY_ID[one['id']])}" if one["by_hand"] else "")
+             for one in plan["steps"] if one["id"] in oneday.NEEDS["work"] and one["id"] != "watch" and not one["done"]]
     return "\n".join(["This station is set up."] + (["Something changed since it was shown to work. Before the next unit counts:", *again, ""] if again else [])
-                     + ["What the day needs:", *_due(root, now), "", now_(root, now)])
+                     + ["What the day needs:", *_due(root, now), "", now_(root, now), "", *oneday.ANOTHER])
 
 
-@action("The day at the site begins", "Starts the clock of the setup day, once somebody stands at the robot. What was shown at home or at another site does not count for this day.",
-        decides=True, by=BY, goes_on=yes("True when an unfinished day goes on and that person says nobody touched the robot since."))
-def start_day(root, now, by, goes_on=False):
+@action("The day at the site begins", "Starts the clock of the setup day, once somebody stands at the robot. What was shown at home or at another site does not count for this day. "
+        "Where the robot already stands (the site's setting standing), what was shown at it in the 24 hours before counts, but nothing from before the first start after a handover.",
+        decides=True, by=BY, goes_on=yes("Only when an earlier day was not finished. True: it is the same place, and that person says nobody touched the robot since. False: a new day."))
+def start_day(root, now, by, goes_on=None):
     import oneday
     return oneday.says(oneday.start(root, now, by, goes_on))
 
@@ -101,7 +102,8 @@ def tick(root, now, step, by, note="", passed=None):
 
 
 def _due(root, now):
-    out = [f"- {rounds.BY_HAND[name][1]} Then: done \"{name}\"" for name in rounds.due(root, now)[:4]]
+    out = [f"- {rounds.BY_HAND[name][1]} Then: done \"{name}\" by=\"FIRST LAST\"{' passed=true' * (name == 'stop button')}"
+           for name in rounds.due(root, now)[:4]]
     return out or ["- Nothing is due by hand."]
 
 
@@ -145,7 +147,12 @@ def trouble(root, now, incident=None):
     one = _incident(root, incident)
     site, book = common.read(root / "watch" / "site.json", {}), _book(root)
     shown = [root / path for path in dict.fromkeys(one["evidence"]) if (root / path).is_file()][-6:]
-    return {"text": incidents.tell(one, now, site, book["people"]) + "\n\n" + _what_next(one), "pictures": [{"path": str(path), "label": f"{path.parent.name}/{path.name}"} for path in shown]}
+    return {"text": incidents.tell(one, now, site, book["people"]) + "\n\n" + _what_next(one, root), "pictures": [{"path": str(path), "label": f"{path.parent.name}/{path.name}"} for path in shown]}
+
+
+def _who(by):
+    """Whose word it is, where a name may be left out. An agent that gives its own name is still an agent."""
+    return "person" if common.is_person(by) else "agent"
 
 
 def _incident(root, name=None):
@@ -160,7 +167,7 @@ def _incident(root, name=None):
     return open_[0]
 
 
-def _what_next(one):
+def _what_next(one, root):
     if one["step"] == incidents.CLOSED:
         return "It is over."
     if not one["fixed"]:
@@ -170,8 +177,21 @@ def _what_next(one):
             return ("Station is proving it. Somebody has to write down why it happened: cause CAUSE WHY SURE. After a stop that protects people it has to be a person, "
                     "by name. `trouble` lists what else is missing.")
         by_person = [name for name in one["missing"] if name not in proof.PROOFS]
-        return "Station is proving it. " + (f"A person has to say: {', '.join(by_person)}. Use `confirm`." if by_person else "Nothing more is needed from anybody yet.")
+        said = f"A person has to say: {', '.join(by_person)}. Use `confirm`." if by_person else ""
+        if "next unit good" in one["missing"] and not _looks_itself(root):
+            said += (" " if said else "") + "Somebody has to look at the next finished unit and say whether it is good."
+        return "Station is proving it. " + (said or "Nothing more is needed from anybody yet.")
     return "Everything is shown. A person at the station may now say that work counts again: `release`."
+
+
+def _looks_itself(root):
+    """Will the agent on call look at the next unit by itself, or has a person to?"""
+    try:
+        chosen = oncall.settings(root) or {}
+        kept = (common.read(root / "watch" / "state.json", {}) or {}).get("judging") or {}
+    except (OSError, ValueError):
+        return False
+    return bool(chosen.get("checks_units") and kept.get("job")) and kept.get("runs", 0) < chosen["units_a_day"]
 
 
 @action("The shift sheet", "Everything about the shift on one page: the numbers, the trouble, what changed and what the next shift must know. The shift that is on, or the last one.", reads=True,
@@ -205,20 +225,51 @@ def report(root, now, kind, seen, part=None, last_good=None, by=None):
     if kind == "noise_or_smell" and BURNT.search(seen):      # a melting cable is no odd noise
         kind = "smoke_or_fire"
     danger = kinds.KINDS[kind]["level"] == "danger"          # a second report of an injury may be a second person: it calls again
+    good = _last_good(last_good, now) if last_good else None
+    unread = [f'"{words(last_good, 60)}" is no moment that has passed, so work from before this report is not held. Tell the operator.'] * bool(last_good and not good)
+    told = ["The watch tells people within seconds." if _running(root, now) else
+            "THE WATCH IS NOT RUNNING, so nobody is told by it. Call them yourself, and start it: ./fullshift watch"]
     for one in incidents.every(root, still_open=True) if not danger else ():
         if one["kind"] == kind and one["part"] == part:
-            incidents.add(root, one["id"], "note", now, who="person" if by else "agent", by=by or "agent", text=seen)
+            if one["fixed"]:                                 # it was said to be over, and here it is again: that calls people
+                incidents.add(root, one["id"], "seen again", now, who=_who(by), by=by or "agent", kind=kind, part=part, seen=seen, last_good=good,
+                              trouble=True)
+                return "\n".join([f"This is {one['id']}, which was said to be fixed. So it is not, and people are called again.", *unread, *told])
+            incidents.add(root, one["id"], "note", now, who=_who(by), by=by or "agent", text=seen)
             return f"This is already open as {one['id']}. Your words are added to it."
-    good = moment(last_good) if last_good else None
     try:
-        name = incidents.open_incident(root, kind, now, seen, part=part, last_good=good, by=by or "agent", who="person" if by else "agent")
+        name = incidents.open_incident(root, kind, now, seen, part=part, last_good=good, by=by or "agent", who=_who(by),
+                                       shows=_shows(root, kind))
     except OSError as problem:
         raise ValueError(f"THIS COULD NOT BE SAVED, so Station calls nobody ({words(problem, 100)}). "
                          + ("Call the emergency number and the operator yourself, now." if danger else "Tell the operator yourself, now.")) from None
     first = kinds.KINDS[kind]
-    running = _running(root, now)
-    return "\n".join([f"Opened {name}.", "What to do: " + first["do"], "Careful: " + first["dont"],
-                      "The watch tells people within seconds." if running else "THE WATCH IS NOT RUNNING, so nobody is told by it. Call them yourself, and start it: ./fullshift watch"])
+    return "\n".join([f"Opened {name}.", *unread, "What to do: " + first["do"], "Careful: " + first["dont"], *told])
+
+
+def _last_good(said, now):
+    """When all was last right, the way people say it: 2026-12-24T21:40, or 21:40 and 9:40 pm for the latest one that has passed.
+    None when it cannot be told: no report ever waits for it."""
+    found = re.fullmatch(r"\s*([01]?\d|2[0-3])(?:[:.]([0-5]\d))?\s*([ap]m)?\s*", said.lower())
+    if found and (found[2] or found[3]):
+        hour = int(found[1]) % 12 + 12 * (found[3] == "pm") if found[3] else int(found[1])
+        at = now.astimezone().replace(hour=hour, minute=int(found[2] or 0), second=0, microsecond=0)
+        return at if at <= now else at - timedelta(days=1)
+    at = common.dated(said)
+    return at if at and at <= now else None
+
+
+def _shows(root, kind):
+    """What this station can prove of a trouble, as the watch works it out. None, which asks for everything, when that cannot be told."""
+    with contextlib.suppress(Exception):                     # whatever is wrong with the settings, the report goes on
+        listed, feeds, box = cameras.load(root), {one["from"] for one in sources.load(root)}, (root / "outbox").is_dir()
+        # Lines about units are no word about how the robot is. Before the watch has ever looked, nobody knows which they are.
+        kept = (common.read(root / "watch" / "state.json") or {}).get("feeds")
+        heard = bool(kept.get("voices")) if kept else box
+        units = (root / "attempts.csv").is_file() or any((root / "records").glob("*/record.json"))
+        can = proof.able(listed, heard or bool(feeds & set(robots.READERS)), box or units or bool(feeds & set(sources.ADAPTERS)))
+        # A camera that rides on the arm cannot say whether the bench stands where it stood.
+        return can if kind != "bench_moved" or any(one["mount"] == "fixed" and one.get("marks") for one in listed) else can - {"same view"}
 
 
 def _running(root, now):
@@ -232,18 +283,21 @@ def _running(root, now):
         sure=text("How it is known.", True, oncall.SURE), incident=INCIDENT, next_look=text("The one look that would settle it."), by=text("The person whose reading it is, when it is a person's."))
 def cause(root, now, cause, why, sure, incident=None, next_look=None, by=None):
     one = _incident(root, incident)
-    incidents.add(root, one["id"], "looked", now, who="person" if by else "agent", by=by or "agent", cause=cause, why=why, basis=sure, next_look=next_look or "")
-    return f"Written down for {one['id']}."
+    incidents.add(root, one["id"], "looked", now, who=_who(by), by=by or "agent", cause=cause, why=why, basis=sure,
+                  next_look=next_look or "")
+    return f"Written down for {one['id']}." + (
+        f" It is kept as an agent's reading: {words(by, 40)} is no person's name." if by and _who(by) == "agent" else "")
 
 
 @action("What a person says about it", "Somebody has it, cannot come, says it is fixed, or adds something. Fixed is a claim: from then on Station looks for fresh proof by itself.",
         word=text("What they said.", True, ("mine", "cannot", "fixed", "note")), by=BY, incident=INCIDENT, says=text("Their words: what they did, or what they saw."))
 def answer(root, now, word, by, incident=None, says=None):
-    one = _incident(root, incident)
-    event, more = {"mine": ("has it", {"person": by}), "cannot": ("cannot", {"person": by}), "fixed": ("fixed", {"what": says or "They say it is fixed."}),
+    one, who = _incident(root, incident), people.named(_book(root), by)
+    event, more = {"mine": ("has it", {"person": who}), "cannot": ("cannot", {"person": who}),
+                   "fixed": ("fixed", {"what": says or "They say it is fixed.", "person": who}),
                    "note": ("note", {"text": says or ""})}[word]
     after = incidents.add(root, one["id"], event, now, who="person", by=by, **more)
-    return f"{incidents.line(after, now)}.\n{_what_next(after)}"
+    return f"{incidents.line(after, now)}.\n{_what_next(after, root)}"
 
 
 @action("A person confirms what no camera can", "One thing on an incident's list that only a person can show, such as that the area is clear or that stock is there. They must have looked.", decides=True,
@@ -251,7 +305,7 @@ def answer(root, now, word, by, incident=None, says=None):
         says=text("What they looked at and what they found.", True), incident=INCIDENT, passed=yes("false when it is not right. All proofs then start again. True if left out."))
 def confirm(root, now, check, by, says, incident=None, passed=True):
     after = incidents.add(root, _incident(root, incident)["id"], "check", now, who="person", by=by, check=check, passed=passed, says=says)
-    return f"{incidents.line(after, now)}.\n{_what_next(after)}"
+    return f"{incidents.line(after, now)}.\n{_what_next(after, root)}"
 
 
 @action("Work may count again", "A person decides that this trouble is over and that work counts again. Only once everything on its list is shown. It does not start the robot: that is done at the robot.",
@@ -281,8 +335,11 @@ def stepped_in(root, now, on=True, where="at the robot", by=None, what=None):
 
 
 @action("A check done by hand", "One of the checks that only a person can make is done. The list says what each one is.", decides=True,
-        check=text("Which one.", True, list(rounds.BY_HAND)), by=BY, says=text("What was found."), passed=yes("false when something was wrong. True if left out."))
-def done(root, now, check, by, says="", passed=True):
+        check=text("Which one.", True, list(rounds.BY_HAND)), by=BY, says=text("What was found."), passed=yes("false when something was wrong. True if left out, but the stop button always needs one of the two."))
+def done(root, now, check, by, says="", passed=None):
+    if passed is None and check == "stop button":            # whether it stops a robot is never taken for granted
+        raise ValueError("Did everything stop? Say passed=true or passed=false, as that person saw it.")
+    passed = passed is not False
     rounds.by_hand(root, now, check, rounds.PASSED if passed else rounds.FAILED, by, says)
     out = f"Written down: {check}, " + ("passed." if passed else "failed.")
     if not passed:
@@ -329,7 +386,8 @@ def look(root, now, camera=None, keep=False):
 
     def take(one):
         try:
-            results[one["id"]] = cameras.take(one, root, now)["data"]
+            shot = cameras.take(one, root, now)
+            results[one["id"]] = shot["data"], cameras.outdated(one, shot, now)
         except Exception as problem:
             results[one["id"]] = words(problem, 200) or type(problem).__name__
     threads = [threading.Thread(target=take, args=(one,), daemon=True) for one in listed]
@@ -342,25 +400,27 @@ def look(root, now, camera=None, keep=False):
         if isinstance(got, str):
             out.append(f"{one['id']}: no picture. {got}")
             continue
+        got, old = got
         suffix = ".png" if got.startswith(b"\x89PNG") else ".jpg"
         aside = root / "watch" / "aside" / one["id"]
         aside.mkdir(parents=True, exist_ok=True)
-        for old in aside.glob("now.*"):
-            old.unlink()
+        for before in aside.glob("now.*"):
+            before.unlink()
         path = aside / f"now{suffix}"
         path.write_bytes(got)
-        shown.append({"path": str(path), "label": f"{one['id']}, now"})
-        count = len(list(aside.glob("[0-9]*")))
-        if keep and count < 12:
-            count += 1
-            (aside / f"{count:02d}{suffix}").write_bytes(got)
+        shown.append({"path": str(path), "label": f"{one['id']}, " + ("not now: an old picture" if old else "now")})
+        if keep and not old:
+            (aside / f"{now.astimezone(timezone.utc):%Y%m%dT%H%M%SZ}{suffix}").write_bytes(got)
+        listed_ = [path.name for path in _put_aside(aside, now)]
+        count = len(listed_)
         if count:
-            listed_ = sorted(path.name for path in aside.glob("[0-9]*"))
             sheet_ = aside / "look-at-these.html"
             sheet_.write_text(f"<!doctype html><meta charset=utf-8><title>{one['id']}</title><body style='font:16px sans-serif;margin:24px'><h1>Camera {one['id']}</h1>"
                               "<p>Is the whole work area in every picture, sharp and lit, with nothing in the way? Then say so to your agent, with your name.</p>"
                               + "".join(f"<img src='{name}' style='width:46%;margin:0 1% 12px 0' alt='{name}'>" for name in listed_), encoding="utf-8")
         held, why = cameras.approved(root, one)
+        if old:
+            out.append(f"{one['id']}: {old}")
         out.append(f"{one['id']} ({one['view']}): " + (f"approved {clock(held['approved'])} by {held['by']}." if held else f"{why}.") + (f" {count} put aside for approving. The person can see them all by opening {sheet_.resolve().as_uri()}" if count else ""))
         if held and len(listed) <= 3:
             best = next(iter(sorted(held["place"].glob("1.*"))), held["place"] / "plate.png")
@@ -368,16 +428,31 @@ def look(root, now, camera=None, keep=False):
     return {"text": "\n".join(out), "pictures": shown}
 
 
+def _put_aside(folder, now):
+    """The pictures put aside in the last half hour, twelve at most, oldest first. The others go: the camera may have hung otherwise."""
+    kept = sorted(folder.glob("[0-9]*"))
+    begin = f"{now.astimezone(timezone.utc) - timedelta(minutes=30):%Y%m%dT%H%M%SZ}"
+    new = [path for path in kept if path.stem >= begin][-12:]
+    for path in set(kept) - set(new):
+        path.unlink()
+    return new
+
+
 @action("Approve what a camera shows", "A person has looked at the picture and says that this is how it must look: the whole work area, sharp, lit, nothing in the way. From then on Station notices when it moves. "
         "It uses the pictures put aside with look keep=true, or takes one now.", decides=True, camera=text("Which one.", True), by=BY,
         pose=text("For a camera that rides on the robot: the named pose the robot was parked in, when its software reports it."))
 def approve_view(root, now, camera, by, pose=None):
     aside = root / "watch" / "aside" / common.plain_id(camera)
-    kept = sorted(aside.glob("[0-9]*")) if aside.is_dir() else []
     one = next((each for each in cameras.load(root) if each["id"] == camera), None)
     if not one:
         raise ValueError(f"There is no camera called {words(camera, 60)}.")
-    said = cameras.approve(root, camera, kept or [cameras.take(one, root, now)["data"]], now, by, pose)
+    kept = _put_aside(aside, now)
+    if not kept:
+        shot = cameras.take(one, root, now)
+        old = cameras.outdated(one, shot, now)
+        if old:
+            raise ValueError(f"{old} So nobody can see how it looks now. Let the robot's software save a new one, and approve it then.")
+    said = cameras.approve(root, camera, kept or [shot["data"]], now, by, pose)
     for path in [*kept, *aside.glob("look-at-these.html")]:
         path.unlink()
     setups.change(root, now, {f"camera {camera}": f"view approved {stamp(now)[:16]}"}, by, "a view was approved")
@@ -453,6 +528,8 @@ HELP = {
     "source": lambda: ['What to read from the robot. One entry: {"id": "arm", "from": "ur", "host": "192.168.0.10"}. Reading is all it does.', "  Controllers on the network:",
                        *(f"    {name}: {one['title']}" + (f". Also needs: {', '.join(one['needs'])}" if one["needs"] else "") for name, one in robots.READERS.items()),
                        "  What the robot's software already saves: " + ", ".join(name for name in sources.ADAPTERS if name != "outbox") + '. Example: {"id": "runs", "from": "lerobot", "path": "/full/path"}',
+                       '  Any log with a line for each finished attempt: {"id": "line", "from": "table", "path": "/full/path/cycles.csv", "columns": {"attempt": "Cycle", '
+                       '"ended": "Time"}}. When its counter begins again every day, add "each_day": true.',
                        '  The robot\'s program runs on another computer: let it write its lines to a shared folder, and save {"id": "cell", "from": "outbox", "path": "/shared/robot.jsonl"}',
                        "  Anything else writes one line to Station's outbox: `robot_line` gives the lines to paste. " + "Robots known to need that: " + ", ".join(name for name in robots.OTHERS if name != "other")],
     "person": lambda: ['One person: {"id": "sam", "name": "Sam", "roles": ["operator"], "hours": "always", "channels": [{"by": "ntfy"}]}',
@@ -473,7 +550,9 @@ def settings(root, now, part):
              "camera": lambda: cameras.load(root), "source": lambda: sources.load(root),
              "person": lambda: [dict(one, channels=[{"by": way["by"]} for way in one.get("channels", [])]) for one in _book(root)["people"]]}[part]()
     wrong = people.check(root) if part == "person" and (root / "watch" / "people.json").is_file() else []
-    return "\n".join(["Now: " + (json.dumps(shown, ensure_ascii=False) if shown else "nothing yet"), *(f"Not right: {one}" for one in wrong), "", *HELP[part]()])
+    typed = [f"  {IN_A_FILE}"] if os.name == "nt" else []
+    return "\n".join(["Now: " + (json.dumps(shown, ensure_ascii=False) if shown else "nothing yet"), *(f"Not right: {one}" for one in wrong), "",
+                      *HELP[part](), *typed])
 
 
 @action("Save a setting", "Save the site, one camera, one source, one person or the agent, as JSON in the shape that `settings` shows. One with the same id is replaced. It says at once what is wrong. "
@@ -483,26 +562,30 @@ def save(root, now, part, value):
     try:
         new = common.parse(value)
     except ValueError as problem:
-        raise ValueError(f"That is not whole JSON: {problem}.") from None
+        raise ValueError(f"That is not whole JSON: {problem}. {IN_A_FILE}") from None
     if not isinstance(new, dict):
         raise ValueError("Give one { }.")
     if part == "site":
-        kept = {key: value for key, value in dict(common.read(root / "watch" / "site.json", {}) or {}, **new).items() if value is not None}
-        common.write(root / "watch" / "site.json", _site(kept))
+        with common.changing(root):
+            before = common.read(root / "watch" / "site.json", {}) or {}
+            kept = {key: value for key, value in dict(before, **new).items() if value is not None}
+            common.write(root / "watch" / "site.json", _site(kept))
         at = rounds.shift_at(kept, now)
         coming = at["start"] if at["state"] != "off" else rounds.next_shift(kept, now)
         return "Saved." + (f" {'A shift is on. It began' if at['state'] == 'on' else 'The next shift begins'} {coming.astimezone():%A} {clock(coming)}." if coming else " No shift begins in the next days.")
     if part == "camera":
-        listed, way = cameras.load(root), cameras.checked(new)["picture"]
+        way = cameras.checked(new)["picture"]
         refused = cameras.controller(root, way["address"], True) if "address" in way else None
         if refused:
             raise ValueError(refused)
-        cameras.save(root, [one for one in listed if one.get("id") != new.get("id")] + [new])
+        with common.changing(root):
+            cameras.save(root, [one for one in cameras.load(root) if one.get("id") != new.get("id")] + [new])
         return f"Saved. Now look at it: look camera={new['id']}"
     if part == "source":
-        listed = [one for one in sources.load(root) if one["id"] != new.get("id")]
         tried = sources.test(new, now, root)
-        sources.save(root, listed + [new], now)
+        with common.changing(root):                          # as it was written: the entry that is put right here may be what spoils the list
+            others = [one for one in common.read(root / "watch" / "sources.json", []) if not isinstance(one, dict) or one.get("id") != new.get("id")]
+            sources.save(root, others + [new], now)
         return ("Saved. It reads: " if tried["ok"] else "Saved, but it does not read yet: ") + tried["says"]
     if part == "agent":
         before = common.read(root / "watch" / "agent.json")
@@ -517,10 +600,20 @@ def save(root, now, part, value):
 
 
 def _save_person(root, now, new):
+    with common.changing(root):
+        old, told = _put_person(root, new)
+    if people.moved(root, old, new, now):
+        told.append("They were told of this change where they were reached until now.")
+    return "\n".join(["Saved.", *told, f"Now send them a test alert, with their phone locked and on silent: test_call person={new['id']}"])
+
+
+def _put_person(root, new):
+    """Put one person on the list: (as they were before, what to tell whoever saved them). `new` is completed in place."""
     book, told = _book(root), []
     if book.get("problem"):
         raise ValueError(book["problem"])                    # saving over a damaged list would lose the others on it
-    new.pop("drilled", None)                                 # only an answered test alert writes that
+    for field in ("drilled", "drilled_on"):                  # only an answered test alert writes these
+        new.pop(field, None)
     for way in new.get("channels") or []:                    # a private name nobody has to invent, and nobody can guess
         if isinstance(way, dict) and way.get("by") == "ntfy":
             old = next((each for one in book["people"] if one["id"] == new.get("id") for each in one.get("channels", []) if each["by"] == "ntfy"), {})
@@ -535,26 +628,30 @@ def _save_person(root, now, new):
             topic = (common.read(root / "watch" / "secrets.json", {}) or {}).get(way["topic"]) if way["topic"].startswith("ntfy-") else "the one they have"
             told.append(f"On their phone: install the ntfy app, press +, and type this name exactly: {topic}\nWhoever knows that name can read the messages, so show it only to them.")
     old = next((one for one in book["people"] if one["id"] == new.get("id")), {})
-    new = dict({"hours": "always", "roles": ["operator"]}, **{key: old[key] for key in ("drilled", "agreed") if key in old}, **new)
+    ways = [way for way in old.get("channels") or [] if way["by"] == old.get("drilled_on", way["by"])]
+    same = bool(ways) and all(way in (new.get("channels") or []) for way in ways)      # what they answered on is still set up as it was
+    keep = ("agreed", "drilled", "drilled_on") if same else ("agreed",)
+    for key, value in {"hours": "always", "roles": ["operator"], **{key: old[key] for key in keep if key in old}}.items():
+        new.setdefault(key, value)
     people.save(root, dict(book, people=[one for one in book["people"] if one["id"] != new.get("id")] + [new]))
-    if people.moved(root, old, new, now):
-        told.append("They were told of this change where they were reached until now.")
-    return "\n".join(["Saved.", *told, f"Now send them a test alert, with their phone locked and on silent: test_call person={new['id']}"])
+    return old, told
 
 
 @action("Remove a setting", "Take one camera, source or person off the list. What was recorded stays.", decides=True, part=text("Which part.", True, ("camera", "source", "person")), id=text("Its id.", True))
 def remove(root, now, part, id):
     lists = {"camera": lambda: cameras.load(root), "source": lambda: sources.load(root), "person": lambda: people.load(root)["people"]}
-    listed = lists[part]()
-    left = [one for one in listed if one["id"] != id]
-    if len(left) == len(listed):
-        raise ValueError(f"There is no {part} called {words(id, 60)}.")
-    if part == "camera":
-        cameras.save(root, left)
-    elif part == "source":
-        sources.save(root, left, now)
-    else:
-        people.save(root, dict(people.load(root), people=left))
+    with common.changing(root):
+        listed = lists[part]()
+        left = [one for one in listed if one["id"] != id]
+        if len(left) == len(listed):
+            raise ValueError(f"There is no {part} called {words(id, 60)}.")
+        if part == "camera":
+            cameras.save(root, left)
+        elif part == "source":
+            sources.save(root, left, now)
+        else:
+            people.save(root, dict(people.load(root), people=left))
+    if part == "person":
         people.moved(root, next(one for one in listed if one["id"] == id), None, now)
     return f"{id} is off the list."
 
@@ -628,6 +725,10 @@ def save_answer(root, now, value):
     return _older(root, "record", value)
 
 
+def _damaged(old):
+    return f"\n\n{old.left_out()}" if old.UNREADABLE else ""
+
+
 @action("What has an answer, and what waits for one", "Every checked attempt with its record's name, which `decide` asks for, and the attempts that ended and have no answer yet.", reads=True)
 def checked(root, now):
     out = io.StringIO()
@@ -639,7 +740,8 @@ def checked(root, now):
         memory = (common.read(root / "watch" / "state.json", {}) or {}).get("sources") or {}
         ended = {name: one for name, one in sources.attempts(root, memory).items() if one.get("ended") and name not in answered}
     waiting = sorted(ended, key=lambda name: ended[name]["ended"])
-    return out.getvalue().rstrip() + (f"\n\nEnded, and no answer yet ({len(waiting)}): {', '.join(waiting[-40:])}" + (" and earlier ones" if len(waiting) > 40 else "") + "." if waiting else "")
+    said = out.getvalue().rstrip() + _damaged(old)
+    return said + (f"\n\nEnded, and no answer yet ({len(waiting)}): {', '.join(waiting[-40:])}" + (" and earlier ones" if len(waiting) > 40 else "") + "." if waiting else "")
 
 
 @action("A person settles one unit", "The final word of a person who looked at the unit or its pictures. `checked` lists the records.", decides=True, record=text("The record's name.", True),
@@ -654,7 +756,7 @@ def decide(root, now, record, decision, by, why):
 @action("The count", "Units per day and job: attempts, delivered, not delivered, waiting for a person.", reads=True)
 def count(root, now):
     old = station(root)
-    return json.dumps(old.tally(), ensure_ascii=False, indent=1)
+    return json.dumps(old.tally(), ensure_ascii=False, indent=1) + _damaged(old)
 
 
 # ------------------------------------------------------------------------------------------------ three ways in
@@ -691,6 +793,10 @@ def _kinds():
             for name, one in sorted(kinds.KINDS.items(), key=lambda each: (kinds.LEVELS.index(each[1]["level"]), each[0]))]
 
 
+IN_A_FILE = ("Some shells, such as the PowerShell of Windows, take the quotes out of a { }. Put it in a file and give the name of "
+             "the file: save site site.txt")
+
+
 def main(root, name, rest):
     """./fullshift NAME value value field=value. A value of - is read from standard input."""
     one = ACTIONS[name.replace("-", "_")]
@@ -702,25 +808,39 @@ def main(root, name, rest):
         if name == "report":
             print("\n".join(_kinds()))
         return
-    for word in rest:
+    rest = list(rest)
+    while rest:
+        word = rest.pop(0)
         flag = word.lstrip("-").replace("-", "_").lower()
         if one["input"].get(flag, {}).get("type") == "boolean":              # the bare word says yes
             given[flag] = True
             continue
         field, equals, value = word.partition("=")
+        if re.fullmatch(r"--[A-Za-z][\w-]*", field):         # --by "Ana Silva" means by="Ana Silva", and is nobody's name
+            field = field[2:].replace("-", "_").lower()
+            if field not in order and f"{field}_" not in order:
+                raise ValueError(f"There is no {words(word, 40)}. {name} takes: {', '.join(order) or 'nothing'}.")
+            if not equals and not rest:
+                raise ValueError(f"{field} needs a value: {field}=...")
+            equals, value = "=", value if equals else rest.pop(0)
+        if name == "save" and given.get("part") == "site" and equals and field in SITE:       # no quotes that a shell could take out
+            value = {"true": True, "false": False}.get(value.lower(), [one.strip() for one in value.split(",")] if field == "settled_by" else value)
+            given["value"] = json.dumps({**json.loads(given.get("value") or "{}"), field: value})
+            continue
         if not equals or (field not in order and f"{field}_" not in order):
             field, value = next((key for key in order if key not in given), None), word
             if bare and " " not in value:                    # or half a name would sign, and the other half be what was found
                 raise ValueError(f'Put the whole name in quotes: by="{bare} {value}". When {value} is no part of the name, give it as {field or "note"}="{value}".')
             if field is None:
-                raise ValueError(f"That is too much. {name} takes: {', '.join(order) or 'nothing'}.")
+                raise ValueError(f"That is too much. {name} takes: {', '.join(order) or 'nothing'}."
+                                 + (f" {IN_A_FILE}" if "value" in order else ""))
             bare = value if field == "by" and " " not in value.strip() else None
         field = field if field in order else f"{field}_"
-        value = sys.stdin.buffer.read().decode("utf-8") if value == "-" else value
+        value = common.typed(sys.stdin.buffer.read()) if value == "-" else value
         if field == "value" and not value.lstrip().startswith("{") and len(value) < 1000:      # JSON in a file: no shell can spoil its quotes
             if not Path(value).is_file():
-                raise ValueError(f"value is one {{ }} in JSON, or the name of a file that holds it. There is no file {words(value, 80)}.")
-            value = Path(value).read_text(encoding="utf-8-sig")
+                raise ValueError(f"value is one {{ }} in JSON, or the name of a file that holds it. There is no file {words(value, 80)}. {IN_A_FILE}")
+            value = common.typed(Path(value).read_bytes())
         if field == "kind" and name == "report" and value not in kinds.KINDS:
             named = [key for key, each in kinds.KINDS.items() if words(value).lower().strip(" .") == each["title"].lower()]
             if not named:

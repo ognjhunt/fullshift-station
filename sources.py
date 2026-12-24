@@ -105,8 +105,24 @@ def _path(root, one):
     return Path(root, os.path.expanduser(one["path"]))
 
 
-def load(root):
-    return validate(common.read(Path(root) / "watch" / "sources.json", []))
+def load(root, before=None, wrong=None):
+    """The list. The watch gives `before`, the list of its last look, and `wrong`, which takes what is wrong with single sources: one of
+    them never stops the others. In its place the one from before is read on."""
+    listed = common.read(Path(root) / "watch" / "sources.json", [])
+    if wrong is None or not isinstance(listed, list) or not all(isinstance(one, dict) for one in listed):
+        return validate(listed)
+    out = []
+    for one in listed:
+        try:
+            validate(out + [one])
+        except ValueError as problem:
+            wrong.append(str(problem))
+            one = next((old for old in before or () if old["id"] == one.get("id")), None)
+            with suppress(ValueError):                       # what is refused by now is not read on either
+                out = validate(out + [one] if one else out)
+            continue
+        out.append(one)
+    return out
 
 
 def save(root, listed, now):
@@ -168,6 +184,7 @@ def _lerobot(path, source, mine, after, now):
     those of the file, and the number of episodes is not the number of attempts.
     """
     events, notes, first, sets = [], [], "sets" not in mine, mine.setdefault("sets", {})
+    before, this = mine.get("through", 0), now.timestamp()
     not_ours = "so they are not counted as work done here."
     folders = [path] if (path / "meta" / "info.json").is_file() else sorted(path.iterdir())
     for folder in folders:
@@ -179,25 +196,26 @@ def _lerobot(path, source, mine, after, now):
             continue
         info = common.parse(file.read_text(encoding="utf-8"))  # rewritten in place after every episode, so it can be half there
         count, frames, fps = int(info["total_episodes"]), int(info["total_frames"]), float(info["fps"])
-        if old is None:
-            old = {"count": count if first else 0, "frames": 0, "again": 1}
-            if not first and (folder / ".cache").exists():
+        if old is None or count < old["count"]:
+            old = {"count": count if first else 0, "frames": 0, "again": old["again"] + 1 if old else 1}
+            # What a robot recorded here since the last look is no longer than the time since then, and was saved in it.
+            if not first and ((folder / ".cache").exists() or count > 1 and (frames > fps * (this - before) or changed < before)):
                 old["count"] = count
-                notes.append(f"{words(folder.name, 80)} was downloaded with its {count} episodes, {not_ours}")
-        elif count < old["count"]:
-            old = {"count": 0, "frames": 0, "again": old["again"] + 1}
+                notes.append(f"{words(folder.name, 80)} was downloaded, copied or edited with its {count} episodes, {not_ours}")
         if count - old["count"] > 5000:                      # no robot does that between two looks. A damaged number can be any size
             notes.append(f"{words(folder.name, 80)} grew by {count - old['count']} episodes at once, {not_ours}")
             old["count"] = count
         new = range(old["count"], count)
         for number in new:
-            attempt = f"{folder.name}{'-again-%d' % old['again'] if old['again'] > 1 else ''}-episode-{number}"
+            # With the source's own name in front: two robots may each record a set that is called the same.
+            attempt = f"{source['id']}-{folder.name}{'-again-%d' % old['again'] if old['again'] > 1 else ''}-episode-{number}"
             saved = folder / "data" / f"chunk-{number // 1000:03d}" / f"episode_{number:06d}.parquet"
             ended = saved.stat().st_mtime if saved.is_file() else changed        # v2.1 has a file for each episode
             if len(new) == 1 and fps > 0 and frames > old["frames"]:
                 events.append(_event("start", attempt, _at(ended - (frames - old["frames"]) / fps), sure=False))
             events.append(_event("end", attempt, _at(ended), sure=False))
         sets[folder.name] = {"count": count, "frames": frames, "again": old["again"], "changed": changed}
+    mine["through"] = this
     return events, notes
 
 
@@ -392,6 +410,9 @@ def _check_table(one):
         wrong = [word for word in said.values() if word not in ours[key]]
         if wrong:
             raise ValueError(f'"words" for {key} may only mean: {", ".join(ours[key])}.')
+    if one.get("each_day") not in (None, True, False) or one.get("each_day") and "ended" not in columns:
+        raise ValueError('"each_day": true puts the date in front of each attempt\'s name, for a counter that begins again every day. It needs '
+                         'a line for each finished attempt, with "ended".')
     if form is not None:
         try:
             datetime.strptime(datetime(2026, 11, 23, 13, 14, 15, tzinfo=timezone.utc).strftime(form), form)
@@ -404,8 +425,11 @@ def _check_table(one):
 
 def _table(path, source, mine, after, now):
     """Any log with one line per happening: a CSV with a line of headings, or one JSON object per line."""
-    events, columns = [], source["columns"]
+    events, columns, again = [], source["columns"], _from(mine, after)
     lines, notes = outbox.new_lines(path, mine)
+    if mine["top"]:
+        mine["after"] = again                                # written anew: only what may be new in there is said again
+    after, mine["through"] = mine.get("after", after), now.timestamp()
     if path.suffix.lower() in (".jsonl", ".ndjson", ".json"):
         rows = map(common.parse, filter(str.strip, lines))     # map goes on after a bad line, a generator would end there
     else:
@@ -431,6 +455,8 @@ def _table(path, source, mine, after, now):
             for field in ("at", "started", "ended"):
                 if got.get(field):
                     got[field] = _table_time(got[field], source.get("time"))
+            if source.get("each_day") and got.get("attempt"):
+                got["attempt"] = f"{moment(got.get('started') or got['ended']).astimezone():%Y-%m-%d}-{got['attempt']}"
             events += _happened(got, after)
         except StopIteration:
             break
@@ -450,7 +476,7 @@ def _table_time(text, form):
 
 def _happened(got, after):
     """One line of a table as events. A line whose word means nothing to us says nothing."""
-    last = got.get("ended") or got.get("at")
+    last = got.get("ended") or got.get("at") or got.get("started")
     if last and moment(last).timestamp() < after:
         return []
     more = {"order": got.get("order")}
@@ -461,6 +487,8 @@ def _happened(got, after):
         return [_event(got["event"], got["attempt"], got.get("at"), claim=got.get("claim"), **more)]
     if got.get("state"):
         return [outbox.tidy({"event": "state", **{key: got.get(key) for key in ("at", "state", "reason", "code")}})[0]]
+    if got.get("started"):                                   # its end is still to come
+        return [_event("start", got["attempt"], got["started"], **more)]
     return []
 
 
@@ -480,7 +508,7 @@ def _name(source):
 
 
 ADAPTERS = {"outbox": (_outbox, False, ()), "lerobot": (_lerobot, True, ()), "ros2-bag": (_bags, True, ("action",)), "folders": (_folders, True, ()),
-            "behaviour-tree": (_tree, False, ()), "table": (_table, False, ("columns", "words", "time")), "runs": (_runs, True, ())}
+            "behaviour-tree": (_tree, False, ()), "table": (_table, False, ("columns", "words", "time", "each_day")), "runs": (_runs, True, ())}
 
 
 # ------------------------------------------------------------------------------------------------ one look at everything
@@ -493,12 +521,15 @@ def poll(root, now, memory, secrets=None):
     """
     root, problems, rows = Path(root), [], []
     table = root / "watch" / "robot.csv"
-    for part in ("outbox", "sources", "voices", "beats", "clocks", "help", "attempts", "news", "measures", "said"):
+    for part in ("outbox", "sources", "voices", "beats", "clocks", "late", "help", "refused", "attempts", "news", "measures", "said"):
         memory.setdefault(part, {})
     try:
         if memory.get("list") and not (root / "watch" / "sources.json").exists():
             raise ValueError("sources.json is gone. To stop reading every source, save an empty list instead.")
-        memory["list"], memory["list wrong"] = load(root), None
+        wrong = []
+        memory["list"] = load(root, memory.get("list"), wrong)
+        memory["list wrong"] = words(" ".join(wrong)) if wrong else None
+        problems += [{"part": "sources.json", "seen": words(one)} for one in wrong]
     except (OSError, ValueError) as problem:                 # somebody is changing it right now: go on with the last good list
         memory["list wrong"] = words(problem)
         problems.append({"part": "sources.json", "seen": words(problem)})
@@ -542,14 +573,22 @@ def poll(root, now, memory, secrets=None):
             memory["csv"] = _mend(table, now)
     except OSError:
         memory["csv"] = None                                 # locked for a moment: no line this time, and a gap stays a gap
+    # A file that was replaced is read from its top again, and what is in there may be old.
+    anew = {outbox.writer(name) for name, mine in memory["outbox"].items() if mine.get("top")}
+    anew |= {_name(one) for one in listed if (memory["sources"][one["id"]].get("read") or {}).get("top")}
     for feed in feeds:
         for event in feed:
-            _dated(memory, event, now, event["by"] in known)
-    events = []
+            _dated(memory, event, now, event["by"] in known - anew)
+        feed[:] = _unsaid(memory, feed, anew)
+    names = {event["attempt"] for feed in feeds for event in feed if event["event"] in ("start", "end")} - set(memory["attempts"])
+    earlier, events = {name: one for name, one in attempts(root, {}).items() if name in names} if names else {}, []
     for event in heapq.merge(*feeds, key=lambda event: event["at"]):             # each writer's own order is kept
-        if _take(memory, event, now, problems):
+        if _take(memory, event, now, problems, earlier):
             events.append(event)
         _sample(memory, rows, moment(event["at"]), now)
+    for by in {event["by"] for event in events if event["event"] == "end"} & known:
+        ages = [int(since(event["at"], now)) for event in events if event["event"] == "end" and event["by"] == by]
+        memory["late"][by] = (memory["late"].get(by, []) + [[min(ages), max(ages)]])[-5:]
     for by, reading in asked:
         if reading:
             _heard(memory, by, stamp(now), reading, now)
@@ -590,7 +629,7 @@ def _look(root, source, mine, now, patience=10):
     """One adapter's turn. Its memory is only kept when the whole look worked, so that a half-read file is read again.
 
     The look runs beside us, because a network folder whose cable is out can hold a program for ever. Then this one source is
-    given up until that look comes back, and the watch goes on.
+    given up until that look comes back, and the watch goes on. What a slow look found is taken at a later turn, never thrown away.
     """
     path, kept, done = _path(root, source), copy.deepcopy(mine.get("read", {})), []
     after = moment(source.get("since") or mine["first"]).timestamp()
@@ -604,13 +643,18 @@ def _look(root, source, mine, now, patience=10):
             done.append((ADAPTERS[source["from"]][0](path, source, kept, after, now), None))
         except Exception as problem:
             done.append((None, problem))
-    if not (str(path) in _LATE and _LATE[str(path)].is_alive()):
-        _LATE[str(path)] = threading.Thread(target=work, daemon=True)
-        _LATE[str(path)].start()
-        _LATE[str(path)].join(patience)
+    key = json.dumps([str(path), source, after])
+    if key in _LATE:
+        kept, done = _LATE[key]
+    else:
+        _LATE[key] = kept, done
+        beside = threading.Thread(target=work, daemon=True)
+        beside.start()
+        beside.join(patience / 20 if mine.get("slow") else patience)             # one that was slow the last time holds up no other turn
+        mine["slow"] = beside.is_alive()
     if not done:
-        raise ValueError(f"{path} does not answer. Is its disk or network folder connected?")
-    found, problem = done[0]
+        raise ValueError(f"{path} does not answer, or takes very long. Is its disk or network folder connected?")
+    found, problem = _LATE.pop(key)[1][0]
     if problem:
         raise problem
     mine["read"] = kept
@@ -631,7 +675,7 @@ def _ask(root, source, mine, now, secrets):
 
 def _forget(memory, names):
     """What was taken off the list, or deleted, is not waited for."""
-    for part in ("sources", "voices", "beats", "clocks", "help"):
+    for part in ("sources", "voices", "beats", "clocks", "late", "help", "refused"):
         for gone in set(memory[part]) - names:
             del memory[part][gone]
 
@@ -667,34 +711,62 @@ def _dated(memory, event, now, known):
         event.update(at=stamp(now), clock="station")
         return
     ahead = -since(event["at"], now)
-    # These two are written at the moment they happen, so one that is new since the last look cannot be older than that look.
-    prompt = known and event["event"] in ("alive", "state") and memory.get("polled")
+    # These are written at the moment they happen, so one that is new since the last look cannot be older than that look.
+    prompt = known and event["event"] in ("alive", "state", "help", "problem") and memory.get("polled")
     behind = since(event["at"], moment(memory["polled"])) if prompt else 0
-    if ahead > 120:
+    # Nor can a line come from the future. One writer keeps to one clock: half its lines by another would put them out of order.
+    slow = memory.setdefault("slow", {})
+    if ahead > 0 or behind > (10 if by in slow else 30):
         event.update(at=stamp(now), clock="station")
-        clocks[by] = int(ahead)
-    elif behind > 60:
-        clocks[by] = -int(behind)
+        slow.update({by: True} if behind > 10 else {})
+    elif prompt:
+        slow.pop(by, None)
+    if ahead > 60 or behind > 60:
+        clocks[by] = int(ahead if ahead > 0 else -behind)
     elif prompt or clocks.get(by, 0) > 0:
         clocks.pop(by, None)
 
 
-def _take(memory, event, now, problems):
-    """Remember what one event says. True when it says something new."""
+def _unsaid(memory, feed, anew):
+    """A table that is written anew at each change says every old state again. Written down again each time, they would fill the disk. So
+    of a source that was read from the top, only the states after the last one that is known are news. Of two in the same second, the
+    later line is the newer one."""
+    known = {}
+    for place, event in enumerate(feed):
+        voice = memory["voices"].get(event["by"]) if event["event"] == "state" and event["by"] in anew else None
+        if voice and (event["at"] < voice["at"] or (event["at"], event.get("state")) == (voice["at"], voice["state"])):
+            known[event["by"]] = place
+    return [event for place, event in enumerate(feed) if event["event"] != "state" or place > known.get(event["by"], -1)]
+
+
+def _take(memory, event, now, problems, earlier=()):
+    """Remember what one event says. True when it says something new. `earlier` are attempts that are only in the log by now."""
     by, kind, at = event["by"], event["event"], event["at"]
     if by in memory["beats"]:
         memory["beats"][by] = stamp(now)
     if by in memory["voices"] and kind != "state":
-        memory["voices"][by]["at"] = at                      # the writer is still there, so what it said last still stands
+        said = memory["voices"][by]
+        said["at"] = at                                      # the writer is still there, so what it said last still stands
+        if said["state"] != "fault":                         # and it was heard without a fault. Many write "running" once a shift
+            said["good"] = at
     if kind in ("start", "end"):
-        old = memory["attempts"].get(event["attempt"])
-        if old and kind == "start" and old["ended"] and old["ended"] < at:
-            problems.append({"part": by, "seen": f"The name {words(event['attempt'], 60)} was used for two attempts. The second is "
-                                                 "not counted. Every attempt needs a name that is never used again."})
-            return False
-        new = _fold(memory["attempts"], event)
-        for name in list(memory["attempts"])[:-200]:         # the older ones are in the day's log
-            del memory["attempts"][name]
+        name = event["attempt"]
+        old = memory["attempts"].get(name) or (earlier[name] if name in earlier else None)
+        # A counter that begins at 1 again after a restart, or two robots that count alike. An end said twice is not that.
+        if old and old["ended"] and (old["ended"] < at if kind == "start" else abs(since(old["ended"], moment(at))) > AGAIN):
+            problems.append({"part": by, "seen": f"The name {words(name, 60)} was used for two attempts, and only one of them is counted. "
+                                                 "Every attempt needs a name that is never used again."})
+            if kind == "start":
+                return False
+            memory["refused"][by] = memory["refused"].get(by, 0) + 1
+        elif kind == "end" and not (old and old["ended"]):
+            memory["refused"].pop(by, None)
+        table = earlier if name in earlier and name not in memory["attempts"] else memory["attempts"]
+        new = _fold(table, event)
+        if new:
+            memory["attempts"].setdefault(name, table[name])
+        for gone in list(memory["attempts"])[:-200]:         # the older ones are in the day's log
+            del memory["attempts"][gone]
         return new
     if kind == "state":
         _heard(memory, by, at, event, now)
@@ -739,11 +811,16 @@ def _heard(memory, by, at, said, now):
     program = said.get("program") and words(said["program"], 80)
     if program and old.get("program") and program != old["program"]:
         _tell(memory, "changed", "program", f"The robot's program changed from {old['program']} to {program}.", at, now)
+    pose = said.get("pose")
+    # How long after its own time each word was read. The shortest is how far the robot's clock is behind ours.
+    waits = [*old.get("waits", []), max(0, int(since(at, now)))][-20:]
+    posed = pose and [old["posed"][0] if same and old.get("posed") and old["pose"] == pose else at, at]           # first and last said
     memory["voices"][by] = {
         "state": state, "reason": said.get("reason") and words(said["reason"], 200),
         "code": said.get("code") and words(said["code"], 60), "says": said.get("says") and words(said["says"], 200),
-        "pose": said.get("pose"), "program": program or old.get("program"),
+        "pose": pose, "posed": posed, "waits": waits, "program": program or old.get("program"),
         "since": old["since"] if same else at, "at": at, "again": old.get("again", 0) + 1 if same else 0,
+        "known": old.get("known") if state == "unknown" else at,                 # the last time it said something that Station understands
         "good": old.get("good") if state == "fault" else at}  # the last time it was heard without a fault
 
 
@@ -824,11 +901,15 @@ def robot(memory, now):
     """
     voices = memory.get("voices", {})
     fresh = [(list(WORDS).index(one["state"]), by) for by, one in voices.items() if _fresh(one["at"], now)]
-    out = {**dict.fromkeys(("reason", "code", "since", "at", "pose", "by")), "state": "unknown", "fresh": bool(fresh)}
+    out = {**dict.fromkeys(("reason", "code", "since", "at", "pose", "posed", "by")), "state": "unknown", "fresh": bool(fresh)}
     if fresh:
         by = min(fresh)[1]
-        return {**out, **{key: voices[by][key] for key in ("state", "reason", "code", "since", "at", "pose")}, "by": by,
-                "says": _says(voices[by])}
+        one = voices[by]
+        waits = one.get("waits") or ()
+        behind = timedelta(seconds=min(waits) if len(waits) >= 5 and min(waits) <= 60 else 0)            # longer: only old lines were read
+        # When it stood at that pose is compared with when a picture was made, so that has to be by one clock.
+        posed = one.get("posed") and [stamp(min(now, moment(at) + behind)) for at in one["posed"]]
+        return {**out, **{key: one.get(key) for key in ("state", "reason", "code", "since", "at", "pose")}, "posed": posed, "by": by, "says": _says(one)}
     if not voices:
         return {**out, "says": "Nothing here says what the robot is doing."}
     by = max(voices, key=lambda name: voices[name]["at"])
@@ -888,6 +969,8 @@ def signals(memory, now, pace=None):
 
     `pace` is the usual number of seconds for one unit, said by a person. It is used until five units have shown it.
     A change or a told problem is a happening, not a condition: it is repeated for a quarter of an hour and never taken back.
+    "at" is the newest moment it was still so. For what is found by waiting, that is the newest moment whose wait is over. An older
+    one, such as when the trouble began, would never lie after a fix that somebody reported, and the fix would never be seen to fail.
     """
     out, voices, sources = [], memory.get("voices", {}), memory.get("sources", {})
     for by, one in sorted(voices.items()):
@@ -895,14 +978,21 @@ def signals(memory, now, pace=None):
         seen = _says(one) if _fresh(one["at"], now) else f"No word on what the robot is doing since {clock(one['at'])}."
         reason = one["reason"] if one["reason"] in REASONS else "unknown"
         stopped, by_hand = (one["state"] == word if heard else None for word in ("fault", "by hand"))
-        out.append(_signal("robot_stopped", by, stopped, seen, one["since"] if stopped else one["at"], one["good"], **(
-            {"reason": reason, "code": one["code"]} if stopped else {})))
-        out.append(_signal("robot_by_hand", by, by_hand, seen, one["since"] if by_hand else one["at"]))
+        numbers = {"reason": reason, "code": one["code"]} if stopped else {}
+        out.append(_signal("robot_stopped", by, stopped, seen, one["at"], one["good"], **numbers))
+        out.append(_signal("robot_by_hand", by, by_hand, seen, one["at"]))
     out += _silent(memory, voices, sources, now) + _broken(memory, sources, now) + _pace(memory, now, pace)
     for by, off in sorted(memory.get("clocks", {}).items()):
         out.append(_signal("clock_wrong", by, True, f"Its times are {spoken(abs(off))} " + (
             "ahead of this computer's clock." if off > 0 else "behind this computer's clock, or it writes its lines long after.")
             + " Let both computers set their clocks from the internet.", stamp(now), seconds=off))
+    for by, late in sorted(memory.get("late", {}).items()):
+        off = round(median(newest for newest, _ in late) / 1800) * 1800
+        # Every time the newest one is a whole or half hour old: nobody works like that, but a log in another country's time does.
+        if off and by not in memory["clocks"] and len(late) == 5 and all(abs(newest - off) < 180 for newest, _ in late):
+            out.append(_signal("clock_wrong", by, True, f"Each unit it writes down ended {spoken(off)} ago by its own times. They are "
+                               "probably in another time zone. Let it write the zone with each time, or units count in the wrong shift.",
+                               stamp(now), seconds=-off))
     for one in memory.get("measures", {}).values():
         age, over = since(one["at"], now), one["over"] >= 3
         if abs(age) < DAY:
@@ -925,26 +1015,37 @@ def signals(memory, now, pace=None):
     return out
 
 
+def _waited(now, seconds):
+    """The newest moment that something has been waited for as long as it may take."""
+    return stamp(now - timedelta(seconds=seconds))
+
+
 def _silent(memory, voices, sources, now):
-    """A controller has to answer. A writer is only missed when it used to write all the time: others write when something happens."""
+    """A controller has to answer. A writer is only missed when it used to write all the time: others write when something happens.
+
+    A page or a broker goes on answering for a robot that is dead. So what counts is the last answer that said what the robot does,
+    where there ever was one. Without one this is no silence but a source that was set up wrongly, and _broken() says so.
+    """
     out = []
     for source in memory.get("list", []):
         mine = sources.get(source["id"])
         if source["from"] in ADAPTERS or source["from"] == "outbox" or not mine:
             continue
-        last = voices.get(source["id"], {}).get("at")
-        quiet = since(last or mine["first"], now)
-        why = f" {mine['silent']}" if mine.get("silent") else ""
+        voice = voices.get(source["id"], {})
+        last = voice.get("known") or voice.get("at")
+        quiet, why = since(last or mine["first"], now), mine.get("silent") or (voice["says"] if voice.get("state") == "unknown" else "")
+        gone = f"The robot's controller has not said what it is doing for {spoken(quiet)}. {why}".strip()
         out.append(_signal("robot_silent", source["id"], True if quiet >= FRESH else False if last else None,
-                           f"No answer from the robot's controller for {spoken(quiet)}.{why}" if quiet >= FRESH or not last else
-                           "The robot's controller answers.", last or mine["first"], last))
+                           gone if quiet >= FRESH or not last else "The robot's controller answers.",
+                           _waited(now, FRESH) if quiet >= FRESH else last or mine["first"], last))
     for by in sorted(name for name in {*voices, *memory.get("beats", {})} if name.startswith("outbox/")):
         beat = memory.get("beats", {}).get(by)
         quiet = since(beat or voices[by]["at"], now)
         on = quiet >= FRESH if beat else None if quiet >= FRESH else False
         out.append(_signal("robot_silent", by, on, (
             "The robot's software writes." if on is False else f"The robot's software has written nothing for {spoken(quiet)}." + (
-                "" if beat else " It only writes when something happens, so this may be normal.")), beat or voices[by]["at"], beat))
+                "" if beat else " It only writes when something happens, so this may be normal.")),
+            _waited(now, FRESH) if on else beat or voices[by]["at"], beat))
     return out
 
 
@@ -959,6 +1060,10 @@ def _broken(memory, sources, now):
     out += [one(outbox.writer(name), max(mine.get("failed", 0), mine.get("bad", 0)),
                 "the file cannot be opened." if mine.get("failed") else "its last lines were not in the form Station reads.")
             for name, mine in sorted(memory.get("outbox", {}).items())]
+    for signal in out:                                       # it can be read, and still no unit of it counts
+        if memory.get("refused", {}).get(signal["part"], 0) >= 3:
+            signal.update(on=True, seen="Its units have names that were used before, so they are not counted. Its counter probably began again. "
+                          'Put the date in front of each name. For a table with a line for each finished attempt, "each_day": true does that.')
     return out + [one("sources.json", 3 if memory.get("list wrong") else 0, memory.get("list wrong"))]
 
 
@@ -967,18 +1072,22 @@ def _pace(memory, now, pace):
     # What lies ahead was written while this computer's clock was wrong. It would look like the newest for hours.
     table = {name: one for name, one in memory.get("attempts", {}).items()
              if since(max(filter(None, (one["started"], one["ended"]))), now) > -120}
-    known, out = list(table.values()), []
-    ended = sorted(moment(one["ended"]) for one in known if one["ended"])
-    gaps = [seconds for seconds in ((b - a).total_seconds() for a, b in zip(ended, ended[1:])) if seconds][-20:]
-    took = [seconds for seconds in ((moment(one["ended"]) - moment(one["started"])).total_seconds() for one in sorted(
-        (one for one in known if one["started"] and one["ended"]), key=lambda one: one["ended"])) if seconds > 0][-20:]
-    usual, gap = median(took) if len(took) >= 5 else pace, median(gaps) if len(gaps) >= 5 else pace
+    known, out, makes = list(table.values()), [], {}
+    writers = {one["from"] for one in known}
+    pace = pace if len(writers) < 2 else None
+    for by in writers:                                       # each by itself: what a fast robot needs says nothing about a slow one
+        mine = [one for one in known if one["from"] == by]
+        ended = sorted(moment(one["ended"]) for one in mine if one["ended"])
+        gaps = [seconds for seconds in ((b - a).total_seconds() for a, b in zip(ended, ended[1:])) if seconds][-20:]
+        took = [seconds for seconds in ((moment(one["ended"]) - moment(one["started"])).total_seconds() for one in sorted(
+            (one for one in mine if one["started"] and one["ended"]), key=lambda one: one["ended"])) if seconds > 0][-20:]
+        makes[by] = (median(took) if len(took) >= 5 else pace, median(gaps) if len(gaps) >= 5 else pace, ended[-1] if ended else None)
     limit = lambda normal: max(3 * normal, normal + 120)
     beats = memory.get("beats", {})
     for by in sorted({one["from"] for one in known if one["started"]}):
         newest = max((name for name, one in table.items() if one["from"] == by and one["started"]),
                      key=lambda name: table[name]["started"])
-        started, shown = table[newest]["started"], words(newest, 60)
+        started, shown, usual = table[newest]["started"], words(newest, 60), makes[by][0]
         going = since(started, now)
         if table[newest]["ended"]:
             on, seen = False, "No attempt is open."
@@ -988,20 +1097,33 @@ def _pace(memory, now, pace):
             on, seen = None, f"Attempt {shown} began {spoken(going)} ago, and the software that began it has gone quiet."
         else:
             on, seen = going > limit(usual), f"Attempt {shown} began {spoken(going)} ago. One usually takes {spoken(usual)}."
-        out.append(_signal("attempt_stuck", by, on, seen, started, attempt=newest, seconds=int(going)))
+        out.append(_signal("attempt_stuck", by, on, seen, _waited(now, limit(usual)) if on else started, attempt=newest,
+                           seconds=int(going)))
     if memory.get("attempts") or memory.get("voices"):
         work, heard = memory.get("working"), robot(memory, now)
-        last = ended[-1] if ended else None
+        ends, voices = {by: one for by, one in makes.items() if one[2]} or {None: (None, pace, None)}, memory.get("voices", {})
+        last, gap = max((one[2] for one in ends.values() if one[2]), default=None), max((one[1] or 0 for one in ends.values()))
+        limits = {by: limit(one[1] or gap) for by, one in ends.items()} if gap else {}
+        late = {by for by in limits if by in memory.get("late", {}) and median(age for _, age in memory["late"][by]) > limits[by]}
         if not heard["fresh"] or heard["state"] == "unknown":
             on, seen, at = None, "Nothing says whether the robot is working, so whether work is missing cannot be told.", stamp(now)
         elif not work or abs(since(work["last"], now)) > 60:
             on, seen, at = False, "The robot does not say that it is working.", heard["at"]
         else:
-            begun = max(last, moment(work["since"])) if last else moment(work["since"])
-            quiet, at = since(begun, now), stamp(begun)
-            seen = f"The robot says it is working, and nothing has been finished for {spoken(quiet)}."
-            on = quiet > limit(gap) if gap else None
+            begun = lambda by, begin: max(filter(None, (ends[by][2], moment(begin))))
+            # One that says itself that it works, and is over its own time. Else all have to be: a slow one may still be at it.
+            alone = [by for by in limits if by in voices and voices[by]["state"] == "running"
+                     and since(begun(by, voices[by]["since"]), now) > limits[by]]
+            on = bool(alone) or all(since(begun(by, work["since"]), now) > limits[by] for by in limits) if gap else None
+            who = alone[0] if alone else max(ends, key=lambda by: begun(by, work["since"]))
+            gap, start = ends[who][1] or gap, begun(who, voices[who]["since"] if alone else work["since"])
+            seen = f"The robot says it is working, and nothing has been finished for {spoken(since(start, now))}."
+            at = _waited(now, limit(gap)) if on else stamp(start)
             seen += f" Usually something is every {spoken(gap)}." if gap else " What is usual here is not known yet."
+            if on and late & set(alone or ends):
+                on, seen = None, seen + " But units are written down here long after they are done, so perhaps none is missing."
+            if on and any(count >= 3 for count in memory.get("refused", {}).values()):
+                on, seen = None, seen + " But units come in under names that were used before, so it is the names that are wrong."
         out.append(_signal("no_work_done", None, on, seen, at, stamp(last) if last else None))
     return out
 
@@ -1035,6 +1157,10 @@ def test(source, now, root=".", secrets=None):
     ends = [event for event in events if event["event"] == "end"]
     if ends:
         says = f"Found {len(ends)} finished attempt{'' if len(ends) == 1 else 's'}, the last one {words(ends[-1]['attempt'], 60)}."
+        if ends[-1]["at"] and ends[-1].get("clock") != "station":                # a time zone that is wrong shows here first
+            age = since(ends[-1]["at"], now)
+            says += f" It ended {moment(ends[-1]['at']).astimezone():%d %B %H:%M}, " + (
+                f"{spoken(age)} ago." if age > -120 else "which is still to come, so its clock or its time zone is wrong.")
     elif events:
         says = f"Found {len(events)} line{'' if len(events) == 1 else 's'}, and no finished attempt yet."
     else:

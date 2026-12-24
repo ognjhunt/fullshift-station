@@ -14,6 +14,7 @@ no test reaches a robot, a phone or the internet. It never moves, stops, starts 
 """
 import contextlib
 import csv
+import hashlib
 import json
 import os
 import queue
@@ -52,6 +53,7 @@ LOOK = 60                    # seconds between two looks at a camera during a sh
 AWAY = 5 * 60                # seconds without a turn before this computer counts as having been away
 READING = 60                 # seconds a message may wait for the agent's reading. Danger never waits
 SETTLE = 4 * 3600            # seconds back that units are read again on every turn
+KEPT = timedelta(days=2)     # from its beginning on, a shift can be counted again in full: sources.attempts reads three days of its log
 
 
 # ------------------------------------------------------------------------------------------------ the outside world
@@ -63,7 +65,7 @@ def real(root, pairing=lambda: None):
         beside=True, cameras=lambda: cameras.load(root), look=cameras.look, poll=sources.poll, signals=sources.signals, attempts=sources.attempts,
         records=lambda since_: records(root, since_), receipts=lambda: receipts(root), review=lambda: review(root), online=lambda: online(root), free=lambda: shutil.disk_usage(root),
         later=later.start, done=later.done, ask=oncall.look_into, health=oncall.health, tell=people.tell, answers=people.answers, alive=people.alive,
-        ready=ready, stills=judging.stills, judge=oncall.judge, save=save, share=lambda root, now: share.send_watch(root, now, pairing()))
+        ready=ready, stills=judging.stills, judge=oncall.judge, save=save, page=page, share=lambda root, now, found: share.send_watch(root, now, pairing(), found))
 
 
 class Later:
@@ -110,10 +112,14 @@ def ready(root):
 def save(root, answer):
     """Save one unit's answer the way an agent does. Its words belong on the page, not in the watch's window."""
     try:
-        with contextlib.redirect_stdout(StringIO()):
-            older(root).record(answer)
+        older(root).record(answer, show=False)
     except SystemExit as refusal:
         raise ValueError(str(refusal)) from None
+
+
+def page(root):
+    """The page of the answers, made again. It goes through every answer there is, so the watch has it done beside its turns."""
+    older(root).page()
 
 
 def records(root, since_):
@@ -125,20 +131,20 @@ def records(root, since_):
         ended = station.instant(one)
         if one["id"] in counted and ended:
             facts = one.get("facts") or {}
-            out.append({"id": one["id"], "attempt": one.get("attempt"), "kind": station.kind_of(one), "result": station.outcome(one),
-                        "ended": moment(ended), "answered": moment(one["recorded_utc"]), "person": bool(one.get("decision")),
-                        "by_person": facts.get("finished_by") == "person", "job": (one.get("job") or {}).get("id")})
+            kind = station.kind_of(one)                      # the bad case tests the check itself, so there only its own answer says anything
+            out.append({"id": one["id"], "attempt": one.get("attempt"), "kind": kind,
+                        "result": one.get("verdict") if kind == "test" else station.outcome(one),
+                        "ended": moment(ended), "answered": common.dated(station.rests_on(one)), "person": bool(one.get("decision")),
+                        "by_person": facts.get("finished_by") == "person", "job": (one.get("job") or {}).get("id"), "order": facts.get("order")})
     return out
 
 
 def receipts(root):
-    """What the site itself says about each attempt: {attempt: "accepted" or "rejected"}. Empty when there is no such file."""
-    path = Path(root) / "orders.csv"
-    if not path.is_file():
+    """What the site itself says about each attempt (monitor.site_list). Empty when there is no such file."""
+    if not (Path(root) / "orders.csv").is_file():
         return {}
     import monitor
-    return {row["attempt"]: row["status"] for row in monitor.rows(path, "day order status attempt")
-            if row["attempt"] and row["status"] in ("accepted", "rejected")}
+    return monitor.site_list(root)
 
 
 def review(root):
@@ -177,8 +183,11 @@ def tick(root, now, io, memory):
     """One turn. `memory` is a dict that is saved between turns. Returns what the page and the desktop app show (watch/now.json)."""
     root, incidents.in_the_watch = Path(root), True
     incidents.catch_up()
-    _set_back(memory, now)
+    last = memory.get("last")
+    back = _set_back(memory, now)
     site, problems = rounds.site_of(root, memory)
+    if back:
+        guard(problems, "the clock", lambda: _doubt_from(root, now, moment(last)))
     if memory.get("started again"):
         problems.append(memory.pop("started again"))
     shift = rounds.shift_at(site, now)
@@ -221,6 +230,11 @@ def tick(root, now, io, memory):
             problems.append(f"camera {camera['id']}: {problem}")
         if look:
             found += look["signals"]
+            behind = look.get("behind")
+            if behind or f"clock_wrong|{camera['id']}" in memory.get("signs", {}):
+                says = (f"Every new picture from the {camera['id']} camera is {spoken(behind)} old by its file. The computer that saves "
+                        "them probably has a clock that is behind.") if behind else "Its pictures have the right time."
+                found.append(sign("clock_wrong", now, says, bool(behind), part=camera["id"]))
             seen["looks"][camera["id"]] = (seen["looks"].get(camera["id"], []) + [brief(look)])[-10:]
     for name in set(seen["looks"]) - {one["id"] for one in listed}:
         del seen["looks"][name]
@@ -232,6 +246,7 @@ def tick(root, now, io, memory):
     begin = min([now - timedelta(seconds=SETTLE)] + ([shift["start"]] if on else []))
     units = guard(problems, "the records", lambda: units_since(root, begin, now, io, attempts), [])
     usual = usual_for(root, now, io, attempts, memory, problems)
+    found += guard(problems, "the bad case", lambda: missed(root, now, units, io), [])
     if on:
         found += guard(problems, "what the units show", lambda: work.signals([one for one in units if one["kind"] == "work"], now, usual), [])
     found += station_signs(root, now, io, memory, seen, problems, watching, bool(listed))
@@ -247,13 +262,15 @@ def tick(root, now, io, memory):
     # signs into incidents
     has_work = bool(attempts) or bool(units)
     fixed_cameras = [one["id"] for one in listed if one.get("mount") == "fixed" and seen["looks"].get(one["id"]) and one.get("marks")]
-    shows = proof.able(listed, bool(feeds.get("voices") or robot), has_work)
-    touched = guard(problems, "the signs", lambda: signs.settle(root, loudest(found), now, memory, watching=watching, shows=shows, fixed_cameras=fixed_cameras), [])
+    shows = proof.able(listed, bool(feeds.get("voices")), has_work)
+    touched = guard(problems, "the signs", lambda: signs.settle(root, loudest(or_the_bench(found, fixed_cameras)), now, memory, watching=watching, shows=shows,
+                                                                fixed_cameras=fixed_cameras), [])
     touched = [*early, *(touched or [])]
 
     # proof
     view = dict(seen, **{"approved": {one["id"]: one.get("approved") for one in listed}, "fixed cameras": fixed_cameras,
-                         "robot well since": memory["robot well"], "started": [one["started"] for one in attempts.values() if one.get("started")],
+                         "blind": [one["id"] for one in listed if not one.get("marks")], "robot well since": memory["robot well"],
+                         "started": [one["started"] for one in attempts.values() if one.get("started")],
                          "units": units, "setup": (setups.every(root) or [None])[-1], "agent well at": memory.get("agent", {}).get("well")})
     memory.setdefault("signs", {})
     for one in incidents.every(root, still_open=True):
@@ -264,7 +281,9 @@ def tick(root, now, io, memory):
                 break
 
     # the rounds and the sheet
-    guard(problems, "the rounds", lambda: do_rounds(root, now, site, shift, memory, dict(seen), listed, bool(feeds.get("voices") or robot), units, io, attempts, problems))
+    late = [one["at"] for one in polled["events"] if one.get("event") == "end"]
+    guard(problems, "the rounds", lambda: do_rounds(root, now, site, shift, memory, dict(seen), listed, bool(feeds.get("voices")),
+                                                    units, late, io, attempts, problems))
 
     # the shift so far, for the page and the website
     if shift["state"] != "on" or now <= shift["start"]:
@@ -274,18 +293,23 @@ def tick(root, now, io, memory):
         memory["so far"] = {"at": stamp(now), "shift": stamp(shift["start"]), "facts": facts} if facts else None
 
     # the agent, then people
-    reading = guard(problems, "the agent", lambda: ask_agent(root, now, io, memory, listed, touched, problems), {})
-    guard(problems, "checking units", lambda: judging.turn(root, now, io, memory, attempts, listed, common.read(root / "watch" / "agent.json") and oncall.settings(root), on,
-                                                           [one["attempt"] for one in units if one["id"]]))
+    reading = guard(problems, "the agent", lambda: ask_agent(root, now, io, memory, listed, touched, problems, units), {})
+    answered = [one["attempt"] for one in units if one["id"]]
+    unseen = guard(problems, "checking units", lambda: judging.turn(
+        root, now, io, memory, attempts, listed, common.read(root / "watch" / "agent.json") and oncall.settings(root), on, answered))
+    problems += [unseen] if unseen else []
+    memory["unlooked"] = [stamp(one["ended"]) for one in units if one["id"] is None and one["result"] is None][-20:]
     guard(problems, "calling people", lambda: call_people(root, now, io, memory, site, shift, reading, problems))
+
+    guard(problems, "the page", lambda: keep_page(root, io, memory))
 
     memory["last"] = stamp(now)
     memory["problems"] = problems[-20:]
     out = summary(root, now, shift, seen, listed, memory, problems)
     guard(problems, "what the page shows", lambda: common.write(root / "watch" / "now.json", out))
     guard(problems, "the memory of the watch", lambda: common.write(root / "watch" / "state.json", memory, indent=None))
-    # It tells the website what was just written, when somebody agreed to that.
-    guard(problems, "the website", lambda: io.later("website", io.share, root, now))
+    # It tells the website what was just found, when somebody agreed to that. A full disk may have kept it from being written.
+    guard(problems, "the website", lambda: io.later("website", io.share, root, now, out))
     return out
 
 
@@ -309,11 +333,35 @@ def long_ago(at, now):
     return 1e9 if gone is None or gone < 0 else gone
 
 
+def keep_page(root, io, memory):
+    """Make the page again when the watch saved an answer, when other work is held than before, and when the site's list is a new one."""
+    kept, list_ = memory.setdefault("page", {}), root / "orders.csv"
+    rests = [(first, until, one["id"]) for first, until, one in incidents.held(root)], list_.stat().st_mtime_ns if list_.is_file() else None
+    rests = hashlib.sha256(repr(rests).encode()).hexdigest()[:16]
+    if kept.get("rests on") != rests:
+        kept.update({"owed": True, "rests on": rests})
+    # "making" is left from an earlier run when the program ended before the page was done.
+    if (kept.get("owed") or kept.get("making")) and (root / "records").is_dir() and io.later("page", io.page, root):
+        kept.update(owed=False, making=True)
+
+
+def _doubt_from(root, now, last):
+    """The clock went back from `last`. Open trouble whose doubt begins "later than now" would hold nothing that is made until then: it began
+    before now, whatever the clock said. And what was made before carries times up to `last`, which may lie after the end of the trouble."""
+    ahead = stamp(last) if last - now <= timedelta(days=1) else None         # a clock that was a year ahead would hold a year of work
+    for one in incidents.every(root, still_open=True):
+        for kind in dict.fromkeys([one["kind"], *(each["kind"] for each in one["also"] if not each.get("past"))]):
+            if incidents.KINDS.get(kind, {}).get("hold"):
+                incidents.add(root, one["id"], "seen again", now, kind=kind, part=one["part"] if kind == one["kind"] else None, began=stamp(now),
+                              ahead=ahead, seen="This computer's clock was set back. Work is held from this moment too.")
+
+
 def _set_back(memory, now):
-    """This computer's clock was set back. What the watch remembers from the hour that comes again would keep it waiting: it counts as now."""
+    """This computer's clock was set back. What the watch remembers from the hour that comes again would keep it waiting: it counts as now.
+    True when that is so."""
     last = memory.get("last")
     if not last or moment(last) <= now + timedelta(seconds=5):
-        return
+        return False
     last = moment(last)
 
     def back(value):
@@ -326,6 +374,7 @@ def _set_back(memory, now):
         return value
     for part in set(memory) - {"feeds", "rounds", "usual"}:  # the sources look after their own, and a shift ends when it ends
         memory[part] = back(memory[part])
+    return True
 
 
 def guard(problems, what, do, instead=None):
@@ -353,37 +402,67 @@ def loudest(found):
 
 def brief(look):
     """What the watch remembers of one look: the kinds it saw and the kinds it looked for and did not see."""
-    return {"at": look["at"], "answer": look.get("answer"), "shift": look.get("shift"), "picture": look.get("picture"),
+    return {"at": look["at"], "age_s": look.get("age_s"), "answer": look.get("answer"), "shift": look.get("shift"),
+            "picture": look.get("picture"),
             "says": next((one["seen"] for one in look["signals"] if one["on"]), None) or next((one["seen"] for one in look["signals"] if one["on"] is None), None),
             "on": [one["kind"] for one in look["signals"] if one["on"]], "off": [one["kind"] for one in look["signals"] if one["on"] is False]}
 
 
 # ------------------------------------------------------------------------------------------------ units
 
+def or_the_bench(found, fixed):
+    """One fixed camera has moved and another finds its landmarks in places that do not fit together. A pushed bench does that where only a
+    part of the view stands on it. So whoever goes there looks at the bench before they turn a camera that was right."""
+    asked = [one for one in found if one["kind"] == "camera_moved" and one.get("part") in fixed]
+    others = [one["part"] for one in asked if one["on"] is None and (one.get("numbers") or {}).get("elsewhere")]
+    if not others or not any(one["on"] for one in asked):
+        return found
+    return [dict(one, seen=f"{one['seen']} What the {others[0]} camera sees has shifted too, so it may be the bench that moved. Look at the bench's floor "
+                 "marks first.") if one in asked and one["on"] else one for one in found]
+
+
 def units_since(root, begin, now, io, attempts):
     """Every unit since a moment, once each, oldest first: what Station answered, what the site said, and what nobody answered.
 
-    The site's own receipt is the last word on a unit. A person's word comes next, then the agent's answer. An attempt that
+    The site's own receipt is the last word on a unit. A person's word comes next, then the agent's answer. Where the site and
+    Station say opposite things the unit is "disputed", and counts for nothing until somebody has settled it. An attempt that
     ended and that nobody checked is there too, unsettled: leaving it out would make the shift look better than it is known to be.
     """
     receipts_, out, known = io.receipts(), [], set()
     stretches = incidents.held(root)
     for one in io.records(begin - timedelta(hours=1)):
         began = attempts.get(one["attempt"]) or {}
-        receipt = receipts_.get(one["attempt"])
-        result = {"accepted": "delivered", "rejected": "not delivered"}.get(receipt, one["result"])
-        settled = bool(receipt) or one["person"]
+        receipt = incidents.site_word(receipts_, one["attempt"], one.get("order") or one["attempt"])
+        result = incidents.SITE_SAYS.get(receipt, one["result"])
+        unclear, settled = receipt == "unclear" and not one["person"], receipt in incidents.SITE_SAYS or one["person"]
         known.add(one["attempt"])
         if one["ended"] >= begin:
             out.append(dict(one, result=result, started=moment(began["started"]) if began.get("started") else None,
+                            disputed=unclear or one["result"] in ("delivered", "not delivered") and one["result"] != result,
                             held=incidents.is_held(stretches, one["ended"], one["answered"], settled) if one["kind"] == "work" else None))
     for name, one in attempts.items():
         if one.get("ended") and name not in known and begin <= moment(one["ended"]) <= now:
-            receipt = receipts_.get(name)
-            out.append({"id": None, "attempt": name, "kind": "work", "result": {"accepted": "delivered", "rejected": "not delivered"}.get(receipt),
+            receipt = incidents.site_word(receipts_, name, one.get("order") or name)
+            out.append({"id": None, "attempt": name, "kind": "work", "result": incidents.SITE_SAYS.get(receipt),
                         "started": moment(one["started"]) if one.get("started") else None, "ended": moment(one["ended"]), "by_person": False,
-                        "person": False, "held": None if receipt else incidents.is_held(stretches, moment(one["ended"]))})
+                        "person": False, "held": None if receipt in incidents.SITE_SAYS else incidents.is_held(stretches, moment(one["ended"]))})
     return sorted(out, key=lambda one: one["ended"])
+
+
+def missed(root, now, units, io):
+    """The newest deliberately bad case came out as delivered, with work made here: then nobody knows what the other answers are worth,
+    back to the last bad case that was caught. That may have been days ago. While other trouble is waiting for a bad case anyway, it fails
+    that proof, and is no trouble of its own."""
+    cases = [one for one in units if one["kind"] == "test" and one["result"] in ("delivered", "not delivered")]
+    if not cases or any("bad case" in one["needs"] and one["kind"] != "agent_wrong" for one in incidents.every(root, still_open=True)):
+        return []
+    wrong, month, good = cases[-1]["result"] == "delivered", now - timedelta(days=31), None
+    if wrong:
+        made = [one for one in io.records(month) if one["ended"] < cases[-1]["ended"]]
+        good = max((one["ended"] for one in made if one["kind"] == "test" and one["result"] == "not delivered"), default=month)
+        if not any(one["kind"] == "work" and one["ended"] > good for one in made):
+            return []
+    return [sign("agent_wrong", cases[-1]["ended"], "A deliberately bad case came out as delivered.", wrong, last_good=good and stamp(good))]
 
 
 def usual_for(root, now, io, attempts, memory, problems):
@@ -434,7 +513,7 @@ def station_signs(root, now, io, memory, seen, problems, watching, looking):
 
 # ------------------------------------------------------------------------------------------------ rounds
 
-def do_rounds(root, now, site, shift, memory, seen, listed, robot_there, units, io, attempts, problems):
+def do_rounds(root, now, site, shift, memory, seen, listed, robot_there, units, late, io, attempts, problems):
     done = memory.setdefault("rounds", {})
     if shift["state"] == "before" and done.get("ready") != stamp(shift["start"]) and shift["start"] - now <= timedelta(minutes=site.get("ready_min", rounds.READY)) - timedelta(minutes=3):
         # Three minutes in, so that every camera has been looked at more than once.
@@ -443,6 +522,10 @@ def do_rounds(root, now, site, shift, memory, seen, listed, robot_there, units, 
         rounds.write(root, now, "before the shift", shift, rounds.before_shift(
             root, seen, now, listed, robot_there, (rounds.PASSED if who["ok"] else rounds.FAILED, who["say"] or "Somebody can be reached all through the shift.")))
         done["ready"] = stamp(shift["start"])
+    # Some software writes its units down long after. When that is after the shift sheet, the next sheet puts it right.
+    for one in done.get("owed", []):
+        if one.get("written") and any(one["shift"] <= at < one["end"] for at in late):
+            one["late"] = stamp(now)
     if shift["state"] == "on":
         if done.get("shift") != stamp(shift["start"]):
             done.update(shift=stamp(shift["start"]), end=stamp(shift["end"]), hour=stamp(shift["start"]), sheet=None)
@@ -450,23 +533,66 @@ def do_rounds(root, now, site, shift, memory, seen, listed, robot_there, units, 
         if (since(done["hour"], now) or 0) >= 3600:
             rounds.write(root, now, "hourly", shift, rounds.look_round(seen, now, listed, robot_there))
             done["hour"] = stamp(moment(done["hour"]) + timedelta(hours=int(since(done["hour"], now) // 3600)))
-    # Every shift that was watched gets its sheet, also when the next one follows at once or this computer was off when it ended.
-    for one in [one for one in done.get("owed", []) if now >= moment(one["end"]) + timedelta(minutes=rounds.AFTER) and long_ago(one.get("tried"), now) >= 60]:
+    # Every shift that was watched gets its sheet, also when the next one follows at once or this computer was off when it ended. It is
+    # looked at again each hour while the log of the attempts still holds that shift: a unit settled in the morning corrects the sheet.
+    for one in done.get("owed", []):
+        wait = timedelta(minutes=rounds.AFTER)
+        soon = one.get("late") and now >= moment(one["late"]) + wait
+        if now < moment(one["end"]) + wait or not soon and long_ago(one.get("tried"), now) < (3600 if one.get("written") else 60):
+            continue
         one["tried"] = stamp(now)
         over = {"start": moment(one["shift"]), "end": moment(one["end"]), "state": "over"}
         path = guard(problems, "the shift sheet", lambda: write_sheet(root, now, over, site, memory, io, attempts)[1])
         if path:
-            done["owed"].remove(one)
-            done["sheet"] = path.relative_to(root).as_posix()
+            one.update(written=True, late=None)
+            if one["shift"] == max(each["shift"] for each in done["owed"] if each.get("written")):
+                done["sheet"] = path.relative_to(root).as_posix()
+            if now >= over["end"] + timedelta(hours=1):
+                guard(problems, "units nobody looked at", lambda: nobody_looked(root, now, over, io, memory, attempts))
+    done["owed"] = [one for one in done.get("owed", []) if not (one.get("written") and now >= moment(one["shift"]) + KEPT)]
+
+
+def nobody_looked(root, now, shift, io, memory, attempts):
+    """Where the agent checks the units, write down each one that it had no picture for and nobody else has answered since, as "cannot
+    tell". The shift sheet counts it anyway. Without this the page, the count and the website would show fewer units than were made."""
+    job = (memory.get("judging") or {}).get("job")
+    if not job or not (oncall.settings(root) or {}).get("checks_units"):
+        return
+    # Not one whose pictures still wait for the agent. An answer that anybody has given, also one without a time of day, or in this very
+    # moment, stays as it is ("unless_answered").
+    waiting = memory["judging"].get("open") or {}
+    left = [one for one in units_since(root, shift["start"], now, io, attempts)
+            if one["id"] is None and one["attempt"] not in waiting and shift["start"] <= one["ended"] < min(shift["end"], now - timedelta(hours=1))]
+
+    def write():
+        wrong = []
+        # A station may change its job within a shift. What it was working on when, its looks say. What was made before the first is no work of it.
+        looks = sorted((moment(look["recorded_utc"]), look["job"]["id"]) for look in older(root).all_stations()
+                       if common.dated(look.get("recorded_utc")) and (look.get("job") or {}).get("id"))
+        for one in left:
+            then = [name for at, name in looks if at <= one["ended"]][-1:] if looks else [job["id"]]
+            if not then:
+                continue
+            facts = {"started": one["started"] and stamp(one["started"]), "order": attempts[one["attempt"]].get("order")}
+            try:
+                io.save(root, {"job": then[0], "attempt": one["attempt"], "kind": "work", "source": "the robot's own log", "verdict": "cannot tell",
+                               "ended": stamp(one["ended"]), "because": ["There was no picture of its end, and nobody has looked at it since."],
+                               "facts": {key: value for key, value in facts.items() if value}, "checked_by": "nobody", "unless_answered": True})
+            except (OSError, ValueError) as problem:         # that one only: the others are still written down
+                wrong.append(str(problem))
+        if wrong:
+            raise ValueError(wrong[0])
+    if left:
+        io.later("nobody looked", write)
 
 
 def facts_of(root, now, shift, site, memory, io, attempts):
     start, end = shift["start"], min(shift["end"], now)
     units = [one for one in units_since(root, start, now, io, attempts) if one["kind"] == "work" and start <= one["ended"] < shift["end"]]
-    events = work.logged(root, start, end)
+    events = work.still_helped(root, start) + work.logged(root, start, end)
     help_known = bool(site.get("help_recorded")) or any(one.get("event") == "help" for one in events) or any(
         one.get("shift") == stamp(start) for one in common.lines(Path(root) / "watch" / "help.jsonl"))
-    events += [dict(one, event="help") for one in common.lines(Path(root) / "watch" / "help.jsonl") if one.get("on") is not None]
+    events += [dict(one, event="help", by="hand") for one in common.lines(Path(root) / "watch" / "help.jsonl") if one.get("on") is not None]
     return work.shift(start, shift["end"], now, samples(root, start, end), units, sorted(events, key=lambda one: one["at"]), incidents.every(root),
                       rounds.planned(root, site, start, shift["end"]), help_known, site.get("units_needed"))
 
@@ -496,7 +622,7 @@ def write_sheet(root, now, shift, site, memory, io, attempts):
 
 # ------------------------------------------------------------------------------------------------ the agent
 
-def ask_agent(root, now, io, memory, listed, touched, problems):
+def ask_agent(root, now, io, memory, listed, touched, problems, units=()):
     """Start the agent on what is new, and take in what it has finished. Returns the incidents whose message may still wait for it."""
     kept = memory.setdefault("agent", {})
     chosen = guard(problems, "watch/agent.json", lambda: oncall.settings(root))
@@ -504,14 +630,24 @@ def ask_agent(root, now, io, memory, listed, touched, problems):
         what, _, name = key.partition(" ")
         if what == "website":
             memory["website"] = problem
+        elif what == "page":
+            memory.setdefault("page", {}).update(making=False, **({"owed": True} if problem else {}))
+            problems += [f"the page: {problem}"] if problem else []
         elif what == "health":
             kept.update(tried=stamp(now), says=problem or answer)
             if not problem:
                 kept["well"] = stamp(now)
-        elif what in ("still", "unit"):
-            wrong = guard(problems, f"the answer for {name}", lambda: judging.take_in(root, memory, what, name, answer, problem, io.save, (chosen or {}).get("agent") or "agent"))
+        elif what in ("job", "still", "unit"):
+            answered = [one["attempt"] for one in units if one["id"]]
+            wrong = guard(problems, f"the answer for {name or 'the job'}", lambda: judging.take_in(
+                root, memory, what, name, answer, problem, io.save, (chosen or {}).get("agent") or "agent", answered))
+            if what == "unit" and not wrong:
+                memory.setdefault("page", {})["owed"] = True
             if wrong:
-                problems.append(f"the agent, on {name}: {wrong}")
+                problems.append(f"the agent, on {name}: {wrong}" if name else f"checking units: {wrong}")
+        elif what == "nobody":
+            memory.setdefault("page", {})["owed"] = True
+            problems += [f"units nobody looked at: {problem}"] if problem else []
         elif what == "look":
             kept.get("reading", {}).pop(name, None)
             one = incidents.load(root, name)
@@ -576,19 +712,19 @@ def call_people(root, now, io, memory, site, shift, reading, problems, only=None
     for one in sorted(recent, key=lambda one: (kinds.LEVELS.index(one["level"]), one["opened"])):       # danger first, then the oldest
         if only and (one["level"] != only or one["closed"]) or one["id"] in reading and one["level"] != "danger" and not one["told"]:
             continue                                         # the agent is reading it, for a minute at most
-        ready = for_people(one, site, book, now)
+        ready = for_people(one, site, book, now, memory.get("unlooked") or ())
         state = (kept.get("incidents") or {}).get(one["id"])
         if state:                                            # "I cannot", said at the station itself, counts like one sent from a phone
             for answer in one["answers"][state.get("read", 0):]:
                 if answer["word"] == "cannot" and answer["person"] not in state["cannot"]:
-                    state["cannot"].append(answer["person"])
+                    people.cannot(kept, one["id"], answer["person"])
             state["read"] = len(one["answers"])
         sends = guard(problems, "who to tell", lambda: people.plan(ready, book, now, kept), [])
         if sends:
             better = {send["person"]: one["cause"]["message"] for send in sends} if (one["cause"] or {}).get("message") else None
             told, failed = guard(problems, "a message", lambda: io.tell(root, ready, sends, book, site, now, kept, better), ([], []))
             for line in told:
-                incidents.add(root, one["id"], "told", now, person=line["person"], channel=line["channel"], kind=line["kind"])
+                incidents.add(root, one["id"], "told", now, person=line["person"], channel=line["channel"], kind=line["kind"], loud=line.get("loud", True))
             problems += [f"{line['person']} by {line['channel']}: {line['why']}" for line in failed]
     if only is None:
         guard(problems, "the switch outside", lambda: io.alive(root, kept, now))
@@ -599,14 +735,21 @@ def until_(root, site, now):
     return max(until for first, until in rounds.planned(root, site, now - timedelta(seconds=1), now + timedelta(days=1)) if first <= now)
 
 
-def for_people(one, site, book, now):
-    """An incident as people.plan reads it. Trouble that is proved over and only waits for a word is no longer urgent."""
+def for_people(one, site, book, now, unlooked=()):
+    """An incident as people.plan reads it. Trouble that is said to be over is no longer urgent.
+
+    `unlooked` is when each finished unit ended that nobody has looked at. The agent takes a few minutes for one. After ten nobody is
+    going to, and then the proof that "the next unit is good" waits for a person as well."""
     kind = kinds.KINDS[one["kind"]]
     # Over when it was noticed, and still news: that unit is on its way out. The alarm of this computer reached nobody for sure.
-    unheard = one["kind"] in kinds.OVER_ALREADY and all(told["person"] == people.HERE for told in one["told"])
-    level = "today" if one["level"] == "now" and one["step"] in ("checking", "waiting for release") and not unheard else one["level"]
-    return dict(one, level=level, needs_role=kind["first"], help_only_from=incidents.first_help(one, site, (book or {}).get("people"), now),
-                matters_by=None)
+    unheard = one["kind"] in kinds.OVER_ALREADY and not one["owner"] and not one["claimed"]
+    proving = one["step"] in ("checking", "waiting for release") and not unheard
+    # Danger is over only when a person says so. Then nobody is rung again unless something is seen of it once more.
+    level = "today" if proving and (one["level"] == "now" or one["level"] == "danger" and one["claimed"]) else one["level"]
+    nobody = proving and any(moment(one["fixed"]["at"]) < moment(at) < now - timedelta(minutes=10) for at in unlooked)
+    person_only = all(name == "cause written down" or name not in proof.PROOFS or name == "next unit good" and nobody for name in one["missing"])
+    return dict(one, level=level, waits=one["fixed"]["at"] if proving and person_only else None, needs_role=kind["first"],
+                help_only_from=incidents.first_help(one, site, (book or {}).get("people"), now), matters_by=None)
 
 
 def take_answer(root, answer, now, memory):
@@ -645,19 +788,9 @@ def summary(root, now, shift, seen, listed, memory, problems):
 @contextmanager
 def only_one(root):
     """The desktop app and a terminal may both be open. Only one of them keeps the watch; the lock goes when its program ends."""
-    path = Path(root) / "watch" / "lock"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    file = path.open("a+")
     try:
-        if os.name == "nt":
-            import msvcrt
-            file.seek(0)
-            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        file.close()
+        file = common.locked(Path(root) / "watch" / "lock")
+    except BlockingIOError:
         raise ValueError("The watch is already running for this folder, in another window or in the Station app.") from None
     try:
         yield

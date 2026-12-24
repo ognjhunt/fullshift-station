@@ -1,5 +1,7 @@
 """What the one command must do. Run: python3 -m unittest test_fullshift"""
+import contextlib
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -7,7 +9,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import timedelta
 from pathlib import Path
+from unittest import mock
+
+import incidents
+import watch
+from common import moment
 
 HERE = Path(__file__).resolve().parent
 JOB = {"id": "stack-all-cubes", "title": "Stack all cubes",
@@ -486,6 +494,63 @@ class Station(unittest.TestCase):
             self.assertIn("unknown", refused.stderr)
         self.assertEqual(self.saved(), [])
 
+    def test_an_answer_in_the_wrong_shape_is_refused_and_an_old_one_is_named(self):
+        for wrong, says in ((dict(facts=["3 cubes"]), '"facts" must be'),
+                            (dict(pictures=[str(self.shots / "end-top.jpg")]), '"pictures" must be'),
+                            (dict(because=5), '"because" must be'), (dict(job={"id": "stack-all-cubes"}), "no job called")):
+            with self.subTest(says):
+                refused = self.run_it("record", said=self.finding(**wrong))
+                self.assertIn(says, refused.stderr)
+                self.assertNotIn("Traceback", refused.stderr)
+        self.assertEqual(self.saved(), [])
+        self.run_it("record", said=self.finding())
+        old = self.home / "records" / "20260101T000000Z-old"
+        old.mkdir()
+        (old / "record.json").write_text(json.dumps(dict(self.saved()[0], id=old.name, attempt="old", facts=["3 cubes"])), encoding="utf-8")
+        for command in ("page", "count", "pack"):
+            done = self.run_it(command)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("20260101T000000Z-old/record.json", done.stderr)
+        self.assertEqual(json.loads(self.run_it("count").stdout)[0]["attempts"], 1)
+
+    def test_an_attempt_has_a_name_and_12_is_the_same_name_as_12(self):
+        for nameless in (None, "", "  "):
+            self.assertIn('"attempt" is', self.run_it("record", said=self.finding(attempt=nameless)).stderr)
+        self.assertEqual(self.saved(), [])
+        self.run_it("record", said=self.finding(attempt=12))
+        self.run_it("record", said=self.finding(attempt=" 12", verdict="not delivered"))
+        row, = json.loads(self.run_it("count").stdout)
+        self.assertEqual((row["attempts"], row["not delivered"]), (1, 1))
+        saved = self.saved()[0]
+        kept = self.home / "records" / saved["id"] / "record.json"
+        kept.write_text(json.dumps(dict(saved, attempt=12)), encoding="utf-8")                  # as it was kept before
+        self.assertEqual(json.loads(self.run_it("count").stdout)[0]["attempts"], 1)
+
+    def test_a_full_disk_costs_no_answer_and_is_said_in_words(self):
+        self.run_it("record", said=self.finding())
+        before = self.saved()
+        code = ("import errno, runpy, sys, common\n"
+                "def full(*_, **__): raise OSError(errno.ENOSPC, 'No space left on device')\n"
+                "common.os.replace = full\n"
+                f"sys.argv = ['fullshift', *sys.argv[1:]]; runpy.run_path({str(HERE / 'fullshift')!r}, run_name='__main__')")
+        for words in (["decide", before[0]["id"], "not delivered", "Ana Silva", "It fell"], ["summary"]):
+            done = subprocess.run([sys.executable, "-c", code, *words], capture_output=True, encoding="utf-8", cwd=str(HERE),
+                                  env={**os.environ, "FULLSHIFT_HOME": str(self.home)})
+            self.assertIn("Station cannot write in", done.stderr)
+            self.assertIn("Make room", done.stderr)
+            self.assertNotIn("Traceback", done.stderr)
+        self.assertEqual(self.saved(), before)
+
+    def test_a_watch_that_cannot_write_says_that_nobody_is_watching(self):
+        code = ("import errno, runpy, sys, watch\n"
+                "def refused(root): raise PermissionError(errno.EACCES, 'Permission denied', str(root / 'watch' / 'now.json'))\n"
+                "watch.run = refused\n"
+                f"sys.argv = ['fullshift', 'watch']; runpy.run_path({str(HERE / 'fullshift')!r}, run_name='__main__')")
+        done = subprocess.run([sys.executable, "-c", code], capture_output=True, encoding="utf-8", cwd=str(HERE), timeout=60,
+                              env={**os.environ, "FULLSHIFT_HOME": str(self.home)})
+        self.assertIn("NOBODY IS WATCHING", done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+
     def test_one_damaged_record_does_not_stop_the_count_or_the_page_and_is_named(self):
         self.run_it("record", said=self.finding(attempt="run-1"))
         self.run_it("record", said=self.finding(attempt="run-2"))
@@ -659,6 +724,276 @@ class Station(unittest.TestCase):
         env = {key: value for key, value in os.environ.items() if key != "FULLSHIFT_HOME"}
         done = subprocess.run([start["command"], *start["args"]], input="".join(json.dumps(one) + "\n" for one in asked), capture_output=True, encoding="utf-8", env=env, timeout=30)
         self.assertIn("stack-all-cubes", done.stdout)
+
+
+class Counted(unittest.TestCase):
+    """The count itself: right after a crash, after a year, and with trouble. Records are written by hand, on days that are over."""
+
+    setUp = Station.setUp
+    run_it = Station.run_it
+    finding = Station.finding
+    saved = Station.saved
+
+    def old(self, attempt, verdict="delivered", day="2026-03-04", at="02:00:00", said=None, **more):
+        """An answer of an earlier day, as `record` would have left it. Times are UTC. Returns its folder."""
+        said = said or f"{day}T{at}+00:00"
+        folder = self.home / "records" / f"{moment(said):%Y%m%dT%H%M%SZ}-{attempt}{more.pop('again', '')}"
+        folder.mkdir(parents=True)
+        (folder / "record.json").write_text(json.dumps({
+            "id": folder.name, "recorded_utc": said, "job": {"id": JOB["id"], "title": JOB["title"]}, "attempt": attempt, "kind": "work",
+            "verdict": verdict, "because": ["Looked."], "ended": f"{day}T{at}+00:00", "facts": {}, "pictures": [], "decision": None, **more}), encoding="utf-8")
+        return folder
+
+    def station(self):
+        return watch.older(self.home)
+
+    def units(self):
+        return {one["attempt"]: one["verdict"] for one in self.station().everything()[0]}
+
+    def came(self):
+        """What each answer that stands counts as, and why it waits."""
+        saved, _, state = self.station().standing()
+        return {one["attempt"]: state[one["id"]] for one in saved if one["id"] in state}
+
+    def day_file(self):
+        return self.home / "days" / "20260304.json"
+
+    # ---- a day that is over is kept in brief, and is never wrong
+
+    def test_a_kept_day_follows_every_change_of_its_records(self):
+        first, second = self.old("u1"), self.old("u2", "not delivered")
+        self.assertEqual(self.units(), {"u1": "delivered", "u2": "not delivered"})
+        self.assertTrue(self.day_file().is_file())
+        done = self.run_it("decide", second.name, "delivered", "Ana Silva", "I looked.")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.station().tally()[0]["delivered"], 2)
+        self.old("u3")                                       # copied here from another computer
+        shutil.rmtree(first)
+        self.assertEqual(set(self.units()), {"u2", "u3"})
+        self.old("u3", "not delivered", again="-2", said="2026-03-04T05:00:00+00:00")
+        self.assertEqual((self.came()["u3"][0], self.station().tally()[0]["attempts"]), ("not delivered", 2))
+
+    def test_what_was_damaged_is_not_missed_any_more_once_it_was_done_again(self):
+        self.old("u1")
+        self.old("u2", at="02:10:00")
+        (self.old("u1-b", at="02:20:00") / "record.json").write_text('{"id": "x", "verd', encoding="utf-8")
+        station = self.station()
+        self.assertEqual((len(station.everything()[1]), len(station.damaged())), (2, 1))
+        self.old("u1", said="2026-03-04T09:00:00+00:00")     # another attempt, checked again: that settles nothing for u1-b
+        self.assertEqual((self.station().everything(), len(station.damaged()))[1], 1)
+        self.old("u1-b", at="02:20:00", said="2026-03-04T09:10:00+00:00")
+        station = self.station()
+        self.assertEqual((len(station.everything()[1]), station.damaged(), station.left_out()), (3, [], ""))
+        slashed = self.old("n-1", at="02:30:00") / "record.json"                    # the folder of n/1 looks like the one of n-1
+        slashed.write_text(slashed.read_text(encoding="utf-8").replace('"n-1"', '"n/1"')[:-40], encoding="utf-8")
+        self.old("n-1", at="02:30:00", said="2026-03-04T09:20:00+00:00")
+        station = self.station()
+        self.assertEqual((len(station.everything()[1]), len(station.damaged())), (4, 1))
+        self.assertIn("move its folder out of records", station.left_out())
+
+    def test_an_answer_that_an_older_station_took_still_counts(self):
+        for number, odd in enumerate(({"a": 1}, 5)):
+            path = self.old(f"u{number}") / "record.json"
+            path.write_text(json.dumps(dict(json.loads(path.read_text(encoding="utf-8")), because=odd)), encoding="utf-8")
+        station = self.station()
+        self.assertEqual((len(station.everything()[1]), station.damaged()), (2, []))
+
+    def test_an_agents_word_on_the_kind_takes_no_persons_word_away(self):
+        self.old("u1", decision={"decision": "delivered", "by": "Ana Silva", "utc": "2026-03-04T05:00:00+00:00"})
+        self.old("u1", kind="rehearsal", said="2026-03-04T06:00:00+00:00")
+        self.old("u2")
+        self.old("u2", kind="rehearsal", said="2026-03-04T06:00:00+00:00")
+        saved, counted, state = self.station().standing()
+        self.assertEqual([(one["attempt"], state[one["id"]][0]) for one in saved if one["id"] in counted and one["kind"] == "work"], [("u1", "delivered")])
+
+    def test_a_kept_day_that_is_damaged_or_of_another_shape_is_made_again(self):
+        self.old("u1")
+        self.units()
+        good = self.day_file().read_text(encoding="utf-8")
+        for bad in ("", good[:40], "[]", "null", good.replace('"shape":[2', '"shape":[1').replace("delivered", "not delivered"), '{"shape":1}',
+                    good[:good.index(',"answers"')] + "}", good[:good.index(',"answers"')] + ',"answers":[1]}', good.replace('"mark"', '"marks"')):
+            with self.subTest(bad[:20]):
+                self.day_file().write_text(bad, encoding="utf-8")
+                self.assertEqual(self.units(), {"u1": "delivered"})
+                self.assertEqual(self.day_file().read_text(encoding="utf-8"), good)
+
+    def test_only_what_changed_is_read_again(self):
+        for number in range(40):
+            self.old(f"u{number}", at=f"02:{number:02d}:00")
+        self.units()
+        station, read = self.station(), []
+        with mock.patch.dict(station.answers.__globals__, read=lambda path: read.append(path.parent.name) or station.read(path)):
+            station.everything()
+            self.assertEqual(read, [])
+            changed = self.old("u40", at="03:00:00")
+            self.assertEqual(len(station.everything()[0]), 41)
+        self.assertEqual(read, [changed.name])
+
+    def test_a_damaged_record_of_a_kept_day_is_named_every_time(self):
+        self.old("u1")
+        broken = self.old("u2") / "record.json"
+        broken.write_text(broken.read_text(encoding="utf-8")[:60], encoding="utf-8")
+        for _ in range(2):
+            done = self.run_it("count")
+            self.assertEqual(json.loads(done.stdout)[0]["attempts"], 1)
+            self.assertIn(broken.parent.name, done.stderr)
+
+    def test_an_earlier_days_page_is_written_only_when_something_on_it_changed(self):
+        old, _ = self.old("u1"), self.old("u2", day="2026-03-06")
+        self.station().page()
+        path = self.home / "days" / f"{moment('2026-03-04T02:00:00+00:00').astimezone():%Y-%m-%d}.html"
+        os.utime(path, (1, 1))
+        self.station().page()
+        self.assertEqual(path.stat().st_mtime, 1)
+        self.run_it("decide", old.name, "not delivered", "Ana Silva", "It fell.")
+        self.assertIn("It fell.", path.read_text(encoding="utf-8"))
+
+    # ---- a save is whole or it is not there
+
+    def test_a_save_that_is_cut_short_leaves_what_was_there_before_and_nothing_beside_it(self):
+        folder = self.old("u1")
+        before = (folder / "record.json").read_bytes()
+        station = self.station()
+        with mock.patch("os.fsync", side_effect=OSError(28, "No space left on device")), self.assertRaises(OSError):
+            station.decide([folder.name, "not delivered", "Ana Silva"])
+        self.assertEqual([(path.name, path.read_bytes()) for path in folder.iterdir()], [("record.json", before)])
+        with mock.patch("os.fsync", side_effect=OSError(28, "No space left on device")), self.assertRaises(OSError):
+            station.record(self.finding())
+        self.assertEqual([path.name for path in (self.home / "records").iterdir()], [folder.name])      # and no pictures without an answer
+
+    def test_two_programs_that_save_in_one_second_keep_both(self):
+        station = self.station()
+        real, first = Path.mkdir, []
+
+        def slow(path, *given, **more):                      # the other program makes the folder between looking and making
+            if not first and path.parent.name == "records":
+                first.append(path)
+                real(path, *given, **more)
+            return real(path, *given, **more)
+        with mock.patch.object(Path, "mkdir", slow), contextlib.redirect_stdout(io.StringIO()):
+            station.record(self.finding())
+        self.assertEqual([one["id"] for one in self.saved()], [first[0].name + "-2"])
+
+    # ---- one name is one unit, and one unit is one kind of thing
+
+    def test_a_name_that_is_used_again_the_next_night_is_refused(self):
+        self.assertEqual(self.run_it("record", said=self.finding(attempt="u1", ended="2026-12-07T23:00:00")).returncode, 0)
+        refused = self.run_it("record", said=self.finding(attempt="u1", ended="2026-12-08T23:00:00", verdict="not delivered"))
+        self.assertIn("already has an answer, for work that ended 2026-12-07T23:00:00", refused.stderr)
+        self.assertIn("2026-12-08-u1", refused.stderr)       # a name that can be used
+        self.assertEqual([one["verdict"] for one in self.saved()], ["delivered"])
+        for more in ({"ended": "2026-12-07T22:58:00"}, {"ended": "2026-12-07"}, {"kind": "rehearsal"}, {"attempt": "u11"}, {"same_attempt": True}):
+            done = self.run_it("record", said=self.finding(**{"attempt": "u1", "ended": "2026-12-08T23:00:00", **more}))
+            self.assertEqual(done.returncode, 0, (more, done.stderr))
+
+    def test_a_name_that_starts_again_each_shift_is_refused_too(self):
+        """Attempt 1 at one in the morning and attempt 1 at nine are two units. So may they be where nobody wrote a time down."""
+        self.run_it("record", said=self.finding(attempt="1", ended="2026-12-07T01:00:00"))
+        for ended in ("2026-12-07T09:00:00", "unknown", None):
+            refused = self.run_it("record", said=self.finding(attempt="1", ended=ended, verdict="not delivered"))
+            self.assertIn('"same_attempt": true', refused.stderr, ended)
+            self.assertEqual(len(list((self.home / "records").iterdir())), 1)        # and nothing of it stays behind
+        self.run_it("record", said=self.finding(attempt="no time", ended="unknown"))
+        self.assertEqual(self.run_it("record", said=self.finding(attempt="no time", ended="unknown")).returncode, 0)     # a moment later
+
+    def test_the_newest_word_of_a_person_stands_whichever_answer_it_was_given_on(self):
+        word = lambda came, at: {"decision": came, "by": "Ana Silva", "utc": f"2026-03-04T{at}+00:00"}
+        self.old("u1", decision=word("not delivered", "12:00:00"))
+        self.old("u1", again="-2", said="2026-03-04T05:00:00+00:00", decision=word("delivered", "05:30:00"))
+        self.assertEqual(self.came(), {"u1": ("not delivered", None)})
+
+    def test_a_unit_that_nobody_timed_waits_when_something_was_wrong_that_day(self):
+        self.old("only the day", ended="2026-03-04")
+        self.old("unknown", ended="unknown", said="2026-03-04T02:40:00+00:00")
+        self.old("the day before", ended="2026-03-02")
+        self.old("decided", ended="2026-03-04", decision={"decision": "delivered", "by": "Ana Silva", "utc": "2026-03-04T05:00:00+00:00"})
+        self.assertEqual({came for came, _ in self.came().values()}, {"delivered"})
+        self.trouble()
+        self.assertEqual({name: came for name, (came, _) in self.came().items()},
+                         {"only the day": "cannot tell", "unknown": "cannot tell", "the day before": "delivered", "decided": "delivered"})
+
+    def test_with_a_damaged_list_of_the_site_nothing_counts_as_delivered(self):
+        """It may have lost the very line that says "rejected"."""
+        self.old("u1")
+        self.old("u2", decision={"decision": "delivered", "by": "Ana Silva", "utc": "2026-03-04T05:00:00+00:00"})
+        (self.home / "orders.csv").write_text("day,order,status,attempt\n2026-03-04,A1,rejec", encoding="utf-8")
+        self.assertEqual({name: came for name, (came, _) in self.came().items()}, {"u1": "cannot tell", "u2": "delivered"})
+        self.assertIn("cannot be read", self.came()["u1"][1])
+
+    def test_an_answer_without_a_name_is_refused_because_two_would_count_as_one(self):
+        for attempt in (None, "", " "):
+            self.assertIn("the run's own name", self.run_it("record", said=self.finding(attempt=attempt)).stderr)
+        self.assertEqual(self.saved(), [])
+
+    def test_a_rehearsal_that_the_watch_took_for_work_is_a_rehearsal(self):
+        self.old("r1")                                       # nobody had told the watch what it was
+        self.old("r1", again="-2", said="2026-03-04T02:05:00+00:00", kind="rehearsal")
+        self.assertEqual(self.station().tally(), [])
+        self.old("r1", again="-3", said="2026-03-04T02:06:00+00:00")
+        self.assertEqual(self.station().tally()[0]["delivered"], 1)      # it was work after all: the newest word stands
+
+    # ---- what waits for a person says so, everywhere
+
+    def trouble(self, kind="camera_moved", opened="02:30:00", good="02:10:00", **more):
+        at = lambda text: moment(f"2026-03-04T{text}+00:00")
+        return incidents.open_incident(self.home, kind, at(opened), "What was seen.", last_good=good and at(good), **more)
+
+    def test_a_held_unit_waits_for_a_person_on_the_page_and_in_every_count(self):
+        self.old("before", at="02:05:00")
+        held = self.old("after", at="02:20:00")
+        self.trouble()
+        self.assertEqual(self.came(), {"before": ("delivered", None), "after": ("cannot tell", "Held: A camera is no longer where it was approved")})
+        self.station().page()
+        page = (self.home / "index.html").read_text(encoding="utf-8")
+        self.assertIn("<b>Waiting for a person</b> Held: A camera is no longer where it was approved. The answer itself was: delivered.", page)
+        self.assertIn("1 waiting for you", page)
+        self.assertIn("cannot tell (Held: A camera is", self.run_it("checked").stdout)
+        self.assertEqual([self.station().tally()[0][key] for key in ("delivered", "waiting for a person")], [1, 1])
+        begins = moment("2026-03-04T01:00:00+00:00").astimezone()
+        line = self.run_it("shift", f"{begins:%Y-%m-%d}", f"{begins:%H:%M}-{begins + timedelta(hours=3):%H:%M}", "3").stdout
+        self.assertTrue(line.strip().endswith(",3,180,1,0,0,0"), line)
+        self.run_it("decide", held.name, "delivered", "Ana Silva", "I looked.")
+        self.assertEqual(self.came()["after"], ("delivered", None))
+
+    def test_an_answer_that_comes_after_the_trouble_from_pictures_of_the_trouble_frees_nothing(self):
+        picture = lambda at: [{"when": "end", "view": "side", "file": "a.jpg", "sha256": at, "file_time_utc": f"2026-03-04T{at}+00:00"}]
+        self.old("late", at="02:20:00", said="2026-03-04T04:00:00+00:00", pictures=picture("02:20:05"))
+        self.old("looked again", at="02:20:00", said="2026-03-04T04:00:00+00:00", pictures=picture("03:30:00"), source="live")
+        self.old("cut out later", at="02:20:00", said="2026-03-04T04:00:00+00:00", pictures=picture("03:30:00"), source="saved run")
+        self.old("scale", at="02:20:00", said="2026-03-04T04:00:00+00:00", pictures=picture("02:20:05"), settled_by="weight")
+        name = self.trouble()
+        incidents.add(self.home, name, "false alarm", moment("2026-03-04T02:40:00+00:00"), who="person", person="sam", why="It was not.")
+        self.assertEqual({came for came, _ in self.came().values()}, {"delivered"})
+        name = self.trouble(opened="02:41:00")
+        incidents.add(self.home, name, "fixed", moment("2026-03-04T03:00:00+00:00"), who="person", what="put back")
+        for check in incidents.load(self.home, name)["missing"]:
+            incidents.add(self.home, name, "check", moment("2026-03-04T03:00:00+00:00"), who="person", check=check, passed=True)
+        incidents.add(self.home, name, "released", moment("2026-03-04T03:00:00+00:00"), who="person", person="sam")
+        self.assertEqual({name: came for name, (came, _) in self.came().items()},
+                         {"late": "cannot tell", "looked again": "delivered", "cut out later": "cannot tell", "scale": "delivered"})
+
+    def test_where_the_site_says_something_else_it_waits_for_a_person(self):
+        for name, verdict in (("yes-no", "delivered"), ("no-yes", "not delivered"), ("yes-yes", "delivered"), ("ask-yes", "cannot tell")):
+            self.old(name, verdict)
+        self.old("helped", facts={"finished_by": "person"})
+        (self.home / "orders.csv").write_text("day,order,status,attempt\n2026-03-04,1,rejected,yes-no\n2026-03-04,2,accepted,no-yes\n"
+                                              "2026-03-04,3,accepted,yes-yes\n2026-03-04,4,accepted,ask-yes\n", encoding="utf-8")
+        came = self.came()
+        self.assertEqual({name: state for name, (state, _) in came.items()}, {
+            "yes-no": "cannot tell", "no-yes": "cannot tell", "yes-yes": "delivered", "ask-yes": "delivered", "helped": "cannot tell"})
+        self.assertEqual(came["yes-no"][1], "The site's record says not delivered and Station's answer says delivered")
+        self.assertIn("The site decides", came["helped"][1])
+        (self.home / "orders.csv").write_text("not,a,list\n1,2\n", encoding="utf-8")
+        self.assertIn("orders.csv", self.run_it("count").stderr)          # said, and never a reason to show no count
+
+    def test_the_sites_copy_says_the_same_and_names_no_trouble_file(self):
+        self.old("u1", at="02:20:00")
+        self.trouble()
+        self.assertEqual(self.run_it("pack").returncode, 0)
+        import zipfile
+        with zipfile.ZipFile(self.home / "pack.zip") as pack:
+            self.assertIn("Waiting for a person", pack.read("index.html").decode())
+            self.assertFalse([name for name in pack.namelist() if "incidents" in name or name.startswith("days/2026030") and name.endswith(".json")])
 
 
 if __name__ == "__main__":

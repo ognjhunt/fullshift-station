@@ -221,7 +221,7 @@ class World:
             told, failed = [], []
             for one in sends:
                 person = next((each for each in book["people"] if each["id"] == one["person"]), {"id": one["person"], "roles": ["floor"]})
-                line = {"person": one["person"], "channel": one["channel"], "at": stamp(when), "kind": one["kind"]}
+                line = {"person": one["person"], "channel": one["channel"], "at": stamp(when), "kind": one["kind"], "loud": one["loud"]}
                 if not self.net and one["person"] != people.HERE:
                     failed.append(dict(line, why="no internet"))
                     continue

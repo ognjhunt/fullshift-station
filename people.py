@@ -41,9 +41,9 @@ TIMERS = {"group": 0.5,     # signs of one trouble come together; what clears wi
           "stop": 60,       # nobody answered: stop calling
           "still": 30,      # somebody has it and it is still open: ask again
           "early": 90,      # wake people this long before the moment it matters
-          "budget": 2}      # loud incidents for one person in 12 hours
+          "budget": 2}      # loud incidents for one person in 12 hours. Later ones come quietly first, and ring when nobody answers
 CAP = 2                                                      # messages to one person on one channel for one incident
-QUIET = 4                                                    # quiet incidents for one person in 12 hours; the rest is on the page
+QUIET = 4                                                    # quiet incidents for one person in 12 hours; what can wait is then only on the page
 BUDGET_S = 12 * 3600
 FLOOD, FLOOD_OVER, FLOOD_S = 10, 5, 600                      # ten things in ten minutes is one thing; under five it is over
 STEADY_S = 1800                                              # something that keeps coming back is over only after this long
@@ -113,15 +113,16 @@ def keep_secret(root, name, value, places=()):
 
     `places` are the only computers it may ever be sent to, for a key whose settings also name a computer (common.belongs).
     """
-    kept = common.read(_file(root, "secrets.json"), {})
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,60}", name):
         raise ValueError("Give the key a short name of letters, digits, - and _.")
-    kept.pop(name, None), kept.pop(f"{name}@", None)
-    if value:
-        kept[name] = str(value).strip()
-        if places:
-            kept[f"{name}@"] = " ".join(common.host_of(place) for place in places)
-    common.write(_file(root, "secrets.json"), kept)
+    with common.changing(root):
+        kept = common.read(_file(root, "secrets.json"), {})
+        kept.pop(name, None), kept.pop(f"{name}@", None)
+        if value:
+            kept[name] = str(value).strip()
+            if places:
+                kept[f"{name}@"] = " ".join(common.host_of(place) for place in places)
+        common.write(_file(root, "secrets.json"), kept)
 
 
 def private_name():
@@ -235,6 +236,19 @@ def _person(people, name):
     return next((one for one in people["people"] if one["id"] == name), None)
 
 
+def named(people, said):
+    """The id of whoever on the list is meant by "sam", "Sam" or "Sam Rivera", or the words themselves when nobody there is."""
+    def words_of(text):
+        return common.words(text or "", 60).lower().split()
+    want = words_of(said)
+    ways = [(one["id"], words_of(one["id"]), words_of(one.get("name"))) for one in people["people"]]
+    same = [name for name, *known in ways if want in known]
+    like = same or [name for name, _, known in ways if known and want and (known[:len(want)] == want or want[:len(known)] == known)]
+    if len(like) > 1:
+        raise ValueError(f"More than one person here goes by that name. Say which one: {', '.join(like)}.")
+    return like[0] if like else said
+
+
 def _on_duty(person, now):
     try:
         return common.during(person.get("hours"), now)
@@ -306,10 +320,12 @@ def _state(incident, now, memory):
         for key in ("danger", "help"):
             state.pop(key, None)
     owner = incident.get("owner") or {}
+    said = sorted(filter(None, (owner, incident.get("claimed"))), key=lambda one: moment(one["at"]))             # "fixed" is an answer too
+    for one in said:
+        state["answered"][one["person"]] = one["at"]
     if owner:
-        state["answered"][owner["person"]] = owner["at"]
         state["cannot"] = [name for name in state["cannot"] if name != owner["person"]]
-    settled = owner.get("at") or incident.get("closed")
+    settled = incident.get("closed") or (said[-1]["at"] if said else None)
     if not settled:
         state.pop("settled", None)
     elif (state.get("settled") or {}).get("by") != settled:  # answers() then stops the phones that are still ringing
@@ -362,12 +378,16 @@ def _here(loud, kind):
 
 
 def _way(person, loud, incident, now, memory, tried=()):
-    """The channel to use next for one person: one that works, not used up, and for a loud message one that rings."""
+    """The channel to use next for one person: one that works, not used up, and for a loud message one that rings. Trouble that came back
+    rings at least once more, however often it rang before, and quiet words from before that use up nothing."""
     state = memory["incidents"][incident["id"]]
     since_answer = state["answered"].get(person["id"])
-    used = [one["channel"] for one in incident.get("told") or [] if one["person"] == person["id"]
-            and one.get("kind") != "cleared" and (not since_answer or moment(one["at"]) > moment(since_answer))]
-    open_ = [by for by in _ways(person, now, memory) if used.count(by) < CAP and by not in tried]
+    back, told = incident.get("back"), [one for one in _told(incident, now) if one["person"] == person["id"]
+                                        and (not since_answer or moment(one["at"]) > moment(since_answer))]
+    lately = [one for one in told if not back or moment(one["at"]) >= moment(back)]
+    used = [one["channel"] for one in told if one in lately or one.get("loud", True)]
+    rang = {one["channel"] for one in lately if one.get("loud", True)}
+    open_ = [by for by in _ways(person, now, memory) if by not in tried and (used.count(by) < CAP or loud and by not in rang)]
     if not loud:
         return next((by for by in open_ if channels.CHANNELS[by]["quiet"]), None)
     return min(open_, key=lambda by: (not channels.CHANNELS[by]["wakes"], used.count(by)), default=None)
@@ -406,18 +426,23 @@ def _count(memory, kind, person, incident, limit, now):
     return True
 
 
-def _send(person, kind, loud, incident, people, now, memory, or_quietly=True):
-    """One message to one person inside every limit, or None. Over the budget for loud ones, it goes quietly."""
-    if loud:
-        by = _way(person, True, incident, now, memory)
-        if by and _count(memory, "loud", person, incident, _timers(people)["budget"], now):
-            return {"person": person["id"], "channel": by, "loud": True, "kind": kind}
-        if not or_quietly:
-            return None
+def _send(person, kind, loud, incident, people, now, memory, or_quietly=True, beyond=False):
+    """One message to one person inside every limit, or None. Over the budget for loud ones, it goes quietly.
+
+    The limits spare people what can wait. They never leave trouble that cannot wait, or work that waits for one word, untold:
+    those come quietly however many there were. `beyond` rings all the same, for whoever has not answered the quiet one, and
+    somebody who has nothing but a phone that rings is rung.
+    """
+    rings = _way(person, True, incident, now, memory) if loud else None
+    send = {"person": person["id"], "channel": rings, "loud": True, "kind": kind}
+    if rings and (_count(memory, "loud", person, incident, _timers(people)["budget"], now) or beyond):
+        return send
+    if loud and not or_quietly:
+        return None
     by = _way(person, False, incident, now, memory)
-    if by and _count(memory, "quiet", person, incident, QUIET, now):
+    if by and (_count(memory, "quiet", person, incident, QUIET, now) or incident["level"] == "now" or kind == "waits"):
         return {"person": person["id"], "channel": by, "loud": False, "kind": kind}
-    return None
+    return send if rings and not by and incident["level"] == "now" else None
 
 
 def _needed(incident):
@@ -425,10 +450,10 @@ def _needed(incident):
 
 
 def _chain(incident, people, now, state, owner=None):
-    """Who is asked, in order: whoever has it, then the person this kind needs, then the operator and the backups."""
-    role = _needed(incident)
-    out = [one for one in people["people"] if owner and one["id"] == owner["person"] and _on_duty(one, now)]
-    for one in who(people, role, now) + who(people, "operator", now):
+    """Who is asked, in order: whoever said it was fixed or has it, the person this kind needs, the operator, the backups."""
+    role, out = _needed(incident), []
+    known = [_person(people, said["person"]) for said in (incident.get("unheld"), owner) if said]
+    for one in [one for one in known if one and _on_duty(one, now)] + who(people, role, now) + who(people, "operator", now):
         if one not in out and one["id"] not in state["cannot"]:
             out.append(one)
     return out, role
@@ -461,7 +486,8 @@ def _now(incident, people, now, memory, state):
     speaks = (memory.get("flood") or {}).get("speaks") == incident["id"]                  # for many at once: so to the operator
     chain, role = _chain(dict(incident, needs_role="operator") if speaks else incident, people, now, state, owner)
     asleep = _wake(incident, now, state, timers["early"])
-    waiting = asleep or (owner and not _past(owner["at"], timers["still"], now))
+    unheld = incident.get("unheld") or {}                    # somebody said it was fixed, and it is not
+    waiting = asleep or (owner and not unheld and not _past(owner["at"], timers["still"], now))
     if not any(one["person"] == HERE for one in told):
         out.append(_here(not waiting, "first"))
     if waiting:
@@ -469,8 +495,8 @@ def _now(incident, people, now, memory, state):
             out.append(_send(chain[0], "first", False, incident, people, now, memory))
         return [one for one in out if one]
 
-    # A new round of calling begins when it opens, when it comes back, and when whoever has it has gone quiet.
-    round_ = f"{(owner or {}).get('at') or ''}/{incident.get('again', 0)}"
+    # A new round of calling begins when it opens, when it comes back, when a fix has not held, and when whoever has it has gone quiet.
+    round_ = f"{(owner or {}).get('at') or ''}/{incident.get('again', 0)}{unheld.get('seen') or ''}"
     if state.get("round") != round_ or since(state["from"], now) < -120:
         state.update(round=round_, gave_up=None, **{"from": stamp(now)})
     called = sorted((one for one in told if one["person"] != HERE and moment(one["at"]) >= moment(state["from"])),
@@ -478,14 +504,23 @@ def _now(incident, people, now, memory, state):
     asked = False
     for person in chain:
         had = [one for one in called if one["person"] == person["id"]]
+        rang = [one for one in had if one.get("loud", True) and channels.CHANNELS.get(one["channel"], {}).get("wakes")]
+        if had and not rang and channels.CHANNELS.get(_way(person, True, incident, now, memory), {}).get("wakes"):
+            send = _send(person, "louder", True, incident, people, now, memory, or_quietly=False)
+            if send:                                         # what rings works again: that comes first, and not by email once more
+                out.append(dict(send, only=True))
+                asked = True
+                break
+        last, had = had[-1:], rang or had
         if had:
-            if len(had) == 1 and not state["gave_up"] and _past(had[0]["at"], timers["louder"], now):
-                out.append(_send(person, "louder", True, incident, people, now, memory, or_quietly=False))
+            if last == had and not state["gave_up"] and _past(had[0]["at"], timers["louder"], now):
+                out.append(_send(person, "louder", True, incident, people, now, memory, or_quietly=False, beyond=True))
             if not _past(had[0]["at"], timers["backup"], now):
                 asked = True
                 break
             continue
-        kind = ("still open" if owner and owner["person"] == person["id"] else
+        kind = ("not fixed" if unheld.get("person") == person["id"] else
+                "still open" if owner and owner["person"] == person["id"] else
                 "flood" if speaks and not called else
                 "backup" if person is not chain[0] else
                 "louder" if any(one["person"] == person["id"] for one in told) else "first")
@@ -519,11 +554,18 @@ def _look(incident, people, now, memory, state, chain, role, called, asked, time
 
 
 def _today(incident, people, now, memory, state):
-    """One quiet message to one person, in their working hours. The next one is asked only when the first says that they cannot."""
-    if any(one["person"] != HERE and one["person"] not in state["cannot"] for one in _told(incident, now)):
+    """One quiet message to one person, in their working hours. The next one is asked only when the first says that they cannot.
+
+    One more when Station has seen all it can and work is held for a person's word only: to whoever has it or said it was fixed.
+    """
+    waits, told = incident.get("waits"), [one for one in _told(incident, now) if one["person"] not in [HERE, *state["cannot"]]]
+    if any(not waits or one["kind"] == "waits" and moment(one["at"]) >= moment(waits) for one in told):
         return []
-    role, asked = _needed(incident), []
-    for wanted in (role, "operator", "backup"):
+    if waits:                                                # like "it is over", it does not count against what they had before
+        incident = dict(incident, told=[])
+    said = (incident.get("claimed") or incident.get("owner") or {}) if waits else {}
+    asked = [one for one in people["people"] if one["id"] == said.get("person")]
+    for wanted in ("" if waits else _needed(incident), "operator", "backup"):
         asked += [one for one in people["people"] if wanted in (one.get("roles") or []) and one not in asked]
     for person in asked:
         if person["id"] in state["cannot"] or not _ways(person, now, memory):
@@ -533,9 +575,11 @@ def _today(incident, people, now, memory, state):
             starts = common.opens(DAY if always else person["hours"], now)
         except ValueError:
             starts = now
+        if person["id"] == said.get("person") and not _past(said["at"], 3600, now):
+            starts = now                                     # they are up, and at it
         if not starts or starts > now + timedelta(hours=12):
             continue
-        send = _send(person, "first", False, incident, people, now, memory) if starts <= now else None
+        send = _send(person, "waits" if waits else "first", False, incident, people, now, memory) if starts <= now else None
         if send or starts > now:                             # the right person tomorrow at 8 beats somebody else at 7
             return [send] if send else []
     return []
@@ -546,7 +590,9 @@ def _danger(incident, people, now, memory, state):
     if not state.get("danger") or since(state["danger"], now) < -120:
         state["danger"] = stamp(now)
     start, owner = moment(state["danger"]), incident.get("owner") or {}
-    has_it = bool(owner) and moment(owner["at"]) >= start    # an answer from before it was dangerous does not count
+    # An answer from before it was dangerous does not count, and neither does "fixed" when it is not.
+    # Nor does one of the same second: it was given before anybody could have heard of this.
+    has_it = bool(owner) and moment(owner["at"]) > start and not incident.get("unheld")
     if has_it and not _past(owner["at"], TIMERS["still"] * 60, now):
         return []
     told = [one for one in _told(incident, now) if moment(one["at"]) >= start]
@@ -562,7 +608,7 @@ def _danger(incident, people, now, memory, state):
         for by in ways:
             if not any(one["channel"] == by for one in had) and not has_it:
                 out.append({"person": name, "channel": by, "loud": True, "kind": "first"})
-            elif again and by in rings:
+            elif (again or has_it and not had) and by in rings:              # also whoever never heard of it, because somebody had it at once
                 out.append({"person": name, "channel": by, "loud": True, "kind": "still open" if has_it else "louder"})
     return out
 
@@ -595,12 +641,13 @@ def _over(incident, people, now, memory, state):
 def tell(root, incident, sends, people, site, now, memory, better=None, wires=None):
     """Send what plan() asked for, and say what happened: (told, failed).
 
-    told    [{"person", "channel", "at", "kind"}], ready for incident["told"]; only what was really taken by the channel
-    failed  [{"person", "channel", "at", "kind", "why"}]; the person's other channels were then tried at once
+    told    [{"person", "channel", "at", "kind", "loud"}], ready for incident["told"]; only what was really taken by the channel
+    failed  [the same with "why"]; the person's other channels were then tried at once
     better  {person id: wording from the operator's agent}. Used only when check_words() finds nothing wrong with it, never
             for danger, and what not to touch is always added by Station itself.
     """
     kept, told, failed, waiting = _secrets(root), [], [], [dict(one, tried=[]) for one in sends]
+    incident = dict(incident, owner=_owner(incident, (memory.get("incidents") or {}).get(incident["id"]) or {}))
     while waiting:
         orders = []
         for one in waiting:
@@ -618,7 +665,7 @@ def tell(root, incident, sends, people, site, now, memory, better=None, wires=No
         retry = []
         for one in waiting:
             result = next(results) if not one["wrong"] else {"ok": False, "why": one["wrong"][0], "again": False}
-            line = {"person": one["person"], "channel": one["channel"], "at": stamp(now), "kind": one["kind"]}
+            line = {"person": one["person"], "channel": one["channel"], "at": stamp(now), "kind": one["kind"], "loud": one["loud"]}
             place, down = f"{one['person']}/{one['channel']}", memory.setdefault("down", {})
             if result["ok"]:
                 down.pop(place, None)
@@ -631,7 +678,7 @@ def tell(root, incident, sends, people, site, now, memory, better=None, wires=No
             down[place] = {"at": stamp(now), "wait": wait, "why": result["why"]}
             if one["person"] != HERE and incident.get("level") != "danger":              # danger is already on every channel
                 person, tried = _person(people, one["person"]), one["tried"] + [one["channel"]]
-                by = _way(person, one["loud"], incident, now, memory, tried)
+                by = None if one.get("only") else _way(person, one["loud"], incident, now, memory, tried)
                 if by:
                     retry.append(dict({key: one[key] for key in ("person", "loud", "kind")}, channel=by, tried=tried))
                 elif not any(had["person"] == person["id"] for had in _told(incident, now) + told):
@@ -702,7 +749,7 @@ def answers(root, memory, now, wires=None):
         if wrong or by not in channels.READERS or (by == "pushover" and not ask.get("receipt")):
             continue
         settled = ((memory.get("incidents") or {}).get(ask["incident"]) or {}).get("settled")
-        if by == "pushover" and settled and moment(ask["at"]) <= moment(settled["at"]):
+        if by == "pushover" and (ask.get("over") or settled and moment(ask["at"]) <= moment(settled["at"])):
             ringing.append((ask, settings))
             continue
         way = next(one for one in person["channels"] if one.get("by") == by)
@@ -729,7 +776,7 @@ def answers(root, memory, now, wires=None):
             continue
         looked[key]["since"] = result["since"]
         for got in result["got"]:
-            answer = (_answer(waiting[0], waiting[0]["words"][0], "", now) if by == "pushover" else
+            answer = (dict(_answer(waiting[0], waiting[0]["words"][0], "", now), rang=True) if by == "pushover" else
                       _read(got, by, every, people, memory, now))
             if answer:
                 out.append(answer)
@@ -739,6 +786,8 @@ def answers(root, memory, now, wires=None):
     for key in list(looked):
         if key.partition("/")[2] in dead or _past(looked[key].get("at") or stamp(now), 86400, now):
             del looked[key]
+    no = [(one["person"], one["incident"]) for one in out if one["word"] == "cannot"]
+    out = [one for one in out if not one.pop("rang", None) or (one["person"], one["incident"]) not in no]     # silenced in the same breath
     for answer in out:
         _remember(root, answer, memory, now)
         dead |= {code for code, ask in drills.items() if answer["incident"] == "drill" and ask["person"] == answer["person"]}
@@ -799,18 +848,29 @@ def _answer(ask, word, text, now):
             "text": text or ("They will look." if word == "note" else "")}
 
 
+def cannot(memory, incident, person):
+    """They cannot. A phone that still rings for it is stopped, and whoever silences it has not taken it on."""
+    state = memory["incidents"][incident]
+    state["cannot"] = [name for name in state["cannot"] if name != person] + [person]
+    for ask in (memory.get("asks") or {}).values():
+        if (ask["incident"], ask["person"], ask["channel"]) == (incident, person, "pushover"):
+            ask["over"] = True
+
+
 def _remember(root, answer, memory, now):
     state = (memory.get("incidents") or {}).get(answer["incident"])
     if answer["incident"] == "drill":
         try:                                                 # the file itself, never the spare copy written over it
-            people = common.read(_file(root, "people.json"))
-            _person(people, answer["person"])["drilled"] = stamp(now)
-            common.write(_file(root, "people.json"), people)
+            on = next((ask["channel"] for ask in _drills(root, now).values() if ask["person"] == answer["person"]), None)
+            with common.changing(root):
+                people = common.read(_file(root, "people.json"))
+                _person(people, answer["person"]).update(drilled=stamp(now), drilled_on=on)
+                common.write(_file(root, "people.json"), people)
         except (OSError, ValueError, KeyError, TypeError):
             pass
     elif state and answer["word"] == "cannot":
-        state["cannot"] = [name for name in state["cannot"] if name != answer["person"]] + [answer["person"]]
-    elif state and answer["word"] == "mine":
+        cannot(memory, answer["incident"], answer["person"])
+    elif state and answer["word"] in ("mine", "fixed"):
         state["cannot"] = [name for name in state["cannot"] if name != answer["person"]]
 
 
@@ -828,7 +888,11 @@ SAY = {
         today="This can wait for your working hours.", untouched="Station has not touched the robot and cannot.",
         next="Without an answer I ask whoever is next on the list. When nobody answers, I stop calling and it waits.",
         backup="Nobody has answered before you.", louder="I have had no answer about this yet.",
-        still="You took this at {at}. It is still open.", others="It was taken at {at} and is still open.",
+        still="You took this at {at}. It is still open.",
+        taken="Somebody took this at {at} and may be at the robot. I have not heard from them since.",
+        unheld="You said at {at} that this was fixed. It is not.", unheld_other="Somebody said at {at} that this was fixed. It is not.",
+        waits="Station has seen all it can see by itself. What is left needs a person, and until then the work is held. The station's "
+        "page says what it is.", waits_title="Waiting for a person: {title}",
         flood="Many things failed at once, and this is only the first: {title}. Think of one shared cause: power, the network, "
         "this computer.",
         hi="Hi {name}.", place="This is about {robot}. {title}, since {at}.",
@@ -866,7 +930,12 @@ SAY = {
         today="Esto puede esperar a su horario de trabajo.", untouched="La estación no ha tocado el robot ni puede hacerlo.",
         next="Sin respuesta, pregunto a la siguiente persona de la lista. Si nadie responde, dejo de llamar y esto espera.",
         backup="Nadie ha respondido antes que usted.", louder="Todavía no tengo respuesta sobre esto.",
-        still="Usted lo tomó a las {at}. Sigue abierto.", others="Alguien lo tomó a las {at} y sigue abierto.",
+        still="Usted lo tomó a las {at}. Sigue abierto.",
+        taken="Alguien lo tomó a las {at} y puede estar junto al robot. Desde entonces no sé nada de esa persona.",
+        unheld="Usted dijo a las {at} que estaba arreglado. No lo está.",
+        unheld_other="Alguien dijo a las {at} que estaba arreglado. No lo está.",
+        waits="La estación ya ha visto todo lo que puede ver sola. Lo que falta lo tiene que decir una persona, y hasta entonces "
+        "el trabajo queda retenido. La página de la estación dice qué es.", waits_title="Espera a una persona: {title}",
         flood="Han fallado muchas cosas a la vez y esta es solo la primera: {title}. Piense en una causa común: la luz, la red, "
         "este ordenador.",
         hi="Hola, {name}.", place="Es sobre {robot}. {title}, desde las {at}.",
@@ -1008,18 +1077,30 @@ def words(incident, person, kind, site, now, better=None):
     seen = _ours(incident.get("seen"), "", 200) if language == "en" else ""
     if seen and incident.get("found_by") in ("agent", "person"):                    # their words are shown as theirs, never as Station's own
         seen = say["agent" if incident["found_by"] == "agent" else "site"].format(words=seen.replace('"', "'"))
-    age = spoken(since(incident["opened"], moment(incident["closed"]) if kind == "cleared" else now))
-    fill = dict(title=title, robot=robot, line=line, emergency=emergency, at=clock(incident["opened"]), n=incident.get("again", 0),
+    began = incident.get("since") or incident["opened"]      # what came back began again
+    age = spoken(since(began, moment(incident["closed"]) if kind == "cleared" else now))
+    fill = dict(title=title, robot=robot, line=line, emergency=emergency, at=clock(began), n=incident.get("again", 0),
                 age=age.replace("days", "días") if language == "es" else age, name=common.words(person.get("name") or "", 40))
     danger, operator = incident.get("level") == "danger", bool(roles & {"operator", "backup"})
     needed = incident.get("needs_role") or known["first"]
-    better = common.words(better, 600) if better and not danger and not check_words(better, [emergency]) else None
+    better = _brief(better) if better and not danger and not check_words(better, [emergency]) else None
     better = better and say["agent"].format(words=better.replace('"', "'"))
-    owner = incident.get("owner") or {}
-    holds = kind == "still open"
+    owner, unheld = incident.get("owner") or {}, incident.get("unheld") or {}
+    holds = kind in ("still open", "not fixed")
 
     def the(key, **more):
         return say[key].format(**dict(fill, **more))
+
+    # What became of it so far, for whoever hears of it after somebody else.
+    if unheld and (danger or kind not in ("first", "flood")):
+        before = the("unheld" if unheld["person"] == person["id"] else "unheld_other", at=clock(unheld["at"]))
+        shown = incident.get("last_failure") or {}           # and what showed that, or the repair before it is all they would read about
+        if language == "en" and shown.get("who") == "station" and shown["at"] == unheld.get("seen"):
+            before += " " + _ours(shown.get("says"), "", 160)
+    elif owner and kind in ("still open", "louder", "backup", "floor"):
+        before = the("still" if owner["person"] == person["id"] else "taken", at=clock(owner["at"]))
+    else:
+        before = the(kind) if kind in ("backup", "louder", "flood") else ""
 
     # Each line with how much it matters. When the message is too long for a phone, the ones that matter least go first.
     if kind == "cleared" and str(incident.get("why")).startswith("part of "):
@@ -1028,21 +1109,24 @@ def words(incident, person, kind, site, now, better=None):
         lines = [(9, the("over", at=clock(incident["closed"]))),
                  (5, the("false_alarm") if incident.get("why") == "false alarm" else ""), (5, the("nothing"))]
         head, buttons = the("over_title"), []
+    elif kind == "waits":
+        lines, head, buttons = [(9, the("since")), (9, the("waits"))], the("waits_title"), []
     elif danger:
-        lines = [(9, the("danger")), (6, seen), (9, do), (8, the("help")), (7, dont), (5, the("camera"))]
-        head, buttons = the("danger_title"), ["mine", "cannot"]
+        lines = [(9, the("danger")), (8, before if unheld else ""), (6, seen), (9, do), (8, the("help")), (7, dont), (5, the("camera"))]
+        theirs = holds and owner.get("person") == person["id"]
+        head, buttons = the("danger_title"), ["on_it", "fixed", "cannot"] if theirs else ["mine", "cannot"]
     elif person["id"] == HERE:
         lines = [(9, the("since")), (8, the("gave_up" if kind == "gave up" else "telling")), (9, the("keep_off")), (9, the("hurt"))]
         head, buttons = the("gave_up_title") if kind == "gave up" else title, []
     elif kind == "floor" or ("floor" in roles and not operator and not holds and known["first"] != "floor"):
         question = _question(incident["kind"], language) or _question("other", language)
-        lines = [(9, the("hi")), (9, the("place")), (9, the("look", question=question)), (9, the("keep_off")), (8, the("hurt")),
-                 (6, the("busy"))]
+        lines = [(9, the("hi")), (9, the("place")), (7, before if owner or unheld else ""), (9, the("look", question=question)),
+                 (9, the("keep_off")), (8, the("hurt")), (6, the("busy"))]
         head, buttons = title, ["will_look", "cannot"]
     elif not operator:                                       # floor, facility, orders, engineer or site, asked for what is theirs
         own = known["first"] in roles and known["first"] == needed
         ask = do if own else the("access") if needed in roles & {"facility", "site"} else ""
-        lines = [(9, the("hi")), (9, the("place")), (8, the("still", at=clock(owner["at"])) if holds and owner else ""),
+        lines = [(9, the("hi")), (9, the("place")), (8, before if owner or unheld else ""),
                  (6, better or seen)]
         if "engineer" in roles:
             lines += [(7, _reason(incident, language)), (6, _cause(incident, the))]
@@ -1053,9 +1137,7 @@ def words(incident, person, kind, site, now, better=None):
         help_ = incident.get("help_only_from")
         asleep = (kind == "first" and incident["level"] == "now" and help_ and not common.during(DAY, now)
                   and moment(help_) > now + timedelta(minutes=TIMERS["early"]))
-        before = {"backup": "backup", "louder": "louder", "flood": "flood",
-                  "still open": "still" if owner.get("person") == person["id"] else "others"}
-        lines = [(8, the(before[kind], at=clock(owner["at"]) if owner else "") if kind in before else ""), (9, the("since"))]
+        lines = [(8, before), (9, the("since"))]
         lines += [(7, better)] if better else [(7, seen), (7, _reason(incident, language)), (5, _cause(incident, the))]
         lines += [(3, the("good", at=clock(incident["last_good"])) if incident.get("last_good") else ""),
                   (6, the("again") if incident.get("again", 0) >= 2 else ""), (9, the("night", at=clock(help_)) if asleep else ""),
@@ -1067,6 +1149,15 @@ def words(incident, person, kind, site, now, better=None):
     while sum(len(text) + 1 for _, text in lines) > LONG:
         lines.remove(min(reversed(lines), key=lambda one: one[0]))
     return dict(title=head, text=" ".join(text for _, text in lines), **_buttons(buttons, say))
+
+
+def _brief(text, limit=250):
+    """An agent's words for a phone: without the numbers of its evidence, which mean nothing there, and not cut inside a sentence."""
+    text = common.words(re.sub(r"\s*[(\[](?:[EF]\d+(?:\s*(?:,|and|to|-)\s*)?)+[)\]]", "", str(text)), 600)
+    if len(text) <= limit:
+        return text
+    ends = [found.end() for found in re.finditer(r"[.!?](?=\s)", text[:limit + 1])]
+    return text[:ends[-1]] if ends and ends[-1] > limit // 3 else common.words(text, limit)
 
 
 def _place(site, name, language):
@@ -1315,9 +1406,11 @@ def reachable(people, now):
             age = since(person.get("drilled"), now)
         except ValueError:
             age = None
-        wakes = any(channels.CHANNELS.get(way["by"], {}).get("wakes") for way in person.get("channels") or [])
+        ways, on = [way["by"] for way in person.get("channels") or []], person.get("drilled_on")
+        wakes = any(channels.CHANNELS.get(by, {}).get("wakes") for by in ways)
         why = ("has only channels that wake nobody" if not wakes
-               else "has never answered a test alert" if age is None
+               else "has never answered a test alert" if age is None or on and on not in ways
+               else "answered the last test alert by a channel that wakes nobody" if on and not channels.CHANNELS[on]["wakes"]
                else "last answered a test alert too long ago" if not -120 <= age <= DRILL_DAYS * 86400 else None)
         out.append({"person": person["id"], "name": common.words(person.get("name") or person["id"], 60), "ok": not why, "why": why})
     good = {one["person"] for one in out if one["ok"]}

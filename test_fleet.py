@@ -257,6 +257,16 @@ class Fleet(unittest.TestCase):
         self.work()
         self.assertEqual([path for path, _ in self.run_live(answers, False)], ["/live", "/shifts"])
 
+    def test_a_shift_settled_with_other_numbers_does_not_hold_back_the_ones_before_it(self):
+        def answers(url, token, body, endpoint):
+            if body.get("day") == "2020-01-01":
+                raise fleet.Refused(409)
+        self.work()
+        self.work(attempt="earlier", ended="2019-12-31T02:00:00")
+        self.args = self.args[0], "2019-12-01", self.args[2]
+        days = [body.get("day") for path, body in self.run_live(answers, False) if path == "/shifts"]
+        self.assertEqual(sorted(days), ["2019-12-30", "2020-01-01"])
+
     def test_records_alone_send_the_watch_only_after_a_yes(self):
         facts = {"needed": None, "alone": 1, "by_person": 0, "held": 0, "help": None, "time": None, "back": None}
         self.work()

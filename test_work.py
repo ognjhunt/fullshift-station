@@ -31,6 +31,12 @@ def trouble(kind, first, last=None, why="released", help_="none", level="now"):
             "why": None if last is None else why, "help": help_}
 
 
+def back_again(kind, *times, level="now"):
+    """Trouble that was over and came back: open during each of these."""
+    *before, (first, last) = times
+    return dict(trouble(kind, times[0][0], last, level=level), since=stamp(at(first)), spells=[(stamp(at(a)), stamp(at(b))) for a, b in before])
+
+
 def helping(first, last=None, where="at the robot"):
     lines = [{"event": "help", "on": True, "at": stamp(at(first)), "where": where}]
     return lines if last is None else lines + [{"event": "help", "on": False, "at": stamp(at(last))}]
@@ -81,6 +87,13 @@ class Time(unittest.TestCase):
                       troubles=[trouble("power_cut", 0, 60), trouble("robot_stopped", 30, 90), trouble("camera_dark", 80, 100)])
         self.assertEqual(facts["stopped by"], {"planned": 600, "site": 3000, "robot": 1800, "not known": 600})
 
+    def test_the_time_between_two_times_of_the_same_trouble_is_nobodys_stop(self):
+        """A robot that stopped at 1:00 for ten minutes and at 1:40 for twenty was stopped for half an hour, and not for an hour."""
+        facts = shift(says_running(0, 480), troubles=[back_again("robot_stopped", (60, 70), (100, 120))])
+        self.assertEqual((facts["stopped by"]["robot"], facts["back to work"]), (1800, {"middle": 900, "longest": 1200, "times": 2}))
+        facts = shift(says_running(0, 480, "idle"), troubles=[back_again("out_of_supplies", (60, 70), (100, None))], now=at(110))
+        self.assertEqual(facts["seconds"]["waiting for the site"], 1200)
+
     def test_a_shift_that_is_still_on_is_measured_up_to_now(self):
         self.assertEqual(sum(shift(now=at(7))["seconds"].values()), 420)
         with self.assertRaises(ValueError):
@@ -116,8 +129,8 @@ class Unknown(unittest.TestCase):
         self.assertTrue(any("unit" in why for why in facts["unsure"]), "a robot that worked all night and nothing written down: say so")
 
     def test_an_answer_that_nobody_could_give_is_not_settled(self):
-        facts = shift(units=[unit(1), unit(2, "cannot tell"), unit(3, None), unit(4, held=True), unit(5, "not delivered")])
-        self.assertEqual((facts["units"]["not settled"], facts["held"], facts["good"], facts["came out right"]["of"]), (3, 1, 1, 2))
+        facts = shift(units=[unit(1), unit(2, "cannot tell"), unit(3, None), unit(4, held=True), unit(5, "not delivered"), unit(6, disputed=True)])
+        self.assertEqual((facts["units"]["not settled"], facts["held"], facts["good"], facts["came out right"]["of"]), (4, 1, 1, 2))
 
     def test_a_share_says_how_sure_it_can_be(self):
         self.assertIsNone(work.share(0, 0))
@@ -149,6 +162,16 @@ class Help(unittest.TestCase):
     def test_help_that_nobody_ended_goes_on(self):
         facts = shift(units=[unit(1), unit(60), unit(400)], events=helping(30), help_known=True)
         self.assertEqual((facts["units"]["good alone"], facts["stepped in"]["seconds"]["at the robot"]), (1, 450 * 60))
+
+    def test_two_who_help_at_once_are_followed_apart(self):
+        far, near = ([dict(line, by=by) for line in helping(first, last, where)]
+                     for by, first, last, where in (("outbox/remote", 0, 5, "remote"), ("outbox/cell", 2, 30, "at the robot")))
+        facts = shift(units=[unit(20)], events=sorted(far + near, key=lambda one: one["at"]), help_known=True)
+        self.assertEqual(facts["units"]["good with hands on"], 1)
+        self.assertEqual((facts["stepped in"]["seconds"]["at the robot"], facts["stepped in"]["seconds"]["from afar"]), (28 * 60, 5 * 60))
+        twice = [dict(line, by=by) for by in ("a", "b") for line in helping(10, 20)]
+        self.assertEqual(shift(events=sorted(twice, key=lambda one: one["at"]), help_known=True)["stepped in"]["seconds"]["at the robot"], 600)      # no minute twice
+        self.assertEqual(shift(events=sorted(twice, key=lambda one: one["at"]), help_known=True)["stepped in"]["at the robot"], 1)                  # and no help twice
 
     def test_help_of_another_night_is_not_help_of_this_one(self):
         """help.jsonl is one file for ever, so every night's sheet is given all of it."""
@@ -251,6 +274,22 @@ class Kept(unittest.TestCase):
         minutes = (1200, 5, 1141, -5)                                               # T is 05:00, so 1140 minutes later is the next day
         work.log(self.root, [{"event": "alive", "at": stamp(at(minute)), "n": minute} for minute in minutes], at(1300))
         self.assertEqual([one["n"] for one in work.logged(self.root, T, at(1200))], [5, 1141])
+
+    def test_a_robot_that_says_the_same_thing_every_second_does_not_fill_the_disk(self):
+        """Ten seconds of a chatty robot. What changed, what was over its limit and everything a person did is kept."""
+        said = []
+        for second in range(10):
+            when = stamp(T + timedelta(seconds=second))
+            said += [{"event": "state", "by": "ros", "state": "stopped" if second == 4 else "running", "at": when},
+                     {"event": "measure", "by": "ros", "name": "heat", "value": 90 if second == 3 else 40, "limit": 80, "at": when},
+                     {"event": "measure", "by": "ros", "name": "current", "value": second, "at": when}]
+        said += [{"event": "end", "by": "ros", "attempt": f"a{number}", "at": stamp(T)} for number in range(3)]
+        work.log(self.root, said, at(1))
+        kept = work.logged(self.root, T, at(1))
+        self.assertEqual([one["state"] for one in kept if one["event"] == "state"], ["running", "stopped", "running"])
+        self.assertEqual([one["value"] for one in kept if one.get("name") == "heat"], [90, 40])
+        self.assertEqual([one["value"] for one in kept if one.get("name") == "current"], [9])
+        self.assertEqual(len([one for one in kept if one["event"] == "end"]), 3)
 
     def test_every_moment_belongs_to_the_setup_that_was_in_force(self):
         self.assertIsNone(setups.at(self.root, T))

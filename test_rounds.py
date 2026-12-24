@@ -95,7 +95,7 @@ class Planned(Folder):
 class Rounds(Folder):
     CAMERAS = [{"id": "side"}, {"id": "top"}]
 
-    def look(self, minute, on=(), off=("camera_moved",), says=None):
+    def look(self, minute, on=(), off=("camera_frozen", "camera_moved"), says=None):
         return {"at": stamp(at(22, 23, minute)), "on": list(on), "off": list(off), "says": says, "shift": None}
 
     def round(self, looks, robot, robot_there=True):
@@ -110,6 +110,11 @@ class Rounds(Folder):
         said = self.round({"side": [self.look(15)], "top": [self.look(29, ["camera_dark"], (), "It is dark.")]}, dict(well, state="fault"))
         self.assertEqual(said, {("picture", "side"): "could not check", ("picture", "top"): "failed", ("place", "top"): "could not check",
                                 ("robot", None): "failed"})
+
+    def test_an_old_picture_has_not_passed(self):
+        old = self.look(29, off=["camera_missing"], says="The newest picture is 13 h old.")
+        said = self.round({"side": [old]}, {"fresh": True, "state": "idle"})
+        self.assertEqual((said["picture", "side"], said["place", "side"]), ("could not check", "could not check"))
 
     def test_a_robot_that_nobody_reads_or_understands_has_not_passed(self):
         for robot, there, answer in (({}, False, "could not check"), ({"fresh": False}, True, "failed"),

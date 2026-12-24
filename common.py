@@ -1,5 +1,6 @@
 """Small shared helpers for the watch: times, hours and files. Nothing here talks to a robot or a network."""
 import contextlib
+import errno
 import ipaddress
 import json
 import os
@@ -7,6 +8,7 @@ import re
 import socket
 import tempfile
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -149,13 +151,14 @@ def write(path, data, indent=1):
 NOBODY = set("""agent agents ai llm model assistant bot robot station system watch computer program app software cli sdk code api claude anthropic opus
     sonnet haiku chatgpt gpt openai codex gemini google cursor copilot vs windsurf cline goose opencode grok operator operators person people user users
     human someone somebody anybody anyone nobody none no one me myself i you we us it he she they them self the a an my your our this on call na n
-    nothing null unknown anonymous test tester admin root name owner other""".split())
+    nothing null unknown anonymous test tester admin root name owner other who first last their nombre
+    agente agentes asistente operador operadora persona usuario alguien nadie ninguno ninguna yo el la los las un una""".split())
 
 
 def is_person(by):
     """Could this be somebody's name? The names of agents, "the operator", "n/a" and nothing are not. It is a reminder and no proof:
     Station cannot know who is speaking, so whoever hands in a name answers for having asked that person."""
-    names = set(re.findall(r"[^\W\d_]+", by.lower())) if isinstance(by, str) else set()
+    names = set(re.findall(r"[^\W\d_]+", by.lower())) if isinstance(by, str) and not by.strip().startswith("-") else set()
     return bool(names) and not names <= NOBODY
 
 
@@ -232,6 +235,67 @@ def read(path, default=None):
         return default
     except ValueError as problem:
         raise ValueError(f"{path.name} is not readable JSON: {problem}") from None
+
+
+def typed(raw):
+    """The text of a file that a person made. Windows' own PowerShell writes UTF-16 when something is sent to a file with >."""
+    return raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
+
+
+def locked(path):
+    """An open file that one program can hold at a time, or OSError. It is let go when it is closed or its program ends."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    file = path.open("a+")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            file.seek(0)
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as problem:
+        file.close()
+        raise BlockingIOError(problem.errno, f"{path.name} is held by another program.") from None
+    return file
+
+
+_changing = threading.RLock()
+_held = {}                                                   # folder: how deep this program is inside changing() for it
+
+
+@contextlib.contextmanager
+def changing(root, wait=10):
+    """Read, change and write the settings under watch/ inside this. Two programs that did it at once would each write back what
+    they had read, and a person saved by the other would drop off the list. Whoever comes second waits."""
+    with _changing:
+        key, until, file = str(root), time.monotonic() + wait, None
+        while not _held.get(key) and file is None:
+            try:
+                file = locked(Path(root) / "watch" / "settings.lock")
+            except BlockingIOError as problem:
+                if problem.errno not in (errno.EAGAIN, errno.EACCES, errno.EDEADLK):
+                    break                                    # this disk knows no locks: then it goes on without one
+                if time.monotonic() > until:
+                    raise ValueError("Another program is changing the settings in this folder. Try again in a moment.") from None
+                time.sleep(0.05)
+        _held[key] = _held.get(key, 0) + 1
+        try:
+            yield
+        finally:
+            _held[key] -= 1
+            if file:
+                file.close()
+
+
+def cannot_write(problem, root):
+    """In words, when this error says that a folder cannot be written to. Otherwise None."""
+    refused = problem.errno in (errno.EACCES, errno.EPERM) and str(Path(root)) in str(problem.filename or root)
+    if not refused and problem.errno not in (errno.EROFS, errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+        return None
+    return (f"Station cannot write in {root} ({problem.strerror}). Make room on that disk, or move the folder to where this user may "
+            "write, such as the home folder. Then run: ./fullshift doctor")
 
 
 def append(path, line):

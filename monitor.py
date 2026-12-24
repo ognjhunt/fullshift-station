@@ -9,7 +9,7 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 
 import common
 import fleet
@@ -79,6 +79,63 @@ def unique(table, key, value):
         raise ValueError(f"Conflicting records for {key}. Correct the source export.")
 
 
+class SiteList(dict):
+    """The site's own list, read once and the same way for everybody who counts: {attempt: "accepted", "rejected" or "unclear"}.
+
+    A line that Station cannot read settles nothing and silences nothing: what it names is "unclear" and waits for a person, and how
+    many orders its shift had is not known. `whole` is False when the file itself cannot be read. Then every unit is unclear."""
+
+    def __init__(self):
+        super().__init__()
+        self.orders, self.open, self.days, self.odd, self.whole = {}, set(), set(), [], True
+
+
+def site_list(root):
+    out, given, accepted = SiteList(), {}, defaultdict(set)
+    path = Path(root) / "orders.csv"
+    if not path.is_file():
+        return out
+
+    def odd(day, line, what):
+        out.days.add(day)                                    # None: it may belong to any shift
+        out.odd.append(f"line {line} {what}")
+    try:
+        lines = list(rows(path, "day order status attempt"))
+    except (OSError, ValueError, csv.Error) as problem:
+        out.whole, out.days, out.odd = False, {None}, [common.words(problem)]
+        return out
+    for line, row in enumerate(lines, 2):
+        order, status, key = row["order"].strip(), row["status"].strip().lower(), row["attempt"].strip()
+        try:
+            day = date.fromisoformat(row["day"].strip())
+        except ValueError:
+            day = None
+            odd(day, line, "has a day that is not written like 2026-12-24")
+        if status not in ("assigned", "accepted", "rejected"):
+            odd(day, line, "has a status that is not assigned, accepted or rejected")
+            if key:
+                out[key] = "unclear"
+            status = "assigned"
+        elif status != "assigned" and not key:
+            odd(day, line, "does not say which attempt was " + status)
+            out.open.add(order)
+            status = "assigned"
+        elif status != "assigned" and out.setdefault(key, status) != status:
+            odd(day, line, "says something else about the same attempt than a line before it")
+            out[key] = "unclear"
+        if given.setdefault(order, (day, status, key)) != (day, status, key):
+            odd(day, line, "has an order that is on another line too")
+        if status == "accepted":
+            accepted[order].add(key)
+        given[order] = day, status, key
+    for order, keys in accepted.items():                     # one order earns one receipt
+        out.update({key: "unclear" for key in keys if len(keys) > 1})
+    for order, (day, status, key) in given.items():
+        settled = status != "assigned" and out[key] == status
+        out.orders[order] = day, status if settled else "assigned", key if settled else ""
+    return out
+
+
 AI_FIELDS = "provider model calls cloud_calls errors elapsed_ms cost_usd human_s offline_s"
 
 
@@ -86,14 +143,9 @@ def ai_record(row):
     """Whitelist aggregate fields only. Never copy raw provider responses into a report."""
     if not isinstance(row, dict) or set(row) != set(AI_FIELDS.split()):
         raise ValueError("Check AI fields.")
-    provider, model = row["provider"], row["model"]
-    for label in (provider, model):
-        if (not isinstance(label, str) or not re.fullmatch(r"[\w .+()/-]{0,64}", label)
-                or label != label.strip() or label.lower().startswith(("sk-", "bearer "))):
-            raise ValueError("Use short public AI labels.")
-    if not provider:
+    if not row["provider"]:
         raise ValueError("Missing AI provider.")
-    out = dict(provider=provider, model=model)
+    out = dict(provider=public_label(row["provider"]) or "Not named", model=public_label(row["model"]))
     for key in ("calls", "cloud_calls", "errors", "elapsed_ms", "human_s", "offline_s"):
         value = row[key]
         if key in ("human_s", "offline_s") and value in (None, ""):
@@ -115,6 +167,14 @@ def ai_record(row):
             or (not out["calls"] and out["elapsed_ms"])):
         raise ValueError("Invalid AI totals.")
     return out
+
+
+def public_label(text):
+    """The name of a model or of who runs it, or "" for what may be a key, a phone number or an account. The numbers beside it still count."""
+    if (not isinstance(text, str) or not re.fullmatch(r"[\w .+()/-]{0,64}", text) or text != text.strip() or text.startswith(("+", "("))
+            or text.lower().startswith(("sk-", "bearer ")) or len(re.sub(r"\D", "", re.sub(r"20\d\d-?[01]\d-?[0-3]\d", "", text))) > 8):
+        return ""
+    return text
 
 
 def ai_totals(usage, runs, accepted, seconds):
@@ -177,7 +237,7 @@ def ai_lines(report):
 
 def inputs(root, job):
     """The selected folder must be dedicated to one cell and job. No imports from that folder."""
-    runs, orders, checks = {}, {}, {}
+    runs, checks, said, left = {}, {}, site_list(root), []
     sources, usage = [], {}
     if (root / "attempts.csv").is_file():
         sources.append("attempts.csv")
@@ -200,11 +260,6 @@ def inputs(root, job):
                     usage = None
     if (root / "orders.csv").is_file():
         sources.append("orders.csv")
-        for row in rows(root / "orders.csv", "day order status attempt"):
-            status, key = row["status"], row["attempt"]
-            if status not in ("assigned", "accepted", "rejected") or (status == "assigned") != (key == ""):
-                raise ValueError("A receipt needs its exact attempt ID. Leave it blank only for assigned orders.")
-            unique(orders, row["order"], (date.fromisoformat(row["day"]), status, identifier(key) if key else ""))
     flags = checked = None
     if (root / "records").is_dir():
         sources.append("records")
@@ -213,11 +268,18 @@ def inputs(root, job):
         station = SimpleNamespace(**module)
         saved, counted = station.everything()
         look = station.latest_station()
-        if look and (look.get("job") or {}).get("id") == job:
-            flags = {k: v == "done" for k, v in station.steps(look, camera=False).items()}
-            checked = look["recorded_utc"]
-        if station.UNREADABLE:
+        if look and (look.get("job") or {}).get("id") == job and common.dated(look["recorded_utc"]):
+            flags = {k: v == "done" for k, v in station.steps(look, camera=False, found=(saved, counted)).items()}
+            checked = common.dated(look["recorded_utc"]).isoformat(timespec="milliseconds")      # nothing but a time ever goes out as one
+        if station.damaged():
             raise ValueError(station.left_out())
+        named = {attempt for attempt, word in said.items() if word != "unclear"}
+        left += station.gone(saved, counted, job)
+        mine = [one for one in saved if one["id"] in counted and (one.get("job") or {}).get("id") == job]
+        worked = {one["attempt"] for one in mine if station.kind_of(one) == "work"} | named
+        for one in mine:                                     # the robot's own list holds rehearsals too, and does not call them so
+            if one["attempt"] not in worked and one["attempt"] in runs:
+                left.append(runs.pop(one["attempt"])[1])
         for item in saved:
             if (item["id"] not in counted or station.kind_of(item) != "work"
                     or (item.get("job") or {}).get("id") != job):
@@ -233,10 +295,12 @@ def inputs(root, job):
             elif order and order != runs[key][0]:
                 raise ValueError(f"Order mismatch for {key}.")
             category = (item.get("facts") or {}).get("failure_category")
-            helped = fleet.by_person(item)                   # never the robot's work unless a person or the site says so
+            # Never the robot's work unless a person or the site says so. Where the site's list names it, that is compared like any other.
+            helped = fleet.by_person(item) and key not in named
             checks[key] = SimpleNamespace(result="cannot tell" if helped else station.outcome(item),
                                           cause=category if category in fleet.CAUSES else "unknown",
-                                          why="A person finished it. The site decides whether it counts" if helped else "Check the attempt", at=at, recorded=item.get("recorded_utc"),
+                                          why="A person finished it. The site decides whether it counts" if helped else "Check the attempt", at=at,
+                                          answered=common.dated(station.rests_on(item)),
                                           decided=bool(item.get("decision")))
     if not any(x in sources for x in ("attempts.csv", "runs", "records")):
         raise ValueError("Choose the folder containing runs, attempts.csv or Station records.")
@@ -249,7 +313,13 @@ def inputs(root, job):
                     unique(usage, key, ai_record(row))
         except (OSError, ValueError, csv.Error):
             usage = None
-    return runs, orders, checks, flags, checked, sources, usage
+    for order, (_, _, key) in said.orders.items():           # nobody here wrote down which order it was, and the site did
+        if key in runs and runs[key][0] == key:
+            runs[key] = order, runs[key][1]
+    return runs, said, checks, flags, checked, sources, usage, left
+
+
+NOTHING = MappingProxyType({})       # what the site's list says where there is no such list
 
 
 def unsettled(why):
@@ -257,8 +327,11 @@ def unsettled(why):
     return SimpleNamespace(result="cannot tell", cause="unknown", why=why, at=None, decided=False)
 
 
-def reconcile(runs, orders, checks, covered):
-    """Count attempts separately from orders. A retry can never earn two site receipts."""
+def reconcile(runs, orders, checks, covered, said=NOTHING):
+    """Count attempts separately from orders. A retry can never earn two site receipts.
+
+    `said` is what the site's whole list says of each attempt (site_list). Its word on a unit stands also where the day or the order
+    number in the list does not fit, as it does in the count. Only the orders are then not settled."""
     causes, counts = Counter(), Counter()
     coverage = dict(assigned=len(orders), accepted=0, rejected=0, missing=0, unresolved=0, unexpected=0)
     issues, accepted = [], set()
@@ -269,16 +342,21 @@ def reconcile(runs, orders, checks, covered):
         if result not in ("delivered", "not delivered", "cannot tell"):
             raise ValueError("Unknown Station verdict.")
         status, matched = orders.get(order, ("assigned", ""))
-        if key == matched:
-            receipt = "delivered" if status == "accepted" else "not delivered"
-            if result not in ("cannot tell", receipt):
-                issues.append(f"{order} / {key} · Site and Station disagree")
-                result = "cannot tell"
-            else:
-                result = receipt
+        word = status if key == matched else incidents.site_word(said, key, order)
+        receipt = incidents.SITE_SAYS.get(word)
+        if word == "unclear" and not check.decided:
+            check, result = unsettled(incidents.UNCLEAR), "cannot tell"
+        elif receipt and result not in ("cannot tell", receipt):
+            issues.append(f"{order} / {key} · Site and Station disagree")
+            result = "cannot tell"
+        elif receipt:
+            result = receipt
+            if key == matched:
                 coverage[status] += 1
                 if status == "accepted":
                     accepted.add(order)
+            else:
+                issues.append(f"{order} / {key} · The site's list has it under another day or another order")
         if result == "cannot tell":
             issues.append(f"{order} / {key} · {check.why}")
         if result == "not delivered":
@@ -296,7 +374,7 @@ def reconcile(runs, orders, checks, covered):
         issues.extend(f"{order} · Not on the site list" for order in sorted(extra))
         coverage["unresolved"] = len(orders) - sum(coverage[k] for k in ("missing", "accepted", "rejected"))
     return dict(delivered=counts["delivered"], failed=counts["not delivered"], pending=counts["cannot tell"],
-                causes=dict(causes), coverage=coverage if covered else None), issues, accepted
+                causes=dict(causes), coverage=coverage if covered else None), issues, accepted if covered else set()
 
 
 def place(runs, hours, now):
@@ -305,14 +383,15 @@ def place(runs, hours, now):
     Those are never dropped and never put into a shift they were not made in. Each keeps a line in the review of the shift it
     came after. One of them says nothing about any other unit, so it does not stop the count.
     """
-    inside, outside, today = defaultdict(dict), defaultdict(list), shift_day(now, hours)
+    inside, outside, today, days = defaultdict(dict), defaultdict(list), shift_day(now, hours), {}
     for key, (order, at) in runs.items():
         name = f"{order} / {key}"
         if at is None:
             outside[today].append(f"{name} · Nobody wrote down when it ended, so it is counted in no shift")
             continue
-        day, said = shift_day(at, hours), f"{at.astimezone():%d %b}, {common.clock(at)}"
-        start, end = bounds(day, hours)
+        day = shift_day(at, hours)
+        start, end = days.get(day) or days.setdefault(day, bounds(day, hours))
+        said = "" if start <= at < end and at <= now else f"{at.astimezone():%d %b}, {common.clock(at)}"
         if at > now:
             outside[today].append(f"{name} · Dated in the future ({said}), so it is not counted yet. Check the clock that wrote it")
         elif not start <= at < end:
@@ -322,7 +401,7 @@ def place(runs, hours, now):
     return inside, outside
 
 
-def holds(root, runs, orders, checks):
+def holds(root, runs, said, checks):
     """The units that count for nothing yet because something was wrong when they were made: {attempt: what was wrong}.
 
     The same units the watch holds (watch.units_since): by when the station's own answer says a unit ended, and not when a
@@ -330,14 +409,14 @@ def holds(root, runs, orders, checks):
     """
     stretches = incidents.held(root)
     titles = {one["id"]: one["title"] for _, _, one in stretches}
-    receipts = {key for _, _, key in orders.values() if key}
+    receipts = {key for key, word in said.items() if word in incidents.SITE_SAYS}
     out = {}
     for key, (_, at) in runs.items() if stretches else ():
         check = checks.get(key) or unsettled("")
         # An answer that does not say when its unit ended cannot say either that it came after the trouble. A unit with a
         # receipt keeps its own answer: if the two disagree a person has to see that, and not only that it was held.
-        ended, recorded = (check.at, check.recorded) if check.at else (at, None)
-        name = ended and fleet.held(stretches, ended, recorded, key in receipts or check.decided)
+        ended, answered = (check.at, check.answered) if check.at else (at, None)
+        name = ended and incidents.is_held(stretches, ended, answered, key in receipts or check.decided)
         if name:
             out[key] = titles[name]
     return out
@@ -352,14 +431,14 @@ def snapshot(root, config, now):
     settings = setup(config)
     hours, job = settings["hours"], settings["job"]
     watch = camera_watch.scan(root, job, now)
-    runs, orders, checks, flags, checked, sources, usage = inputs(root, job)
+    runs, said, checks, flags, checked, sources, usage, left = inputs(root, job)
     if watch:
         sources.append("camera watch")
         if flags and camera_watch.unavailable(watch):
             flags["set up"] = False
     if "ai.csv" in config.get("sources", []) and "ai.csv" not in sources:
         usage = None
-    held = holds(root, runs, orders, checks)
+    held = holds(root, runs, said, checks)
     per_day, outside = place(runs, hours, now)
     for key, title in held.items():
         checks[key] = unsettled(f"Held: {title}. It counts once a person decides it or the site's receipt does")
@@ -370,9 +449,14 @@ def snapshot(root, config, now):
     if (root / "controller.csv").is_file():
         controller = Controller(root / "controller.csv", now)
         sources.append("controller.csv")
-    days = {today}
-    for order, (day, status, key) in orders.items():
-        site[day][order] = (status, key)
+    if said.odd:
+        outside[today] += [f"The site's list (orders.csv): {line}" for line in said.odd]
+    # A shift that lost its last unit, to a rehearsal or to another day, is told once more, or the website would keep the old count.
+    emptied = {shift_day(at, hours) for at in left if at and at <= now and bounds(shift_day(at, hours), hours)[1] > at}
+    days = {today} | emptied
+    for order, (day, status, key) in said.orders.items():
+        if day:
+            site[day][order] = (status, key)
     days.update(per_day)
     days.update(site)
     days.update(date.fromisoformat(p.name[:10]) for p in ops.glob(f"????-??-??-{hours[:5].replace(':','')}.json"))
@@ -383,10 +467,10 @@ def snapshot(root, config, now):
             if key in checks and checks[key].at and not start <= checks[key].at < end:
                 checks[key] = unsettled("Its check is from another shift. Check the attempt")
         path = ops / f"{day}-{hours[:5].replace(':', '')}.json"
-        if start > now or (end <= now and not (per_day[day] or site[day] or path.exists())):
+        if start > now or (end <= now and not (per_day[day] or site[day] or day in emptied or path.exists())):
             continue
         # No manifest rows for this shift means unknown coverage, never zero assigned.
-        result, issues, accepted = reconcile(per_day[day], site[day], checks, bool(site[day]))
+        result, issues, accepted = reconcile(per_day[day], site[day], checks, bool(site[day]) and not said.days & {day, None}, said)
         review[str(day)] = issues
         seen = controller.totals(start, min(now, end)) if controller and not path.exists() else None
         if seen and not seen["whole"]:
@@ -434,6 +518,8 @@ def snapshot(root, config, now):
         extra["_outside"] = [line for lines in outside.values() for line in lines]
     if kept:
         extra["_watch"] = kept
+    if said.odd:
+        extra["_list"] = "whole" if said.whole else "unreadable"
     state = controller.state if controller else fleet.controller_state(ops / "status.json", now)
     return dict(format="fullshift-report-1", mode=settings["mode"], job=job, hours=hours,
                 captured=int(now.timestamp()), state=state, current=current, history=history,
@@ -501,7 +587,8 @@ def upload(snapshot, pairing, sent):
     token, now, refused = pairing["token"], datetime.fromtimestamp(snapshot["captured"], timezone.utc), None
 
     def told(report):
-        return fleet_report(report, snapshot.get("_watch", {}).get(report["day"]) if report and share.wanted(pairing, now) else None)
+        found = snapshot.get("_watch", {}).get(report["day"]) if report and share.wanted(pairing, now) else None
+        return fleet_report(report, share.beside(found, report))
     current = snapshot["current"]
     if current and current["day"] < pairing["since"]:
         current = None
@@ -511,6 +598,8 @@ def upload(snapshot, pairing, sent):
         share.send_report(fleet.HOSTED, token, dict(current=told(current), state=snapshot["state"]), "/live", pairing, now)
     except fleet.Refused as problem:
         refused = problem
+    if snapshot.get("_list") == "unreadable":                # what was sent of the finished shifts stays until the list can be read again
+        raise ValueError("Finished shifts wait: the site's list (orders.csv) cannot be read. Export it again.")
     for report in snapshot["history"][:30]:  # Fleet retains the latest 30 completed shifts.
         if report.get("camera_review"):
             continue
@@ -520,7 +609,7 @@ def upload(snapshot, pairing, sent):
             try:
                 sent[day] = share.send_report(fleet.HOSTED, token, data, "/shifts", pairing, now)
             except fleet.Refused as problem:
-                if problem.status != 400:                    # it is not about this shift: the website takes nothing right now
+                if problem.status not in fleet.ABOUT_ONE:    # it is not about this shift: the website takes nothing right now
                     raise
                 refused = refused or problem
     if refused:
@@ -531,7 +620,9 @@ def submit(snapshot, pairing, sent):
     """A distinct job key can submit a first report only. Never approve or replace a shared shift."""
     if snapshot["mode"] != "operator" or any(snapshot[k] != pairing[k] for k in ("job", "hours")):
         raise ValueError("Connect the agreed job again before sharing.")
-    conflicts = []
+    if snapshot.get("_list"):                                # these are what pay rests on
+        raise ValueError("Nothing is submitted while a line of the site's list (orders.csv) cannot be read. The review names it.")
+    conflicts, refused = [], None
     for report in snapshot["history"]:
         day = report["day"]
         if day < pairing["since"]:
@@ -549,7 +640,15 @@ def submit(snapshot, pairing, sent):
             if sent[day] != public(report):
                 conflicts.append(day)
             continue
-        fleet.send(fleet.HOSTED, pairing["token"], public(report), "/submit")
+        try:
+            fleet.send(fleet.HOSTED, pairing["token"], public(report), "/submit")
+        except fleet.Refused as problem:                     # one that was entered by hand holds none of the others back
+            if problem.status not in fleet.ABOUT_ONE:
+                raise
+            refused = refused or ValueError(f"The website did not take {day} (HTTP {problem.status}). Look at that shift there.")
+            continue
         sent[day] = public(report)
     if conflicts:
         raise ValueError(", ".join(conflicts) + " changed after submission. Review the shared shift.")
+    if refused:
+        raise refused

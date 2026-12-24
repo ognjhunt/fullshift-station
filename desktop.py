@@ -1,6 +1,7 @@
 """Fullshift Monitor. Everything except explicit pairing and aggregate sync is local."""
 import sys
 import threading
+import time
 import webbrowser
 from datetime import datetime, timezone
 from pathlib import Path
@@ -112,7 +113,7 @@ class Monitor:
             ttk.Radiobutton(row, text=label, variable=self.mode, value=mode).pack(side="left", padx=5)
         ttk.Checkbutton(self.frame, text="Resume when I sign in to this computer", variable=self.login).pack(anchor="w")
         self.note("No robot controls. Changing folder, job, role or hours stops sharing. Reconnect to share again.")
-        self.actions([("Start monitoring", self.start), ("Setup help", self.help)])
+        self.actions([("Start monitoring", self.start), ("Setup help", self.help)] + ([("Back", self.dashboard)] if self.config else []))
         ttk.Label(self.frame, textvariable=self.error, foreground="#a13220", wraplength=470).pack(anchor="w")
 
     def help(self):
@@ -146,18 +147,29 @@ class Monitor:
             cfg["sources"] = data["sources"]
             if self.config.get("who"):
                 cfg["who"] = self.config["who"]
+            if self.config.get("root") == cfg["root"] and self.config.get("stopped"):
+                cfg["stopped"] = self.config["stopped"]
             for link in LINKS:
                 if link in self.config and all(cfg[k] == self.config[k] for k in ("root","mode","hours","job")):
                     cfg[link] = self.config[link]
             startup.install(cfg["login"], Path.home())
-            site = Path(cfg["root"]) / "watch" / "site.json"
-            if not (common.read(site) or {}).get("hours"):   # the watch keeps the same hours, until somebody gives it days as well
-                common.write(site, {**(common.read(site) or {}), "hours": cfg["hours"]})
+            self.hours_of_the_watch(cfg)
             monitor.write(PREFS, cfg)
             self.config = cfg
             self.dashboard()
         except Exception as exc:
             self.error.set(str(exc))
+
+    def hours_of_the_watch(self, cfg):
+        """The watch keeps the same hours, unless somebody gave it others, with days or breaks. Then that person is asked."""
+        site = Path(cfg["root"]) / "watch" / "site.json"
+        last = self.config.get("hours") if self.config.get("root") == cfg["root"] else None
+        kept = (common.read(site) or {}).get("hours")
+        if kept == cfg["hours"] or kept and kept != last and (cfg["hours"] == last or not messagebox.askyesno(
+                "Shift hours", f"The watch keeps these hours: {kept}\n\nShall it keep {cfg['hours']} instead?")):
+            return
+        with common.changing(cfg["root"]):
+            common.write(site, {**(common.read(site) or {}), "hours": cfg["hours"]})
 
     def dashboard(self):
         self.confirmed = None
@@ -171,7 +183,7 @@ class Monitor:
         self.watch_text.pack(side="left", fill="x", expand=True)
         if not self.keeper or self.keeper.root != Path(self.config["root"]):
             self.stop_watch()
-            self.keeper = watch_panel.Keeper(self.config["root"], lambda: self.config.get("fleet") or {})
+            self.keeper = watch_panel.Keeper(self.config["root"], self.pairing)
         bar = ttk.Frame(self.frame)
         bar.pack(fill="x", pady=(0, 8))
         ttk.Button(bar, text="Camera review", command=self.show_camera).pack(side="right")
@@ -189,6 +201,12 @@ class Monitor:
         self.running = True
         self.next_upload = 0
         self.refresh()
+
+    def pairing(self):
+        """The app's own connection, or None for the one of ./fullshift connect in this folder. After somebody said stop here, only one
+        that was made since then: until that happens nothing leaves."""
+        other, stopped = Path(self.config["root"]) / ".fleet.json", self.config.get("stopped")
+        return self.config.get("fleet") or ({} if stopped and not (other.is_file() and other.stat().st_mtime > stopped) else None)
 
     def show_watch(self):
         if self.watching:
@@ -233,8 +251,7 @@ class Monitor:
         if self.can_change():
             if self.panel:
                 self.panel.close()
-            self.stop_watch()
-            self.running = False
+            self.running = False                             # the watch itself goes on: a form left open must not end it
             self.form()
 
     def can_change(self):
@@ -253,6 +270,7 @@ class Monitor:
             if not self.can_change():
                 return
             del cfg[key]
+            cfg.update({"stopped": time.time()} if key == "fleet" else {})
         else:
             prompt = ("Fleet · Share shift totals, checks, operations and AI costs, provider and model with this station's team. "
                       "Get a code from Add station in your private Fleet." if key == "fleet" else
@@ -269,6 +287,7 @@ class Monitor:
             since = monitor.shift_day(datetime.now(timezone.utc), cfg["hours"])
             cfg[key] = dict(monitor.setup(cfg), token=token, since=str(since), sent={})
             if key == "fleet":
+                cfg.pop("stopped", None)
                 # The same one question as ./fullshift connect. It covers the camera review and everything the watch finds.
                 cfg[key]["cameraAlerts"] = cfg[key]["watch"] = messagebox.askyesno(
                     "Share trouble as well?",
@@ -379,7 +398,8 @@ class Monitor:
         self.window.after(250, self.poll)
 
     def quit(self):
-        if not self.running or messagebox.askyesno("Stop monitoring?", "Closing stops checks and reporting until next launch. Minimize instead to keep monitoring."):
+        if not (self.running or self.keeper) or messagebox.askyesno(
+                "Stop monitoring?", "Closing stops checks and reporting until next launch. Minimize instead to keep monitoring."):
             self.stop_watch()
             self.window.destroy()
 

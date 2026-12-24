@@ -65,6 +65,30 @@ class Signs(Cell):
         self.assertEqual(len(self.see("camera_dark", True, range(2, 30), "side", last_good=1)), 1)
         self.assertEqual(self.open()["camera_dark"]["last_good"], stamp(at(-1)))      # from before the first bad look, not a later one
 
+    def test_what_began_again_just_before_the_release_is_news(self):
+        self.see("camera_moved", True, range(0, 8), "side", last_good=-1)
+        name = self.open()["camera_moved"]["id"]
+        self.add(name, "fixed", 8, what="put it back")
+        self.see("camera_moved", False, range(9, 20), "side")
+        for check in incidents.load(self.root, name)["missing"]:
+            self.add(name, "check", 12, check=check, passed=True)
+        self.see("camera_moved", True, [20], "side", last_good=19)
+        self.add(name, "released", 20.5, person="sam")       # nobody had seen it yet
+        self.see("camera_moved", True, range(21, 30), "side", last_good=19)
+        now = self.open()["camera_moved"]
+        self.assertEqual((now["id"], now["last_good"]), (name, stamp(at(19))))
+
+    def test_what_comes_and_goes_holds_no_work_from_when_it_was_shown_to_be_over(self):
+        for number in range(8):
+            first = number * 14
+            self.see("camera_missing", True, range(first, first + 5), "side", last_good=first - 1)
+            self.see("camera_missing", False, range(first + 5, first + 14), "side")
+            for one in incidents.every(self.root, still_open=True):
+                self.over(one["id"], first + 8)
+        held = incidents.held(self.root)
+        between = [first * 14 + minute for first in range(8) for minute in (9, 10, 11)]
+        self.assertEqual([minute for minute in between if incidents.is_held(held, at(minute))], [])
+
     def test_what_nobody_could_check_opens_nothing_and_closes_nothing(self):
         self.see("camera_dark", None, range(0, 9), "side")
         self.assertEqual(incidents.every(self.root), [])
@@ -96,6 +120,12 @@ class Signs(Cell):
                 self.see(kind, True, range(0, 3), "side", "top", **both)
                 self.assertIn(cause, self.open())
                 self.assertNotIn(kind, self.open())
+
+    def test_pictures_of_another_size_are_no_moved_bench(self):
+        for minute in range(0, 3):
+            self.take(minute, *(sign("camera_moved", True, minute, part, seen="It is now 640 by 480.", numbers={"wide": 640, "high": 480})
+                                for part in ("side", "top")), fixed_cameras=("side", "top"))
+        self.assertEqual({(one["kind"], one["seen"]) for one in incidents.every(self.root)}, {("camera_moved", "It is now 640 by 480.")})
 
     def test_when_one_camera_moves_or_only_the_one_on_the_arm_it_was_that_camera(self):
         both = {"fixed_cameras": ("side", "top")}
@@ -136,6 +166,65 @@ class Signs(Cell):
         self.assertEqual(self.see("camera_blocked", True, range(7, 90), "side"), [])
         self.see("camera_blocked", False, [90], "side")
         self.assertEqual(len(self.see("camera_blocked", True, range(91, 96), "side")), 1)
+
+    def test_what_was_called_nothing_hides_no_other_trouble(self):
+        """Both had become one bench that moved. A person says the bench did not move. The stopped robot is still real."""
+        self.see("camera_moved", True, range(0, 3), "side", "top", fixed_cameras=("side", "top"))
+        name = self.open()["bench_moved"]["id"]
+        self.see("failing_run", True, range(3, 6))
+        self.add(name, "false alarm", 6, person="ana", why="somebody leaned on it")
+        opened = self.see("failing_run", True, range(7, 12))
+        self.assertEqual(([one["kind"] for one in incidents.every(self.root, still_open=True)], len(opened)), (["failing_run"], 1))
+        self.see("camera_moved", True, range(12, 20), "side", "top", fixed_cameras=("side", "top"))
+        self.assertNotIn("bench_moved", self.open())         # that is what was said to be nothing
+
+    def test_a_camera_that_had_moved_before_the_bench_is_still_moved_when_nothing_is_wrong_with_the_bench(self):
+        fixed = {"fixed_cameras": ("side", "top")}
+        self.see("camera_moved", True, range(0, 30), "side", **fixed)
+        self.see("camera_moved", True, range(30, 34), "side", "top", **fixed)
+        self.assertEqual(list(self.open()), ["bench_moved"])
+        self.add(self.open()["bench_moved"]["id"], "false alarm", 34, person="ana", why="it stands on its marks")
+        self.assertTrue(incidents.is_held(incidents.held(self.root), at(20)))
+        name, = self.see("camera_moved", True, range(35, 60), "side", "top", **fixed)
+        self.assertEqual({kind: (one["id"], one["part"]) for kind, one in self.open().items()}, {"camera_moved": (name, "side")})
+
+    def test_what_happened_to_every_camera_is_said_as_it_was(self):
+        for kind, says in (("camera_dark", "went dark at about the same time"), ("camera_moved", "sees the same scene in another place")):
+            self.setUp()
+            self.see(kind, True, range(0, 4), "side", "top", fixed_cameras=["side", "top"])
+            self.assertIn(says, next(iter(self.open().values()))["seen"])
+
+    def test_trouble_that_comes_back_takes_its_own_last_good_moment(self):
+        self.see("camera_dark", True, range(0, 4), "side", last_good=-1)
+        self.over(self.open()["camera_dark"]["id"], 5)
+        self.see("camera_dark", False, range(6, 15), "side")
+        self.see("camera_dark", True, range(15, 19), "side", last_good=14)
+        one = self.open()["camera_dark"]
+        self.assertEqual((one["again"], one["last_good"], one["seen"]), (1, stamp(at(14)), "camera_dark side"))
+        self.assertIsNone(incidents.is_held(incidents.held(self.root), at(12)))
+
+    def test_the_bench_moved_when_the_first_camera_saw_it_whichever_is_looked_at_last(self):
+        for order in (("side", "top"), ("top", "side")):
+            with self.subTest(order):
+                self.setUp()
+                for minute in range(0, 6):
+                    self.take(minute, *(sign("camera_moved", True, minute, part, last_good=stamp(at({"side": -20, "top": -2}[part])))
+                                        for part in order), fixed_cameras=("side", "top"))
+                self.assertEqual(incidents.held(self.root)[0][0], at(-20))
+
+    def test_a_fault_nobody_knows_the_beginning_of_is_held_from_its_first_look(self):
+        self.see("camera_moved", True, range(0, 4), "side")
+        one = self.open()["camera_moved"]
+        self.assertEqual((one["last_good"], one["doubt"]), (None, stamp(at(0))))
+        self.assertLess(one["doubt"], one["opened"])
+
+    def test_a_watch_that_lost_its_memory_does_not_open_old_things_again(self):
+        change = lambda minute: sign("changed", True, minute, "arm", at=stamp(at(0)), once=True)
+        name, = self.take(0, change(0))
+        self.over(name, 5)
+        self.memory = {}                                     # state.json was damaged. The log is read again from its beginning
+        self.assertEqual((self.take(60, change(60)), len(incidents.every(self.root))), ([], 1))
+        self.assertEqual(len(self.take(61, sign("changed", True, 61, "arm", at=stamp(at(50)), once=True))), 1)
 
     def test_a_fix_gets_two_minutes_before_a_sign_that_is_still_there_counts_against_it(self):
         name, = self.see("camera_moved", True, range(0, 3), "side")
@@ -189,7 +278,7 @@ class Proof(unittest.TestCase):
 
     def seen(self, minute, on=(), result="delivered", **more):
         """A station where everything that can be seen was seen once more at `minute` and a little later."""
-        off = [kind for kind in ("camera_missing", "camera_dark", "camera_moved") if kind not in on]
+        off = [kind for kind in ("camera_missing", "camera_frozen", "camera_dark", "camera_moved") if kind not in on]
         look = lambda when: {"at": stamp(at(when)), "on": list(on), "off": off}
         unit = lambda kind, result: {"kind": kind, "result": result, "started": at(minute), "ended": at(minute + 0.5)}
         return dict({"looks": {"side": [look(minute), look(minute + 0.5)]}, "approved": {"side": stamp(at(-600))}, "fixed cameras": ["side"],
@@ -212,6 +301,12 @@ class Proof(unittest.TestCase):
                     self.assertEqual(self.look(check, self.seen(1)), [True])
                     self.assertEqual(self.look(check, self.seen(1), fixed=None), [])  # and nothing is proved before anybody fixed it
 
+    def test_a_robot_that_nobody_can_read_is_shown_to_run_by_what_it_finishes(self):
+        unheard = dict(robot={"fresh": False}, started=[])
+        self.assertEqual(self.look("running again", self.seen(1, **unheard)), [True])
+        late = {"kind": "work", "result": "delivered", "started": at(-3), "ended": at(1)}                # begun before the trouble, and only written off after it
+        self.assertEqual(self.look("running again", self.seen(1, units=[late], **unheard)), [])
+
     def test_what_was_well_all_along_is_timed_from_the_fix(self):
         well = self.seen(-60)
         for check, minutes in (("robot answers", 1.5), ("source reads", 0.5), ("back online", 0.5), ("review clear", 0.5)):
@@ -229,6 +324,23 @@ class Proof(unittest.TestCase):
         self.assertEqual(self.look("fresh picture", dict(seen, looks={})), [])
         cannot_tell = {"side": [dict(one, off=["camera_missing"]) for one in seen["looks"]["side"]]}
         self.assertEqual(self.look("same view", dict(seen, looks=cannot_tell)), [])
+
+    def test_an_old_picture_is_no_new_one(self):
+        """The robot stands still after a fix, and its software has saved nothing since."""
+        seen = self.seen(3)
+        for change, passed in (({"age_s": 600}, []), ({"off": ["camera_missing"]}, []), ({"age_s": 60}, [True])):
+            with self.subTest(change):                       # from before the fix, or perhaps stuck, or really new
+                now = dict(seen, looks={"side": [dict(one, **change) for one in seen["looks"]["side"]]})
+                self.assertEqual((self.look("fresh picture", now), self.look("same view", now)), (passed, passed))
+
+    def test_a_camera_that_cannot_show_that_it_moved_needs_a_new_approval(self):
+        def look(approved, **change):
+            seen = self.seen(3, approved={"side": stamp(at(approved))}, blind=["side"])
+            seen["looks"]["side"] = [dict(one, **{"off": ["camera_missing", "camera_frozen"], **change}) for one in seen["looks"]["side"]]
+            return self.look("same view", dict(seen, **{"fixed cameras": []}))
+        self.assertEqual(look(-600), [])                                           # approved long before it happened
+        self.assertEqual((look(-1), look(2)), ([True], [True]))
+        self.assertEqual((look(-1, on=["camera_moved"]), look(-1, on=["camera_blocked"]), look(4)), ([], [], []))
 
     def test_a_new_view_counts_from_when_it_was_approved(self):
         self.assertEqual(self.look("same view", self.seen(1, approved={"side": stamp(at(4))})), [])

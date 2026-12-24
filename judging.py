@@ -8,7 +8,6 @@ It is off until the operator sets "checks_units" for the agent, because the pict
 costs a little. What cannot be answered honestly is left open: no picture of the end, no answer. An open unit is counted as
 waiting for a person and never as delivered.
 """
-import json
 import hashlib
 import re
 from datetime import timedelta
@@ -29,19 +28,24 @@ def turn(root, now, io, memory, attempts, listed, chosen, on, answered=()):
 
     `answered` are the attempts that already have an answer, whoever gave it. Nothing is checked before the station has shown
     that a rehearsal is delivered and that a bad case is caught: until then nobody knows what these pictures are worth.
+    Returns a sentence when units follow one another too closely to be checked like this.
     """
     kept = memory.setdefault("judging", {"open": {}, "done": []})
     open_, done, job = kept["open"], [*kept["done"], *answered], None
     if (on or open_) and listed and chosen and chosen["checks_units"]:       # what waits when the shift ends still gets its answer
-        if on and (since(kept.get("asked for the job"), now) or 1e9) >= 60:
-            kept["job"], kept["asked for the job"] = io.ready(root), stamp(now)
+        # Beside the turns: it goes through every answer there is, and after a year that takes a few seconds.
+        if on and (since(kept.get("asked for the job"), now) or 1e9) >= 60 and io.later("job", io.ready, root):
+            kept["asked for the job"] = stamp(now)
         job = kept.get("job")
     if not job:
         open_.clear()
-        return
+        return None
     if kept.get("day") != str(now.date()):
-        kept.update(day=str(now.date()), runs=0)
+        kept.update(day=str(now.date()), runs=0, unseen=0)
         tidy(root, now)
+    for name in [name for name in open_ if name in done]:    # somebody answered it in the meantime
+        let_go(kept, name)
+    began = sorted((moment(one["started"]), str(one.get("from"))) for one in attempts.values() if one.get("started"))
     for name, one in sorted(attempts.items(), key=lambda each: each[1].get("ended") or each[1].get("started") or ""):
         if name in done:
             continue
@@ -57,6 +61,16 @@ def turn(root, now, io, memory, attempts, listed, chosen, on, answered=()):
     for name, one in list(open_.items()):                    # the watch was started again while the agent was reading this one
         if one.get("asked") and not 0 <= since(one["asked"], now) <= 60 * (chosen["minutes"] + 1):
             again(kept, name)
+    for name, one in list(open_.items()):                    # once the next unit has begun, a picture shows that one, and not how this one ended
+        writer = str((attempts.get(name) or {}).get("from"))           # another robot beside this one begins and ends in its own time
+        after = next((at for at, by in began if one.get("over") and by == writer and at >= moment(one["over"])), None)
+        shown = (one.get("ended") or {}).get("pictures")
+        if after and shown:
+            good = [each for each in shown if moment(each["taken"]) < after]
+            if not good or good != shown and one.get("asked"):
+                kept["unseen"] = kept.get("unseen", 0) + 1
+                let_go(kept, name)
+            one["ended"]["pictures"] = good
     ready = [name for name, one in open_.items() if (one.get("ended") or {}).get("pictures") and not one.get("asked")]
     for name in [name for name, one in open_.items() if not one.get("over") and since((one.get("started") or {}).get("at"), now) > 12 * 3600]:
         let_go(kept, name)                                   # its recorder lost the end
@@ -64,12 +78,18 @@ def turn(root, now, io, memory, attempts, listed, chosen, on, answered=()):
     for name in [name for name, one in open_.items() if one.get("over") and since(one["over"], now) > 3 * SOON and not (one.get("ended") or {}).get("pictures")] + ready[:-WAITING]:
         let_go(kept, name)
     ready = [name for name in ready if name in open_]
-    if ready and not any(one.get("asked") for one in open_.values()) and kept["runs"] < chosen["units_a_day"]:
+    enough = kept["runs"] >= chosen["units_a_day"]
+    if ready and not any(one.get("asked") for one in open_.values()) and not enough:
         name = min(ready, key=lambda each: open_[each]["over"])
         one = open_[name]
         if io.later(f"unit {name}", io.judge, job, pictures_of(one), chosen):
             one["asked"], one["tries"] = stamp(now), one.get("tries", 0) + 1
             kept["runs"] += 1
+    if enough and ready:
+        return (f"checking units: the agent has checked {kept['runs']} units, as many as it may in one day. Until tomorrow a person has to look at "
+                "each unit and say. The limit is \"units_a_day\" in watch/agent.json.")
+    return (f"checking units: {kept['unseen']} without an answer today. The next unit had begun before there was a picture of the end, so a person "
+            "has to say. The arm has to stay away for about 15 seconds after each unit.") if kept.get("unseen") else None
 
 
 def again(kept, name):
@@ -99,7 +119,7 @@ def stills(root, listed, name, when, now=common.utcnow):
         try:
             at = now()
             got = cameras.take(camera, root, at)
-        except (OSError, ValueError):
+        except (cameras.Unseen, OSError, ValueError):
             continue
         taken = got["taken"] or stamp(at)
         path = place / f"{when}-{camera['id']}{cameras.suffix(got['data'])}"
@@ -113,9 +133,14 @@ def folder_for(name):
     return f"{re.sub(r'[^A-Za-z0-9._-]+', '-', name).strip('-.')[:60] or 'attempt'}-{hashlib.sha256(name.encode('utf-8', 'replace')).hexdigest()[:8]}"
 
 
-def take_in(root, memory, what, name, answer, problem, save, by):
-    """What came back from the side: pictures, or an answer. Returns a sentence when something went wrong."""
-    kept = memory.get("judging") or {"open": {}, "done": []}
+def take_in(root, memory, what, name, answer, problem, save, by, answered=()):
+    """What came back from the side: the job, pictures, or an answer. Returns a sentence when something went wrong.
+
+    `answered` are the attempts that have an answer by now. Whoever gave it while the agent was still reading has looked later."""
+    kept = memory.setdefault("judging", {"open": {}, "done": []})
+    if what == "job":
+        kept["job"] = kept.get("job") if problem else answer
+        return problem
     if what == "still":
         when, _, name = name.partition(" ")
         one = kept["open"].get(name, {}).get(when)
@@ -127,6 +152,9 @@ def take_in(root, memory, what, name, answer, problem, save, by):
     one = kept["open"].get(name)
     if not one:
         return problem
+    if name in answered:
+        let_go(kept, name)
+        return None
     if problem or not answer:
         again(kept, name)
         return problem or "no answer"

@@ -128,6 +128,76 @@ class RightNow(Told):
             self.now_json(**{"so far": so_far})
             self.assertEqual(self.packet()["held"], held)
 
+    def test_one_damaged_thing_never_keeps_a_fire_from_the_website(self):
+        def write(name, text):
+            path = self.root / "watch" / name
+            path.write_text(text)
+            self.addCleanup(path.unlink, missing_ok=True)
+        fire = self.trouble("smoke_or_fire")
+        side = {"id": "side", "view": "side", "on": [], "says": None, "at": stamp(NOW)}
+        for name, text in (("cameras.json", '[{"id": "side", '), ("cameras.json", "null"), ("cameras.json", '{"side": 1}'), ("cameras.json", "7"),
+                           ("site.json", '{"hours": ')):
+            self.now_json(cameras=[side])
+            write(name, text)
+            self.assertEqual([one["id"] for one in self.packet()["incidents"]], [fire], text)
+            self.assertEqual(self.packet()["cameras"], [{"view": "side", "state": "fine"}])
+        write("cameras.json", "null")
+        self.now_json()                                                         # the watch could not read them either. That is not "no cameras"
+        self.assertEqual(self.packet()["cameras"], [{"view": "other", "state": "cannot tell"}])
+        (self.root / "watch" / "cameras.json").unlink()
+        self.assertEqual(self.packet()["cameras"], [])
+        nobody_can_tell, to_come = [{"view": "side", "state": "cannot tell"}], stamp(NOW + timedelta(hours=1))
+        for state, key, says in (({"cameras": [dict(side, at="soon")]}, "cameras", nobody_can_tell), ({"cameras": [dict(side, at=to_come)]}, "cameras", nobody_can_tell),
+                                 ({"robot": {"state": ["running"], "fresh": True}}, "state", "unknown"), ({"robot": {}}, "state", "unknown"),
+                                 ({"so far": {"facts": {"units": {"good alone": 3}}}}, "held", None),
+                                 ({"stop": {"until": "soon"}}, "until", None),
+                                 ({"last round": {"round": "hourly", "at": "soon", "items": []}}, "round", None)):
+            self.now_json(**state)
+            body = self.packet()
+            self.assertEqual((body[key], [one["id"] for one in body["incidents"]]), (says, [fire]), state)
+
+    def test_an_incident_with_a_damaged_line_is_still_trouble(self):
+        line = {"at": stamp(NOW), "event": "opened", "who": "agent", "by": "PRIVATE", "kind": "smoke_or_fire", "seen": "PRIVATE"}
+        self.trouble("disk_low", NOW - timedelta(minutes=9))
+        self.now_json()
+        for more in ({"at": "soon"}, {"level": "PRIVATE"}, {"level": ["now"]}, {"last_good": "soon"}):
+            common.write(self.root / "incidents" / "PRIVATE-name" / "events.jsonl", dict(line, **more), indent=None)
+            first, second = self.packet()["incidents"]
+            self.assertEqual((first["kind"], first["level"], second["kind"]), ("smoke_or_fire", "danger", "disk_low"), more)
+            if more != {"at": "soon"}:                                          # then the file says when it was written
+                self.assertEqual(first["opened"], int(NOW.timestamp() * 1000), more)
+
+    def test_a_folder_named_by_hand_goes_as_a_number_and_stations_own_names_as_they_are(self):
+        first, second = self.trouble("jam"), self.trouble("jam")
+        for name in ("Sam-Miller", f"{first}-Sam", first.replace("jam", "Sam")):
+            common.append(self.root / "incidents" / name / "events.jsonl", {"at": stamp(NOW), "event": "opened", "kind": "jam", "seen": "x"})
+        self.now_json()
+        names = [one["id"] for one in self.packet()["incidents"]]
+        self.assertEqual((len(set(names)), {first, second} <= set(names)), (5, True))
+        self.assertNotRegex(json.dumps(names), "(?i)sam|miller")
+
+    def test_a_jam_holds_work_once_a_stop_turned_out_to_be_part_of_it(self):
+        jam = self.trouble("jam")
+        self.now_json()
+        self.assertFalse(self.packet()["incidents"][0]["held"])
+        incidents.add(self.root, jam, "seen again", NOW, kind="robot_stopped", part=None, seen="x", last_good=stamp(NOW - timedelta(minutes=9)))
+        self.assertTrue(self.packet()["incidents"][0]["held"])
+
+    def test_a_station_is_missed_past_the_end_of_a_shift_that_another_one_follows(self):
+        def until(site, start, end):
+            common.write(self.root / "watch" / "site.json", site)
+            self.now_json(at=end - timedelta(minutes=10), shift={"start": stamp(start), "end": stamp(end), "state": "on"})
+            return datetime.fromtimestamp(self.packet(end - timedelta(minutes=10))["until"] / 1000).strftime("%d %H:%M")
+        local = lambda text: datetime.fromisoformat("2026-03-" + text).astimezone(common.timezone.utc)
+        three = {"hours": "06:00-14:00, 14:00-22:00, 22:00-06:00"}
+        for site, start, end, last in (({}, "04T00:00", "05T00:00", "06 00:00"), ({"hours": "00:00-00:00"}, "04T00:00", "05T00:00", "06 00:00"),
+                                       (three, "04T06:00", "04T14:00", "04 22:00"), (three, "03T22:00", "04T06:00", "04 14:00"),
+                                       ({"hours": "22:00-06:00"}, "03T22:00", "04T06:00", "04 06:00"),
+                                       (dict(three, closed=["2026-03-05"]), "04T22:00", "05T06:00", "05 06:00"),
+                                       ({"hours": "Mon-Fri 00:00-00:00"}, "06T00:00", "07T00:00", "07 00:00"),
+                                       ({"hours": "08:00"}, "04T16:00", "05T00:00", "05 00:00")):       # nobody can read those hours
+            self.assertEqual(until(site, local(start), local(end)), last, site)
+
     def test_the_last_round_is_the_last_one_station_made(self):
         def line(at, name, *answers):
             return {"at": stamp(at), "round": name, "items": [{"item": "PRIVATE", "answer": answer, "says": "PRIVATE"} for answer in answers]}
@@ -145,15 +215,18 @@ class RightNow(Told):
             self.assertEqual((body["round"], len(body["incidents"])), (None, 1), spoiled)
 
 
+WAITS = {"delivered": 0, "failed": 0, "pending": 9}
+
+
 class OneShift(Told):
     def test_the_shift_that_is_on(self):
         self.now_json()
         found = share.facts(self.root, START, END, NOW)
         self.assertEqual(found, {
-            "needed": 60, "alone": 38, "by_person": 2, "held": 4, "help": {"here": 2, "afar": 1, "unsaid": 0, "seconds": 340},
+            "units": 51, "needed": 60, "alone": 38, "by_person": 2, "held": 4, "help": {"here": 2, "afar": 1, "unsaid": 0, "seconds": 340},
             "time": {"working": 7000, "site": 600, "idle": 100, "stopped": 900, "by_hand": 200, "planned": 1800, "unknown": 200},
             "back": {"middle": 420, "longest": 900, "times": 2}})
-        self.assertTrue(fleet_server.watched(found))
+        self.assertTrue(fleet_server.watched(share.beside(found, WAITS)))
         self.assertIsNone(share.facts(self.root, START - timedelta(hours=1), END, NOW))
         self.assertIsNone(share.facts(self.root, START, END - timedelta(hours=1), NOW))         # other hours on the website than here
         self.assertIsNone(share.facts(self.root, START, END, NOW + timedelta(minutes=4)))       # the watch has gone quiet
@@ -164,14 +237,22 @@ class OneShift(Told):
         self.now_json(**{"so far": {"shift": stamp(START), "facts": blind}})
         found = share.facts(self.root, START, END, NOW)
         self.assertEqual([found[key] for key in ("needed", "alone", "help", "time", "back")], [None] * 5)
-        self.assertTrue(fleet_server.watched(found))
+        self.assertTrue(fleet_server.watched(share.beside(found, WAITS)))
         self.now_json(**{"so far": {"shift": stamp(START), "facts": made(units=dict.fromkeys(made()["units"], 0))}})
         self.assertIsNone(share.facts(self.root, START, END, NOW)["alone"])     # the watch has no unit on record at all
+        waiting = dict(dict.fromkeys(made()["units"], 0), **{"not settled": 40})
+        for units, alone in ((waiting, None), (dict(waiting, **{"not good": 1}), 0)):       # nobody has said yet how a single one came out
+            self.now_json(**{"so far": {"shift": stamp(START), "facts": made(units=units)}})
+            self.assertEqual(share.facts(self.root, START, END, NOW)["alone"], alone)
         # A shift that so far was one long agreed stop is known to the second. A number nobody could mean costs only itself.
         odd = made(needed=60.5, seconds=dict(nothing, **{"planned stop": 10800}), **{"back to work": {"middle": -3, "longest": 9, "times": 1}})
         self.now_json(**{"so far": {"shift": stamp(START), "facts": odd}})
         found = share.facts(self.root, START, END, NOW)
         self.assertEqual((found["needed"], found["back"], found["time"]["planned"]), (None, None, 10800))
+        # Two of them cannot be sent as not known. The website would refuse the report, and Station would then tell it nothing for a day.
+        for odd in (made(held=4.5), made(held=None), made(units=dict(made()["units"], **{"finished by a person": -1}))):
+            self.now_json(**{"so far": {"shift": stamp(START), "facts": odd}})
+            self.assertIsNone(share.facts(self.root, START, END, NOW))
 
     def test_a_finished_shift_comes_from_its_newest_sheet(self):
         later, folder = END + timedelta(days=2), self.root / "shifts" / f"{START.astimezone():%Y-%m-%d-%H%M}"
@@ -180,6 +261,8 @@ class OneShift(Told):
         for number, good in ((1, 1), (9, 9), (10, 10)):
             common.write(folder / f"sheet-{number}.json", {"shift": stamp(START), "until": stamp(END),
                                                            "facts": made(units=dict(made()["units"], **{"good alone": good}))})
+        for copy in ("sheet-10 (copy)", "sheet-10-ANA-PC", "sheet-"):
+            common.write(folder / f"{copy}.json", {})
         self.assertEqual(share.facts(self.root, START, END, later)["alone"], 10)
         self.assertIsNone(share.facts(self.root, START, END + timedelta(hours=1), later))
 
@@ -188,7 +271,7 @@ class OneShift(Told):
                                "then": [{"at": "0:10", "help": "at the robot"}, {"at": "0:12", "help": "over"}]}, self.root)
         start, end = night["start"] - timedelta(minutes=30), night["start"] + timedelta(hours=1)
         found = share.facts(self.root, start, end, night["end"])
-        self.assertTrue(fleet_server.watched(found))
+        self.assertTrue(fleet_server.watched(share.beside(found, WAITS)))
         self.assertEqual((found["needed"], found["help"]["here"], found["help"]["seconds"]), (100, 1, 120))
         self.assertEqual(sum(found["time"].values()), 5400)
         self.assertGreater(found["alone"], 40)
@@ -267,10 +350,24 @@ class Sending(Told):
     def test_a_damaged_memory_only_sends_once_more(self):
         self.now_json()
         self.assertTrue(self.send(NOW))
-        (self.root / "watch" / "share.json").write_text('{"tried": ')
-        self.assertTrue(self.send(NOW))
+        for damaged in ('{"tried": ', '{"tried": "x"}', '{"tried": 5}', "[1]", "null"):
+            (self.root / "watch" / "share.json").write_text(damaged)
+            self.assertTrue(self.send(NOW), damaged)
+            self.assertFalse(self.send(NOW), damaged)
         self.now_json(NOW - timedelta(hours=1))                                 # the clock was put back: no waiting for it to catch up
         self.assertTrue(self.send(NOW - timedelta(hours=1)))
+
+    def test_a_full_disk_never_keeps_it_from_the_website(self):
+        self.now_json()
+        found = dict(common.read(self.root / "watch" / "now.json"), at=stamp(NOW + timedelta(hours=1)))
+        fire, later = self.trouble("smoke_or_fire"), NOW + timedelta(hours=1)
+        with patch("common.write", side_effect=OSError(28, "No space left on device")), patch("fleet.send") as post:
+            self.assertFalse(share.send_watch(self.root, later, PAIR))          # what it wrote down is an hour old
+            self.assertTrue(share.send_watch(self.root, later, PAIR, found))
+            self.assertEqual([one["id"] for one in post.call_args.args[2]["incidents"]], [fire])
+            post.side_effect = OSError(PAIR["token"])
+            with self.assertRaisesRegex(ValueError, "could not be reached"):
+                share.send_watch(self.root, later, PAIR, found)
 
     def test_a_report_for_a_website_that_does_not_know_the_key(self):
         pairing, report = dict(PAIR), {"day": "2026-03-03", "watch": {"held": 1}}
@@ -325,7 +422,7 @@ class ToTheReceiver(Told):
                               operations=dict(seconds=50, fault=0, intervention=1), controller_time=dict(human_s=30, offline_s=None),
                               ai=dict(provider="Lab", model="Arm-v1", tracked=3, calls=2 * 10**7, errors=0, cloud_calls=0, cloud_attempts=0,
                                       elapsed_ms=10**9, micros=None, human_s=30, offline_s=None, unassisted=None),
-                              watch=share.facts(self.root, START, END, NOW) or {"needed": None, "alone": None, "by_person": 0, "held": 0, "help": None, "time": None, "back": None})
+                              watch=share.beside(share.facts(self.root, START, END, NOW), WAITS) or {"needed": None, "alone": None, "by_person": 0, "held": 0, "help": None, "time": None, "back": None})
                 fleet.send(url, token, report)
                 fleet.send(url, token, {"state": "idle", "current": dict(report, ai=None, ai_error=True)}, "/live")
                 row, = fleet_server.fleet_rows(db)

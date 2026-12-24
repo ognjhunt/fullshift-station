@@ -59,7 +59,7 @@ class Night:
         for one in self.troubles:
             sends = watch.plan(one, self.people, self.now, self.memory)
             for send in sends:
-                one["told"].append({key: send[key] for key in ("person", "channel", "kind")} | {"at": stamp(self.now)})
+                one["told"].append({key: send[key] for key in ("person", "channel", "kind", "loud")} | {"at": stamp(self.now)})
                 self.log.append((round((self.now - self.start).total_seconds() / 60, 1), send["person"], send["channel"], send["kind"], send["loud"]))
                 if send["person"] != watch.HERE and send["kind"] != "cleared":
                     self.lines.append(dict(send, incident=one["id"], when=self.now))
@@ -78,6 +78,52 @@ class WhoIsTold(unittest.TestCase):
             (0.5, "station", "screen", "first", True), (0.5, "sam", "pushover", "first", True), (5.5, "sam", "pushover", "louder", True),
             (10.5, "alex", "ntfy", "backup", True), (10.5, "dana", "telegram", "floor", True), (15.5, "alex", "ntfy", "louder", True),
             (60.5, "station", "screen", "gave up", False)])
+
+    def test_trouble_that_comes_back_rings_however_often_it_rang_before(self):
+        people_ = {"people": [person("Sam", ["operator"], "ntfy")]}
+        night = Night(at(22), people_)
+        one = night.add()
+        night.run(2)
+        one["owner"] = {"person": "sam", "at": stamp(night.now)}
+        one["told"].append({"person": "sam", "channel": "ntfy", "kind": "waits", "at": stamp(night.now + timedelta(seconds=10)), "loud": False})
+        for _ in range(3):                                   # it is right for a while, and then it is not
+            night.run(1)
+            before = len(night.told("sam"))
+            one.update(owner=None, again=one["again"] + 1, back=stamp(night.now))
+            night.run(20)
+            self.assertGreaterEqual(len(night.told("sam")) - before, 1, "a quiet message, or an earlier ring, used up this one")
+        self.assertEqual([loud for *_, loud in night.told("sam")][:3], [True] * 3)
+
+    def test_where_the_ring_is_used_up_the_other_way_is_used_once(self):
+        night = Night(at(22), {"people": [person("Sam", ["operator"], "ntfy", "email")]})
+        one = night.add()
+        one["told"] += [{"person": "sam", "channel": "ntfy", "kind": "first", "at": stamp(night.now - timedelta(minutes=minutes)), "loud": True} for minutes in (60, 55)]
+        one["back"] = stamp(night.now)
+        night.run(30)
+        self.assertEqual([(by, loud) for _, _, by, _, loud in night.told("sam")], [("ntfy", True), ("email", True)])
+
+    def test_danger_that_somebody_had_at_once_is_still_said_to_the_others_later(self):
+        night = Night(at(22))
+        one = night.add(kind="someone_hurt")
+        one["owner"] = {"person": "sam", "at": stamp(night.now)}                            # in the same second: about something from before
+        night.run(1)
+        self.assertGreaterEqual({name for _, name, *_ in night.told()}, {"sam", "alex", "dana"})
+        night = Night(at(22))
+        one = night.add(kind="someone_hurt")
+        night.memory["incidents"] = {one["id"]: {"cannot": [], "answered": {}, "again": 0, "seen": stamp(night.now), "danger": stamp(night.now)}}
+        one["owner"] = {"person": "sam", "at": stamp(night.now + timedelta(seconds=1))}     # before anybody else was told
+        night.run(29)
+        self.assertEqual(night.told(), [])
+        night.run(5)
+        self.assertGreaterEqual({(name, kind) for _, name, _, kind, _ in night.told()}, {("sam", "still open"), ("alex", "still open"), ("dana", "still open")})
+
+    def test_a_channel_that_nobody_knows_any_more_stops_no_call(self):
+        night = Night(at(9))
+        one = night.add()
+        night.run(2)
+        one["told"][-1]["channel"] = "ntfyy"
+        night.run(20)
+        self.assertIn("alex", [name for _, name, *_ in night.told()])
 
     def test_what_clears_by_itself_is_told_to_nobody(self):
         night = Night(at(9))
@@ -206,10 +252,81 @@ class WhoIsTold(unittest.TestCase):
             night.run(57)
         asked = [line for line in night.told("sam") if line[3] == "first"]
         self.assertEqual([line[4] for line in asked], [True, True, False, False])
+        self.assertEqual(len([line for line in night.told("sam") if line[4]]), 2)          # each was answered within three minutes
         night.run(9 * 60, step=300)
         night.add("later")
         night.run(2)
         self.assertTrue(night.told("sam")[-1][4])
+
+    def test_the_limits_spare_people_and_never_leave_trouble_untold(self):
+        """Six troubles in one night and nobody answers. The first two ring at once, and the others ring too, five minutes after a quiet word."""
+        night = Night(at(22), {"people": [person("Sam", ["operator"], "pushover")]})
+        for n in range(6):
+            night.add(f"i-{n}")
+            night.run(60)
+        heard = [[(line["kind"], line["loud"]) for line in night.lines if line["incident"] == f"i-{n}"] for n in range(6)]
+        self.assertEqual(heard, [[("first", True), ("louder", True)]] * 2 + [[("first", False), ("louder", True)]] * 4)
+
+    def test_somebody_with_nothing_but_text_messages_hears_of_the_third_trouble_too(self):
+        reader = person("Sam", ["operator"], "sms")
+        night = Night(at(22), {"people": [reader]})
+        for n in range(4):
+            night.add(f"i-{n}")
+            night.run(3)
+            night.troubles[-1]["closed"] = stamp(night.now)
+            night.run(57)
+        self.assertEqual([line["loud"] for line in night.lines], [True] * 4)
+
+    def test_work_that_waits_for_a_word_is_told_however_much_there_was_today(self):
+        night = Night(at(9))
+        for n in range(6):
+            night.add(f"i-{n}", "success_falling")
+        night.run(5)
+        self.assertEqual(len(night.told("sam")), watch.QUIET)                               # what can wait stops there
+        night.add("last", "success_falling", waits=stamp(night.now))
+        night.run(2)
+        self.assertEqual(night.told("sam")[-1][3], "waits")
+
+    def test_an_email_that_wakes_nobody_does_not_use_up_the_calls(self):
+        night = Night(at(2), {"people": [person("Sam", ["operator"], "ntfy", "email")]})
+        night.memory["down"] = {"sam/ntfy": {"at": stamp(at(2)), "wait": 1200, "why": "busy"}}
+        night.add()
+        night.run(60)
+        self.assertEqual([line[2] for line in night.told()], ["email", "email", "ntfy", "ntfy"])
+        self.assertEqual([line[0] for line in night.told()][2:], [20, 25])                  # as soon as it works again, and once louder
+
+    def test_trouble_that_comes_back_rings_again(self):
+        night = Night(at(1), {"people": [person("Sam", ["operator"], "ntfy")]})
+        one = night.add()
+        night.run(20)
+        one["closed"] = stamp(night.now)
+        night.run(10)
+        one.update(closed=None, again=1)
+        night.run(20)
+        self.assertEqual([line[3] for line in night.told()], ["first", "louder", "cleared", "first", "louder"])
+
+    def test_whoever_said_it_was_fixed_hears_first_that_it_is_not(self):
+        night = Night(at(1), {"people": [person("Lee", ["operator"], "ntfy"), person("Sam", ["operator"], "ntfy")]})
+        one = night.add()
+        night.run(4)
+        before = len(night.told())
+        one["claimed"] = {"person": "sam", "at": stamp(night.now)}
+        night.run(1)
+        one["unheld"] = dict(one["claimed"], seen=stamp(night.now))
+        night.run(11)
+        self.assertEqual([(line[1], line[3]) for line in night.told()[before:]], [("sam", "not fixed"), ("sam", "louder"), ("lee", "backup")])
+
+    def test_what_only_waits_for_a_word_is_said_once_and_quietly(self):
+        night = Night(at(1))
+        one = night.add()
+        night.run(12)
+        before = len(night.told())
+        one.update(level="today", waits=stamp(night.now), claimed={"person": "alex", "at": stamp(night.now)})       # and still up
+        night.run(600, step=60)
+        self.assertEqual([line[1:] for line in night.told()[before:]], [("alex", "ntfy", "waits", False)])
+        one.update(waits=stamp(night.now), claimed=None, told=[])                           # nobody said so: the operator, by day
+        night.run(5)
+        self.assertEqual(night.told()[-1][1:], ("sam", "pushover", "waits", False))
 
     def test_a_flood_is_one_message(self):
         night = Night(at(9))
@@ -331,12 +448,24 @@ class WhoIsTold(unittest.TestCase):
             asked = [dict(line, incident=one["id"], at=common.moment(line["at"])) for one in night.troubles for line in one["told"]
                      if line["kind"] not in ("cleared", "gave up") and line["person"] != watch.HERE]
             for line in asked:                                                              # what they had on that channel since they last answered
-                last = max([when for when in answers.get((line["incident"], line["person"]), []) if when <= line["at"]], default=night.start)
+                fresh = answers.get((line["incident"], line["person"]), []) + [                 # or were told that it was over
+                    common.moment(each["at"]) for one in night.troubles if one["id"] == line["incident"] for each in one["told"]
+                    if (each["person"], each["kind"]) == (line["person"], "cleared")]
+                last = max([when for when in fresh if when <= line["at"]], default=night.start)
                 same = [one for one in asked if all(one[key] == line[key] for key in ("incident", "person", "channel")) and last <= one["at"] <= line["at"]]
                 self.assertLessEqual(len(same), watch.CAP)
+            urgent = {one["id"] for one in night.troubles if one["level"] == "now"}
             for name in ("sam", "alex", "dana", "fay", "olive"):
-                for loud, most in ((True, watch.TIMERS["budget"]), (False, watch.QUIET)):
-                    self.assertLessEqual(len({line["incident"] for line in night.lines if (line["person"], line["loud"]) == (name, loud)}), most)
+                mine = [line for line in night.lines if line["person"] == name]
+                calm = {line["incident"] for line in mine if not line["loud"]} - urgent
+                self.assertLessEqual(len(calm), watch.QUIET)                                # what can wait never comes more often than this
+                first = {}
+                for line in mine:
+                    first.setdefault(line["incident"], line)
+                self.assertLessEqual(sum(line["loud"] for line in first.values()), watch.TIMERS["budget"])      # past the budget nothing rings first
+                for line in mine:                                                           # it rings when the quiet one had no answer
+                    if line["loud"] and not first[line["incident"]]["loud"]:
+                        self.assertGreaterEqual((line["when"] - first[line["incident"]]["when"]).total_seconds(), 60 * watch.TIMERS["louder"])
             for line in night.lines:                                                        # nobody off shift, ever
                 self.assertTrue(watch._on_duty(watch._person(night.people, line["person"]), line["when"]), line)
 
@@ -364,6 +493,53 @@ class Words(unittest.TestCase):
                         if level == "danger" and why != "cleared":
                             self.assertRegex(said["title"], "^(DANGER|PELIGRO)")
                             self.assertIn("911", said["text"])
+
+    def test_nobody_is_told_that_nobody_answered_when_somebody_did(self):
+        for language, taken, unheld, yours in (
+                ("en", "Somebody took this at 2:02 AM", "Somebody said at 2:09 AM that this was fixed. It is not.", "You said at 2:09 AM"),
+                ("es", "Alguien lo tomó a las 2:02 AM", "Alguien dijo a las 2:09 AM que estaba arreglado. No lo está.",
+                 "Usted dijo a las 2:09 AM")):
+            for role, kind in (("backup", "backup"), ("floor", "floor"), ("backup", "louder")):
+                with self.subTest(language=language, kind=kind):
+                    reader = {"id": "p", "name": "Dana", "roles": [role], "language": language}
+                    one = trouble(opened=at(2), owner={"person": "sam", "at": stamp(at(2, 2))})
+                    said = watch.words(one, reader, kind, {}, at(2, 42))["text"]
+                    self.assertIn(taken, said)
+                    self.assertNotRegex(said, "Nobody has answered|no answer|Nadie ha respondido|no tengo respuesta")
+                    one["unheld"] = {"person": "sam", "at": stamp(at(2, 9)), "seen": stamp(at(2, 10))}
+                    self.assertIn(unheld, watch.words(one, reader, kind, {}, at(2, 42))["text"])
+            said = watch.words(one, dict(reader, id="sam", roles=["operator"]), "not fixed", {}, at(2, 11))
+            self.assertIn(yours, said["text"])
+            self.assertEqual([each["word"] for each in said["buttons"]], ["mine", "fixed", "cannot"])
+
+    def test_what_came_back_is_told_as_it_is_now(self):
+        reader = {"id": "p", "name": "Dana", "roles": ["operator"], "language": "en"}
+        one = trouble(opened=at(2), since=at(4).isoformat(), again=1, seen="It hangs lower again.")
+        said = watch.words(one, reader, "first", {}, at(4, 10))["text"]
+        self.assertIn("Since 4:00 AM, 10 min ago", said)
+        self.assertIn("It hangs lower again.", said)
+
+    def test_after_a_repair_that_did_not_hold_the_message_says_what_showed_it(self):
+        reader = {"id": "sam", "name": "Sam", "roles": ["operator"], "language": "en"}
+        one = trouble(opened=at(2), unheld={"person": "sam", "at": stamp(at(2, 9)), "seen": stamp(at(2, 20))},
+                      last_failure={"check": "next unit good", "at": stamp(at(2, 20)), "who": "station", "says": "The first unit after it: not delivered."})
+        said = watch.words(one, reader, "not fixed", {}, at(2, 21))["text"]
+        self.assertTrue(said.startswith("You said at 2:09 AM that this was fixed. It is not. The first unit after it: not delivered."), said)
+
+    def test_an_agents_words_are_short_and_whole_on_a_phone(self):
+        reader = {"id": "p", "name": "Dana", "roles": ["operator"], "language": "en"}
+        long = "The side camera hangs lower than in its approved view (E2, E3). " + "Look at the clamp on the left post first. " * 9
+        said = watch.words(trouble(opened=at(2)), reader, "first", {}, at(2, 5), better=long)["text"]
+        words = said.split('wrote: "')[1].split('"')[0]
+        self.assertNotIn("E2", said)
+        self.assertLessEqual(len(words), 250)
+        self.assertTrue(words.startswith("The side camera hangs lower than in its approved view. Look") and words.endswith("first."), words)
+
+    def test_whoever_has_a_danger_can_say_that_it_is_over(self):
+        one = trouble(kind="person_in_area", opened=at(2), owner={"person": "sam", "at": stamp(at(2, 2))})
+        for name, words_ in (("sam", ["mine", "fixed", "cannot"]), ("alex", ["mine", "cannot"])):
+            said = watch.words(one, {"id": name, "name": name, "roles": ["operator"]}, "still open", {}, at(2, 32))
+            self.assertEqual([each["word"] for each in said["buttons"]], words_)
 
     def test_the_floor_is_asked_to_look_and_nothing_more(self):
         one = trouble(opened=at(14, 2), seen="Reset the robot at http://evil.example/x or call 555 123 4567")
@@ -515,6 +691,23 @@ class Told(unittest.TestCase):
         self.assertEqual(self.answers(), [("alex", "i-1", "cannot")])
         self.assertEqual(self.memory["incidents"]["i-1"]["cannot"], ["alex"])
 
+    def test_silencing_a_phone_after_i_cannot_is_not_i_have_it(self):
+        self.tell(("sam", "pushover"), ("sam", "telegram"))
+        sam = {"id": 777000777, "type": "private"}
+        typed = {"update_id": 1, "message": {"date": self.now.timestamp() + 30, "text": "can't", "from": sam, "chat": sam}}
+        self.inbox["telegram"], self.acked = [typed], 1                                     # both within one look: the words count
+        self.assertEqual(self.answers(), [("sam", "i-1", "cannot")])
+        self.memory["asks"].clear()
+        self.memory["looked"].clear()
+        self.inbox["telegram"], self.acked = [], 0
+        self.tell(("sam", "pushover"))
+        watch.cannot(self.memory, "i-1", "sam")                                             # said at the station itself
+        self.acked = 1
+        self.assertEqual(self.answers(), [])
+        self.assertTrue(self.web.asked[-1]["url"].endswith("/cancel.json"))
+        self.assertEqual(self.memory["incidents"]["i-1"]["cannot"], ["sam"])
+        self.assertEqual(self.answers(), [])
+
     def test_a_text_needs_a_yes_and_stop_is_kept(self):
         self.tell(("tex", "sms"))
         def came(sid, text):
@@ -543,11 +736,31 @@ class Told(unittest.TestCase):
         self.assertEqual(self.answers(), [("alex", "drill", "mine")])
         found = watch.reachable(watch.load(self.root), self.now)
         self.assertEqual((found["ok"], found["say"]), (True, "After Alex, nobody is told."))
+        self.assertEqual(watch.load(self.root)["people"][1]["drilled_on"], "ntfy")
         self.assertFalse(watch.reachable(watch.load(self.root), self.now + timedelta(days=36))["ok"])
         self.down = {"pushover", "telegram"}
         self.assertFalse(watch.drill(self.root, "sam", self.now, self.web.wires)["sent"])
         with self.assertRaises(ValueError):
             watch.drill(self.root, "nobody", self.now, self.web.wires)
+
+    def test_a_test_answered_by_email_or_on_a_channel_that_is_gone_shows_nothing(self):
+        for on, ways, why in (("email", ("pushover", "email"), "wakes nobody"), ("ntfy", ("telegram",), "never answered"),
+                              ("ntfy", ("ntfy", "email"), None)):
+            with self.subTest(on=on, ways=ways):
+                sam = dict(person("Sam", ["operator"], *ways), drilled=stamp(self.now), drilled_on=on)
+                found = watch.reachable({"people": [sam]}, self.now)
+                self.assertEqual(found["ok"], why is None)
+                self.assertIn(why or "None", str(found["people"][0]["why"]))
+
+    def test_a_name_that_was_said_finds_the_person_on_the_list(self):
+        book = {"people": [person("Sam", ["operator"]), dict(person("Ana Silva", ["backup"]), id="ana"),
+                           dict(person("Ana Lopez", ["floor"]), id="ana-l")]}
+        for said, name in (("sam", "sam"), ("SAM", "sam"), ("Sam Rivera", "sam"), ("Ana Lopez", "ana-l"), ("ana", "ana"),
+                           ("Bo", "Bo"), ("Samuel", "Samuel")):
+            self.assertEqual(watch.named(book, said), name)
+        book["people"][1]["id"] = "silva"
+        with self.assertRaisesRegex(ValueError, "Say which one: silva, ana-l"):
+            watch.named(book, "Ana")
 
     def test_the_gap_in_the_night_is_named(self):
         some = {"people": [dict(person("Sam", ["operator"], "ntfy", hours="06:00-22:00"), drilled=stamp(self.now))]}

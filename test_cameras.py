@@ -112,6 +112,13 @@ class SettingsTest(Cell):
             cameras.save(self.root, [camera("side"), camera("Side")])         # one folder on Windows
         self.assertFalse((self.root / "watch/cameras.json").exists())
 
+    def test_two_cameras_of_one_make_are_not_one_camera_twice(self):
+        usb = lambda name, device: camera(name, picture={"from": "device", "device": device})
+        with self.assertRaisesRegex(ValueError, "both USB Camera.*@device_pnp_.*by-path"):
+            cameras.save(self.root, [usb("top", "USB Camera"), usb("side", "USB Camera")])
+        long = r"@device_pnp_\\?\usb#vid_046d&pid_0825&mi_00#7&1a2b3c4d&%d&0000#{65e8773d-8f56-11d0-a3b9-00a0c9223196}\global"
+        self.assertEqual(len(self.save(usb("top", long % 0), usb("side", long % 1))), 2)
+
     def test_windows_paths(self):
         for good in (r"C:\cam\latest.jpg", r"cam\latest.jpg"):
             cameras._checked_path(good, PureWindowsPath)
@@ -201,6 +208,18 @@ class TakeTest(Cell):
         with mock.patch("picture.ffmpeg", return_value="/usr/bin/ffmpeg"), ThreadPoolExecutor(4) as several:
             seen = list(several.map(lambda _: self.take(way, run=slow)["data"], range(4)))
         self.assertEqual((seen, max(most)), ([JPEG] * 4, 1))
+
+    def test_an_ffmpeg_that_is_too_old_for_options_in_its_list(self):
+        fed = []
+
+        def run(line, input, **how):                         # Ubuntu 22.04 installs 4.4, and "option" came with 5.0
+            fed.append(input)
+            old = b"option" in input
+            return subprocess.CompletedProcess(line, int(old), stdout=b"" if old else JPEG, stderr=b"Line 3: unknown keyword 'option'")
+        with mock.patch("picture.ffmpeg", return_value="/usr/bin/ffmpeg"):
+            self.assertEqual(self.take({"from": "stream", "address": "rtsp://10.0.0.5/live"}, run=run)["data"], JPEG)
+        self.assertEqual(fed, [b"ffconcat version 1.0\nfile 'rtsp://10.0.0.5/live'\noption rtsp_transport tcp\n",
+                               b"ffconcat version 1.0\nfile 'rtsp://10.0.0.5/live'\n"])
 
     def test_ffmpeg_gets_a_fixed_line_and_its_words_are_never_shown(self):
         common.write(self.root / "watch/secrets.json", {"side-cam": "me:p'w d", "side-cam@": "10.0.0.5"})
@@ -383,7 +402,8 @@ class LookTest(Cell):
         for _ in range(12):
             soft = [[(a + b + c) // 3 for a, b, c in zip([row[0]] + row, row, row[1:] + [row[-1]])] for row in soft]
         self.assertTrue(self.on(self.look(one, soft))["blurred"])
-        self.assertEqual(self.look(one, [row[:50] for row in scene()])["answer"], "moved")          # another picture size
+        smaller = self.look(one, [row[:50] for row in scene()])                    # another picture size: moved, and by nothing measured
+        self.assertEqual((smaller["answer"], self.signal(smaller, "moved")["numbers"]), ("moved", {"wide": 50, "high": HIGH}))
         self.assertEqual(self.signal(self.look(one, scene(arm=20)), "moved")["on"], False)
 
         lines = common.lines(self.root / "watch/looks/overhead.jsonl")
@@ -433,6 +453,61 @@ class LookTest(Cell):
         self.look(one, data=black)
         result = self.look(one, data=black, minutes=5)
         self.assertEqual((self.on(result)["dark"], self.on(result)["frozen"]), (True, None))
+
+    def test_a_picture_that_sticks_was_last_alive_at_the_look_before_it(self):
+        one, = self.save(camera())
+        self.look(one, scene())
+        alive, same = self.now, png(scene(noise=2))
+        for _ in range(4):
+            stuck = self.look(one, data=same, robot={"state": "running"})
+        self.assertEqual(self.signal(stuck, "frozen")["last_good"], common.stamp(alive))     # it may have stuck a second after that look
+
+    def test_a_dark_hall_with_one_lit_window_is_dark(self):
+        one, = self.save(camera())
+        self.approve()
+        night = [[250 if x < WIDE // 8 and y < HIGH // 4 else shade // 12 for x, shade in enumerate(row)] for y, row in enumerate(scene())]
+        self.assertTrue(self.on(self.look(one, night))["dark"])
+        self.assertFalse(self.on(self.look(one, [[shade * 2 // 3 for shade in row] for row in scene()]))["dark"])       # some lamps off
+
+    def test_a_clock_that_runs_on_over_a_stuck_picture(self):
+        one, = self.save(camera())
+        self.approve()
+        def with_a_clock(rows):
+            return [[(self.now.minute * 37 + x * y) % 256 if y < 5 and 4 <= x < 24 else value for x, value in enumerate(row)]
+                    for y, row in enumerate(rows)]
+        for number in range(6):                              # a live one: the arm moves
+            self.assertFalse(self.on(self.look(one, with_a_clock(scene(arm=number * 7)), {"state": "running"}))["frozen"])
+        began = self.now
+        for robot, on in (({"state": "running"}, True), ({"state": "idle"}, None), ({}, None)):
+            for _ in range(3):
+                result = self.look(one, with_a_clock(scene(arm=35)), robot)
+            self.assertEqual((self.on(result)["frozen"], self.on(result)["moved"]), (on, None if on else False), robot)
+            self.assertEqual(self.signal(result, "frozen")["last_good"] <= common.stamp(began + timedelta(minutes=1)), True)
+        self.assertFalse(self.on(self.look(one, with_a_clock(scene(arm=2)), {"state": "running"}))["frozen"])
+
+    def test_pictures_from_a_computer_whose_clock_is_behind(self):
+        one, = self.save(camera())
+        self.approve()
+        def look(noise, ago):
+            return self.look(one, scene(noise=noise), {"state": "running"}, taken=self.now - timedelta(seconds=ago), kind="file")
+        seen = [look(number, 120 + number * 7) for number in range(5)]
+        self.assertEqual([self.on(result)["frozen"] for result in seen], [True, True, None, False, False])        # two alone open nothing
+        self.assertEqual(([self.on(result)["moved"] for result in seen[3:]], [result.get("behind") for result in seen]),
+                         ([False] * 2, [None, None, None, 187, 187]))
+        self.assertTrue(self.on(look(4, 180))["frozen"])     # and now its software has really stopped
+        for number in range(5):                              # it saves one now and then, each of another age: that is no clock
+            self.assertTrue(self.on(look(number, 120 + number % 2 * 90))["frozen"])
+
+    def test_no_picture_at_all_while_the_robot_rests(self):
+        """Some software keeps its pictures only while a unit is made."""
+        for way in (FILE, {"from": "newest", "folder": "cam", "match": "*.png"}):
+            one, = self.save(camera(picture=way))
+            for robot, on in (({"state": "idle"}, None), ({"state": "running"}, True), ({"state": "unknown"}, True), ({}, True)):
+                with self.subTest(way["from"], robot=robot):
+                    self.assertEqual(self.on(cameras.look(self.root, one, self.now, robot))["missing"], on)
+        (self.root / "cam").mkdir()
+        (self.root / "cam/latest.png").mkdir()               # there is something, and it is no picture
+        self.assertTrue(self.on(cameras.look(self.root, self.save(camera())[0], self.now, {"state": "idle"}))["missing"])
 
     def test_two_cameras_that_changed_places(self):
         top, side = self.save(camera(), camera("side"))
@@ -530,6 +605,36 @@ class CarriedTest(Cell):
         self.assertIsNone(self.on(self.look(one, carried(5), minutes=1))["drifting"])
         self.assertIsNone(self.on(self.night(one, [8], down=2)[0])["moved"])                        # it was back: the count starts again
 
+    def test_a_wrist_camera_that_turned_so_far_that_it_no_longer_sees_the_gripper(self):
+        self.save(camera("wrist", "arm"))
+        cameras.approve(self.root, "wrist", [png(carried(room)) for room in (1, 2, 3, 4)], self.now, "Alex")
+        one, = cameras.load(self.root)
+        gone, carrying = {"answer": "blocked"}, {"answer": "placed", "shift": 0.0, "right": 0, "down": 0}
+        def night(answers):
+            out = []
+            for turn, answer in enumerate(answers):
+                with mock.patch.object(view, "compare", return_value=dict(answer)):
+                    out.append(self.look(one, carried(5 + turn % 9)))
+            return [self.on(result)["moved"] for result in out], out[-1]
+        self.assertNotIn(True, night(([gone] * 8 + [carrying]) * 8)[0])                     # what it carries hides them, for eight looks at a time
+        moved, last = night([gone] * 40)
+        self.assertEqual(moved.index(True), 23)                                             # three times as long as it ever was
+        self.assertIn("own parts have not been seen in the last 40 different pictures", self.signal(last, "moved")["seen"])
+        self.assertFalse(night([carrying])[0][0])
+
+    def test_a_fixed_camera_that_shows_what_the_one_on_the_arm_sees(self):
+        top, wrist = self.save(camera(), camera("wrist", "arm"))
+        self.approve()
+        cameras.approve(self.root, "wrist", [png(carried(room)) for room in (1, 2, 3, 4)], self.now, "Alex")
+        result = self.look(top, carried(5))
+        self.assertEqual((result["answer"], self.on(result)["blocked"]), ("swapped", None))
+        self.assertIn("view of the wrist camera", self.signal(result, "swapped")["seen"])
+        self.assertEqual(self.look(wrist, scene(arm=8))["answer"], "swapped")
+        self.assertFalse(self.on(self.look(top, carried(5, down=9)))["swapped"])
+        left = self.save(camera("left", "arm"), camera("wrist", "arm"))[0]                  # two grippers of one make look the same
+        cameras.approve(self.root, "left", [png(carried(room, down=6)) for room in (1, 2, 3, 4)], self.now, "Alex")
+        self.assertIsNot(self.on(self.look(left, carried(5)))["swapped"], True)
+
     def test_a_robot_that_stands_still_with_its_gripper_open_is_not_a_moved_camera(self):
         self.save(camera("wrist", "arm"))
         cameras.approve(self.root, "wrist", [png(carried(room)) for room in (1, 2, 3, 4)], self.now, "Alex")
@@ -547,6 +652,13 @@ class CarriedTest(Cell):
                                    ({"pose": "home", "fresh": False}, 6, None)):
             self.assertEqual(self.on(self.look(one, scene(seed=seed), robot))["moved"], moved, robot)
         self.assertTrue(self.on(self.look(one, scene(seed=3, right=2), {"pose": "home"}))["moved"])
+        at = lambda ago: common.stamp(self.now + timedelta(minutes=1) - timedelta(seconds=ago))
+        for state, said, seed, moved in (("running", (2, 2), 3, False), ("running", (20, 20), 6, None), ("running", (40, 2), 3, False),
+                                         ("idle", (50, 50), 3, False)):
+            result = self.look(one, scene(seed=seed, noise=2), {"pose": "home", "state": state, "posed": [at(ago) for ago in said]})
+            self.assertEqual((self.on(result)["moved"], self.on(result)["blocked"]), (moved, moved), (state, said))
+        result = self.look(one, scene(seed=6), {"pose": "home", "state": "idle", "posed": [at(8), at(8)]}, taken=self.now, kind="newest")
+        self.assertIsNone(self.on(result)["blocked"])        # the robot came there after this picture was made
 
 
 class LayoutTest(unittest.TestCase):

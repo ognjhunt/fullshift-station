@@ -21,6 +21,7 @@ from kinds import KINDS
 
 BLOCK = 4 << 20               # the most that is read from one file at a time, so that a runaway file cannot fill the memory
 HEAD = 256                    # the first bytes of a file tell whether it is still the same file
+TAIL = 4096                   # and the last ones that were read tell whether anything before them was changed
 STATES = ("running", "idle", "fault", "by hand")
 CLAIMS = ("done", "failed", "stopped")
 EVENTS = {                    # what each line must say, and what it may say
@@ -139,13 +140,16 @@ def new_lines(path, mine):
         if size < mine.get("offset", 0) or crc32(head[:length]) != mark:
             notes.append("The file was cut short or replaced. Reading it again from the top.")
             mine.clear()
+        elif "tail" in mine and _tail(file, mine["offset"]) != mine["tail"]:
+            mine.clear()                                     # written anew, as a table is where a line gets its end later. Nothing is lost
         offset = mine.get("offset", 0)
         file.seek(offset)
         block = file.read(BLOCK)
-    end = block.rfind(b"\n") + 1
-    if not end and len(block) == BLOCK:
-        notes.append("There is no line end in the last 4 MB, so they were passed over. Each event must be a line of its own.")
-        end = BLOCK
+        end = block.rfind(b"\n") + 1
+        if not end and len(block) == BLOCK:
+            notes.append("There is no line end in the last 4 MB, so they were passed over. Each event must be a line of its own.")
+            end = BLOCK
+        tail = _tail(file, offset + end)
     rest = size - offset - end if len(block) < BLOCK else 0
     if rest and rest == mine.get("rest"):                    # not growing: nobody is still writing it
         notes.append("The last line has no line end, so it has not been read. End every line with a line end.")
@@ -155,8 +159,14 @@ def new_lines(path, mine):
         notes.append("The file is written as UTF-16, as older PowerShell does with >>. It could be read, but write it as UTF-8.")
     offset += end
     keep = min(offset, HEAD, len(head))
-    mine.update(offset=offset, head=[keep, crc32(head[:keep])], top=offset == end, rest=rest)
+    mine.update(offset=offset, head=[keep, crc32(head[:keep])], tail=tail, top=offset == end, rest=rest)
     return [_plain(line) for line in lines], notes
+
+
+def _tail(file, offset):
+    start = max(0, offset - TAIL)
+    file.seek(start)
+    return crc32(file.read(offset - start))
 
 
 def _wide(line):

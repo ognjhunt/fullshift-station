@@ -99,7 +99,8 @@ No row appears for an empty shift without an operations export.
 A unit that ended between two shifts, or is dated in the future, is counted in none and
 named in a warning. A unit made while something was wrong with the station (from the
 last good evidence until a person let work count again) stays pending until a person
-decides it, the site's receipt settles it, or it is checked again after that.
+decides it, the site's receipt settles it, or it is checked again with pictures taken
+after that.
 The setup column shows the latest available checks for the active job at sync,
 including the last arm check. It is neither a live signal nor a calibration
 certificate. No motion or recalibration commands are available.

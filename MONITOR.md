@@ -30,6 +30,8 @@ A unit that ended between two shifts, is dated in the future or has no usable ti
 
 **Site list** — export the complete assigned order list as `orders.csv`, one row per order. Replace an assigned row with its final receipt. Use the exact attempt that earned it. Only matched, undisputed receipts earn site acceptance. Extra attempts need their own checks. A missing list means unknown coverage. A partial list can hide missing orders, so verify the upstream export is complete.
 
+A line that cannot be read as it stands (another word for the status, a date that is no date, one order with two answers) costs only what it names: that order waits, that day's coverage is not known, and the page and the desktop say which line it is. No shift is submitted to a job while there is such a line. When nothing of the list can be read, finished shifts wait until it can.
+
 ```csv
 day,order,status,attempt
 2026-01-02,A,accepted,r1

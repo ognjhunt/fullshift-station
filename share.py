@@ -8,9 +8,12 @@
 Every word that leaves is one from the tables below, or the name of a kind of trouble from kinds.py. Nothing is passed on as it
 stands in a file, so a name, a camera's id, a part, a picture or a sentence cannot slip out. What this station could not know is
 null and never 0, and an old state is never sent as a new one: on the website silence says "no word from this station", which
-is then true.
+is then true. For the same reason one damaged thing here costs its own place in the report and never the rest of it.
 """
+import contextlib
+import hashlib
 import http.client
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -19,7 +22,7 @@ import common
 import fleet
 import incidents
 import rounds
-from common import moment, since, stamp
+from common import dated, moment, since, stamp
 from kinds import KINDS, LEVELS
 
 OLD = 180                    # seconds after which a state is history. The website draws the same line
@@ -39,31 +42,23 @@ CAMERA = ("trouble", "cannot tell", "fine")
 
 # ------------------------------------------------------------------------------------------------ what is wrong right now
 
-def packet(root, now):
-    """What is true right now, or None when there is nothing true to say: no watch here, or one that has gone quiet."""
+def packet(root, now, state=None):
+    """What is true right now, or None when there is nothing true to say: no watch here, or one that has gone quiet.
+
+    `state` is what the watch has just found. Without it, what the watch last wrote down counts."""
     root = Path(root)
-    state = _state(root, now)
+    state = state or _state(root, now)
     if not state:
         return None
-    at, shift, stop = moment(state["at"]), state["shift"], state["stop"]
-    working = shift["state"] == "on" and not (stop and moment(stop["until"]) > at)
-    robot = state["robot"]
-    open_ = sorted((one for one in incidents.every(root, still_open=True) if one["level"] in LEVELS and one["level"] != "record"),
-                   key=lambda one: (LEVELS.index(one["level"]), one["opened"]))
-    mounts = {one.get("id"): one.get("mount") for one in common.read(root / "watch" / "cameras.json", []) if isinstance(one, dict)}
-    seen = [{"view": VIEWS.get(cameras.kind_of_view({"view": one["view"], "mount": mounts.get(one["id"])}), "other"),
-             "state": _camera(one, at)} for one in state["cameras"]]
+    at = moment(state["at"])
     return {
         "at": _ms(at),
-        "until": _ms(moment(shift["end"])) if working else None,
-        "state": STATES.get(robot.get("state"), "unknown") if robot.get("fresh") else "unknown",
-        "incidents": [{"id": one["id"], "kind": one["kind"], "level": one["level"], "opened": _ms(min(at, moment(one["opened"]))),
-                       # Access may be asked for before anybody has taken it on, so there the owner decides.
-                       "step": STEPS.get(one["step"]) or ("owned" if one["owner"] else "open"),
-                       "again": min(1000, one["again"]), "held": KINDS[one["kind"]]["hold"]} for one in open_[:20]],
-        "held": _held(state["so far"]),
-        "cameras": sorted(seen, key=lambda one: CAMERA.index(one["state"]))[:12],
-        "round": _round(root, state["last round"], at)}
+        "until": _part(lambda: _until(root, state["shift"], state.get("stop"), at)),
+        "state": _part(lambda: STATES.get(state["robot"]["state"]) if state["robot"]["fresh"] else None) or "unknown",
+        "incidents": _troubles(root, at),
+        "held": _part(lambda: _held(state["so far"])),
+        "cameras": _cameras(root, state["cameras"], at),
+        "round": _part(lambda: _round(root, state["last round"], at))}
 
 
 def _state(root, now):
@@ -72,14 +67,74 @@ def _state(root, now):
     return state if state and -30 <= since(state["at"], now) <= OLD else None
 
 
+def _part(do, instead=None):
+    """One thing that cannot be read is not known, and the website still has to hear of a fire."""
+    try:
+        return do()
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, OverflowError):
+        return instead
+
+
 def _ms(at):
     return int(at.timestamp() * 1000)
 
 
+def _until(root, shift, stop, at):
+    """Until when the website should miss this station if it falls silent: the end of the shift that is on.
+
+    Where the next shift follows at once it is the end of that one. A computer that dies ten minutes before a change of shift, or
+    before midnight at a station that never closes, would otherwise be missed by nobody."""
+    if shift["state"] != "on" or stop and moment(stop["until"]) > at:
+        return None
+    end = moment(shift["end"])
+    return _ms(_part(lambda: _follows(root, at, end)) or end)
+
+
+def _follows(root, at, end):
+    """When the shift ends that begins the moment this one does, or None. A site.json with a mistake in it says nothing about that."""
+    site, problems = rounds.site_of(root, {})
+    if problems or rounds.shift_at(site, at)["end"] != end:
+        return None
+    after = rounds.shift_at(site, end)
+    return after["end"] if after["state"] == "on" else None
+
+
+def _troubles(root, at):
+    """The open incidents, the most urgent first. One with a damaged line is still trouble: then the table says how urgent it is."""
+    holding, out = _part(lambda: {one["id"] for *_, one in incidents.held(root)}, ()), []
+    for one in incidents.every(root, still_open=True):
+        kind = KINDS[one["kind"]]
+        level = one["level"] if one["level"] in LEVELS else kind["level"]
+        if level != "record":
+            out.append({"id": _name(one), "kind": one["kind"], "level": level, "opened": _ms(min(at, dated(one["since"]) or at)),
+                        # Access may be asked for before anybody has taken it on, so there the owner decides.
+                        "step": STEPS.get(one["step"]) or ("owned" if one["owner"] else "open"), "again": min(1000, one["again"]),
+                        # A jam holds nothing by itself, but the stop that turned out to be part of it does.
+                        "held": kind["hold"] or one["id"] in holding})
+    return sorted(out, key=lambda one: (LEVELS.index(one["level"]), one["opened"]))[:20]
+
+
+def _name(one):
+    """Station names an incident by its time and kind. A folder named by hand may hold a person's name: only a number made from it leaves."""
+    own = re.fullmatch(r"\d{8}-\d{4}-" + one["kind"].replace("_", "-") + r"(-\d+)?", one["id"])
+    return one["id"] if own else hashlib.sha256(one["id"].encode()).hexdigest()[:32]
+
+
+def _cameras(root, looks, at):
+    listed = _part(lambda: common.read(root / "watch" / "cameras.json", []))
+    damaged = not isinstance(listed, list)
+    if damaged and not looks:                                # that is not "no cameras": nobody can tell
+        return [{"view": "other", "state": "cannot tell"}]
+    mounts = {} if damaged else {str(one.get("id")): one.get("mount") for one in listed if isinstance(one, dict)}
+    seen = [{"view": VIEWS.get(cameras.kind_of_view({"view": one["view"], "mount": mounts.get(one["id"])}), "other"),
+             "state": _camera(one, at)} for one in looks]
+    return sorted(seen, key=lambda one: CAMERA.index(one["state"]))[:12]
+
+
 def _camera(one, at):
     """The camera as its last look found it. A look that left a question open is not a camera that is fine."""
-    looked = since(one["at"], at)
-    if looked is None or looked > OLD:
+    looked = dated(one["at"])
+    if not looked or not -30 <= (at - looked).total_seconds() <= OLD:
         return "cannot tell"
     if one["on"]:
         return "trouble"
@@ -95,18 +150,13 @@ def _held(so_far):
 
 
 def _round(root, last, at):
-    """The last round Station made itself. What a person checked by hand is written in the same file and is another thing.
-
-    A line that somebody spoiled costs the round and nothing else: the website still has to hear what is wrong."""
-    try:
-        if last and last["round"] == "by hand":
-            last = next((one for one in reversed(common.lines(root / "watch" / "checks.jsonl")) if one.get("round") != "by hand"), None)
-        if not last:
-            return None
-        answers = Counter(ANSWERS.get(one["answer"], "unknown") for one in last["items"])
-        return {"at": _ms(min(at, moment(last["at"]))), **{word: answers[word] for word in ("passed", "failed", "unknown")}}
-    except (KeyError, TypeError, ValueError, AttributeError):
+    """The last round Station made itself. What a person checked by hand is written in the same file and is another thing."""
+    if last and last["round"] == "by hand":
+        last = next((one for one in reversed(common.lines(root / "watch" / "checks.jsonl")) if one.get("round") != "by hand"), None)
+    if not last:
         return None
+    answers = Counter(ANSWERS.get(one["answer"], "unknown") for one in last["items"])
+    return {"at": _ms(min(at, moment(last["at"]))), **{word: answers[word] for word in ("passed", "failed", "unknown")}}
 
 
 # ------------------------------------------------------------------------------------------------ what a shift was made of
@@ -125,25 +175,41 @@ def facts(root, start, end, now):
             return None
         found = so_far["facts"]
     else:
-        sheets = (root / "shifts" / f"{start.astimezone():%Y-%m-%d-%H%M}").glob("sheet-*.json")
-        newest = max(sheets, key=lambda path: int(path.stem[6:]), default=None)
-        sheet = common.read(newest) if newest else None
+        folder = root / "shifts" / f"{start.astimezone():%Y-%m-%d-%H%M}"
+        numbers = [int(path.stem[6:]) for path in folder.glob("sheet-*.json") if path.stem[6:].isdecimal()]      # not "sheet-1 (copy)"
+        sheet = common.read(folder / f"sheet-{max(numbers)}.json") if numbers else None
         if not sheet or (sheet["shift"], sheet["until"]) != (stamp(start), stamp(end)):
             return None
         found = sheet["facts"]
     units, seconds, step, back = found["units"], found["seconds"], found["stepped in"], found["back to work"]
     # A robot that never said anything has not "worked 0 seconds". Then none of its time is known.
     silent = seconds["not known"] and not any(seconds[state] for state in TIMES if state not in ("not known", "planned stop"))
+    by_person, held = _count(units["finished by a person"]), _count(found["held"])
+    if by_person is None or held is None:                    # these two cannot be sent as not known
+        return None
+    # While no unit is settled, "none came out right alone" would be a guess.
+    settled = any(count for outcome, count in units.items() if outcome != "not settled")
     return {
         "needed": _count(found["needed"]),
-        # With no unit at all on the watch's own record, "none came out right alone" would be a guess.
-        "alone": _count(units["good alone"]) if found["help known"] and any(units.values()) else None,
-        "by_person": units["finished by a person"],
-        "held": found["held"],
+        "alone": _count(units["good alone"]) if found["help known"] and settled else None,
+        "by_person": by_person,
+        "held": held,
+        "units": sum(units.values()),                        # not sent: beside() needs it
         "help": _all(here=step["at the robot"], afar=step["from afar"], unsaid=step["not said where"],
                      seconds=sum(step["seconds"].values())) if step else None,
         "time": None if silent else _all(**{word: seconds[state] for state, word in TIMES.items()}),
         "back": _all(middle=back["middle"], longest=back["longest"], times=back["times"]) if back else None}
+
+
+def beside(found, report):
+    """The facts of a shift as they go out beside its count. The sheet is not made again for ever, and a unit it held may have been
+    settled since: where the count has every unit of the sheet, one that is held is always one of those that wait. Where nobody checks
+    units, the count has none of them, and only the sheet knows how many are held."""
+    if not found or not report:
+        return None
+    out = dict(found)
+    whole = sum(report.get(key) or 0 for key in ("delivered", "failed", "pending")) >= out.pop("units", 0)
+    return dict(out, held=min(found["held"], report["pending"])) if whole else out
 
 
 def _count(number):
@@ -188,11 +254,12 @@ def _without_watch(body):
     return dict(out, current=_without_watch(out["current"])) if out.get("current") else out
 
 
-def send_watch(root, now, pairing=None):
+def send_watch(root, now, pairing=None, state=None):
     """Tell the website what is wrong right now, when that is due: about once a minute, and at once when an incident opened,
     moved on or closed. Returns True when it was sent and False when there was nothing to send yet.
 
     `pairing` is the connection the desktop app keeps. Without one it is the connection of ./fullshift connect in this folder.
+    `state` is what the watch has just found, for when the disk is full and it could not be written down.
     A failure raises ValueError with one sentence for a person, which never holds the connection's key, and it is raised again
     on every call until a later try succeeds: waiting for the next try is not the same as being well. When it was last tried
     and what came of it stands in watch/share.json. It may wait for the network, so the watch runs it beside its turns.
@@ -201,15 +268,15 @@ def send_watch(root, now, pairing=None):
     pairing = common.read(root / ".fleet.json") if pairing is None else pairing
     if not pairing or pairing.get("watch") is not True:
         return False
-    body = packet(root, now)
+    body = packet(root, now, state)
     if not body:
         return False
     path = root / "watch" / "share.json"
     kept = _remembered(path)
     shows = [[one["id"], one["step"], one["level"]] for one in body["incidents"]]
     wait = HOUR if kept.get("too old") else MINUTE if shows == kept.get("shows") else SOON
-    age = since(kept.get("tried"), now)
-    if age is not None and 0 <= age < wait:
+    tried = dated(kept.get("tried"))
+    if tried and 0 <= (now - tried).total_seconds() < wait:
         if kept.get("problem"):
             raise ValueError(kept["problem"])
         return False
@@ -227,14 +294,13 @@ def send_watch(root, now, pairing=None):
     except (ValueError, SystemExit) as refusal:              # fleet.send ends the program when a station was disconnected.
         problem = str(refusal)                               # The watch must go on: it still calls people
     told = stamp(now) if not problem and not too_old else kept.get("told")
-    common.write(path, {"tried": now.isoformat(), "told": told, "problem": problem, "too old": too_old, "shows": shows})
+    with contextlib.suppress(OSError):                       # with no room for this it is sent every turn, which does no harm
+        common.write(path, {"tried": now.isoformat(), "told": told, "problem": problem, "too old": too_old, "shows": shows})
     if problem:
         raise ValueError(problem)
     return not too_old
 
 
 def _remembered(path):
-    try:
-        return common.read(path, {}) or {}
-    except ValueError:                                       # cut short by a power cut. Then it is simply sent once more
-        return {}
+    kept = _part(lambda: common.read(path))                  # cut short by a power cut, it is simply sent once more
+    return kept if isinstance(kept, dict) else {}

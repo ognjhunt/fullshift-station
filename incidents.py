@@ -12,12 +12,13 @@ None of them starts, stops or resets a robot. That stays with its own controls a
 """
 import copy
 import contextlib
-from datetime import timedelta
+import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import common
 from common import moment, stamp, words
-from kinds import CHECKS, KINDS, LEVELS
+from kinds import CHECKS, KINDS, LEVELS, TOGETHER
 
 # What may happen in an incident: the fields each line must have, and whether only a person can say it.
 EVENTS = {
@@ -47,8 +48,9 @@ def folder(root, incident):
 
 
 def open_incident(root, kind, now, seen, part=None, last_good=None, by="Station", who="station", level=None, evidence=(),
-                  reason=None, numbers=None, shows=None):
-    """Start a record. `last_good` is the last moment the evidence was known to be sound: work after it is held.
+                  reason=None, numbers=None, shows=None, began=None):
+    """Start a record. `last_good` is the last moment the evidence was known to be sound: work after it is held. Where nobody
+    knows it, work is held from `began`, the first sign of it, which can be minutes before it counted as trouble.
 
     `shows` is what this station is able to show, when some of the usual proof cannot exist here (a cell with no camera has
     no fresh picture). It can only leave things out of the usual list, and it is written down with the incident.
@@ -59,16 +61,31 @@ def open_incident(root, kind, now, seen, part=None, last_good=None, by="Station"
         raise ValueError("The last good moment cannot be in the future.")
     base = f"{now.astimezone():%Y%m%d-%H%M}-{kind.replace('_', '-')}"[:52]
     name, count = base, 1
-    while (Path(root) / "incidents" / name).exists() or folder(root, name) / "events.jsonl" in _unwritten:
+    while not _mine(folder(root, name)):
         count += 1
         name = f"{base}-{count}"
     _append(folder(root, name) / "events.jsonl", {
         "at": stamp(now), "event": "opened", "who": who, "by": words(by, 60), "kind": kind, "seen": words(seen),
         "part": words(part, 60) if part else None, "last_good": stamp(moment(last_good)) if last_good else None,
+        "began": stamp(min(moment(began), now)) if began else None,
         "level": level if level in LEVELS else KINDS[kind]["level"], "reason": reason, "numbers": numbers or {},
         "needs": [one for one in needs(kind, reason) if shows is None or one in shows],
         "evidence": [str(one) for one in evidence]})
     return name
+
+
+def _mine(place):
+    """Take this name, unless it is taken. Two programs may open trouble in the same minute: the one that makes the folder has it."""
+    if place / "events.jsonl" in _unwritten:
+        return False
+    try:
+        place.mkdir(parents=True)
+    except FileExistsError:
+        return False
+    except OSError:                                          # a full disk. Then the watch keeps the record in memory
+        if not in_the_watch:
+            raise
+    return True
 
 
 in_the_watch = False                                         # the watch sets this for its own program, which is the one that calls people
@@ -136,39 +153,85 @@ def add(root, incident, event, now, who="station", by="Station", **fields):
     return load(root, incident)
 
 
-def fold(name, events):
-    """Where an incident stands, worked out from its lines. The only place that decides it."""
-    events = [one for one in events if one.get("event") in EVENTS and one.get("at")]
-    if not events or events[0]["event"] != "opened" or events[0].get("kind") not in KINDS:
+def _readable(name, events, written):
+    """What can be read of the lines. A power cut or a hand may have spoiled one: that costs what was spoiled in it and nothing else.
+    A fire whose level is misspelt is still a fire, and must still call people. So is one whose first line is gone: the folder's name says
+    what it was."""
+    out, called = [], re.fullmatch(r"\d{8}-\d{4}-(.+?)(?:-\d+)?", name)
+    called = called and next((kind for kind in KINDS if kind.replace("_", "-") == called[1]), None)
+    events = [{key: value for key, value in one.items() if _fits(key, value)} for one in events if isinstance(one, dict)]
+    if called and (events or written) and not any(one.get("event") == "opened" for one in events[:1]):
+        events.insert(0, {"event": "opened", "who": "station", "by": "Station", "seen": "The line that said what was seen is damaged."})
+    for one in events:
+        if one.get("event") not in EVENTS or not out and one["event"] != "opened":
+            continue
+        if not out and one.get("kind") not in KINDS:
+            one["kind"] = called or "other"
+        if not common.dated(one.get("at")) and not out:      # the folder's name says to the minute when it began
+            one["at"] = written
+            with contextlib.suppress(ValueError):
+                one["at"] = stamp(datetime.strptime(name[:13], "%Y%m%d-%H%M").astimezone())
+        if common.dated(one.get("at")) and not (out and [field for field in EVENTS[one["event"]] if one.get(field) in (None, "")]):
+            out.append(one)
+    return out
+
+
+SHAPES = {"evidence": list, "needs": list, "numbers": dict, "passed": bool, "trouble": bool, "own": bool, "loud": bool}
+
+
+def _fits(key, value):
+    """Can this be read as what it should be? Everything that has no shape of its own is text, or nothing."""
+    if value is None:
+        return True
+    if key in ("last_good", "began", "ahead"):
+        return bool(common.dated(value))
+    if key == "level":
+        return isinstance(value, str) and value in LEVELS
+    return isinstance(value, SHAPES.get(key, str)) and (key not in ("evidence", "needs") or all(isinstance(one, str) for one in value))
+
+
+def fold(name, events, written=None):
+    """Where an incident stands, worked out from its lines. The only place that decides it. `written` is when the file was last changed."""
+    events = _readable(name, events, written)
+    if not events or events[0].get("kind") not in KINDS:
         return None
     first = events[0]
     kind = KINDS[first["kind"]]
-    now = dict(id=name, kind=first["kind"], title=kind["title"], part=first.get("part"), seen=first["seen"],
+    now = dict(id=name, kind=first["kind"], title=kind["title"], part=first.get("part"), seen=first.get("seen") or "",
                level=first.get("level") or kind["level"], opened=first["at"], last_good=first.get("last_good"),
+               since=first["at"], spells=[],                 # when it came back, where it did; the times before that it was open and over
+               doubt=first.get("last_good") or first.get("began") or first["at"], earlier=[], ahead=None,
                reason=first.get("reason"), numbers=first.get("numbers") or {}, found_by=first.get("who"),
                evidence=list(first.get("evidence") or []), also=[], owner=None, access=None, cause=None, fixed=None,
-               checks={}, failed_fixes=0, told=[], answers=[], again=0, released=None, closed=None, why=None,
+               back=None,                                    # when it last came back, or was seen not to be fixed
+               claimed=None, unheld=None,                    # who said it was fixed; the same once it is seen that it is not
+               checks={}, failed_fixes=0, last_failure=None, told=[], answers=[], again=0, released=None, closed=None, why=None,
                needs=[one for one in needs(first["kind"], first.get("reason")) if one in first.get("needs", CHECKS)], help="none", clocks={"noticed": first["at"]})
     clocks = now["clocks"]
     for one in events[1:]:
         event, at = one["event"], one["at"]
         if event == "seen again":
-            now["also"].append({key: one.get(key) for key in ("at", "kind", "part", "seen", "last_good")})
+            now["also"].append(dict({key: one.get(key) for key in ("at", "kind", "part", "seen", "last_good", "own")},
+                                    doubt=min(filter(None, (one.get("last_good"), one.get("began"))), default=at)))
+            now["ahead"] = max(filter(None, (now["ahead"], one.get("ahead"))), default=None)
             now["evidence"] += one.get("evidence") or []
             if one.get("last_good") and (now["last_good"] or first["at"]) > one["last_good"]:
-                now["last_good"] = one["last_good"]          # this sign reaches further back: so does the doubt
+                now["last_good"] = one["last_good"]
+            now["doubt"] = min(now["doubt"], now["also"][-1]["doubt"])      # this sign reaches further back: so does the doubt
             if one.get("trouble") and now["fixed"]:          # it came back while the fix was being checked
-                now.update(fixed=None, checks={}, failed_fixes=now["failed_fixes"] + (now["fixed"]["who"] != "station"),
+                now["unheld"] = now["claimed"] and dict(now["claimed"], seen=at)
+                now.update(back=at, fixed=None, checks={}, failed_fixes=now["failed_fixes"] + (now["fixed"]["who"] != "station"),
                            again=now["again"] + (now["fixed"]["who"] == "station"))
         elif event == "looked":
             now["cause"] = {key: one.get(key) for key in ("at", "who", "by", "cause", "why", "basis", "next_look", "message")}
         elif event == "level":
             now["level"] = one["level"]
         elif event == "told":
-            now["told"].append({"person": one["person"], "channel": one["channel"], "at": at, "kind": one.get("kind")})
+            now["told"].append({"person": one["person"], "channel": one["channel"], "at": at, "kind": one.get("kind"),
+                                "loud": one.get("loud") is not False})
             clocks.setdefault("told", at)
         elif event == "has it":
-            now["owner"] = {"person": one["person"], "at": at}
+            now.update(owner={"person": one["person"], "at": at}, unheld=None)
             clocks.setdefault("answered", at)
             now["answers"].append({"person": one["person"], "word": "has it", "at": at})
         elif event == "cannot":
@@ -183,7 +246,8 @@ def fold(name, events):
                 clocks["arrived"] = at
                 now["help"] = "at the robot"
         elif event == "fixed":
-            now.update(fixed={"at": at, "by": one.get("by"), "who": one.get("who"), "what": one["what"]}, checks={})
+            now.update(fixed={"at": at, "by": one.get("by"), "who": one.get("who"), "what": one["what"]}, checks={}, unheld=None,
+                       claimed={"person": one.get("person") or one.get("by"), "at": at} if one.get("who") == "person" else None)
             clocks["fixed"] = at
             if one.get("help") in ("remote", "at the robot"):
                 now["help"] = "at the robot" if "at the robot" in (now["help"], one["help"]) else "remote"
@@ -192,8 +256,10 @@ def fold(name, events):
                 now["checks"][one["check"]] = {"at": at, "by": one.get("by"), "says": one.get("says")}
             else:                                            # one failure and every earlier pass is worth nothing
                 now["evidence"] += one.get("evidence") or []
-                now.update(checks={}, fixed=None, failed_fixes=now["failed_fixes"] + 1,
-                           last_failure={"check": one["check"], "at": at, "says": one.get("says")})
+                if one.get("who") == "station":              # whoever says so themselves need not be told
+                    now["unheld"] = now["claimed"] and dict(now["claimed"], seen=at)
+                now.update(back=at, checks={}, fixed=None, failed_fixes=now["failed_fixes"] + 1,
+                           last_failure={"check": one["check"], "at": at, "says": one.get("says"), "who": one.get("who")})
         elif event == "released":
             now["released"] = {"person": one["person"], "at": at}
             now.update(closed=at, why="released")
@@ -203,7 +269,15 @@ def fold(name, events):
         elif event == "closed":
             now.update(closed=at, why=one["why"])
         elif event == "reopened":
-            now.update(closed=None, why=None, released=None, fixed=None, checks={}, again=now["again"] + 1)
+            # In between it was shown to be over. So this is a new time: who had it, why it was and what it holds begin again.
+            doubt = now["closed"] or at                      # with no better word, everything since it was last shown to be right
+            if now["closed"]:
+                now["earlier"] += [(first, _until(now), title) for first, title in _doubts(now)]
+                now["spells"].append((now["since"], now["closed"]))
+            now["also"] = [dict(each, past=True) for each in now["also"]]
+            now.update(back=at, closed=None, why=None, released=None, fixed=None, claimed=None, unheld=None, owner=None, cause=None, access=None, ahead=None,
+                       last_failure=None, checks={}, again=now["again"] + 1, since=at, seen=one.get("seen") or one["why"],
+                       last_good=one.get("last_good"), doubt=one.get("last_good") or one.get("began") or doubt)
     clocks["back"] = now["closed"]
     now["missing"] = [name for name in now["needs"] if name not in now["checks"]]
     now["step"] = (CLOSED if now["closed"] else
@@ -221,10 +295,40 @@ def needs(kind, reason=None):
     return list(listed.get(reason, listed[None]) if isinstance(listed, dict) else listed)
 
 
+def _doubts(one):
+    """From when on this trouble throws doubt on finished work, and the name of what does: [(moment, title)].
+
+    A jam throws none, but the protective stop that turned out to be part of it does. "Nothing was wrong" is said about one trouble:
+    what else had joined it still holds. So does what had been trouble of its own before it was joined ("own"): nothing wrong with the
+    bench does not put back the camera that had moved half an hour earlier."""
+    holds, nothing = KINDS[one["kind"]]["hold"], one["why"] == "false alarm"
+    if holds and not nothing:
+        return [(one["doubt"], one["title"])]
+    return [(each["doubt"], KINDS[each["kind"]]["title"]) for each in one["also"] if KINDS.get(each["kind"], {}).get("hold")
+            and not each.get("past") and not (nothing and (each["kind"], each["part"]) == (one["kind"], one["part"]))
+            and not (nothing and not each["own"] and one["kind"] in (each["kind"], TOGETHER.get(each["kind"])))]
+
+
+def _until(one):
+    """When its hold ends. Work that was made before this computer's clock was put back carries later times than the end of the trouble."""
+    return max(one["closed"], one["ahead"] or "") if one["closed"] else None
+
+
+def spells(one, end):
+    """When it was open, as [(from, until)]. What came back was over in between, and nobody waited then."""
+    return [*((moment(first), moment(last)) for first, last in one.get("spells", ())),
+            (moment(one.get("since") or one["opened"]), moment(one["closed"]) if one["closed"] else end)]
+
+
 _known = {}                                                  # path: (size and time of the file, the incident as it stood)
 
 
 def load(root, incident):
+    return copy.deepcopy(_stands(root, incident))
+
+
+def _stands(root, incident):
+    """The incident as it is remembered here. Only to be read: whoever may change it gets a copy."""
     path = folder(root, incident) / "events.jsonl"
     waiting = _unwritten.get(path, [])
     try:
@@ -235,25 +339,33 @@ def load(root, incident):
             return None
         mark = (0, 0, len(waiting))
     if _known.get(path, (None,))[0] != mark:
-        _known[path] = (mark, fold(incident, common.lines(path) + waiting))
-    return copy.deepcopy(_known[path][1])
+        written = stamp(datetime.fromtimestamp(mark[1] / 1e9, timezone.utc)) if mark[1] else None
+        _known[path] = (mark, fold(incident, common.lines(path) + waiting, written))
+    return _known[path][1]
 
 
 def every(root, still_open=False):
     """All incidents, newest first. A folder with no readable first line is skipped: there is nothing to say about it."""
+    return [copy.deepcopy(one) if still_open else dict(one) for one in _all(root) if not (still_open and one["step"] == CLOSED)]
+
+
+def _all(root):
     base = Path(root) / "incidents"
     names = {path.name for path in base.iterdir() if common.NAME.fullmatch(path.name) and path.is_dir()} if base.is_dir() else set()
     names |= {path.parent.name for path in _unwritten if path.parent.parent == base}
-    found = [load(root, name) for name in names]
-    found = [one for one in found if one and not (still_open and one["step"] == CLOSED)]
-    return sorted(found, key=lambda one: (one["opened"], one["id"]), reverse=True)
+    return sorted(filter(None, (_stands(root, name) for name in names)), key=lambda one: (one["opened"], one["id"]), reverse=True)
 
 
 def join(root, child, parent, now, why="one cause"):
     """Two records turn out to be one trouble. The smaller one closes into the larger, which takes over its doubt."""
     small = load(root, child)
+    # Cameras are looked at one after another: what began just before is only the first of them to say the same thing.
+    own = (now - moment(small["since"])).total_seconds() > 600
     add(root, parent, "seen again", now, kind=small["kind"], part=small["part"], seen=small["seen"], evidence=small["evidence"],
-        last_good=small["last_good"] or small["opened"])
+        last_good=small["last_good"], began=small["doubt"], ahead=small["ahead"], own=own)
+    for each in small["also"]:                               # and what had joined the smaller one, or it would be forgotten here
+        if each["kind"] != small["kind"] and not each.get("past") and KINDS.get(each["kind"], {}).get("hold"):
+            add(root, parent, "seen again", now, kind=each["kind"], part=each["part"], seen=each["seen"], began=each["doubt"], own=own)
     add(root, child, "closed", now, why=f"part of {parent}: {why}")
 
 
@@ -264,29 +376,68 @@ def held(root):
     station that may already have been wrong. It ends when the work was released, and those units stay held after that until
     each is settled by a person, by a fresh check, or by the site's own receipt.
 
-    A jam throws no doubt on finished work, but the protective stop that turned out to be part of it does. So trouble also
-    holds for whatever joined it, from that sign's own last good evidence.
+    Trouble that was shown to be over and came back holds twice: what was made in between is not in doubt.
     """
     out = []
-    for one in every(root):
-        if one["why"] == "false alarm" or (one["why"] or "").startswith("part of "):
-            continue
-        doubts = [one["last_good"] or one["opened"]] if KINDS[one["kind"]]["hold"] else [
-            each["last_good"] or each["at"] for each in one["also"] if KINDS.get(each["kind"], {}).get("hold")]
+    for one in _all(root):
+        out += [(moment(first), moment(last), dict(one, title=title)) for first, last, title in one["earlier"]]
+        doubts = [] if (one["why"] or "").startswith("part of ") else _doubts(one)
         if doubts:
-            out.append((min(moment(each) for each in doubts), moment(one["closed"]) if one["closed"] else None, one))
+            first, title = min(doubts, key=lambda each: moment(each[0]))
+            out.append((moment(first), moment(_until(one)) if one["closed"] else None, dict(one, title=title)))
     return out
 
 
+def touching(stretches, first, last):
+    """Only the stretches that reach into this time. Whoever asks about many units of one day asks only about these."""
+    return [one for one in stretches if one[0] < last and (one[1] is None or one[1] >= first)]
+
+
 def is_held(stretches, ended, answered=None, person=False):
-    """Is one finished unit held? Settled by a person, or answered again after the trouble was over, it is not."""
+    """Is one finished unit held? Settled by a person, or answered again after the trouble was over, it is not.
+
+    `answered` is when the newest thing that the answer rests on was seen. An answer that only came late rests on pictures from
+    the time of the trouble, and is worth no more than they are."""
     if person:
         return None
+    ended = ended.replace(microsecond=0)                     # the record of a trouble keeps whole seconds
     for start, until, incident in stretches:
         if start < ended and (until is None or ended <= until):
             if until is None or answered is None or answered <= until:
                 return incident["id"]
     return None
+
+
+UNCLEAR = "The site's own list cannot be read here, so nobody knows what it says of this one"
+SITE_SAYS = {"accepted": "delivered", "rejected": "not delivered"}
+
+
+def site_word(said, attempt, order=None):
+    """What the site's list says of one unit: "accepted", "rejected", "unclear", or None when it says nothing. `said` is what
+    monitor.site_list gives, or a plain {attempt: word}."""
+    return said.get(attempt) or ("unclear" if not getattr(said, "whole", True) or order and str(order) in getattr(said, "open", ()) else None)
+
+
+def counts(stretches, ended, said, answered=None, person=False, helped=False, receipt=None):
+    """What one finished unit counts as right now, and why it waits for a person when it does: ("delivered", None), ("not delivered",
+    None) or ("cannot tell", "Held: ..."). The page, the count and the reports all ask here, and the shift sheet and the desktop
+    app follow the same order, so that one unit never has two states.
+
+    `said` is the answer that stands, a person's word included. `ended` may be None: then nobody can say that it was made in doubt.
+    """
+    site, known = SITE_SAYS.get(receipt), said in ("delivered", "not delivered")
+    if receipt == "unclear" and not person:
+        return "cannot tell", UNCLEAR
+    if site and known and site != said:
+        return "cannot tell", f"The site's record says {site} and Station's answer says {said}"
+    if site:
+        return site, None
+    name = ended and is_held(stretches, ended, answered, person)
+    if name:
+        return "cannot tell", "Held: " + next(one["title"] for *_, one in stretches if one["id"] == name)
+    if helped and said == "delivered" and not person:
+        return "cannot tell", "A person finished it. The site decides whether it counts"
+    return said if known else "cannot tell", None
 
 
 # ------------------------------------------------------------------------------------------------ who could fix it, and when
@@ -356,7 +507,7 @@ def first_help(incident, site, people, now):
 def line(incident, now):
     """One line for a list."""
     part = f" ({incident['part']})" if incident["part"] else ""
-    age = common.spoken(common.since(incident["opened"], now))
+    age = common.spoken(common.since(incident["since"], now))
     if incident["step"] == CLOSED:
         lasted = common.spoken(common.since(incident["opened"], moment(incident["closed"])))
         return f"{incident['title']}{part}: over after {lasted}, {incident['why']}"
@@ -367,7 +518,9 @@ def tell(incident, now, site=None, people=None, names=True):
     """The whole story in plain text, for an agent or a person who has just arrived. Without `names` it does not say who has it."""
     kind = KINDS[incident["kind"]]
     out = [f"{incident['title']}" + (f", {incident['part']}" if incident["part"] else "") + f"  [{incident['id']}]",
-           f"Seen {common.clock(incident['opened'])}: {incident['seen']}",
+           f"Seen {common.clock(incident['since'])}: {incident['seen']}",
+           *([f"It came back {incident['again']} time{'s'[:incident['again'] - 1]}. First seen {common.clock(incident['opened'])}."]
+             if incident["spells"] else []),
            "Last good evidence: " + (common.clock(incident["last_good"]) if incident["last_good"] else "not known"),
            f"Now: {incident['step']}" + (f", {incident['owner']['person'] if names else 'somebody'} has it" if incident["owner"] else "")]
     if incident["cause"]:

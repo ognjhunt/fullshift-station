@@ -675,7 +675,12 @@ class Robots(unittest.TestCase):
                      "/a\r\nX: y", "/%6bcl/x", None, ""):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 robots.check(source("http", path=path))
-        for path in ("/", "/status", "/api/v1/robot-1/state.json", "/runs/latest"):
+        for path in ("/robot/home", "/gripper/release", "/arm/init", "/api/estop", "/robot/calibrate", "/pick", "/robot/abort",
+                     "/program/load", "/gohome", "/restartall", "/setstate", "/resetStatus", "/greifer/auf", "/home.json", "/robot/home/"):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "only shows"):
+                robots.check(source("http", path=path))
+        for path in ("/", "/status", "/api/v1/robot-1/state.json", "/runs/latest", "/robotstate", "/gripper/Status/",
+                     "/api/v2.0.0/health", "/cell-1.json"):
             robots.check(source("http", path=path))
         for port in (0, 65536, "80", True, 29999, 30001, 502):
             with self.subTest(port=port), self.assertRaises(ValueError):
