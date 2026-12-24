@@ -4,7 +4,9 @@ import random
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -185,6 +187,20 @@ class TakeTest(Cell):
             cameras._within(0.05, "x", hold.wait)
         with self.assertRaisesRegex(Unseen, "still not come back"):
             cameras._within(5, "x", hold.wait)
+
+    def test_two_looks_at_the_same_moment_wait_for_each_other(self):
+        at_once, most = [], []
+
+        def slow(line, **how):
+            at_once.append(line)
+            most.append(len(at_once))
+            time.sleep(0.05)
+            at_once.pop()
+            return subprocess.CompletedProcess(line, 0, stdout=JPEG, stderr=b"")
+        way = {"from": "stream", "address": "rtsp://10.0.0.5/live"}
+        with mock.patch("picture.ffmpeg", return_value="/usr/bin/ffmpeg"), ThreadPoolExecutor(4) as several:
+            seen = list(several.map(lambda _: self.take(way, run=slow)["data"], range(4)))
+        self.assertEqual((seen, max(most)), ([JPEG] * 4, 1))
 
     def test_ffmpeg_gets_a_fixed_line_and_its_words_are_never_shown(self):
         common.write(self.root / "watch/secrets.json", {"side-cam": "me:p'w d", "side-cam@": "10.0.0.5"})

@@ -171,7 +171,7 @@ def save(root, cameras):
 
 # ------------------------------------------------------------------------------------------------ taking a picture
 
-_waiting = {}
+_waiting, _turns = {}, {}
 
 
 def _within(seconds, key, do):
@@ -204,7 +204,18 @@ def take(camera, root, now, opener=None, run=subprocess.run, system=sys.platform
     """
     if camera.get("broken"):
         raise Unseen(f"Its settings are not right: {camera['broken']}")
-    way, root = camera["picture"], Path(root)
+    # The watch looks each minute, and an agent wants a picture the moment a unit ends. A camera serves one of them at a time.
+    turn = _turns.setdefault((str(root), camera["id"]), threading.Lock())
+    if not turn.acquire(timeout=SLOW + QUICK):
+        raise Unseen("Another look at it has still not come back. Check the drive, network or camera it comes from.")
+    try:
+        return _take(camera, Path(root), now, opener, run, system, wait)
+    finally:
+        turn.release()
+
+
+def _take(camera, root, now, opener, run, system, wait):
+    way = camera["picture"]
     kind = way["from"]
     if kind == "file":
         data, taken = _within(QUICK, (str(root), camera["id"]), lambda: _steady([root / way["path"]], wait))
