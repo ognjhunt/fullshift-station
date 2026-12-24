@@ -295,6 +295,11 @@ class Robots(unittest.TestCase):
     def test_nothing_but_the_known_reads_is_ever_sent(self):
         self.assertEqual(set(SOURCES), set(robots.READERS))
         self.assertEqual(set(SOURCES), set(robots._READ))
+        for name in robots.READERS:                          # one that works is asked its own question, the whole of it
+            with self.subTest(name=name):
+                for sent in ask(name, WORKING[name])[1].sent():
+                    self.assertTrue(only_reads(name, sent), sent)
+                    self.assertEqual(sent == b"", name in ("ur", "xarm", "dobot"))
         self.limit(0.06)
         noise = random.Random(1).randbytes(3000) if hasattr(random.Random, "randbytes") else bytes(range(256)) * 12
         plays = {"nothing": lambda line: None, "garbage": feed(noise), "huge": feed(b"\xff" * 3000), "zeros": feed(bytes(3000))}
@@ -306,8 +311,8 @@ class Robots(unittest.TestCase):
                         robots.reading(source(name), NOW, connect=pretend.connect, secrets={**KEY, "cell@": HOST})
                     except robots.Silent:
                         pass
-                    for sent in pretend.sent():
-                        self.assertTrue(only_reads(name, sent), sent)
+                    for sent in pretend.sent():              # b"": Windows drops what was not read yet when the other side hangs up
+                        self.assertTrue(sent == b"" or only_reads(name, sent), sent)
 
     def test_the_file_has_one_place_that_sends_and_no_way_to_build_a_write(self):
         code = Path(robots.__file__).read_text(encoding="utf-8")
