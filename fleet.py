@@ -64,11 +64,15 @@ def reports(station, job, since, hours, now, live=False):
     if job not in station.jobs():
         raise ValueError("Unknown job")
     first, last = [datetime.strptime(t, "%H:%M").time() for t in hours.split("-")]
+    import camera_watch
+    watch = camera_watch.scan(station.HOME, job, now)
     saved, counted = station.everything()
     look = station.latest_station()
     checks = None
     if look and (look.get("job") or {}).get("id") == job:
-        checks = {k: v == "done" for k, v in station.steps(look).items()}
+        checks = {k: v == "done" for k, v in station.steps(look, camera=False).items()}
+    if watch and checks and camera_watch.unavailable(watch):
+        checks["set up"] = False
     if station.UNREADABLE:
         raise ValueError("Unreadable station records. Repair before reporting.")
     by_day = {}
@@ -101,6 +105,9 @@ def reports(station, job, since, hours, now, live=False):
             continue
         if end <= start:
             raise ValueError("Invalid local shift times")
+        if watch and camera_watch.blocks(watch, start, end):
+            print(f"{day} held for camera review", file=sys.stderr)
+            continue
         outcomes, causes = Counter(), Counter()
         for at, one in by_day.get(day, []):
             if start <= at < end and at <= now:
@@ -205,19 +212,21 @@ def connect(station, resume=False):
             day = local.date() - timedelta(days=int(end <= start and local.time() < end))
             if path.exists() and input("Replace this station's saved connection? [y/N] ").lower() != "y":
                 return
+            share = input("Include camera incident times, camera types, fault categories, equipment status, "
+                          "review steps and confirmed counts for Fleet and optional team email alerts? [y/N] ")
             token = pair(getpass.getpass("Fleet pairing code: "))
-            config = dict(token=token, job=default, since=str(day), hours=f"{start:%H:%M}-{end:%H:%M}")
+            config = dict(cameraAlerts=share.strip().lower() == "y", token=token, job=default, since=str(day), hours=f"{start:%H:%M}-{end:%H:%M}")
             with tempfile.NamedTemporaryFile(mode="w", dir=station.HOME, prefix=".fleet-", delete=False) as f:
                 json.dump(config, f)
             os.replace(f.name, path)
         os.environ.update(FLEET_URL=HOSTED, FLEET_TOKEN=config["token"])
         print("Starting reports. Keep this open. Restart with ./fullshift sync.", flush=True)
-        run(station, ["live", config["job"], config["since"], config["hours"]])
+        run(station, ["live", config["job"], config["since"], config["hours"]], camera_alerts=config.get("cameraAlerts", False))
     except (OSError, http.client.HTTPException, KeyError, TypeError, ValueError, EOFError) as error:
         station.stop(str(error))
 
 
-def run(station, words):
+def run(station, words, camera_alerts=False):
     parser = argparse.ArgumentParser(prog="fullshift fleet")
     parser.add_argument("mode", choices=("preview", "send", "watch", "live"))
     parser.add_argument("job")
@@ -242,13 +251,27 @@ def run(station, words):
             station.UNREADABLE.clear()
             # With robot exports, use exactly the desktop reader and Fleet upload.
             if hosted and (config or any((station.HOME / name).exists() for name in
-                                         ("ai.csv", "attempts.csv", "runs", "controller.csv"))):
+                                         ("ai.csv", "attempts.csv", "runs", "controller.csv", ".camera-watch.sqlite", "camera-feed"))):
                 import monitor
                 if config is None:
                     config = dict(format="fullshift-setup-1", mode="site", root=station.HOME, job=args.job,
                                   hours=args.hours, since=str(args.since), token=os.environ["FLEET_TOKEN"])
                     sent.clear()
-                data, _ = monitor.collect(config, station.now())
+                now = station.now()
+                if camera_alerts:
+                    config["cameraAlerts"] = True
+                    watch = monitor.camera_watch.scan(station.HOME, args.job, now)
+                    try:
+                        data, _ = monitor.collect(config, now)
+                    except Exception:
+                        monitor.upload_camera(config, config, watch)
+                        raise
+                    try:
+                        monitor.upload_camera(config, config, watch, data.get("_camera_count"))
+                    except (ValueError, OSError, http.client.HTTPException) as error:
+                        print(f"Camera update failed, will retry: {error}", file=sys.stderr, flush=True)
+                else:
+                    data, _ = monitor.collect(config, now)
                 config["sources"] = sorted(set(config.get("sources", [])) | set(data["sources"]))
                 monitor.upload(data, config, sent)
                 time.sleep(60)

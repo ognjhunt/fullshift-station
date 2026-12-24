@@ -1,5 +1,7 @@
 # Fullshift Station
 
+**Camera moved?** [Camera review](CAMERAS.md) watches compatible local exports, holds affected shifts for review and tracks access, repair, verification and restart evidence. Try the isolated replay first. This preview never controls hardware.
+
 **Already have robot logs or order exports?** [Open Station Monitor](MONITOR.md) to check work automatically without an AI account. Both sites and deployment companies can use it.
 
 **Want to know what the robot's AI costs?** [Add usage to the same runs](MONITOR.md#robot-ai). Station shows cost per accepted order, response time, errors, cloud use, human help and connection downtime locally and in your connected [Fleet](https://tryblueprint.io/sign-in?fleet=1). Keep the robot's current software and provider.

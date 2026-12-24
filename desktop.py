@@ -11,6 +11,8 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 import fleet
 import monitor
 import startup
+import camera_panel
+import camera_watch
 
 HOME = Path.home() / ".fullshift-monitor"
 PREFS = HOME / "settings.json"
@@ -51,6 +53,9 @@ class Monitor:
         self.timer = None
         self.running = False
         self.alert = None
+        self.panel = None
+        self.camera = Queue()
+        self.confirmed = None
         self.config = monitor.read(PREFS) if PREFS.exists() else {}
         window.title("Fullshift Station")
         window.geometry("660x580")
@@ -143,9 +148,15 @@ class Monitor:
             self.error.set(str(exc))
 
     def dashboard(self):
+        self.confirmed = None
         self.clear(self.config["job"] + "   /   Station")
         self.status.set("Reading station…")
         ttk.Label(self.frame, textvariable=self.status, wraplength=470).pack(anchor="w", pady=6)
+        bar = ttk.Frame(self.frame)
+        bar.pack(fill="x", pady=(0, 8))
+        ttk.Button(bar, text="Camera review", command=self.show_camera).pack(side="right")
+        self.camera_text = tk.Label(bar, anchor="w", justify="left", wraplength=355)
+        self.camera_text.pack(side="left", fill="x", expand=True)
         self.body = tk.Text(self.frame, wrap="word", padx=12, pady=10, font=("TkDefaultFont", 11), height=10)
         self.body.pack(fill="both", expand=True)
         self.note("Updates every 15 seconds. Minimize to keep running. Close to stop.")
@@ -159,8 +170,17 @@ class Monitor:
         self.next_upload = 0
         self.refresh()
 
+    def show_camera(self):
+        if self.panel:
+            self.panel.window.lift()
+            self.panel.refresh()
+        else:
+            self.panel = camera_panel.Panel(self)
+
     def edit(self):
         if self.can_change():
+            if self.panel:
+                self.panel.close()
             self.running = False
             self.form()
 
@@ -195,6 +215,12 @@ class Monitor:
                 return
             since = monitor.shift_day(datetime.now(timezone.utc), cfg["hours"])
             cfg[key] = dict(monitor.setup(cfg), token=token, since=str(since), sent={})
+            if key == "fleet":
+                cfg[key]["cameraAlerts"] = messagebox.askyesno(
+                    "Share camera updates?",
+                    "Share camera incident times, camera types, fault categories, equipment status, "
+                    "review progress and confirmed totals with this Fleet team? Members can opt into "
+                    "email alerts. No images, order IDs or evidence notes. Choose No for ordinary reports only.")
         monitor.write(PREFS, cfg)
         self.config = cfg
         self.dashboard()
@@ -207,9 +233,29 @@ class Monitor:
     def check(self):
         try:
             now = datetime.now(timezone.utc)
-            data, review = monitor.collect(self.config, now)
-            monitor.write(REPORT, {**data, "history": data["history"][:30]})
+            try:
+                watch = camera_panel.collect(self.config, now)
+                self.camera.put((camera_panel.notice(watch, self.config["mode"] == "operator"),
+                                 bool(watch and camera_watch.unavailable(watch))))
+            except Exception:
+                self.camera.put(("Camera evidence unavailable. Open Camera review.", True))
+                raise
             errors = []
+            try:
+                data, review = monitor.collect(self.config, now)
+                confirmed = data.pop("_camera_count", None)
+            except Exception:
+                monitor.upload_camera(self.config, self.config.get("fleet"), watch)
+                raise
+            try:
+                monitor.upload_camera(self.config, self.config.get("fleet"), watch, confirmed)
+            except (Exception, SystemExit) as exc:
+                errors.append("Camera updates · " + str(exc))
+
+            # A held shift cannot be imported as an ordinary final shift.
+            current = data["current"]
+            monitor.write(REPORT, {**data, "current": None if current and current.get("camera_review") else current,
+                                   "history": [r for r in data["history"] if not r.get("camera_review")][:30]})
             # Watch any source that arrives after the initial setup too.
             known = set(self.config.get("sources", []))
             if set(data["sources"]) - known:
@@ -228,11 +274,23 @@ class Monitor:
                                 self.next_upload = now.timestamp() + 60
                     except (Exception, SystemExit) as exc:
                         errors.append(("Job" if name == "jobLink" else "Fleet") + " · " + str(exc))
+            data["_camera_count"] = confirmed
             self.messages.put((data, describe(data, review), " · ".join(errors)))
-        except Exception as exc:
+        except (Exception, SystemExit) as exc:
             self.messages.put((None, "", str(exc)))
 
     def poll(self):
+        try:
+            message, warn = self.camera.get_nowait()
+            self.camera_text.config(text=message, fg="#a13220" if warn else "#135c46")
+            if warn and message != getattr(self, "last_warning", None):
+                self.window.bell()
+                self.window.deiconify()
+            self.last_warning = message if warn else None
+            if self.panel:
+                self.panel.refresh()
+        except Empty:
+            pass
         try:
             data, body, error = self.messages.get_nowait()
             self.busy = False
@@ -241,7 +299,10 @@ class Monitor:
                             "Read at " + datetime.fromtimestamp(data["captured"]).strftime("%H:%M:%S") +
                             " · " + ", ".join(data["sources"]) +
                             (" · Job reports sent: " + str(len(self.config["jobLink"]["sent"])) if "jobLink" in self.config else ""))
+            self.confirmed = data.pop("_camera_count", None) if data else None
             if data:
+                if self.panel:
+                    self.panel.refresh()
                 top = self.body.yview()[0]
                 self.body.config(state="normal")
                 self.body.delete("1.0", "end")
