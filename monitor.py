@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import fleet
+import camera_watch
 from controller import Controller
 
 
@@ -205,7 +206,7 @@ def inputs(root, job):
         saved, counted = station.everything()
         look = station.latest_station()
         if look and (look.get("job") or {}).get("id") == job:
-            flags = {k: v == "done" for k, v in station.steps(look).items()}
+            flags = {k: v == "done" for k, v in station.steps(look, camera=False).items()}
             checked = look["recorded_utc"]
         if station.UNREADABLE:
             raise ValueError(station.left_out())
@@ -280,7 +281,12 @@ def reconcile(runs, orders, checks, covered):
 def snapshot(root, config, now):
     settings = setup(config)
     hours, job = settings["hours"], settings["job"]
+    watch = camera_watch.scan(root, job, now)
     runs, orders, checks, flags, checked, sources, usage = inputs(root, job)
+    if watch:
+        sources.append("camera watch")
+        if flags and camera_watch.unavailable(watch):
+            flags["set up"] = False
     if "ai.csv" in config.get("sources", []) and "ai.csv" not in sources:
         usage = None
     per_day, site = defaultdict(dict), defaultdict(dict)
@@ -304,7 +310,7 @@ def snapshot(root, config, now):
     days.update(per_day)
     days.update(site)
     days.update(date.fromisoformat(p.name[:10]) for p in ops.glob(f"????-??-??-{hours[:5].replace(':','')}.json"))
-    current, history, review = None, [], {}
+    current, history, review, extra = None, [], {}, {}
     for day in sorted(days, reverse=True):
         start, end = bounds(day, hours)
         path = ops / f"{day}-{hours[:5].replace(':', '')}.json"
@@ -317,6 +323,16 @@ def snapshot(root, config, now):
                       operations=(controller.totals(start, min(now, end)) if controller and not path.exists()
                                   else fleet.operations(path, start, min(now, end))),
                       checks=flags if now < end else None, checked=checked if now < end else None, **result)
+        if watch and camera_watch.blocks(watch, start, end):
+            report["camera_review"] = True
+            i = watch["incident"]
+            if i and start.timestamp() <= i["opened"] < end.timestamp() and result["coverage"]:
+                cutoff = watch["holds"][-1]["start"]
+                count = sum(1 for key, order in per_day[day].items()
+                            if order in accepted and site[day].get(order) == ("accepted", key)
+                            and runs[key][1].timestamp() <= cutoff)
+                extra["_camera_count"] = (i["id"], count)
+            issues.insert(0, "Camera incident · Shift held locally pending order review")
         # Keep the hosted operations contract unchanged. Never add overlapping timers.
         ops_data = report["operations"]
         if ops_data and "human_s" in ops_data:
@@ -335,7 +351,7 @@ def snapshot(root, config, now):
     state = controller.state if controller else fleet.controller_state(ops / "status.json", now)
     return dict(format="fullshift-report-1", mode=settings["mode"], job=job, hours=hours,
                 captured=int(now.timestamp()), state=state, current=current, history=history,
-                sources=sources), review
+                sources=sources, **extra), review
 
 
 def collect(config, now):
@@ -369,6 +385,19 @@ def fleet_report(report):
     return data
 
 
+def upload_camera(config, pairing, watch, confirmed=None):
+    """Independent of the shift upload so bad order exports cannot silence a fault."""
+    if not watch or not pairing or not pairing.get("cameraAlerts"):
+        return
+    if any(config[k] != pairing[k] for k in ("job", "hours", "mode")):
+        raise ValueError("Pair this setup again before sharing.")
+    since = bounds(date.fromisoformat(pairing["since"]), pairing["hours"])[0]
+    if watch["incident"] and watch["incident"]["opened"] < since.timestamp():
+        confirmed = None
+    packet = camera_watch.fleet_packet(watch, confirmed)
+    fleet.send(fleet.HOSTED, pairing["token"], packet, "/camera")
+
+
 def upload(snapshot, pairing, sent):
     if any(snapshot[k] != pairing[k] for k in ("job", "hours", "mode")):
         raise ValueError("Pair this setup again before sharing.")
@@ -376,8 +405,12 @@ def upload(snapshot, pairing, sent):
     current = snapshot["current"]
     if current and current["day"] < pairing["since"]:
         current = None
+    if current and current.get("camera_review"):
+        current = None
     fleet.send(fleet.HOSTED, token, dict(current=fleet_report(current), state=snapshot["state"]), "/live")
     for report in snapshot["history"][:30]:  # Fleet retains the latest 30 completed shifts.
+        if report.get("camera_review"):
+            continue
         day = report["day"]
         data = fleet_report(report)
         if day >= pairing["since"] and sent.get(day) != data:
@@ -393,6 +426,10 @@ def submit(snapshot, pairing, sent):
     for report in snapshot["history"]:
         day = report["day"]
         if day < pairing["since"]:
+            continue
+        if report.get("camera_review"):
+            if day in sent:
+                conflicts.append(day)
             continue
         coverage = report["coverage"]
         if not coverage or any(coverage[k] for k in ("unresolved", "missing", "unexpected")) or report["pending"]:
