@@ -267,9 +267,10 @@ def day_of(saved):
         return "unknown day"
 
 
-def everything():
-    """All records newest first, and the names of the ones that stand: the newest answer per attempt, job and kind."""
-    saved = sorted((one for one in map(read, RECORDS.glob("*/record.json")) if one),
+def everything(since=""):
+    """All records newest first, and the names of the ones that stand: the newest answer per attempt, job and kind.
+    `since` (20261224T0400) leaves out older folders unread, for a watch that looks every few seconds."""
+    saved = sorted((one for one in map(read, (path for path in RECORDS.glob("*/record.json") if path.parent.name >= since)) if one),
                    key=lambda r: (r.get("recorded_utc", ""), r.get("id", "")), reverse=True)
     counts, decided = {}, {}
     for one in saved:
