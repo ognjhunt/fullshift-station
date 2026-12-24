@@ -2,6 +2,10 @@
 
 For one workstation, job and daily shift per signed-in desktop account. A robot that already works and saves compatible records is required. Monitoring never commands hardware. Have a qualified person commission the equipment, verify safety and test one good and one deliberately bad unit before production.
 
+The Linux desktop archive targets x86-64 with glibc 2.39 or newer, starting with v0.4.1. On older systems use the source with your system Python and Tk. The v0.4.0 Linux archive needs glibc 2.42.
+
+For [camera incidents and email alerts](CAMERAS.md#remote-updates-through-fleet), approve the diagnostic setup locally and opt into sharing during Fleet pairing. Existing pairings continue sending ordinary reports only. Each person can turn on email in Fleet after the first camera report.
+
 1. Get the [desktop build](https://github.com/ognjhunt/fullshift-station/releases) for your computer, unpack it into a permanent folder, and open Fullshift. Preview builds are unsigned. Follow your site's software policy. From source, use Python 3 with Tk and run `python desktop.py`.
 2. Choose the folder with this cell's work records. If V2 gave you a reusable setup file, open it here. Confirm the job ID, role and local hours. All day starts at midnight. Choose **Start monitoring**. Leave the computer awake and signed in. The startup checkbox resumes when you sign in again. Clear it in Settings and start monitoring again to remove startup.
 3. Watch a finished unit appear. Unmatched receipts and failures need attention. **Files** opens the private reports folder. V2 can read `shift.json` locally. Never share settings.json, which holds upload credentials.
