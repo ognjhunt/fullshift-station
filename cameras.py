@@ -217,6 +217,9 @@ def take(camera, root, now, opener=None, run=subprocess.run, system=sys.platform
 def _take(camera, root, now, opener, run, system, wait):
     way = camera["picture"]
     kind = way["from"]
+    refused = controller(root, way["address"]) if "address" in way else None
+    if refused:
+        raise Unseen(refused)
     if kind == "file":
         data, taken = _within(QUICK, (str(root), camera["id"]), lambda: _steady([root / way["path"]], wait))
     elif kind == "newest":
@@ -226,7 +229,6 @@ def _take(camera, root, now, opener, run, system, wait):
         data, taken = _within(QUICK + 2, (str(root), camera["id"]), lambda: _fetch(root, way["address"], login, opener)), None
     elif kind == "stream":
         login = _login(root, way)
-        _within(QUICK, (str(root), camera["id"]), lambda: _no_controller(root, common.host_of(way["address"])))
         data, taken = _rtsp(way["address"], login, run), None
     else:
         data, taken = _device(way["device"], run, system), stamp(now)
@@ -351,8 +353,6 @@ def _fetch(root, address, login, opener=None, timer=time.monotonic):
     """One picture from a web address: a snapshot, or the first whole picture of a stream of JPEGs. The feed is then closed."""
     parts = urlsplit(address)
     host = parts.hostname
-    if (parts.port, parts.path) not in ROBOT_PICTURES:
-        _no_controller(root, host)
     if opener is None:
         handlers = [urllib.request.ProxyHandler({}), _SameHost()]            # a camera is on site: never through a proxy
         if login:
@@ -395,18 +395,26 @@ def _fetch(root, address, login, opener=None, timer=time.monotonic):
                  f"{STOP}check its network cable.")
 
 
-def _no_controller(root, host):
-    """Refuse the robot's own controller, however its address is written: on some, opening a page is a command."""
+def controller(root, address, look_up=False):
+    """Why this address is not asked for a picture, or None. It is the robot's own controller: on some, opening a page is a command.
+
+    However it is written, it is seen to be one. `look_up` also asks the network what a name stands for (common.addresses).
+    """
+    parts = urlsplit(address)
+    host = parts.hostname
+    if (parts.port, parts.path) in ROBOT_PICTURES:
+        return None
     try:
         listed = common.read(folder(root, "sources.json"), [])
     except (ValueError, OSError):
         listed = []
     here = {"localhost", "127.0.0.1", "::1"}                 # this computer itself may well serve a camera
     robots = {place for one in (listed if isinstance(listed, list) else []) if isinstance(one, dict) and one.get("host")
-              for place in common.addresses(one["host"], True)} - here
-    if robots & common.addresses(host, True):
-        raise Unseen(f"{host} is the robot's own controller, and Station sends a controller nothing but its own fixed questions. "
-                     "Use the camera's own address, or have the robot's software save its pictures to a folder.")
+              for place in common.addresses(one["host"], look_up)} - here
+    if robots & common.addresses(host, look_up):
+        return (f"{host} is the robot's own controller, and Station sends a controller nothing but its own fixed questions. "
+                "Use the camera's own address, or have the robot's software save its pictures to a folder.")
+    return None
 
 
 # What ffmpeg says, and what a person can do about it. Its own words are never shown: they can hold the password.

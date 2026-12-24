@@ -6,6 +6,7 @@ import os
 import re
 import socket
 import tempfile
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -162,7 +163,7 @@ def addresses(host, look_up=False):
     """Every way to say which computer this is, so that two spellings of one address are seen to be one.
 
     192.168.0.10. and 3232235530 and [::ffff:192.168.0.10] are all 192.168.0.10. `look_up` also asks the network what a name
-    stands for. That can take seconds, so it is for the moment a setting is saved and not for a call for help.
+    stands for. That can take seconds, so it is for the moment a setting is saved, not for a call for help or a look each minute.
     """
     host = str(host or "").strip().strip("[]").rstrip(".").lower().split("%")[0]
     out = {host} - {""}
@@ -173,10 +174,22 @@ def addresses(host, look_up=False):
             number = ipaddress.ip_address(host)
             out.add(str(getattr(number, "ipv4_mapped", None) or number))
         except ValueError:
-            with contextlib.suppress(OSError, ValueError):
-                for found in socket.getaddrinfo(host, None) if look_up and host else ():
-                    out |= addresses(found[4][0])
+            for found in _looked_up(host) if look_up and host else ():
+                out |= addresses(found)
     return out
+
+
+def _looked_up(name, wait=5):
+    """The addresses the network gives for a name. It cannot be hurried and may take half a minute to say that there are none."""
+    out = []
+
+    def ask():
+        with contextlib.suppress(OSError, ValueError):
+            out.extend(found[4][0] for found in socket.getaddrinfo(name, None))
+    thread = threading.Thread(target=ask, daemon=True)
+    thread.start()
+    thread.join(wait)
+    return list(out)
 
 
 def host_of(address):

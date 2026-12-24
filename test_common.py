@@ -1,6 +1,7 @@
 """Times, hours and files: the small things everything else stands on."""
 import os
 import tempfile
+import threading
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -132,6 +133,17 @@ class Files(unittest.TestCase):
         for name in ("..", "../x", "a/b", "a\\b", "", "-x", "a b", "x" * 61, None, "a\n"):
             with self.subTest(name), self.assertRaises(ValueError):
                 common.plain_id(name)
+
+    def test_a_network_that_cannot_say_who_a_name_is_holds_nobody_up_for_long(self):
+        never = threading.Event()
+        self.addCleanup(never.set)
+        with patch("socket.getaddrinfo", lambda *_: never.wait() and []):
+            began = time.monotonic()
+            self.assertEqual(common._looked_up("gone.local", wait=0.05), [])
+            self.assertLess(time.monotonic() - began, 2)
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("192.168.1.20", 0))]):
+            self.assertEqual(common.addresses("arm.local", True), {"arm.local", "192.168.1.20"})
+        self.assertEqual(common.addresses("arm.local"), {"arm.local"})
 
 
 if __name__ == "__main__":

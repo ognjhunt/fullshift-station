@@ -160,6 +160,14 @@ class Actions(unittest.TestCase):
         with self.assertRaises(ValueError):
             actions.main(self.root, "report", ["nonsense", "x"])
 
+    def test_a_camera_is_never_the_robots_controller_under_another_name(self):
+        common.write(self.root / "watch" / "sources.json", [{"id": "arm", "from": "ur", "host": "192.168.1.20"}])
+        camera = {"id": "top", "view": "overhead", "mount": "fixed", "picture": {"from": "url", "address": "http://arm.local/restart"}}
+        with mock.patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("192.168.1.20", 0))]):
+            self.refused("own controller", "save", part="camera", value=json.dumps(camera))
+        with mock.patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("192.168.1.21", 0))]):
+            self.assertIn("Saved", self.do("save", part="camera", value=json.dumps(camera)))
+
     def test_half_a_name_never_signs_and_half_becomes_what_was_found(self):
         for typed in (["review", "Cory", "Roy"], ["samples", "Ana", "Silva", "they", "are", "not", "here", "yet"]):
             with self.assertRaisesRegex(ValueError, f'by="{typed[1]} {typed[2]}"'):

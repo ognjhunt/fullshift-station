@@ -493,7 +493,10 @@ def save(root, now, part, value):
         coming = at["start"] if at["state"] != "off" else rounds.next_shift(kept, now)
         return "Saved." + (f" {'A shift is on. It began' if at['state'] == 'on' else 'The next shift begins'} {coming.astimezone():%A} {clock(coming)}." if coming else " No shift begins in the next days.")
     if part == "camera":
-        listed = cameras.load(root)
+        listed, way = cameras.load(root), cameras.checked(new)["picture"]
+        refused = cameras.controller(root, way["address"], True) if "address" in way else None
+        if refused:
+            raise ValueError(refused)
         cameras.save(root, [one for one in listed if one.get("id") != new.get("id")] + [new])
         return f"Saved. Now look at it: look camera={new['id']}"
     if part == "source":

@@ -320,6 +320,12 @@ class WebTest(Cell):
                 with self.assertRaisesRegex(Unseen, "own controller", msg=way):
                     cameras.take({"id": "a", "picture": way}, self.root, self.now, opener=never, run=never)
         never.assert_not_called()
+        with mock.patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("192.168.1.20", 0))]) as network:
+            self.assertIsNone(cameras.controller(self.root, "http://arm.local/KCL/run"))       # a look each minute never waits for a name
+            network.assert_not_called()
+            self.assertIn("own controller", cameras.controller(self.root, "http://arm.local/KCL/run", True))
+        self.assertIsNone(cameras.controller(self.root, "http://192.168.1.20:4242/current.jpg"))
+        self.assertIsNone(cameras.controller(self.root, "http://192.168.1.21/snapshot.jpg"))
 
 
 class ApproveTest(Cell):
