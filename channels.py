@@ -228,11 +228,16 @@ def _http(request, timeout):
     return urllib.request.build_opener(_Stay).open(request, timeout=timeout)
 
 
+# What this computer calls itself to a mail server. Python would look its name up in the network, which can take a Mac longer than
+# the whole message may, and would tell the server that name.
+NAMELESS = "[127.0.0.1]"
+
+
 def _smtp(host, port, timeout):
     secure = ssl.create_default_context()
     if port == 465:
-        return smtplib.SMTP_SSL(host, port, timeout=timeout, context=secure)
-    server = smtplib.SMTP(host, port, timeout=timeout)
+        return smtplib.SMTP_SSL(host, port, NAMELESS, timeout=timeout, context=secure)
+    server = smtplib.SMTP(host, port, NAMELESS, timeout=timeout)
     server.starttls(context=secure)                          # raises when the server will not, before any password is sent
     return server
 

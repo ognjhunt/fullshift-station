@@ -229,7 +229,13 @@ class Channels(unittest.TestCase):
         import imaplib
         import smtplib
         out = mailbox(self, "smtp")
-        wires = dict(channels.WIRES, smtp=lambda host, port, timeout: smtplib.SMTP("127.0.0.1", out.server_address[1], timeout=timeout))
+        real = smtplib.SMTP
+
+        def smtp(host, port, timeout):                       # the mail server here has no lock on its line, so that one step is left out
+            with patch("smtplib.SMTP", lambda host, port, *more, **how: real("127.0.0.1", out.server_address[1], *more, **how)), \
+                    patch.object(real, "starttls"), patch("socket.getfqdn", side_effect=AssertionError("it asked the network for its own name")):
+                return channels._smtp(host, 587, timeout)
+        wires = dict(channels.WIRES, smtp=smtp)
         self.assertEqual(channels.send([("email", SETTINGS["email"], message())], wires), [{"ok": True}])
         self.assertIn("Subject: The robot has stopped [FS-3f9a1c2b]", out.got[0])
         self.assertIn("Reply MINE or CAN'T.", out.got[0])
