@@ -38,6 +38,7 @@ import common
 
 LIMIT = 10                                                   # seconds for any one call, all of it
 MOST = 1_000_000                                             # bytes read from any answer
+MAIL_PORTS = (25, 465, 587, 2525)
 ALIVE = "station-alive"                                      # the one scheduled message, replaced again and again
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
@@ -215,6 +216,36 @@ def places(root):
     except (OSError, ValueError, KeyError, TypeError, AttributeError):                    # people.check() says what is wrong
         pass
     return out
+
+
+def reach(host, port, timeout=5, opener=None):
+    """(does this place answer, seconds this computer's clock is ahead of the one there or None). It is only greeted: nothing is sent.
+
+    A web place is asked the way every web page is, so through the site's proxy where there is one. Its answer carries its own time.
+    """
+    if port in MAIL_PORTS:
+        try:
+            with socket.create_connection((host, port), timeout=timeout):
+                return True, None
+        except OSError:
+            return False, None
+    try:
+        address = urllib.request.Request(f"https://{host}:{port}/" if port != 443 else f"https://{host}/", method="HEAD", headers={"User-Agent": "Station"})
+        with (opener or urllib.request.build_opener(_Stay).open)(address, timeout=timeout) as answer:
+            said = answer.headers
+    except urllib.error.HTTPError as answer:                 # it does not like the question, and it is there
+        said = answer.headers
+        answer.close()
+    except (OSError, http.client.HTTPException) as problem:
+        why = getattr(problem, "reason", problem)
+        if isinstance(why, ssl.SSLCertVerificationError):    # with a clock that is years off no certificate is in date. Any other wrong
+            return why.verify_code in (9, 10), None          # one is somebody else answering, and no message would get through either
+        return isinstance(why, (ssl.SSLError, http.client.HTTPException)), None      # it answers, in another language
+    try:
+        theirs = email.utils.parsedate_to_datetime(said.get("Date")) + timedelta(seconds=int(said.get("Age") or 0))
+        return True, round((common.utcnow() - theirs).total_seconds())
+    except (TypeError, ValueError):                          # no time in its answer
+        return True, None
 
 
 # ------------------------------------------------------------------------------------------------ the wires

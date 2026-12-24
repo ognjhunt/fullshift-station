@@ -1,0 +1,13 @@
+{
+ "title": "This computer's clock runs seven minutes fast until somebody sets it",
+ "hours": 2,
+ "cameras": {"side": "fixed"},
+ "units": 60,
+ "then": [
+  {"at": "0:20", "clock off": 420},
+  {"at": "1:00", "clock off": 2}],
+ "expect": [
+  {"only": ["clock_wrong"]},
+  {"opened": "clock_wrong", "after": "0:20", "by": "0:30"},
+  {"over": "clock_wrong", "by": "1:10"}]
+}

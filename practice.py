@@ -71,6 +71,7 @@ class World:
         self.reason, self.goods, self.net, self.result, self.asleep = None, True, True, "delivered", None
         self.takes = scenario.get("units") or 0
         self.unit, self.number, self.said, self.units, self.sent, self.replies, self.agent, self.refused = None, 0, None, [], [], [], [], []
+        self.clock_off = 0
         self.space, self.agent_says, self.agent_well, self.checked, self.next_kind, self.quiet = 200, None, True, True, "work", False
 
     # what a robot's own software would write
@@ -136,7 +137,7 @@ class World:
                 self.write({"at": stamp(now), "event": "help", "on": value != "over", **({"where": value} if value != "over" else {})})
             elif key == "trouble":                           # somebody at the cell, or an agent, says so
                 incidents.open_incident(self.root, value[0], now, value[1], who="person", by=value[2] if len(value) > 2 else "somebody at the cell")
-            elif key in ("goods", "internet", "result", "recorder", "checked", "next", "disk", "agent", "agent says", "takes", "asleep"):
+            elif key in ("goods", "internet", "clock off", "result", "recorder", "checked", "next", "disk", "agent", "agent says", "takes", "asleep"):
                 self.set(key, value, now)
             else:                                            # a person says or does something
                 self.person(key, value, now)
@@ -146,6 +147,8 @@ class World:
             self.goods = bool(value)
         elif key == "internet":
             self.net = bool(value)
+        elif key == "clock off":
+            self.clock_off = value
         elif key == "result":
             self.result = value
         elif key == "recorder":
@@ -232,7 +235,7 @@ class World:
             return out
         return SimpleNamespace(cameras=self.listed, look=self.look, poll=sources.poll, signals=sources.signals, attempts=sources.attempts,
                                records=lambda since_: [one for one in self.units if one["ended"] >= since_], receipts=lambda: {}, review=lambda: None, share=lambda *_: None,
-                               online=lambda: (self.net, 0), free=lambda: Space(500 * 10**9, 0, self.space * 10**9), later=later, done=done, ask=ask,
+                               online=lambda: (self.net, self.clock_off if self.net else None), free=lambda: Space(500 * 10**9, 0, self.space * 10**9), later=later, done=done, ask=ask,
                                health=health, tell=tell, answers=answers, alive=lambda *_: None)
 
 

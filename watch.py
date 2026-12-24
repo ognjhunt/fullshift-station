@@ -20,7 +20,6 @@ import queue
 import re
 import runpy
 import shutil
-import socket
 import sys
 import threading
 import time
@@ -166,11 +165,9 @@ def online(root):
     if not places:
         return None, None
     for host, port in places[:3]:
-        try:
-            with socket.create_connection((host, port), timeout=5):
-                return True, None
-        except OSError:
-            continue
+        there, off = channels.reach(host, port)
+        if there:
+            return True, off
     return False, None
 
 

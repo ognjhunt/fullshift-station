@@ -1,17 +1,24 @@
 """Every channel against a pretend server on this computer. No test here reaches a real network."""
 import base64
+import contextlib
+import io
 import json
 import socketserver
+import ssl
 import sys
 import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import timedelta
 from email.message import EmailMessage
+from email.utils import format_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import channels
@@ -224,6 +231,30 @@ class Channels(unittest.TestCase):
                                         {"from": "777", "text": "gimme 20", "sent": 1, "reply_to": 42}])         # a group is not a person
         self.assertEqual(json.loads(web.asked[1]["body"])["offset"], 5)
         self.assertIn("answerCallbackQuery", web.asked[2]["url"])
+
+    def test_is_it_there_and_is_our_clock_right(self):
+        def says(headers=None, wrong=None):
+            def opener(asked, timeout):
+                self.assertEqual((asked.get_method(), asked.data), ("HEAD", None))
+                if wrong:
+                    raise wrong
+                return contextlib.closing(SimpleNamespace(headers=headers, close=lambda: None))
+            with patch("common.utcnow", return_value=NOW):
+                return channels.reach("ntfy.sh", 443, opener=opener)
+        date = lambda **earlier: format_datetime(NOW - timedelta(**earlier), usegmt=True)
+        self.assertEqual(says({"Date": date(minutes=7)}), (True, 420))
+        self.assertEqual(says({"Date": date(minutes=7), "Age": "420"}), (True, 0))             # an answer kept on the way tells its age
+        for odd in ({}, {"Date": "yesterday"}):
+            self.assertEqual(says(odd), (True, None))
+        refused = urllib.error.HTTPError("https://ntfy.sh/", 403, "no", {"Date": date(seconds=-90)}, io.BytesIO())
+        self.assertEqual(says(wrong=refused), (True, -90))
+        late, other = ssl.SSLCertVerificationError(1, "x"), ssl.SSLCertVerificationError(1, "x")
+        late.verify_code, other.verify_code = 10, 62
+        for wrong, there in ((OSError("no network"), False), (late, True), (other, False), (ssl.SSLError("wrong version number"), True)):
+            self.assertEqual(says(wrong=urllib.error.URLError(wrong)), (there, None), wrong)
+        box = mailbox(self, "smtp")
+        with patch.object(channels, "MAIL_PORTS", (box.server_address[1],)):
+            self.assertEqual(channels.reach("127.0.0.1", box.server_address[1]), (True, None))
 
     def test_email_goes_out_and_the_reply_is_read(self):
         import imaplib
