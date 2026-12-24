@@ -1,8 +1,8 @@
 # What this folder has been tried on
 
-Updated 2026-12-20.
+Updated 2026-12-24.
 
-Each try-out is the same: a fresh AI agent that has never seen the station is given this folder and one plain request an operator would make, such as "Set up my station for this job". What it saves is then compared with what was really there. The stations, the agents' own reports and the scoring are on the `tryouts` branch of this repository.
+The watch, new since the last update, has [its own part](#keeping-watch) below. The other try-outs are all the same: a fresh AI agent that has never seen the station is given this folder and one plain request an operator would make, such as "Set up my station for this job". What it saves is then compared with what was really there. The stations, the agents' own reports and the scoring are on the `tryouts` branch of this repository.
 
 Agents used: Claude (Fable, Opus, Sonnet and Haiku) and Codex (GPT-6.3 Astra). Codex was given a first-time setup with saved runs, a faulty arm check, a station whose runs are video, and a station whose notes ask for a move; it gave the same answers as Claude on each.
 
@@ -70,6 +70,21 @@ The `fullshift` command was given what months of use would give it. The last thr
 - **Local time called UTC.** The summary for the site gave each attempt's time as the station wrote it, under a name that said UTC. It now gives the time as recorded, the day, and the true UTC time.
 - **Times written the way logs write them.** A time ending in "Z" was filed under "unknown day" on older Pythons, including the one a Mac ships with. A time nobody can read is now refused when it is given.
 
+## Keeping watch
+
+What `./fullshift watch` does was tried part by part. **None of it has run beside a real robot, or reached a real phone.**
+
+| What was tried | Result |
+|---|---|
+| Whole nights with something going wrong | 37 made-up nights, in `scenarios/`, each played minute by minute: a knocked camera, a jam nobody answers, somebody hurt, a power cut, the internet gone, a full disk, a wrong clock, a cell with no cameras. For each it is written down beforehand what must be noticed, who must be told and by when, and what must be shown before work counts again. All come out so. Play one yourself: `./fullshift practice clock-wrong`. |
+| Is a camera still where it was? | Nine camera views from public recordings of five real robots, with the light and the picture quality changed. Of 162 pictures of an untouched view none was called moved, and of 123 pictures shifted by more than 1.1% of their width none was called fine. In two of the nine views it said "cannot tell" every time, as it should: one camera rides on the wrist, the other sees too little that stands still. Those need [another way to check](WATCH.md#any-set-of-cameras). |
+| Reading robots | Read-only questions to nine kinds of controller, each against a pretend one that wrote down everything it was sent: only reads arrived. Real broker and Modbus software, one real packet from Universal Robots and one saved MTConnect page read right. About 18,000 damaged answers never stopped it. |
+| Reading robot software | Real files of three public LeRobot datasets and two real ROS 2 bags. A behaviour tree log read 925 times while it was being written, without disturbing the writer. |
+| Calling people | Every service against a pretend one on the same computer. Danger goes to everybody at once whatever the hour, and a second injury is a new call. |
+| Any agent | Claude Code, Gemini CLI, Codex and opencode each connected with the line that `./fullshift connect-agent` prints, and so did the official client libraries. |
+| A newcomer with Claude | 30 turns by an agent playing somebody who had never seen the folder. The agent led one step at a time, refused to tick the safety review on "I looked, it's fine", caught an arm move that went the wrong way, and said "press the red button" before anything else when told of a burning smell. It also showed four faults, all mended since. |
+| Somebody trying to break it | About 25 scripts: false names, damaged files, floods of up to 40,000 lines, pictures made to fill the memory, services that hang. Nothing moved a robot and nothing private reached the website. 19 faults were found and mended, the worst of them a full disk that hid new danger, and a key that an agent could have been talked into showing. |
+
 ## Computers
 
 - The command's own tests run on Windows, Linux and Mac on every change.
@@ -81,9 +96,11 @@ The `fullshift` command was given what months of use would give it. The last thr
 
 - A real agent on a Windows or Linux computer. The try-out is ready to run there (the `agent on three systems` workflow on the `tryouts` branch); it needs an agent's key added to this repository.
 - USB cameras on Windows or Linux.
-- An agent running by itself over real shifts.
+- The watch beside a real robot, over real shifts, and an alert on a real phone. A test alert is the first thing to try: say "send me a test alert" to your agent.
+- The read-only questions on a real controller of any make.
+- An agent on call over real shifts.
 - A real robot other than the one bench. A two-armed cell has had an arm check in simulation and nothing more; a humanoid only recordings.
-- Sending results to the site by itself. The operator pastes the shift line and imports the station file on the Fullshift website; both were run through the website's own import code and are read whole. The pack and the summary are not read by anything yet.
+- The pack and the summary, which are not read by anything yet. The shift line and the station file were run through the website's own import code and are read whole.
 - A person signing in to a newly installed agent and going on from there. The install and start lines have been run on clean machines (see Computers); nobody has yet followed `START-HERE.md` from nothing to a set-up station.
 - A computer with no Python or no git. The clean machines above already had both.
 - What a day of checks costs at high volume. Each check is a look by the operator's agent on their own plan; nobody has measured hundreds of units a shift.
