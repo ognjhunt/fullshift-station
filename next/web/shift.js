@@ -1,7 +1,7 @@
 /* The watching. It goes on behind every screen once Fullshift has passed the example photos: something moves, it stops, the photos are taken
  * and sent, and the next job may begin. Nobody is asked anything, and nothing has to come from the robot. */
 import { eyes } from "./eyes.js";
-import { call, onState, page, report, tab } from "./page.js";
+import { call, last, onState, page, report, tab } from "./page.js";
 import { Recording } from "./runs.js";
 import { hides, prepare } from "./sight.js";
 import { file } from "./ui.js";
@@ -22,6 +22,13 @@ const NOTHING = ["dark", "covered", "other"];
 const seeing = () => fixedRoles(page.state).filter(role => eyes.has(role) && eyes.get(role).state === "on" && !NOTHING.includes(shift.hidden[role]));
 
 let going = null, asking = false, tried = 0, blindSince = null;       // from when on no camera showed the work. The next look tells it, however short it was
+last.words = () => ({ since: blindSince });
+
+/** Tell the program that this window sees the work, and since when it had not. What does not arrive is told the next time. */
+async function here() {
+  const since = blindSince; blindSince = null;
+  try { return (await call("watch.look", { tab, since })).mine; } catch (error) { blindSince = since || blindSince; throw error; }
+}
 
 /** Begin or end, as things are now. Called whenever anything changed. */
 async function check() {
@@ -35,7 +42,7 @@ async function check() {
   }
   if (going || asking) return;
   asking = true;
-  try { if ((await call("watch.look", { tab, since: blindSince })).mine) { blindSince = null; going = begin(key, page.state); } else tell({ phase: "elsewhere" }); }
+  try { if (await here()) going = begin(key, page.state); else tell({ phase: "elsewhere" }); }
   catch (error) { tell({ phase: "off", why: said(error) }); setTimeout(check, 10000); } finally { asking = false; }
 }
 onState(check); eyes.on("change", check);
@@ -62,7 +69,7 @@ function begin(key, state) {
     ontick({ phase, blind }) {
       const t = Date.now(); if (blind !== shift.blind) tell({ blind });
       if (blind) blindSince = blindSince || new Date(t).toISOString();
-      else if (blindSince || t - told > 10000) { told = t; call("watch.look", { tab, since: blindSince }).then(({ mine }) => { if (!mine) check(); }, () => {}); blindSince = null; }
+      else if (blindSince || t - told > 10000) { told = t; here().then(mine => { if (!mine) check(); }, () => {}); }
       if (phase === "waiting" && !busy && t - seen > (Object.keys(shift.hidden).length ? 4000 : 20000)) { seen = t; busy = true; take().then(look).catch(report).finally(() => { busy = false; }); }
     } });
   tell({ phase: "waiting", hidden: {}, why: "", blind: false });

@@ -61,6 +61,7 @@ export function watch({ roles, still = 4, start = 0.004, onstart = () => {}, ons
       }
       last[role] = grey;
     }
+    if (over) return;
     const t = performance.now(), moving = level > start;
     if (blind) { quietSince = t; return ontick({ phase, blind, seconds: began ? since(began) : 0 }); }           // no picture is not a still picture
     hot = moving ? Math.min(hot + 1, 4) : Math.max(hot - 1, 0);
@@ -74,7 +75,7 @@ export function watch({ roles, still = 4, start = 0.004, onstart = () => {}, ons
       quietSince = t;
       if (t - duringAt > (during.length ? 2000 + during.length * 1500 : 600)) keepDuring();
     } else if (phase === "moving" && t - quietSince > still * 1000) { phase = "still"; onstill(); }
-    ontick({ phase, blind, seconds: began ? since(began) : 0 });
+    if (!over) ontick({ phase, blind, seconds: began ? since(began) : 0 });                  // asking for a picture can be what finds out that the camera is gone, and then the watching has ended
   };
 
   /** Ready for the next one. `pictures` were taken just now, while nothing moved. */

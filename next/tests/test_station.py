@@ -354,6 +354,26 @@ class Watched(Bench):
         self.do("watch.look", tab="one", since=at(60))
         self.assertEqual(self.told(), [], "the other window watched meanwhile")
 
+    def test_the_page_is_loaded_again(self):
+        """The window says goodbye, and the next one watches before the 40 seconds are over. The time between them is told, and also what the first one had not told yet."""
+        at = lambda seconds: runs.stamp(self.clock.began + seconds)                   # noqa: E731
+        self.watch(10)                                                               # until 20
+        self.clock.at += 5
+        self.do("page.bye", tab="one")
+        self.clock.at += 4
+        self.watch(0, "two")
+        self.assertEqual(self.told("two"), [(25, 29)])
+        self.watch(10, "two")                                                        # until 49
+        self.clock.at += 15
+        self.do("page.bye", tab="two", since=at(52))
+        self.clock.at += 4
+        self.watch(0, "three")
+        self.assertEqual(self.told("three"), [(52, 68)])
+        self.clock.at += 5
+        self.do("page.bye", tab="two", since=at(70))
+        self.watch(0, "three")
+        self.assertEqual(self.told("three"), [], "that one had not watched for long")
+
     def test_the_first_day(self):
         (self.station.home / "runs" / ".watched").unlink()
         self.station.memory.clear()

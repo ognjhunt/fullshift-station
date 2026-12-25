@@ -581,7 +581,7 @@ def page_bye(station, body):
     if api.running:
         api.running.pages.pop(str(body.get("tab")), None)
     if station:
-        runs.closed(station, str(body.get("tab")))
+        runs.closed(station, str(body.get("tab")), body.get("since"))
     return {}
 
 

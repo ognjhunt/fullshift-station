@@ -41,8 +41,10 @@ export async function sendFile(name, blob, rest = {}) {
 
 /** This window of the page. Two windows must not count the same run twice. */
 export const tab = Math.random().toString(36).slice(2, 10);
+/** What this window has to say when it closes. */
+export const last = { words: () => ({}) };
 // A window that closes says so, and another one can take over at once.
-addEventListener("pagehide", () => { fetch("/api/page.bye", { method: "POST", keepalive: true, headers: { "X-Station": pass, "Content-Type": "application/json" }, body: JSON.stringify({ tab }) }).catch(() => {}); });
+addEventListener("pagehide", () => { fetch("/api/page.bye", { method: "POST", keepalive: true, headers: { "X-Station": pass, "Content-Type": "application/json" }, body: JSON.stringify({ tab, ...last.words() }) }).catch(() => {}); });
 const listeners = new Set();
 let wake = null, polling = false;
 

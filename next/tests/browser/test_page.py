@@ -179,6 +179,19 @@ class FirstDay(Browser):
         self.tap("Yes, it is finished")
         self.reads("Now make a mistake")
 
+    def test_a_camera_that_needs_a_moment(self):
+        """It is on and gives no picture for a while. The page tries again by itself, and nobody has to press twice."""
+        self.do("camera.use", cameras=[{"role": "above", "device": "dev-a", "label": "Work Camera"}, {"role": "side", "device": "dev-b", "label": "Work Camera"}])
+        self.job()
+        page = self.open()
+        self.reads("Do the job once")
+        page.locator(".views video").nth(1).wait_for()
+        self.work()
+        self.reads("Is this one finished?")
+        self.bench("bench.frozen.add('dev-b'); setTimeout(() => bench.frozen.delete('dev-b'), 7000);")
+        self.tap("Yes, it is finished")
+        self.reads("Now make a mistake", seconds=30)
+
     def test_the_browser_says_no(self):
         page = self.open(new=True, allowed=False)
         self.bench("bench.allowed = 'denied';")
@@ -502,6 +515,54 @@ class OneCamera(Browser):
             self.told(began, ended)
 
 
+    def test_it_is_back_and_the_program_does_not_hear_it(self):
+        """The page tells it once and is not heard. The time that nobody saw is told with the next look instead."""
+        self.prepared(cameras=[("main", "dev-a")])
+        page, (real, needs), deaf = self.open(), api.CALLS["watch.look"], []
+
+        def look(station, body):
+            if body.get("since") and not deaf:
+                deaf.append(body["since"])
+                raise OSError(errno.EIO, "Input/output error")
+            return real(station, body)
+        with mock.patch.dict(api.CALLS, {"watch.look": (look, needs)}):
+            self.reads("Waiting for the next job", "h2")
+            page.wait_for_timeout(2500)
+            self.bench("bench.frozen.add('dev-a');")
+            self.reads("Nobody is watching", "h2")
+            began = time.time()
+            self.work()
+            self.bench("bench.scene = 'start';")
+            ended = time.time()
+            self.bench("bench.frozen.delete('dev-a');")
+            self.until(lambda: deaf, say="it never told that it had seen nothing")
+            self.reads("Waiting for the next job", "h2")
+            page.wait_for_timeout(2500)
+            self.work()
+            self.until(lambda: self.fullshift.jobs, say="the next job was not seen")
+        self.troubles.clear()                                                                             # the browser notes the answer 500
+        self.told(began, ended)
+
+
+    def test_the_page_is_loaded_again(self):
+        """Somebody sees that nobody is watching and loads the page again. It watches before the 40 seconds are over, and a job had fitted into the time before."""
+        self.prepared(cameras=[("main", "dev-a")])
+        page = self.open()
+        self.reads("Waiting for the next job", "h2")
+        page.wait_for_timeout(2500)
+        self.bench("bench.frozen.add('dev-a');")
+        self.reads("Nobody is watching", "h2")
+        began = time.time()
+        self.work()
+        ended = time.time()
+        page.reload()
+        self.reads("Waiting for the next job", "h2")
+        page.wait_for_timeout(2500)
+        self.work()
+        self.until(lambda: self.fullshift.jobs, say="the next job was not seen")
+        self.told(began, ended)
+
+
 class Cameras(Browser):
     """Every camera of the station is on once, none is on for nobody, and none belongs to another station."""
 
@@ -531,6 +592,16 @@ class Cameras(Browser):
         for name, why in said.items():
             far = max(abs(int(by)) for by in name.split()[1].split(","))
             self.assertEqual(why, "outside" if far > 200 else "", name)
+
+    def test_a_look_that_ends_the_watching(self):
+        """A look can be what finds out that a camera is gone. Whoever hears that stops the watching in the middle of it, and then nothing more is said, not even by this look."""
+        said = self.open().evaluate("""async () => {
+          const { watch } = await import("/watch.js"), said = [];
+          const names = ["onstart", "onstill", "onagain", "onlost", "ontick"], told = Object.fromEntries(names.map(name => [name, () => said.push(name)]));
+          let looks = 0; const watching = watch({ ...told, roles: () => { looks += 1; if (looks === 3) { said.push("stop"); watching.stop(); } return ["above"]; } });
+          await new Promise(done => setTimeout(done, 2000)); return said;
+        }""")
+        self.assertEqual(said, ["ontick", "ontick", "stop"])
 
     def test_a_plug_while_they_turn_on_opens_each_only_once(self):
         """Somebody plugs a camera in and presses the button at once. The page hears of the plug while it is turning them on."""

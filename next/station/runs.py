@@ -251,7 +251,7 @@ def look(station, body):
             for one in everything(station):        # what another window left in the middle
                 if one["kind"] == "work" and one["state"] == "running" and one.get("tab") != tab:
                     stop(station, one)
-        if not going or not memory.get("watch"):
+        if not going or not memory.get("watch") or last.get("gone") and stamp(watched_until(station)) != now():
             gap(station)
         memory["watch"] = {"tab": tab, "last": time.time()}
         watched_until(station, time.time())
@@ -319,11 +319,16 @@ def stop(station, one):
             lost(station, moment(one["started"]))
 
 
-def closed(station, tab):
-    """This window is gone."""
+def closed(station, tab, since=None):
+    """This window is gone. If it was the one that watched, it saw the work until now, or until `since`."""
     for one in everything(station):
         if one["state"] == "running" and one.get("tab") == tab:
             stop(station, one)
+    with lock(station.home):
+        last = station.memory.get("watch")
+        if last and last["tab"] == tab:
+            last["gone"] = True                    # so the next one tells the time between, however short it was
+            watched_until(station, moment(since) if when(since) else time.time())
 
 
 @every(10)
