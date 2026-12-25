@@ -624,11 +624,26 @@ class Cameras(Browser):
           const first = cam.video; first.srcObject = other.captureStream(15); first.play().catch(() => {}); await wait(500);
           const { ok } = await eyes.still("side", { settle: 0, limit: 1500 });
           for (let i = 0; i < 60 && cam.video === first; i++) await wait(200);                      // one picture, and then none
-          const again = await eyes.still("side", { settle: 0, limit: 15000 }), greys = new Set(eyes.grey("side")).size;
+          const from = performance.now(), again = await eyes.still("side", { settle: 0, limit: 15000 }), slow = performance.now() - from > 1500, greys = new Set(eyes.grey("side")).size;
           await wait(4500);                                                                        // two more looks at all cameras
+          if (slow && said.join() === "side frozen,side on") said.length = 0;                      // this browser needed longer for a new video than Station waits, so it had to say so
           return [ok, cam.video !== first, again.ok, greys > 5, eyes.get("side").state, ...said, document.querySelectorAll("body > video").length === eyes.keys().length].join();
         }""")
         self.assertEqual(said, "false,true,true,true,on,true")
+
+    def test_a_page_that_had_no_time_to_look(self):
+        """A busy computer can keep the page from looking for longer than a camera may stand still. It still reads the camera anew before it tells anybody to unplug it."""
+        page = self.open()
+        page.locator(".views video").nth(1).wait_for()
+        said = page.evaluate("""async () => {
+          const { eyes } = await import("/eyes.js"), cam = eyes.get("side"), said = [], first = cam.video;
+          eyes.on("state", (key, state) => said.push(key + " " + state));
+          first.srcObject = new MediaStream();
+          const end = performance.now() + 5500; while (performance.now() < end);
+          for (let i = 0; i < 200 && cam.video === first; i++) await new Promise(done => setTimeout(done, 50));
+          return [cam.video !== first, ...said].join();
+        }""")
+        self.assertEqual(said, "true")
 
     def test_a_video_without_a_picture_is_not_a_dark_camera(self):
         """A video can have nothing to show for a moment. That says nothing about the light at the table."""

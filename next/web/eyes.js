@@ -197,11 +197,11 @@ function watch() {
     if (cam.track.readyState !== "live") { set(cam, "lost"); continue; }
     const print = n && n === was.n ? null : windows(cam.video);
     if (!print || empty(print)) {
-      const quiet = t - was.t;
-      if (quiet > (document.hidden ? 15000 : 5000)) { if (cam.state !== "frozen") cam.stuck = n; set(cam, "frozen"); }
+      const quiet = t - was.t, tried = t - cam.renewed;
       // It may be the video that stands still and not the camera: WebKit now and then leaves one on its first picture for good. So read the camera through
-      // a new one before anybody is told to unplug it, and again every ten seconds.
-      if (!document.hidden && quiet > 3000 && !(t - cam.renewed < 10000)) { cam.renewed = t; cam.stuck = n; read(cam).catch(() => {}); }
+      // a new one before anybody is told to unplug it, and again every ten seconds. The new one always gets a moment, also when the page had no time to look for a while.
+      if (!document.hidden && quiet > 3000 && !(tried < 10000)) { cam.renewed = t; cam.stuck = n; read(cam).catch(() => {}); }
+      else if (quiet > (document.hidden ? 15000 : 5000) && !(tried < 1500)) { if (cam.state !== "frozen") cam.stuck = n; set(cam, "frozen"); }
       continue;
     }
     if (!goes(cam)) { cam.seen = { ...was, n }; continue; }
