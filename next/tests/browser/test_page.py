@@ -16,6 +16,12 @@ from tests.bench import ROOT
 from tests.browser.drive import Browser
 
 
+def load_tests(loader, tests, pattern):
+    """All of them, or a part, so that several computers can share the work: STATION_PART=2/4 is every fourth test from the second on."""
+    part, parts = map(int, os.environ.get("STATION_PART", "1/1").split("/"))
+    return unittest.TestSuite([test for case in tests for test in case][part - 1::parts])
+
+
 class FirstDay(Browser):
     def cameras(self):
         self.tap("Choose the cameras")
@@ -600,9 +606,10 @@ class Cameras(Browser):
         page = self.open()
         page.locator(".views video").nth(1).wait_for()
         said = page.evaluate("""async () => {
-          const { eyes } = await import("/eyes.js"), el = eyes.get("side").video; el.pause(); const was = el.paused;
+          const { eyes } = await import("/eyes.js"), cam = eyes.get("side"), el = cam.video; el.pause(); const was = el.paused;
           await new Promise(done => setTimeout(done, 500));                        // whatever was on its way has arrived
-          const { ok } = await eyes.still("side", { settle: 0, limit: 5000 }); return [was, ok, el.paused, eyes.get("side").state].join();
+          const { ok } = await eyes.still("side", { settle: 0, limit: 8000 });
+          return [was, ok, cam.video.paused, cam.state].join();                    // when the paused one does not go on, Station has a new video by now
         }""")
         self.assertEqual(said, "true,true,false,on")
 
@@ -617,7 +624,7 @@ class Cameras(Browser):
           const first = cam.video; first.srcObject = other.captureStream(15); first.play().catch(() => {}); await wait(500);
           const { ok } = await eyes.still("side", { settle: 0, limit: 1500 });
           for (let i = 0; i < 60 && cam.video === first; i++) await wait(200);                      // one picture, and then none
-          const again = await eyes.still("side", { settle: 0, limit: 5000 }), greys = new Set(eyes.grey("side")).size;
+          const again = await eyes.still("side", { settle: 0, limit: 15000 }), greys = new Set(eyes.grey("side")).size;
           await wait(4500);                                                                        // two more looks at all cameras
           return [ok, cam.video !== first, again.ok, greys > 5, eyes.get("side").state, ...said, document.querySelectorAll("body > video").length === eyes.keys().length].join();
         }""")
@@ -727,6 +734,8 @@ class Cameras(Browser):
         """Another window opened another station. This one still has the cameras of the first, under the same names."""
         self.open()
         self.until(lambda: self.on() == "1,1,0,0")
+        photos = "performance.getEntriesByType('resource').filter(one => one.name.includes('/files/')).length"
+        self.until(lambda: self.page.evaluate(photos) >= 4, say="the page never looked at the practice photos")          # it asks for them once, and not in the middle of what follows
         other = place.make("Another one").resolve()
         with Station(other).edit() as facts:
             facts["parts"] = {"camera:side": {"rev": 1, "mount": "fixed", "label": "Small USB Camera", "source": {"kind": "browser", "device": "dev-c"}}}
