@@ -62,10 +62,10 @@ def browser():
     return _browser
 
 
-# What the page knows of each camera, for a test that failed on a computer nobody can look at.
+# What the page knows of each camera.
 CAMERAS = """import('/eyes.js').then(({ eyes }) => JSON.stringify(eyes.keys().map(key => {
-  const { state, fps, stuck, streak, noisy, clean, given, seen, video } = eyes.get(key), now = performance.now();
-  return { key, state, fps: fps && Math.round(fps), stuck, streak, noisy, clean, given, counted: video.getVideoPlaybackQuality().totalVideoFrames, n: seen.n, looked: Math.round(now - seen.t), changed: Math.round(now - seen.changed) };
+  const { state, fps, stuck, streak, noisy, clean, before, given, seen, video } = eyes.get(key), now = performance.now();
+  return { key, state, fps: fps && Math.round(fps), stuck, streak, noisy, clean, paused: video.paused, before, given, counted: video.getVideoPlaybackQuality().totalVideoFrames, n: seen.n, looked: Math.round(now - seen.t), changed: Math.round(now - seen.changed) };
 }))).catch(String)"""
 
 
@@ -166,7 +166,7 @@ class Browser(Bench):
         try:
             self.page.locator(tag, has_text=words).first.wait_for(timeout=seconds * 1000)
         except Exception:
-            raise AssertionError(f"never said {words!r}. The page says: {self.page.locator('main').inner_text()[:400]!r}") from None
+            raise AssertionError(f"never said {words!r}. {self.now()}") from None
 
     def bench(self, code):
         return self.page.evaluate("(() => { const bench = window.bench; " + code + " })()")
@@ -188,7 +188,11 @@ class Browser(Bench):
             if what():
                 return
             self.page.wait_for_timeout(200)
-        self.fail(f"{say}. The page says: {self.page.locator('main').inner_text()[:400]!r}. The cameras: {self.page.evaluate(CAMERAS)}")
+        self.fail(f"{say}. {self.now()}")
+
+    def now(self):
+        """What the page shows and what its cameras do, for a test that failed on a computer nobody can look at."""
+        return f"The page says: {self.page.locator('main').inner_text()[:400]!r}. The cameras: {self.page.evaluate(CAMERAS)}"
 
     def shot(self, name):
         """A picture of the page, for a person to look at, when STATION_SHOTS names a folder."""

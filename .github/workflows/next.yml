@@ -39,6 +39,7 @@ jobs:
       matrix:
         browser: [chromium, firefox, webkit]
     runs-on: ubuntu-24.04
+    timeout-minutes: 30                # a browser that hangs while it is installed would otherwise hold a machine for six hours
     env:
       STATION_BROWSER: ${{ matrix.browser }}
     steps:

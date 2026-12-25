@@ -244,6 +244,8 @@ class Shift(Browser):
     def start(self):
         page = self.open()
         self.reads("Waiting for the next job", "h2")
+        runs = "import('/eyes.js').then(({ eyes }) => eyes.keys().every(key => { const { stuck, seen } = eyes.get(key); return !stuck && seen.n > 2; }))"
+        self.until(lambda: page.evaluate(runs), say="a camera never came")      # one whose first video stands still takes a few seconds more
         page.wait_for_timeout(2500)
         return page
 
@@ -592,6 +594,34 @@ class Cameras(Browser):
         for name, why in said.items():
             far = max(abs(int(by)) for by in name.split()[1].split(","))
             self.assertEqual(why, "outside" if far > 200 else "", name)
+
+    def test_a_browser_that_pauses_the_video_nobody_sees(self):
+        """Station reads each camera from a tiny video in the corner. A browser that pauses it must not make Station say that the camera is stuck."""
+        page = self.open()
+        page.locator(".views video").nth(1).wait_for()
+        said = page.evaluate("""async () => {
+          const { eyes } = await import("/eyes.js"), el = eyes.get("side").video; el.pause(); const was = el.paused;
+          await new Promise(done => setTimeout(done, 500));                        // whatever was on its way has arrived
+          const { ok } = await eyes.still("side", { settle: 0, limit: 5000 }); return [was, ok, el.paused, eyes.get("side").state].join();
+        }""")
+        self.assertEqual(said, "true,true,false,on")
+
+    def test_a_video_that_stands_still_while_its_camera_goes_on(self):
+        """WebKit now and then leaves a video on its first picture for good. Nobody is told to unplug a camera that works, and until pictures come again there is none."""
+        page = self.open()
+        page.locator(".views video").nth(1).wait_for()
+        said = page.evaluate("""async () => {
+          const { eyes } = await import("/eyes.js"), cam = eyes.get("side"), said = [], wait = ms => new Promise(done => setTimeout(done, ms));
+          eyes.on("state", (key, state) => said.push(key + " " + state));
+          const other = document.createElement("canvas"), g = other.getContext("2d"); other.width = 1280; other.height = 720; g.fillStyle = "#888"; g.fillRect(0, 0, 1280, 720);
+          const first = cam.video; first.srcObject = other.captureStream(15); first.play().catch(() => {}); await wait(500);
+          const { ok } = await eyes.still("side", { settle: 0, limit: 1500 });
+          for (let i = 0; i < 60 && cam.video === first; i++) await wait(200);                      // one picture, and then none
+          const again = await eyes.still("side", { settle: 0, limit: 5000 }), greys = new Set(eyes.grey("side")).size;
+          await wait(4500);                                                                        // two more looks at all cameras
+          return [ok, cam.video !== first, again.ok, greys > 5, eyes.get("side").state, ...said, document.querySelectorAll("body > video").length === eyes.keys().length].join();
+        }""")
+        self.assertEqual(said, "false,true,true,true,on,true")
 
     def test_a_look_that_ends_the_watching(self):
         """A look can be what finds out that a camera is gone. Whoever hears that stops the watching in the middle of it, and then nothing more is said, not even by this look."""

@@ -21,8 +21,11 @@ const wait = ms => new Promise(done => setTimeout(done, ms));
 const within = (promise, ms) => Promise.race([promise, wait(ms).then(() => { throw Object.assign(new Error("no answer"), { name: "TimeoutError" }); })]);
 // How many pictures a camera has given so far. Chrome counts by itself, also behind other windows. Firefox and Safari say 0 for a
 // live camera and only tell through a callback per picture, so both are kept and the larger one counts.
-const counted = cam => { const q = cam.video.getVideoPlaybackQuality && cam.video.getVideoPlaybackQuality(); return (q && q.totalVideoFrames) || 0; };
-const frames = cam => Math.max(cam.given || 0, counted(cam));
+// `before` are those that came through an earlier video of the same camera.
+const counted = cam => { const q = cam.video.getVideoPlaybackQuality && cam.video.getVideoPlaybackQuality(); return q && q.totalVideoFrames ? cam.before + q.totalVideoFrames : 0; };
+const frames = cam => Math.max(cam.before + cam.given, counted(cam));
+/** After a standstill only the third new picture counts. A single one may trickle in, and a new video may begin with one that the camera took long ago. */
+const goes = cam => !cam.stuck || frames(cam) - cam.stuck > 2;
 
 /** What went wrong, as far as the browser tells us, and what to do about it. */
 export function explain(error) {
@@ -53,20 +56,32 @@ function element(stream) {
   return el;
 }
 
-async function begin(stream, more) {
-  const track = stream.getVideoTracks()[0], el = element(stream);
-  // A video has to be in the page to be told about new frames. This one sits unseen in the corner; the visible ones are copies.
+/** Keep a video going. Browsers pause one that changes its place in the page, or that they think nobody looks at. */
+function goOn(el, cam) {
+  el.addEventListener("pause", () => setTimeout(() => { if (cam && !cam.stopped && el.isConnected && el.paused) el.play().catch(() => {}); }, 0));
+}
+
+/** The video that this page reads a camera from, in place of the one before. It has to be in the page to be told about new frames, so it sits unseen in the
+ *  corner. The visible ones are copies. */
+function read(cam) {
+  const el = element(cam.stream), old = cam.video;
   Object.assign(el.style, { position: "fixed", right: "0", bottom: "0", width: "2px", height: "2px", opacity: ".01", pointerEvents: "none" });
-  document.body.append(el);
-  const cam = { n: ++made, stream, track, video: el, canvas: document.createElement("canvas"), small: document.createElement("canvas"),
-    label: plain(track.label), state: "on", since: Date.now(), seen: { n: 0, t: now() }, ...more };
+  document.body.append(el); goOn(el, cam);
+  if (old) { cam.before = frames(cam); old.srcObject = null; old.remove(); }
+  cam.video = el; cam.given = 0;
+  if (el.requestVideoFrameCallback) { const each = (t, info) => { if (cam.stopped || cam.video !== el) return; cam.given = info.presentedFrames; el.requestVideoFrameCallback(each); }; el.requestVideoFrameCallback(each); }
+  return el.play();
+}
+
+async function begin(stream, more) {
+  const track = stream.getVideoTracks()[0];
+  const cam = { n: ++made, stream, track, before: 0, small: document.createElement("canvas"), label: plain(track.label), state: "on", since: Date.now(), seen: { n: 0, t: now() }, ...more };
   try {
-    await within(el.play(), 10000).catch(error => {                                // the camera is on, but this browser shows a video only after a click
+    await within(read(cam), 10000).catch(error => {                                // the camera is on, but this browser shows a video only after a click
       throw error.name === "NotAllowedError" ? Object.assign(new Error("The browser waits for a click before it shows a camera. Press the button once more."), { told: true, code: "tap", again: true }) : error;
     });
-    if (!el.videoWidth) await within(new Promise(done => el.addEventListener("resize", done, { once: true })), 6000);
+    if (!cam.video.videoWidth) await within(new Promise(done => cam.video.addEventListener("resize", done, { once: true })), 6000);
   } catch (error) { stop(cam); throw error; }
-  if (el.requestVideoFrameCallback) { const each = (t, info) => { cam.given = info.presentedFrames; if (!cam.stopped) el.requestVideoFrameCallback(each); }; el.requestVideoFrameCallback(each); }
   cam.seen = { n: frames(cam), t: now(), changed: now(), print: null };
   track.addEventListener("ended", () => set(cam, "lost"));
   return cam;
@@ -134,7 +149,7 @@ function nextFrame(cam, after, deadline, use) {
       if (over) return;
       const exact = typeof info.captureTime === "number" && info.captureTime > 0;
       const lo = exact ? info.captureTime : before, hi = exact ? info.captureTime : now(); before = now();
-      if (lo >= after) finish({ lo, hi }); else handle = v.requestVideoFrameCallback(onFrame);
+      if (lo >= after && goes(cam)) finish({ lo, hi }); else handle = v.requestVideoFrameCallback(onFrame);
     };
     if (v.requestVideoFrameCallback) handle = v.requestVideoFrameCallback(onFrame);
     (function look() {
@@ -144,11 +159,11 @@ function nextFrame(cam, after, deadline, use) {
       // them too, so after a moment without one look for a new picture directly.
       if (v.requestVideoFrameCallback && document.visibilityState === "visible" && t - began < 1200) { seen = n; quiet = t; picture = null; }
       else if (n) {                      // two more than at the last quiet look, because the picture can lag the counter by one
-        if (n - seen >= 2 && quiet >= after) return finish({ lo: quiet, hi: t });
+        if (n - seen >= 2 && quiet >= after && goes(cam)) return finish({ lo: quiet, hi: t });
         if (n - seen >= 2 || quiet < after) { seen = n; quiet = t; }
       } else {                           // no counter at all: a picture that changed is a new picture
-        const print = windows(v), changed = picture && !same(print, picture);
-        if (changed && quiet >= after) return finish({ lo: quiet, hi: t });
+        const print = windows(cam.video), changed = picture && !same(print, picture);
+        if (changed && quiet >= after && goes(cam)) return finish({ lo: quiet, hi: t });
         if (!picture || changed || quiet < after) { picture = print; quiet = t; }
       }
       if (t >= deadline) return finish(null);
@@ -178,8 +193,15 @@ function watch() {
     if (cam.stopped || cam.state === "lost" || opening.has(cam.key)) continue;
     const n = frames(cam), t = now(), was = cam.seen;
     if (cam.track.readyState !== "live") { set(cam, "lost"); continue; }
-    if (n && n === was.n) { if (t - was.t > (document.hidden ? 15000 : 5000)) { if (cam.state !== "frozen") cam.stuck = n; set(cam, "frozen"); } continue; }
-    if (cam.stuck && n && n - cam.stuck < 3) { cam.seen = { ...was, n, t }; continue; }          // a single picture that trickles in is not a camera that works again
+    if (n && n === was.n) {
+      const quiet = t - was.t;
+      if (quiet > (document.hidden ? 15000 : 5000)) { if (cam.state !== "frozen") cam.stuck = n; set(cam, "frozen"); }
+      // It may be the video that stands still and not the camera: WebKit now and then leaves one on its first picture for good. So read the camera through
+      // a new one before anybody is told to unplug it, and again every ten seconds.
+      if (!document.hidden && quiet > 3000 && !(t - cam.renewed < 10000)) { cam.renewed = t; cam.stuck = n; read(cam).catch(() => {}); }
+      continue;
+    }
+    if (!goes(cam)) { cam.seen = { ...was, n }; continue; }
     cam.stuck = 0;
     cam.fps = n > was.n && t > was.t ? (n - was.n) / (t - was.t) * 1000 : null;
     const print = windows(cam.video); let lo = 255, hi = 0;
@@ -306,16 +328,15 @@ export const eyes = {
   on(what, fn) { listeners[what].add(fn); return () => listeners[what].delete(fn); },
 
   /** Something to show: a new video element playing this camera. */
-  video(key) { const cam = cams.get(key), el = element(cam ? cam.stream : null); el.setAttribute("aria-hidden", "true"); const play = () => el.play().catch(() => {}); play();
-    el.addEventListener("pause", () => { if (cam && !cam.stopped) setTimeout(() => { if (el.isConnected && el.paused) play(); }, 0); }); return el; },      // a video that changes its place in the page stops
+  video(key) { const cam = cams.get(key), el = element(cam ? cam.stream : null); el.setAttribute("aria-hidden", "true"); goOn(el, cam); el.play().catch(() => {}); return el; },
 
   /** One honest picture: {ok, blob, width, height, at: [earliest, latest] in ms since 1970, camera} or {ok: false, say}. */
   async still(key, { settle = 200, limit = document.hidden ? 12000 : 5000, quality = 0.9, wide = Infinity } = {}) {
     const cam = cams.get(key); if (!cam) return { ok: false, camera: key, say: "This camera is not on." };
     if (cam.track.readyState !== "live") { set(cam, "lost"); return { ok: false, camera: key, say: "This camera was unplugged." }; }
-    const asked = now(), v = cam.video, canvas = document.createElement("canvas");
+    const asked = now(), canvas = document.createElement("canvas");
     const frame = await nextFrame(cam, asked + settle, asked + limit, () => {
-      const share = Math.min(1, wide / v.videoWidth); canvas.width = Math.round(v.videoWidth * share); canvas.height = Math.round(v.videoHeight * share);
+      const v = cam.video, share = Math.min(1, wide / v.videoWidth); canvas.width = Math.round(v.videoWidth * share); canvas.height = Math.round(v.videoHeight * share);
       canvas.getContext("2d").drawImage(v, 0, 0, canvas.width, canvas.height);
     });
     if (!frame) return { ok: false, camera: key, say: "This camera has stopped sending pictures. Unplug it and plug it in again." };
