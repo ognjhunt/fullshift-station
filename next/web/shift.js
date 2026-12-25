@@ -21,21 +21,21 @@ const said = error => error.told ? error.message : (report(error), "Something we
 const NOTHING = ["dark", "covered", "other"];
 const seeing = () => fixedRoles(page.state).filter(role => eyes.has(role) && eyes.get(role).state === "on" && !NOTHING.includes(shift.hidden[role]));
 
-let going = null, asking = false, tried = 0;
+let going = null, asking = false, tried = 0, blindSince = null;       // from when on no camera showed the work. The next look tells it, however short it was
 
 /** Begin or end, as things are now. Called whenever anything changed. */
 async function check() {
   const state = page.state, other = state && state.watch && state.watch.tab !== tab;
   const able = state && state.station && state.step === "watch" && !other && fixedRoles(state).some(role => eyes.has(role));
   const key = able ? JSON.stringify([state.home, state.fullshift.setup.number, rolesOf(state)]) : "";
-  if (going && going.key !== key) { going.stop(); going = null; }
+  if (going && going.key !== key) { going.stop(); going = null; if (!able) blindSince = blindSince || new Date().toISOString(); }
   if (!able) {
     if (state && state.step === "watch" && !other && Date.now() - tried > 15000) { tried = Date.now(); turnOnQuietly(); }
     return tell({ phase: other ? "elsewhere" : "off", hidden: {}, blind: false });
   }
   if (going || asking) return;
   asking = true;
-  try { if ((await call("watch.look", { tab })).mine) going = begin(key, page.state); else tell({ phase: "elsewhere" }); }
+  try { if ((await call("watch.look", { tab, since: blindSince })).mine) { blindSince = null; going = begin(key, page.state); } else tell({ phase: "elsewhere" }); }
   catch (error) { tell({ phase: "off", why: said(error) }); setTimeout(check, 10000); } finally { asking = false; }
 }
 onState(check); eyes.on("change", check);
@@ -61,7 +61,8 @@ function begin(key, state) {
     onlost() { const one = run; run = null; turn += 1; tell({ phase: "waiting" }); if (one) lose(one, "The computer was asleep in the middle of it."); },
     ontick({ phase, blind }) {
       const t = Date.now(); if (blind !== shift.blind) tell({ blind });
-      if (!blind && t - told > 10000) { told = t; call("watch.look", { tab }).then(({ mine }) => { if (!mine) check(); }, () => {}); }
+      if (blind) blindSince = blindSince || new Date(t).toISOString();
+      else if (blindSince || t - told > 10000) { told = t; call("watch.look", { tab, since: blindSince }).then(({ mine }) => { if (!mine) check(); }, () => {}); blindSince = null; }
       if (phase === "waiting" && !busy && t - seen > (Object.keys(shift.hidden).length ? 4000 : 20000)) { seen = t; busy = true; take().then(look).catch(report).finally(() => { busy = false; }); }
     } });
   tell({ phase: "waiting", hidden: {}, why: "", blind: false });

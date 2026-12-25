@@ -236,6 +236,8 @@ def look(station, body):
     """This window really looked at the work in the last seconds. One window watches; another takes over once it is gone.
 
     It counts the clock on the wall, because a sleeping computer stops every other one.
+
+    `since`: from then until now no camera showed the work, so nobody watched, however short that was.
     """
     tab, memory = str(body.get("tab") or ""), station.memory
     with lock(station.home):
@@ -243,6 +245,8 @@ def look(station, body):
         going = bool(last and time.time() - last["last"] < LOST)
         if going and last["tab"] != tab and alive(last["tab"]):
             return {"mine": False}
+        if last and last["tab"] == tab and when(body.get("since")):            # when another window watched meanwhile, that one saw it
+            lost(station, moment(body["since"]))
         if not going or last["tab"] != tab:
             for one in everything(station):        # what another window left in the middle
                 if one["kind"] == "work" and one["state"] == "running" and one.get("tab") != tab:

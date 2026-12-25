@@ -334,6 +334,26 @@ class Watched(Bench):
         self.assertEqual(self.told("two"), [(100, 610), (650, 3660)])
         self.assertEqual(self.told("two"), [], "each of them is told once")
 
+    def test_no_camera_showed_the_work(self):
+        """The window says since when, with its next look. It is told however short it was, and also when the next job began before that look arrived."""
+        at = lambda seconds: runs.stamp(self.clock.began + seconds)                   # noqa: E731
+        self.watch(10)                                                               # until 20
+        self.clock.at += 15
+        self.do("watch.look", tab="one", since=at(23))
+        self.assertEqual(self.told(), [(20, 35)])
+        self.clock.at += 15
+        run = self.do("run.start", kind="work", tab="one")["run"]
+        self.do("watch.look", tab="one", since=at(40))
+        self.do("run.finish", run=run)
+        self.send()
+        self.assertEqual([(one["from"], one["to"]) for one in self.fullshift.jobs[max(self.fullshift.jobs)]["unwatched"]], [(at(40), at(50))])
+        self.clock.at += 60
+        self.watch(0, "two")
+        self.assertEqual(self.told("two"), [(50, 110)])
+        self.do("page.bye", tab="two")
+        self.do("watch.look", tab="one", since=at(60))
+        self.assertEqual(self.told(), [], "the other window watched meanwhile")
+
     def test_the_first_day(self):
         (self.station.home / "runs" / ".watched").unlink()
         self.station.memory.clear()

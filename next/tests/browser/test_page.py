@@ -462,8 +462,11 @@ class OneCamera(Browser):
             page.wait_for_timeout(3000)
             self.work("start")
             self.until(lambda: len(self.fullshift.jobs) > had, say="the next job was not seen")
+        self.told(blind, back)
+
+    def told(self, began, ended):
         times = [(when(one["from"]).timestamp(), when(one["to"]).timestamp()) for job in self.fullshift.jobs.values() for one in job.get("unwatched", [])]
-        self.assertTrue([one for one in times if one[0] <= blind + 1 and one[1] >= back - 1], (blind, back, times))
+        self.assertTrue([one for one in times if one[0] <= began + 1 and one[1] >= ended - 1], (began, ended, times))
 
     def test_it_is_stuck(self):
         self.nobody("frozen", "is stuck on one picture")
@@ -473,6 +476,30 @@ class OneCamera(Browser):
 
     def test_something_is_in_front_of_it(self):
         self.nobody("covered", "is covered")
+
+    def test_it_is_back_soon(self):
+        """Stuck, and then pulled out, each time for less than the 40 seconds. A whole job fits into that, and here nothing shows afterwards that there was one."""
+        self.prepared(cameras=[("main", "dev-a")])
+        page = self.open()
+        self.reads("Waiting for the next job", "h2")
+        self.bench("bench.unplug('dev-b');")                                                            # the only other one with this name, or it would take its place
+        page.wait_for_timeout(2500)
+        blind = []
+        for gone, back in (("bench.frozen.add('dev-a');", "bench.frozen.delete('dev-a');"), ("bench.unplug('dev-a');", "bench.plug('dev-a');")):
+            self.bench(gone)
+            self.reads("Nobody is watching", "h2")
+            began = time.time()
+            self.work()
+            self.bench("bench.scene = 'start';")
+            blind.append((began, time.time()))
+            self.bench(back)
+            self.reads("Waiting for the next job", "h2")
+            page.wait_for_timeout(2500)
+        had = len(self.fullshift.jobs)
+        self.work()
+        self.until(lambda: len(self.fullshift.jobs) > had, say="the next job was not seen")
+        for began, ended in blind:
+            self.told(began, ended)
 
 
 class Cameras(Browser):
