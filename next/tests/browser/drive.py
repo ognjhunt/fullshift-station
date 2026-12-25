@@ -62,6 +62,13 @@ def browser():
     return _browser
 
 
+# What the page knows of each camera, for a test that failed on a computer nobody can look at.
+CAMERAS = """import('/eyes.js').then(({ eyes }) => JSON.stringify(eyes.keys().map(key => {
+  const { state, fps, stuck, streak, noisy, clean, given, seen, video } = eyes.get(key), now = performance.now();
+  return { key, state, fps: fps && Math.round(fps), stuck, streak, noisy, clean, given, counted: video.getVideoPlaybackQuality().totalVideoFrames, n: seen.n, looked: Math.round(now - seen.t), changed: Math.round(now - seen.changed) };
+}))).catch(String)"""
+
+
 @unittest.skipUnless(sync_playwright, "Playwright is not installed")
 class Browser(Bench):
     """`self.open()` gives a page on this test's own station. `self.page` is Playwright's page."""
@@ -181,7 +188,7 @@ class Browser(Bench):
             if what():
                 return
             self.page.wait_for_timeout(200)
-        self.fail(f"{say}. The page says: {self.page.locator('main').inner_text()[:400]!r}")
+        self.fail(f"{say}. The page says: {self.page.locator('main').inner_text()[:400]!r}. The cameras: {self.page.evaluate(CAMERAS)}")
 
     def shot(self, name):
         """A picture of the page, for a person to look at, when STATION_SHOTS names a folder."""
