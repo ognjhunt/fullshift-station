@@ -293,6 +293,9 @@ function flipped(pic) {
 /** Enough patches say the same. Close to where it was, fewer are enough: hundreds of pairs of unrelated pictures never gave more than ten there. */
 const good = (found, w, h) => found.votes >= 12 && found.votes > (far(found.T, w, h) < 16 ? 0.1 : 0.2) * found.of;
 
+/** Too few say the same to be sure, but it is worth a guess: a camera that was knocked can move like that. Close to where it was, one patch is enough; for a longer way, a tenth of them. */
+const maybe = (found, w, h) => !found.mirrored && Math.abs(turnedBy(found.T)) < 60 && Math.abs(Math.log(zoomedBy(found.T))) < 0.45 && found.votes > (far(found.T, w, h) < 60 ? 0 : 0.1) * found.of;
+
 /** What only the first of two motions explains: patches that are where it says, and that the second still has in the picture, but not there. An edge along the
  *  way a camera went fits itself before and after, and so does a row of equal things: they speak for neither. */
 function only(one, two, w, h) {
@@ -430,7 +433,7 @@ function measured(found, before, now) {
  *  sharp     1 is as sharp as the trusted one; light: how many times brighter; grain: its own sparkle; white: the share that is only white
  *  smudge    a box where the picture went soft while the rest stayed sharp
  *  new       boxes that look different, in shares of the trusted picture, and `differs`, the share of the picture they are; `came`: only where something came
- *  motion    the eight numbers put() takes, for drawing one picture over the other */
+ *  motion    the eight numbers put() takes, for drawing one picture over the other; `guess`: the same, when too little is found again to be sure of it */
 export function compare(before, now, { from, table = true } = {}) {
   before = prepare(before); now = prepare(now);
   const { w, h } = before, found = motion(before, now, from), px = far(found.T, w, h), out = { view: "unsure", sure: 0, size: now.size, was: before.size, grain: round(now.grain), white: round(now.white, 3), bright: now.bright };
@@ -440,6 +443,7 @@ export function compare(before, now, { from, table = true } = {}) {
     if (now.lightest < 24) out.view = "dark"; else if (like > 0.8 && sharpAll(now) < 0.35 * sharpAll(before)) out.view = "blurred";
     else if (left < 0.3 * had) out.view = "covered"; else if (found.votes < 7 && like < 0.75) out.view = "other";
     if (out.view === "blurred") out.sharp = round(sharpAll(now) / sharpAll(before));
+    if (like > 0.75 && now.bright < 0.7 * before.bright) out.guess = STAY; else if (maybe(found, w, h)) out.guess = found.T;          // much darker, and light and dark lie as before: it is the same place
     return out;
   }
   out.sure = round(clamp(0.55 + found.votes / 80 + found.votes / found.of / 2, 0, 1)); out.motion = found.T.map(v => +v.toPrecision(7));
@@ -467,13 +471,18 @@ function kept(T, boxes, before, now) {
 
 /** `start` and `end` are the practice run's pictures from before and after it: what differs between them is where the work happens. `now` is from
  *  a later job of the same camera. It does not matter that the camera moved, only what it shows. Said only when it is certain; "" is all right.
- *  → "" | "dark" | "blurred" | "covered" | "other" | "outside" */
+ *  "outside": a part of the work is out of the picture. "other": none of it is left in it. Only "unsure" is a doubt: nothing speaks for the work being in it.
+ *  → "" | "dark" | "blurred" | "covered" | "other" | "outside" | "unsure" */
 export function hides(start, end, now) {
   start = prepare(start); end = prepare(end); now = prepare(now);
-  let from = end, seen = compare(end, now, { table: false });
-  if (!seen.motion) { const other = compare(start, now, { table: false }); if (other.motion || other.view === "unsure") { from = start; seen = other; } }     // an unfinished one can look more like before
-  if (!seen.motion) return seen.view === "unsure" ? "" : seen.view;
-  if (seen.view === "mirrored") return "";
   end.work = end.work || (compare(start, end).new || []).map(one => one.box);
-  return kept(seen.motion, end.work, from, now) < INSIDE ? "outside" : "";
+  const left = (T, before) => kept(T, end.work, before, now);
+  let from = end, seen = compare(end, now, { table: false }), some = seen.guess && left(seen.guess, end);
+  if (!seen.motion) {                                                     // an unfinished one can look more like before
+    const other = compare(start, now, { table: false }); some = some || other.guess && left(other.guess, start);
+    if (other.motion || other.view === "unsure") { from = start; seen = other; }
+  }
+  if (!seen.motion) return seen.view !== "unsure" ? seen.view : some ? "" : "unsure";
+  if (seen.view === "mirrored") return "";
+  const share = left(seen.motion, from); return share >= INSIDE ? "" : share ? "outside" : "other";
 }

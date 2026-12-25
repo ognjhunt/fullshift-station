@@ -5,7 +5,7 @@
   const devices = [
     { id: "dev-a", label: "Work Camera (1234:5678)", view: "above" }, { id: "dev-b", label: "Work Camera (1234:5678)", view: "side" },
     { id: "dev-c", label: "Small USB Camera (1908:2310)", view: "robot" }, { id: "dev-f", label: "FaceTime HD Camera (05ac:8514)", view: "me" }];
-  const bench = window.bench = { scene: "start", moving: false, wait: 80, hangs: {}, plugged: new Set(devices.map(d => d.id)), allowed: "prompt", asked: 0, opened: [], frozen: new Set(), dark: new Set(), covered: new Set(), shift: {}, fan: false };
+  const bench = window.bench = { scene: "start", moving: false, wait: 80, hangs: {}, plugged: new Set(devices.map(d => d.id)), allowed: "prompt", asked: 0, opened: [], frozen: new Set(), dark: new Set(), covered: new Set(), away: new Set(), shift: {}, fan: false };
   const live = {};
 
   /** Where each cube is, from above and from the side: spread out, in one tower, or with one left over or fallen off. */
@@ -17,9 +17,9 @@
   });
 
   function draw(g, view, id) {
-    const t = performance.now() / 1000, [dx, dy] = bench.shift[id] || [0, 0], side = view !== "above";
+    const t = performance.now() / 1000, [dx, dy] = bench.away.has(id) ? [0, -580] : bench.shift[id] || [0, 0], side = view !== "above";          // turned right away: no cube is left in its picture
     g.setTransform(1, 0, 0, 1, dx, dy);
-    g.fillStyle = "#8d8a82"; g.fillRect(-300, -300, 1900, 1400);
+    g.fillStyle = "#8d8a82"; g.fillRect(-1280, -720, 3840, 2160);
     if (view === "me") { g.fillStyle = "#d9b99b"; g.beginPath(); g.arc(640, 330, 150, 0, 7); g.fill(); }
     else {
       g.fillStyle = "#cfc9ba"; if (side) g.fillRect(-300, 660, 1900, 400); else g.fillRect(120, 80, 1040, 560);

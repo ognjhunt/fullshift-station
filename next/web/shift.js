@@ -49,7 +49,7 @@ onState(check); eyes.on("change", check);
 
 function begin(key, state) {
   const { longest_pause_s, practice, mistake } = state.fullshift.setup, awake = stayAwake();
-  let run = null, turn = 0, told = Date.now(), seen = 0, busy = false;
+  let run = null, turn = 0, told = Date.now(), seen = 0, busy = false, unsure = {};          // {role: how many looks in a row were not sure that it still shows this place}
 
   // Waiting too short shows one job as two, and everybody sees that. Waiting too long melts two jobs into one, and nobody sees that. So rather a little too short.
   const watching = watch({ roles: seeing, still: Math.min(90, Math.max(4, longest_pause_s * 1.6)),
@@ -58,7 +58,7 @@ function begin(key, state) {
       const mine = ++turn, ended = new Date(watching.quiet).toISOString(), after = await take();
       if (mine !== turn || !run) return;                                   // it went on before the photos were there: still the same job
       const one = run, during = watching.during; run = null;
-      watching.again(after); tell({ phase: "waiting" });                   // these photos are what the next one begins with
+      watching.again(after); seen = Date.now(); tell({ phase: "waiting" });                   // these photos are what the next one begins with, and a look too
       try {
         one.add("during", during); one.add("after", after).catch(() => {}); await look(after).catch(report);
         await one.finish({ ended, unseen: rolesOf(page.state).filter(role => !eyes.has(role) || eyes.get(role).state !== "on" || shift.hidden[role]) });          // every camera the page complains about
@@ -71,22 +71,27 @@ function begin(key, state) {
       const t = Date.now(); if (blind !== shift.blind) tell({ blind });
       if (blind) blindSince = blindSince || new Date(t).toISOString();
       else if (blindSince || t - told > 10000) { told = t; here().then(mine => { if (!mine) check(); }, () => {}); }
-      if (phase === "waiting" && !busy && t - seen > (Object.keys(shift.hidden).length ? 4000 : 20000)) { seen = t; busy = true; take().then(look).catch(report).finally(() => { busy = false; }); }
+      // Also in the middle of a movement that no camera sees any more, or nobody would notice its end.
+      if ((phase === "waiting" || blind) && !busy && t - seen > (Object.keys({ ...shift.hidden, ...unsure }).length ? 4000 : 20000)) { seen = t; busy = true; take().then(look).catch(report).finally(() => { busy = false; }); }
     } });
   tell({ phase: "waiting", hidden: {}, why: "", blind: false });
 
   /** This job is not sent. The program remembers since when, and the next job tells it. */
   async function lose(one, why) { const { kept } = await one.drop().catch(() => ({})); if (!kept) tell({ unsaved: why }); }
 
-  /** Does each camera that stands still show the whole job? */
+  /** Does each camera that stands still show the whole job? One look that is not sure changes nothing: somebody may stand in front of it. The third in a row says that it shows something else. */
   async function look(pictures) {
-    const hidden = {};
+    if (!pictures.length) return;                                          // none came, so this was no look
+    const hidden = {}, again = {};
     for (const one of pictures) {
       const of = (list, when) => list.filter(photo => photo.when === when && photo.camera === one.camera).pop();
       const start = of(practice, "before") || of(mistake, "after"), end = of(practice, "after");
       if (!start || !end || !fixedRoles(page.state).includes(one.camera)) continue;
-      const why = hides(await known(start.path), await known(end.path), one.canvas); if (why) hidden[one.camera] = why;
+      let why = hides(await known(start.path), await known(end.path), one.canvas);
+      if (why === "unsure") { again[one.camera] = (unsure[one.camera] || 0) + 1; why = again[one.camera] > 2 ? "other" : shift.hidden[one.camera]; }
+      if (why) hidden[one.camera] = why;
     }
+    unsure = again;
     if (going && going.key === key) tell({ hidden });
   }
 
