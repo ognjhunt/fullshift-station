@@ -17,6 +17,7 @@ except ImportError:
     sync_playwright = None
 
 HERE = Path(__file__).resolve().parent
+ENGINE = os.environ.get("STATION_BROWSER")                        # firefox or webkit instead of chromium
 COLOURS = [(0xc4, 0x26, 0x22), (0xee, 0x74, 0x18), (0xf6, 0xc8, 0x26), (0x2a, 0x8e, 0x48), (0x20, 0x54, 0xbc), (0x76, 0x3e, 0xa0)]
 
 
@@ -50,8 +51,10 @@ def browser():
         play = sync_playwright().start()
         atexit.register(play.stop)
         try:
-            _browser = play.chromium.launch()
+            _browser = getattr(play, ENGINE or "chromium").launch()
         except Exception:
+            if ENGINE:                             # somebody asked for this one, so passing without it would be a lie
+                raise
             found = sorted(glob.glob(os.path.expanduser("~/Library/Caches/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell")))
             if not found:
                 raise unittest.SkipTest("This Playwright has no browser here. Run: python -m playwright install chromium") from None

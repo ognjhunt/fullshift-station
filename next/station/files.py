@@ -31,7 +31,8 @@ def when(text):
     try:
         text = str(text).strip()
         value = datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text)
-        return value.astimezone() if len(text) > 10 else None
+        value = value.astimezone()
+        return value if len(text) > 10 and value.year >= 1900 else None      # an older one is from a damaged file. 1970 is "since ever" here
     except (TypeError, ValueError, OverflowError, OSError):         # the last two for a year that this computer cannot count to
         return None
 
