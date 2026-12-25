@@ -149,6 +149,36 @@ class FirstDay(Browser):
         self.tap("Take the photos again")
         self.reads("Do the job once")
 
+    def test_somebody_looks_at_the_work_after_the_practice_run(self):
+        """The robot's longest stop decides how long the shift waits. The time until a person comes to look at finished work is no stop of the robot's."""
+        self.do("camera.use", cameras=[{"role": role, "device": device, "label": "Work Camera"} for role, device in (("above", "dev-a"), ("side", "dev-b"))])
+        self.job()
+        page = self.open()
+        self.reads("Do the job once")
+        page.locator(".views video").nth(1).wait_for()
+        self.work("one left")
+        self.reads("Is this one finished?")                    # the robot itself stops with the work half done, long enough for the question
+        self.bench("bench.moving = true;")
+        self.reads("Watching.")
+        page.wait_for_timeout(1000)
+        self.bench("bench.moving = false; bench.scene = 'done';")
+        self.reads("Is this one finished?")
+        page.wait_for_timeout(8000)
+        for stands in ("done", "fallen"):                      # somebody walks past. Then somebody stands in the picture for a while, so that it looks different
+            self.bench(f"bench.moving = true; bench.scene = {stands!r};")
+            self.reads("Watching.")
+            self.bench("bench.moving = false;")
+            self.reads("Is this one finished?")
+        self.bench("bench.moving = true; bench.scene = 'done';")
+        self.reads("Watching.")
+        self.bench("bench.moving = false;")
+        self.reads("Is this one finished?")
+        self.tap("Yes, it is finished")
+        self.reads("Now make a mistake")
+        pause = self.look("fullshift")["setup"]["longest_pause_s"]
+        self.assertGreater(pause, 3.9, "the robot's own stop counts, also a long one")
+        self.assertLess(pause, 7.9, "the time until somebody came to look does not")
+
     def test_something_else_keeps_moving(self):
         self.do("camera.use", cameras=[{"role": "side", "device": "dev-b", "label": "Work Camera"}])
         self.job()

@@ -30,7 +30,7 @@ export async function take() {
  */
 export function watch({ roles, still = 4, start = 0.004, onstart = () => {}, onstill = () => {}, onagain = () => {}, onlost = () => {}, ontick = () => {} }) {
   let last = {}, level = 0, phase = "waiting", hot = 0, quietSince = performance.now(), began = 0, before = [], beforeAt = -1e9, taking = false;
-  let pauses = [], during = [], duringAt = 0, noise = {}, over = false, looked = Date.now(), calm = {};
+  let pauses = [], during = [], duringAt = 0, noise = {}, over = false, looked = Date.now(), calm = {}, stops = [];
   const clock = new Worker("/clock.js"), since = t => (performance.now() - t) / 1000;
 
   /** The newest pictures from while nothing moves. They are ready when something begins to. */
@@ -66,7 +66,7 @@ export function watch({ roles, still = 4, start = 0.004, onstart = () => {}, ons
     if (blind) { quietSince = t; return ontick({ phase, blind, seconds: began ? since(began) : 0 }); }           // no picture is not a still picture
     hot = moving ? Math.min(hot + 1, 4) : Math.max(hot - 1, 0);
     if (phase === "waiting") {
-      if (hot >= 2) { phase = "moving"; began = t - 500; quietSince = t; pauses = []; during = []; duringAt = t; onstart(before); }
+      if (hot >= 2) { phase = "moving"; began = t - 500; quietSince = t; pauses = []; stops = []; during = []; duringAt = t; onstart(before); }
       else if (!moving && t - quietSince > 900 && t - beforeAt > 2500) keepBefore();
       if (moving) quietSince = t;
     } else if (moving) {
@@ -74,7 +74,12 @@ export function watch({ roles, still = 4, start = 0.004, onstart = () => {}, ons
       if (phase === "still") { phase = "moving"; onagain(); }
       quietSince = t;
       if (t - duringAt > (during.length ? 2000 + during.length * 1500 : 600)) keepDuring();
-    } else if (phase === "moving" && t - quietSince > still * 1000) { phase = "still"; onstill(); }
+    } else if (phase === "moving" && t - quietSince > still * 1000) {
+      // It looks as it did at an earlier stop: whoever moved since then changed nothing, like a person who came to look. The time until they came was no pause of the robot's.
+      const as = stops.find(one => roles().every(role => one.looks[role] && last[role] && moved(one.looks[role], last[role], 11) - Math.min(noise[role] * 1.6, 0.012) <= start));
+      if (as) { pauses.length = as.pauses; quietSince = as.since; } else stops.push({ looks: { ...last }, pauses: pauses.length, since: quietSince });
+      phase = "still"; onstill();
+    }
     if (!over) ontick({ phase, blind, seconds: began ? since(began) : 0 });                  // asking for a picture can be what finds out that the camera is gone, and then the watching has ended
   };
 

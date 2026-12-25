@@ -21,7 +21,7 @@ screen("cameras", {
         h("p.small", {}, "An example, drawn by a computer. One camera is enough to start."))));
 
     const start = async () => {
-      put(root, h("div.words", {}, headline("Choose Allow."), h("p.lead", {}, "Your browser asks whether this page may use the cameras. Only photos of the work are kept.")));
+      put(root, h("div.words", {}, headline("Choose Allow."), h("p.lead", {}, "Your browser asks whether this page may use the cameras. Station takes photos whenever something moves in the picture, also when somebody walks by, and sends them to Fullshift.")));
       try { list = await mine(eyes.ask()); } catch (error) { return gone || failed(error); }
       for (const one of list) for (const [role, part] of Object.entries(saved)) if (part.source.device === one.id) chosen[one.id] = role;
       const work = list.filter(one => !one.personal || chosen[one.id] || list.every(other => other.personal));
