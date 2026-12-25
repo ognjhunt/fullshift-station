@@ -618,7 +618,8 @@ class Cameras(Browser):
         api.call("station.open", None, {"path": str(other)})
         self.reads("What should it do?")
         self.until(lambda: self.on() == "0,0,1,0", say="the cameras of the station before are still on")
-        self.assertEqual(self.page.evaluate("import('/eyes.js').then(({ eyes }) => eyes.get('side').device)"), "dev-c")
+        side = "import('/eyes.js').then(({ eyes }) => eyes.has('side') && eyes.get('side').device)"          # the camera is open a moment before its first picture is there
+        self.until(lambda: self.page.evaluate(side) == "dev-c", say="the side camera is not the one of this station")
 
 
 class Door(Browser):
