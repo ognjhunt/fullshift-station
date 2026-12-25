@@ -46,3 +46,4 @@ You are done when the station page says **Ready for work**.
 - [Camera review](CAMERAS.md), a stricter way for integrators who export measured camera poses.
 - [What your agent reads](SKILL.md).
 - [What has been tried, and what has not](TRIED.md). This is early: one real bench, recordings of other real robots and simulated stations, with agents from two makers.
+- [The next Station](next/README.md), a smaller one we are trying out. It does not work with the public website yet.

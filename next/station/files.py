@@ -1,0 +1,240 @@
+"""Small safe file helpers. A power cut or a second program must never leave half a file behind."""
+import json
+import os
+import re
+import sys
+import tempfile
+import threading
+import time
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+PICTURES = {".jpg": b"\xff\xd8\xff", ".jpeg": b"\xff\xd8\xff", ".png": b"\x89PNG\r\n\x1a\n", ".webp": b"RIFF"}
+
+
+class Trouble(ValueError):
+    """Something the person can act on. The message is shown to them as it is."""
+
+
+def now():
+    """The time here, with its offset, to the second."""
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def utc():
+    return datetime.now(timezone.utc)
+
+
+def when(text):
+    """A saved time as an aware datetime, or None. A trailing Z is read on every Python."""
+    try:
+        text = str(text).strip()
+        value = datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text)
+        return value.astimezone() if len(text) > 10 else None
+    except (TypeError, ValueError, OverflowError, OSError):         # the last two for a year that this computer cannot count to
+        return None
+
+
+def replace(source, target):
+    """os.replace, tried again for a moment on Windows, where a reader or a virus scanner can hold the old file."""
+    for wait in (0.02, 0.05, 0.1, 0.2, 0.4, None):
+        try:
+            return os.replace(source, target)
+        except PermissionError:
+            if wait is None or sys.platform != "win32":
+                raise
+            time.sleep(wait)
+
+
+def write_bytes(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, name = tempfile.mkstemp(dir=str(path.parent), prefix=".new-")
+    try:
+        with os.fdopen(handle, "wb") as file:
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+        replace(name, str(path))
+    except BaseException:
+        try:
+            os.unlink(name)
+        except OSError:
+            pass
+        raise
+
+
+def write_json(path, value, private=False):
+    write_bytes(path, (json.dumps(value, indent=1, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8"))
+    if not private:                                # mkstemp makes private files; ordinary station files are ordinary files
+        try:
+            os.chmod(str(path), 0o644)
+        except OSError:
+            pass
+
+
+def _whole(text):
+    if len(text) > 300:                            # Python before 3.11 would stand still for minutes over a number with a million digits
+        raise ValueError("no number is that long")
+    return int(text)
+
+
+def _never(text):
+    raise ValueError(f"{text} is not JSON")        # Python reads and writes NaN and Infinity; a browser refuses the whole page's state for one of them
+
+
+def load(text):
+    """json.loads for a file that may come from anywhere: whatever is wrong with it is a ValueError."""
+    try:
+        return json.loads(text, parse_int=_whole, parse_constant=_never)
+    except RecursionError:
+        raise ValueError("nested too deeply") from None
+
+
+def read_json(path, otherwise=None):
+    """The value, or `otherwise` when the file is missing or damaged."""
+    try:
+        return load(Path(path).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return otherwise
+
+
+def add_line(path, value):
+    """One JSON object on a line of its own. Appending keeps everything that was there."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = json.dumps(value, ensure_ascii=False, allow_nan=False) + "\n"
+    cut_short = False
+    try:
+        with path.open("rb") as file:
+            file.seek(-1, os.SEEK_END)
+            cut_short = file.read(1) != b"\n"      # a power cut in the middle of the last line
+    except OSError:
+        pass
+    with path.open("a", encoding="utf-8", newline="\n") as file:
+        file.write(("\n" if cut_short else "") + data)
+
+
+def read_lines(path, last=None):
+    """The objects of a .jsonl file, oldest first, skipping a damaged line."""
+    out = []
+    try:
+        with Path(path).open(encoding="utf-8", errors="replace") as file:
+            for line in file:
+                try:
+                    value = load(line)
+                except ValueError:
+                    continue
+                if isinstance(value, dict):
+                    out.append(value)
+    except OSError:
+        return []
+    return out[-last:] if last else out
+
+
+_threads = {}
+_guard = threading.Lock()
+
+
+@contextmanager
+def lock(folder, seconds=10.0):
+    """One writer at a time for a station folder, across threads and across programs."""
+    folder = Path(folder).resolve()
+    with _guard:
+        mine = _threads.setdefault(str(folder), [threading.RLock(), 0, None])
+    if not mine[0].acquire(timeout=seconds):
+        raise Trouble("Station is busy with something else. Try again in a moment.")
+    try:
+        if mine[1] == 0:
+            mine[2] = hold(folder / ".station.lock", seconds)
+        mine[1] += 1
+        try:
+            yield
+        finally:
+            mine[1] -= 1
+            if mine[1] == 0:
+                let_go(mine[2])
+                mine[2] = None
+    finally:
+        mine[0].release()
+
+
+def hold(path, seconds):
+    """Keep this file for one program, until let_go() or the end of the program."""
+    until = time.monotonic() + seconds
+    file = path.open("a+b")
+    while True:
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+                file.seek(0)
+                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return file
+        except OSError:
+            if time.monotonic() > until:
+                file.close()
+                raise Trouble("Another program is writing to this station. Try again in a moment.")
+            time.sleep(0.03)
+
+
+def let_go(file):
+    if file is None:
+        return
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+            file.seek(0)
+            msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+    except OSError:
+        pass
+    file.close()
+
+
+def slug(text, otherwise="station"):
+    return re.sub(r"[^a-z0-9]+", "-", str(text).lower()).strip("-")[:48].strip("-") or otherwise
+
+
+def fresh(path):
+    """The path itself, or the same name with -2, -3 … when it is taken."""
+    path = Path(path)
+    choice, count = path, 1
+    while choice.exists():
+        count += 1
+        choice = path.with_name(f"{path.stem}-{count}{path.suffix}")
+    return choice
+
+
+def inside(folder, name):
+    """A path inside the folder, whatever `name` says. Refuses anything that would step out of it."""
+    folder = Path(folder).resolve()
+    if not name or "\x00" in str(name):
+        raise Trouble("That file is not part of this station.")
+    path = (folder / str(name)).resolve()
+    if path == folder or folder not in path.parents:
+        raise Trouble("That file is not part of this station.")
+    return path
+
+
+def picture_in(folder, name):
+    """The picture of that name inside this folder, or None. A folder from elsewhere can name whatever it likes."""
+    try:
+        path = inside(folder, name)
+        with path.open("rb") as file:
+            return path if is_picture(file.read(12)) else None
+    except (Trouble, OSError, RuntimeError):       # the last one is a link that leads to itself
+        return None
+
+
+def is_picture(data, suffix=None):
+    """The kind of picture these bytes are, from the bytes themselves: '.jpg', '.png', '.webp' or None."""
+    if data[:3] == PICTURES[".jpg"]:
+        return ".jpg"
+    if data[:8] == PICTURES[".png"]:
+        return ".png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    return None

@@ -1,0 +1,91 @@
+/* The watching. It goes on behind every screen once Fullshift has passed the example photos: something moves, it stops, the photos are taken
+ * and sent, and the next job may begin. Nobody is asked anything, and nothing has to come from the robot. */
+import { eyes } from "./eyes.js";
+import { call, onState, page, report, tab } from "./page.js";
+import { Recording } from "./runs.js";
+import { hides, prepare } from "./sight.js";
+import { file } from "./ui.js";
+import { fixedRoles, rolesOf, stayAwake, turnOnQuietly } from "./views.js";
+import { take, watch } from "./watch.js";
+
+/** What the page shows of it. `phase`: "off", "elsewhere" (another window watches), "waiting" or "working". `hidden`: {role: why} of cameras that do not show it all.
+ *  `why`: what keeps this window from watching. `unsaved`: why the last job was not kept, until the next one is. */
+export const shift = { phase: "off", since: 0, hidden: {}, why: "", unsaved: "" };
+const listeners = new Set();
+export const onShift = fn => { listeners.add(fn); return () => listeners.delete(fn); };
+const tell = more => { Object.assign(shift, more); for (const fn of [...listeners]) try { fn(); } catch (error) { report(error); } };
+
+const said = error => error.told ? error.message : (report(error), "Something went wrong on this page.");
+
+let going = null, asking = false, tried = 0;
+
+/** Begin or end, as things are now. Called whenever anything changed. */
+async function check() {
+  const state = page.state, other = state && state.watch && state.watch.tab !== tab;
+  const able = state && state.station && state.step === "watch" && !other && fixedRoles(state).some(role => eyes.has(role));
+  const key = able ? JSON.stringify([state.home, state.fullshift.setup.number, rolesOf(state)]) : "";
+  if (going && going.key !== key) { going.stop(); going = null; }
+  if (!able) {
+    if (state && state.step === "watch" && !other && Date.now() - tried > 15000) { tried = Date.now(); turnOnQuietly(); }
+    return tell({ phase: other ? "elsewhere" : "off", hidden: {} });
+  }
+  if (going || asking) return;
+  asking = true;
+  try { if ((await call("watch.look", { tab })).mine) going = begin(key, page.state); else tell({ phase: "elsewhere" }); }
+  catch (error) { tell({ phase: "off", why: said(error) }); setTimeout(check, 10000); } finally { asking = false; }
+}
+onState(check); eyes.on("change", check);
+
+function begin(key, state) {
+  const { longest_pause_s, practice, mistake } = state.fullshift.setup, awake = stayAwake();
+  let run = null, turn = 0, told = Date.now(), seen = 0, busy = false;
+
+  const watching = watch({ roles: () => fixedRoles(page.state), still: Math.min(90, Math.max(4, longest_pause_s * 1.6)),
+    onstart(before) { run = new Recording("work"); run.start(before).catch(() => {}); tell({ phase: "working", since: Date.now() }); },            // what went wrong here comes out at the end
+    async onstill() {
+      const mine = ++turn, ended = new Date(watching.quiet).toISOString(), after = await take();
+      if (mine !== turn || !run) return;                                   // it went on before the photos were there: still the same job
+      const one = run, during = watching.during; run = null;
+      watching.again(after); tell({ phase: "waiting" });                   // these photos are what the next one begins with
+      try {
+        one.add("during", during); one.add("after", after).catch(() => {}); await look(after).catch(report);
+        await one.finish({ ended, unseen: rolesOf(page.state).filter(role => !eyes.has(role) || eyes.get(role).state !== "on" || shift.hidden[role]) });          // every camera the page complains about
+        tell({ unsaved: "" });
+      } catch (error) { lose(one, said(error)); }
+    },
+    onagain() { turn += 1; },
+    onlost() { const one = run; run = null; turn += 1; tell({ phase: "waiting" }); if (one) lose(one, "The computer was asleep in the middle of it."); },
+    ontick({ phase, blind }) {
+      const t = Date.now();
+      if (!blind && t - told > 10000) { told = t; call("watch.look", { tab }).then(({ mine }) => { if (!mine) check(); }, () => {}); }
+      if (phase === "waiting" && !busy && t - seen > (Object.keys(shift.hidden).length ? 4000 : 20000)) { seen = t; busy = true; take().then(look).catch(report).finally(() => { busy = false; }); }
+    } });
+  tell({ phase: "waiting", hidden: {}, why: "" });
+
+  /** This job is not sent. The program remembers since when, and the next job tells it. */
+  async function lose(one, why) { const { kept } = await one.drop().catch(() => ({})); if (!kept) tell({ unsaved: why }); }
+
+  /** Does each camera that stands still show the whole job? */
+  async function look(pictures) {
+    const hidden = {};
+    for (const one of pictures) {
+      const of = (list, when) => list.filter(photo => photo.when === when && photo.camera === one.camera).pop();
+      const start = of(practice, "before") || of(mistake, "after"), end = of(practice, "after");
+      if (!start || !end || !fixedRoles(page.state).includes(one.camera)) continue;
+      const why = hides(await known(start.path), await known(end.path), one.canvas); if (why) hidden[one.camera] = why;
+    }
+    if (going && going.key === key) tell({ hidden });
+  }
+
+  return { key, stop() { watching.stop(); awake(); if (run) run.drop().catch(() => {}); run = null; turn += 1; } };
+}
+
+const ready = new Map();
+/** A practice photo, made ready for comparing once. */
+function known(path) {
+  if (!ready.has(path)) {
+    if (ready.size > 11) ready.delete(ready.keys().next().value);
+    ready.set(path, (async () => { const image = new Image(); image.src = file(path); await image.decode(); return prepare(image); })().catch(error => { ready.delete(path); throw error; }));
+  }
+  return ready.get(path);
+}
