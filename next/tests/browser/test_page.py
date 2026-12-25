@@ -626,6 +626,7 @@ class OneCamera(Browser):
             self.reads("Waiting for the next job", "h2")
             page.wait_for_timeout(2500)
             self.bench("bench.frozen.add('dev-a');")
+            page.get_by_role("alert").filter(has_text="is stuck on one picture").wait_for()              # before that it tries a new video, and a slow page sees nothing for a moment
             self.reads("Nobody is watching", "h2")
             began = time.time()
             self.work()
@@ -648,6 +649,7 @@ class OneCamera(Browser):
         self.reads("Waiting for the next job", "h2")
         page.wait_for_timeout(2500)
         self.bench("bench.frozen.add('dev-a');")
+        page.get_by_role("alert").filter(has_text="is stuck on one picture").wait_for()                  # before that it tries a new video, and a slow page sees nothing for a moment
         self.reads("Nobody is watching", "h2")
         began = time.time()
         self.work()
