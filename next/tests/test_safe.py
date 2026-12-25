@@ -77,6 +77,11 @@ class OtherPrograms(Served):
         app, base = self.serve()
         self.assertEqual(server.running(), base)
 
+    def test_the_start_asks_the_network_for_nothing(self):
+        """The library wants to know the name of this computer. On some Macs nobody answers that for half a minute."""
+        with mock.patch("socket.getfqdn", side_effect=AssertionError("it asked for a name")):
+            self.assertTrue(self.serve())
+
     def test_starts_at_the_same_moment_are_one_station(self):
         """Somebody presses the icon again and again. Two programs on one folder would count the same job twice."""
         programs = [subprocess.Popen([sys.executable, str(ROOT / "desktop.py"), "--serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for _ in range(3)]

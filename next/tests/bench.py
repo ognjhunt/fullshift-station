@@ -10,7 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -122,7 +122,7 @@ class Fullshift:
                     return self.connection.close()
                 self.reply(status, body)
             do_GET = do_PUT = do_POST = handle_one
-        web = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        web = server.Server(("127.0.0.1", 0), Handler)
         web.handle_error = lambda *words: None
         threading.Thread(target=web.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         test.addCleanup(web.server_close)

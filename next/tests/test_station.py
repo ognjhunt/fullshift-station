@@ -201,6 +201,20 @@ class Shift(Bench):
         self.send()
         self.assertEqual(self.look("today")["not finished"], 1)
 
+    def test_each_waiting_job_is_asked_for_in_its_turn(self):
+        """The oldest ones may wait for long. That does not hold up the answers to the others."""
+        self.fullshift.answer = "waiting"
+        for _ in range(12):
+            self.job_done()
+        self.send()
+        old = [self.fullshift.jobs[number] for number in range(1, 7)]
+        self.fullshift.answer = lambda job: "waiting" if job in old else "finished"
+        for _ in range(3):
+            self.fullshift.calls.clear()
+            self.send()
+            self.assertLessEqual(len([one for one in self.fullshift.calls if one[0] == "GET"]), 5, "only a few at a time")
+        self.assertEqual((self.look("today")["finished"], self.look("today")["waiting"]), (6, 6))
+
     def test_a_job_keeps_the_setup_it_was_watched_with(self):
         self.fullshift.away = True
         self.job_done()

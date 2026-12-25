@@ -3,6 +3,7 @@ import errno
 import os
 import subprocess
 import sys
+import time
 import unittest
 from collections import namedtuple
 from pathlib import Path
@@ -10,6 +11,7 @@ from unittest import mock
 
 from station import api, files, fullshift, place, runs, server
 from station.facts import Station
+from station.files import when
 from tests.bench import ROOT
 from tests.browser.drive import Browser
 
@@ -405,6 +407,44 @@ class Shift(Browser):
         self.until(lambda: page.get_by_role("alert").count() == 0, say="it still says so")
         self.assertEqual(self.bench("return ['dev-a', 'dev-b'].map(bench.live).join() + ' ' + bench.opened.join();"), "1,1 dev-b")
         self.assertEqual(page.evaluate("[...document.querySelectorAll('.views video')].map(one => one.srcObject.getVideoTracks()[0].readyState).join()"), "live,live", "the page still shows the old picture")
+
+
+class OneCamera(Browser):
+    """With no second camera, a job that this one cannot see is seen by nobody. Then that time is told, so a quiet hour is never made up."""
+
+    def nobody(self, how, says):
+        self.prepared(cameras=[("main", "dev-a")])
+        with mock.patch.object(runs, "LOST", 12):                                                       # instead of 40 seconds. The page tells every 10 that it sees the work
+            page = self.open()
+            self.reads("Waiting for the next job", "h2")
+            page.wait_for_timeout(2500)
+            self.bench(f"bench.{how}.add('dev-a');")
+            alert = page.get_by_role("alert").filter(has_text=says)
+            alert.wait_for()
+            self.until(lambda: time.time() - runs.watched_until(self.station) > 14, seconds=30, say="it goes on telling that it sees the work")
+            alert.filter(has_text="nobody sees the jobs").wait_for()
+            self.reads("Nobody is watching", "h2")
+            blind, had = runs.watched_until(self.station), len(self.fullshift.jobs)                      # putting something in front of a camera is a movement too
+            self.work()
+            page.wait_for_timeout(6000)
+            self.assertEqual(len(self.fullshift.jobs), had, "it did see one")
+            back = time.time()
+            self.bench(f"bench.{how}.delete('dev-a');")
+            self.until(lambda: page.get_by_role("alert").count() == 0, say="it still says so")
+            page.wait_for_timeout(3000)
+            self.work("start")
+            self.until(lambda: len(self.fullshift.jobs) > had, say="the next job was not seen")
+        times = [(when(one["from"]).timestamp(), when(one["to"]).timestamp()) for job in self.fullshift.jobs.values() for one in job.get("unwatched", [])]
+        self.assertTrue([one for one in times if one[0] <= blind + 1 and one[1] >= back - 1], (blind, back, times))
+
+    def test_it_is_stuck(self):
+        self.nobody("frozen", "is stuck on one picture")
+
+    def test_it_sees_only_black(self):
+        self.nobody("dark", "sees only black")
+
+    def test_something_is_in_front_of_it(self):
+        self.nobody("covered", "is covered")
 
 
 class Cameras(Browser):

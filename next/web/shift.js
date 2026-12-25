@@ -9,13 +9,17 @@ import { fixedRoles, rolesOf, stayAwake, turnOnQuietly } from "./views.js";
 import { take, watch } from "./watch.js";
 
 /** What the page shows of it. `phase`: "off", "elsewhere" (another window watches), "waiting" or "working". `hidden`: {role: why} of cameras that do not show it all.
- *  `why`: what keeps this window from watching. `unsaved`: why the last job was not kept, until the next one is. */
-export const shift = { phase: "off", since: 0, hidden: {}, why: "", unsaved: "" };
+ *  `why`: what keeps this window from watching. `blind`: it would watch, but no camera shows the work. `unsaved`: why the last job was not kept, until the next one is. */
+export const shift = { phase: "off", since: 0, hidden: {}, why: "", blind: false, unsaved: "" };
 const listeners = new Set();
 export const onShift = fn => { listeners.add(fn); return () => listeners.delete(fn); };
 const tell = more => { Object.assign(shift, more); for (const fn of [...listeners]) try { fn(); } catch (error) { report(error); } };
 
 const said = error => error.told ? error.message : (report(error), "Something went wrong on this page.");
+
+/** The cameras a job can be seen with: they stand still, they send pictures, and these show the work. With none of them nobody watches, and that time is told. */
+const NOTHING = ["dark", "covered", "other"];
+const seeing = () => fixedRoles(page.state).filter(role => eyes.has(role) && eyes.get(role).state === "on" && !NOTHING.includes(shift.hidden[role]));
 
 let going = null, asking = false, tried = 0;
 
@@ -27,7 +31,7 @@ async function check() {
   if (going && going.key !== key) { going.stop(); going = null; }
   if (!able) {
     if (state && state.step === "watch" && !other && Date.now() - tried > 15000) { tried = Date.now(); turnOnQuietly(); }
-    return tell({ phase: other ? "elsewhere" : "off", hidden: {} });
+    return tell({ phase: other ? "elsewhere" : "off", hidden: {}, blind: false });
   }
   if (going || asking) return;
   asking = true;
@@ -40,7 +44,7 @@ function begin(key, state) {
   const { longest_pause_s, practice, mistake } = state.fullshift.setup, awake = stayAwake();
   let run = null, turn = 0, told = Date.now(), seen = 0, busy = false;
 
-  const watching = watch({ roles: () => fixedRoles(page.state), still: Math.min(90, Math.max(4, longest_pause_s * 1.6)),
+  const watching = watch({ roles: seeing, still: Math.min(90, Math.max(4, longest_pause_s * 1.6)),
     onstart(before) { run = new Recording("work"); run.start(before).catch(() => {}); tell({ phase: "working", since: Date.now() }); },            // what went wrong here comes out at the end
     async onstill() {
       const mine = ++turn, ended = new Date(watching.quiet).toISOString(), after = await take();
@@ -56,11 +60,11 @@ function begin(key, state) {
     onagain() { turn += 1; },
     onlost() { const one = run; run = null; turn += 1; tell({ phase: "waiting" }); if (one) lose(one, "The computer was asleep in the middle of it."); },
     ontick({ phase, blind }) {
-      const t = Date.now();
+      const t = Date.now(); if (blind !== shift.blind) tell({ blind });
       if (!blind && t - told > 10000) { told = t; call("watch.look", { tab }).then(({ mine }) => { if (!mine) check(); }, () => {}); }
       if (phase === "waiting" && !busy && t - seen > (Object.keys(shift.hidden).length ? 4000 : 20000)) { seen = t; busy = true; take().then(look).catch(report).finally(() => { busy = false; }); }
     } });
-  tell({ phase: "waiting", hidden: {}, why: "" });
+  tell({ phase: "waiting", hidden: {}, why: "", blind: false });
 
   /** This job is not sent. The program remembers since when, and the next job tells it. */
   async function lose(one, why) { const { kept } = await one.drop().catch(() => ({})); if (!kept) tell({ unsaved: why }); }

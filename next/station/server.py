@@ -14,6 +14,7 @@ import traceback
 import webbrowser
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -115,7 +116,7 @@ class App:
 
     def state(self, mark=None):
         """Everything the page shows, in one piece. Of a station that cannot be read, because its disk was pulled out for instance, it is what the trouble is."""
-        read = [self.run, int(time.monotonic() * 1e6)]
+        read = [self.run, int(time.perf_counter() * 1e6)]
         out = {"n": mark or self.mark(), "read": read, "full": self.full(), "app": {"version": VERSION, "stations": place.known(), "now": now()}}
         trouble = self.trouble
         if self.station:
@@ -370,6 +371,11 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = sys.platform != "win32"  # on Windows this would let two programs share the port
     request_queue_size = 64
+
+    def server_bind(self):
+        """Without asking the network for this computer's name, as the library does. Where nobody answers that, Station would need half a minute to start."""
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def handle_error(self, request, client_address):
         pass

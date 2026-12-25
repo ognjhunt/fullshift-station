@@ -218,11 +218,14 @@ def _send_job(station, there, one):
 
 
 def _ask_again(station, there):
-    """The jobs Fullshift has, but has not marked yet. A few at a time."""
-    if time.monotonic() < station.memory.get("ask_at", 0):
+    """The jobs Fullshift has, but has not marked yet. A few at a time, and each in its turn: the oldest may wait for long."""
+    memory = station.memory
+    if time.monotonic() < memory.get("ask_at", 0):
         return
-    station.memory["ask_at"] = time.monotonic() + 15
-    for one in [one for one in runs.work(station) if one.get("answer") == "waiting" and one["sent"]["to"] == there["id"]][:5]:
+    memory["ask_at"], last = time.monotonic() + 15, memory.get("asked", "")
+    waiting = [one for one in runs.work(station) if one.get("answer") == "waiting" and one["sent"]["to"] == there["id"]]
+    for one in sorted(waiting, key=lambda one: (one["run"] <= last, one["run"]))[:5]:
+        memory["asked"] = one["run"]
         status, answer = ask("GET", f"/jobs/{one['sent']['number']}", there["key"])
         if status == 200 and (answer["answer"], answer["because"]) != (one["answer"], one["because"]):
             runs.edit(station, one["run"], lambda value: value.update(answer=answer["answer"], because=answer["because"]))
