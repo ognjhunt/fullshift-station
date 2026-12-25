@@ -17,7 +17,7 @@ from . import runs
 from .api import every, offer, part_of_state
 from .files import Trouble, now, picture_in, read_json, write_json
 
-# The trial on this computer. Live this is https://tryblueprint.io/api/fleet.
+# The trial on this computer. Later it will be https://tryblueprint.io/api/fleet, which cannot take these photos yet.
 ADDRESS = (os.environ.get("FULLSHIFT_ADDRESS") or "http://127.0.0.1:8750/api/fleet").rstrip("/")
 
 

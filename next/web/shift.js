@@ -51,6 +51,7 @@ function begin(key, state) {
   const { longest_pause_s, practice, mistake } = state.fullshift.setup, awake = stayAwake();
   let run = null, turn = 0, told = Date.now(), seen = 0, busy = false;
 
+  // Waiting too short shows one job as two, and everybody sees that. Waiting too long melts two jobs into one, and nobody sees that. So rather a little too short.
   const watching = watch({ roles: seeing, still: Math.min(90, Math.max(4, longest_pause_s * 1.6)),
     onstart(before) { run = new Recording("work"); run.start(before).catch(() => {}); tell({ phase: "working", since: Date.now() }); },            // what went wrong here comes out at the end
     async onstill() {
