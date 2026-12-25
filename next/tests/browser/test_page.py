@@ -1,0 +1,842 @@
+"""From an empty computer to a shift, the way a person does it: reading, tapping, typing. The photos are judged by what they really show."""
+import errno
+import os
+import subprocess
+import sys
+import time
+import unittest
+from collections import namedtuple
+from pathlib import Path
+from unittest import mock
+
+from station import api, files, fullshift, place, runs, server
+from station.facts import Station
+from station.files import when
+from tests.bench import ROOT
+from tests.browser.drive import Browser
+
+
+def load_tests(loader, tests, pattern):
+    """All of them, or a part, so that several computers can share the work: STATION_PART=2/4 is every fourth test from the second on."""
+    part, parts = map(int, os.environ.get("STATION_PART", "1/1").split("/"))
+    return unittest.TestSuite([test for case in tests for test in case][part - 1::parts])
+
+
+class FirstDay(Browser):
+    def cameras(self):
+        self.tap("Choose the cameras")
+        self.reads("Which camera is which?")
+        self.page.locator(".tile").nth(2).get_by_role("button", name="From above").wait_for()
+
+    def test_from_nothing_to_the_first_job(self):
+        page = self.open(new=True, allowed=False)
+        self.reads("Set up your work cell")
+        self.shot("1-first")
+        self.cameras()
+        self.assertEqual(self.bench("return bench.opened.filter(id => id === 'dev-f').length;"), 1)      # the browser's own question, and never again
+        self.assertIn("FaceTime HD Camera", page.locator(".resting").inner_text())
+        page.locator(".tile").nth(0).get_by_role("button", name="From above").click()
+        page.locator(".tile").nth(1).get_by_role("button", name="From the side").click()                 # the last one names itself
+        self.shot("2-cameras")
+        self.tap("Use these")
+        self.reads("What should it do?")
+        page.get_by_label("What should the robot do?").fill("Stack all the cubes into one tower")
+        self.shot("3-job")
+        self.tap("Continue")
+        self.reads("Is this right?")
+        self.shot("4-words")
+        self.tap("That is right")
+        self.reads("Do the job once")
+        self.shot("5-practice")
+        self.work("fallen")
+        self.reads("Is this one finished?")
+        self.tap("No", exact=True)                                                                       # it went wrong: that is the example of a mistake
+        self.reads("Do the job once")
+        self.assertIn("kept as the example of a mistake", page.locator("main").inner_text())
+        self.bench("bench.scene = 'start';")
+        page.wait_for_timeout(1500)
+        self.work()
+        self.reads("Is this one finished?")
+        self.shot("6-finished")
+        self.tap("Yes, it is finished")
+        self.reads("Connect it to Fullshift")
+        self.shot("7-connect")
+        page.get_by_label("The code").fill("0123 4567 89AB CDEF")
+        self.tap("Connect")
+        self.reads("Waiting for the next job", "h2")
+        self.shot("8-waiting")
+        page.wait_for_timeout(2500)
+        self.bench("bench.scene = 'start';")                                                              # somebody puts the cubes back
+        self.until(lambda: len(self.fullshift.jobs) == 1, say="putting things back was not sent")
+        self.work()
+        page.locator(".fact.huge dd", has_text="1").wait_for()
+        self.shot("9-shift")
+        first, second = self.fullshift.jobs[1], self.fullshift.jobs[2]
+        self.assertEqual({one["camera"] for one in second["photos"] if one["when"] == "after"}, {"above", "side", "robot"})
+        self.assertTrue(any(one["when"] == "during" for one in second["photos"]))
+        self.assertLess(runs.moment(first["ended"]), runs.moment(second["started"]))
+
+    def test_cameras_change_places(self):
+        self.do("camera.use", cameras=[{"role": role, "device": device, "label": "Work Camera"} for role, device in (("above", "dev-a"), ("side", "dev-b"), ("robot", "dev-c"))])
+        self.job()
+        page = self.open()
+        self.reads("Do the job once")
+        page.locator(".views video").nth(2).wait_for()
+        page.goto(self.base + "/#/cameras")
+        self.reads("Which camera is which?")
+        page.locator(".tile video").nth(2).wait_for()
+        page.locator(".tile").nth(0).get_by_role("button", name="From the side").click()
+        page.locator(".tile").nth(1).get_by_role("button", name="From above").click()
+        page.locator(".tile").nth(2).get_by_role("button", name="Leave out").click()
+        real = server.App.state
+        with mock.patch.object(server.App, "state", lambda *more: (real(*more), time.sleep(.5))[0]):         # a slow computer: the page hears late what it has just changed
+            self.tap("Use these")
+            self.reads("Do the job once")
+        self.assertEqual({one["role"]: self.station.facts["parts"]["camera:" + one["role"]]["source"]["device"] for one in self.look("cameras")}, {"side": "dev-a", "above": "dev-b"})
+        self.until(lambda: self.bench("return ['dev-a', 'dev-b', 'dev-c'].map(bench.live).join();") == "1,1,0", say="a camera that is left out is still on")
+        found = "async () => { const { eyes } = await import('/eyes.js'); return eyes.roles().sort().join(); }"
+        self.bench("bench.unplug('dev-c'); bench.plug('dev-c');")                                          # the browser looks at all cameras again
+        page.wait_for_timeout(1500)
+        self.assertEqual((page.evaluate(found), self.bench("return bench.live('dev-c');")), ("above,side", 0))
+
+    def test_a_second_camera_during_the_shift(self):
+        """The first one gets another name then. It is on already, so nobody turns it on once more under the old one."""
+        self.prepared(cameras=[("main", "dev-a")])
+        page = self.open()
+        self.reads("Waiting for the next job", "h2")
+        page.goto(self.base + "/#/cameras")
+        self.reads("Which camera is which?")
+        page.locator(".tile video").nth(2).wait_for()
+        for tile, name in enumerate(("From above", "From the side", "Leave out")):
+            page.locator(".tile").nth(tile).get_by_role("button", name=name).click()
+        self.sleep()                                                                                       # the page looks for missing cameras every 15 seconds at most
+        self.tap("Use these")
+        self.reads("Do the job once")
+        page.wait_for_timeout(1500)
+        self.assertEqual(page.evaluate("import('/eyes.js').then(({ eyes }) => eyes.roles().sort().join())"), "above,side")
+        self.assertEqual(self.bench("return ['dev-a', 'dev-b', 'dev-c'].map(bench.live).join();"), "1,1,0")
+
+    def test_who_waits_for_the_state_gets_one_that_knows_the_change(self):
+        """Also when something else asks for it meanwhile."""
+        page = self.open()
+        real = server.Handler.send
+        with mock.patch.object(server.Handler, "send", lambda answer, *more: ("after=" in answer.path and time.sleep(2), real(answer, *more))):          # the question that waits for news would bring it too
+            name = page.evaluate("""async () => { const { call, page, refresh } = await import('/page.js'); await call('station.name', { name: 'Cell 2' });
+                const first = refresh(); refresh(); await first; return page.state.station.name; }""")
+        self.assertEqual(name, "Cell 2")
+
+    def test_a_mistake_made_on_purpose(self):
+        self.do("camera.use", cameras=[{"role": "above", "device": "dev-a", "label": "Work Camera"}, {"role": "side", "device": "dev-b", "label": "Work Camera"}])
+        self.job()
+        self.open()
+        self.reads("Do the job once")
+        self.page.locator(".views video").nth(1).wait_for()
+        self.work()
+        self.reads("Is this one finished?")
+        self.tap("Yes, it is finished")
+        self.reads("Now make a mistake")
+        self.bench("bench.scene = 'one left';")
+        self.page.wait_for_timeout(500)
+        self.shot("10-mistake")
+        self.tap("Take the photo")
+        self.reads("Connect it to Fullshift")
+        self.fullshift.ready = False                                                                      # and Fullshift cannot tell them apart
+        self.page.get_by_label("The code").fill(self.fullshift.code)
+        self.page.keyboard.press("Enter")
+        self.reads("These photos do not show it")
+        self.assertIn("mistake for a finished one", self.page.locator("main").inner_text())
+        self.shot("11-failed")
+        self.tap("Take the photos again")
+        self.reads("Do the job once")
+
+    def test_something_else_keeps_moving(self):
+        self.do("camera.use", cameras=[{"role": "side", "device": "dev-b", "label": "Work Camera"}])
+        self.job()
+        page = self.open()
+        self.reads("Do the job once")
+        page.locator(".views video").first.wait_for()
+        page.wait_for_timeout(1500)
+        self.bench("bench.fan = true;")
+        self.reads("Watching")
+        page.wait_for_timeout(1000)
+        self.tap("It has stopped already")
+        page.get_by_text("Something in the picture still moves").wait_for()
+        self.assertEqual(page.locator("h1", has_text="Is this one finished?").count(), 0, "a setup nobody can watch must not pass")
+        self.bench("bench.fan = false;")
+        self.reads("Is this one finished?")
+
+    def test_the_computer_sleeps_in_the_middle_of_the_practice_run(self):
+        self.do("camera.use", cameras=[{"role": "above", "device": "dev-a", "label": "Work Camera"}, {"role": "side", "device": "dev-b", "label": "Work Camera"}])
+        self.job()
+        page = self.open()
+        self.reads("Do the job once")
+        page.locator(".views video").nth(1).wait_for()
+        page.wait_for_timeout(1500)
+        self.bench("bench.moving = true;")
+        self.reads("Watching")
+        page.wait_for_timeout(1000)
+        self.bench("bench.moving = false;")
+        self.sleep()
+        self.reads("Do the job once")
+        self.assertIn("does not count", page.locator("main").inner_text())
+        self.until(lambda: not runs.everything(self.station), say="its photos are still there")
+        self.work()
+        self.reads("Is this one finished?")
+        self.tap("Yes, it is finished")
+        self.reads("Now make a mistake")
+
+    def test_a_camera_that_needs_a_moment(self):
+        """It is on and gives no picture for a while. The page tries again by itself, and nobody has to press twice."""
+        self.do("camera.use", cameras=[{"role": "above", "device": "dev-a", "label": "Work Camera"}, {"role": "side", "device": "dev-b", "label": "Work Camera"}])
+        self.job()
+        page = self.open()
+        self.reads("Do the job once")
+        page.locator(".views video").nth(1).wait_for()
+        self.work()
+        self.reads("Is this one finished?")
+        self.bench("bench.frozen.add('dev-b'); setTimeout(() => bench.frozen.delete('dev-b'), 7000);")
+        self.tap("Yes, it is finished")
+        self.reads("Now make a mistake", seconds=30)
+
+    def test_the_browser_says_no(self):
+        page = self.open(new=True, allowed=False)
+        self.bench("bench.allowed = 'denied';")
+        self.tap("Choose the cameras")
+        self.reads("The camera did not open")
+        self.assertIn("allow", page.locator(".lead").first.inner_text().lower())
+        self.bench("bench.allowed = 'prompt';")
+        self.tap("Try again")
+        self.reads("Which camera is which?")
+
+    def test_without_a_mouse(self):
+        page, presses = self.open(new=True, allowed=False), 0
+
+        def press(want, key="Enter", at=None):
+            nonlocal presses
+            for _ in range(20):
+                here = self.focus()
+                if want in here and here.split(" ")[0] in ("BUTTON", "TEXTAREA", "INPUT") and (at is None or page.evaluate(at)):
+                    break
+                page.keyboard.press("Tab")
+                presses += 1
+            else:
+                self.fail(f"the Tab key never reaches {want!r}")
+            page.keyboard.press(key)
+        press("Choose the cameras")
+        page.locator(".tile").nth(2).get_by_role("button", name="From above").wait_for()
+        press("From above")
+        press("From the side", at="[...document.querySelectorAll('.tile')].indexOf(document.activeElement.closest('.tile')) === 1")
+        self.assertEqual(self.focus(), "BUTTON Use these")
+        page.keyboard.press("Enter")
+        self.reads("What should it do?")
+        self.assertIn("TEXTAREA", self.focus())
+        page.keyboard.type("Stack all the cubes into one tower")
+        press("Continue")
+        self.reads("Is this right?")
+        press("That is right")
+        self.reads("Do the job once")
+        self.work()
+        self.reads("Is this one finished?")
+        press("Yes, it is finished")
+        self.reads("Now make a mistake")
+        self.assertLess(presses, 20)
+
+
+class Shift(Browser):
+    def setUp(self):
+        super().setUp()
+        self.prepared()
+
+    def start(self):
+        page = self.open()
+        self.reads("Waiting for the next job", "h2")
+        runs = "import('/eyes.js').then(({ eyes }) => eyes.keys().every(key => { const { stuck, seen } = eyes.get(key); return !stuck && seen.n > 2; }))"
+        self.until(lambda: page.evaluate(runs), say="a camera never came")      # one whose first video stands still takes a few seconds more
+        page.wait_for_timeout(2500)
+        return page
+
+    def answers(self):
+        return [one["answer"] for one in reversed(self.look("recent"))]
+
+    def comes(self, *answers):
+        self.until(lambda: self.answers() == list(answers), say=f"it should have been {answers}, and is {self.answers()}")
+
+    def test_a_shift_nobody_touches(self):
+        page = self.start()
+        self.work()                                            # finished
+        self.comes("finished")
+        self.work("done")                                      # somebody walks past the finished one
+        self.comes("finished", "not a job")
+        self.work("start")                                     # and puts the cubes back for the next one
+        self.comes("finished", "not a job", "not a job")
+        self.work("one left")
+        self.comes("finished", "not a job", "not a job", "not finished")
+        self.work("start")
+        self.work()
+        self.until(lambda: self.answers()[-1:] == ["finished"] and self.answers().count("finished") == 2)
+        self.until(lambda: page.locator(".fact.huge dd").inner_text() == "2")
+        self.assertIn("Not finished", page.locator("main").inner_text())
+        page.locator(".strip button").first.click()
+        page.locator("dialog h2", has_text="Finished").wait_for()
+        self.shot("12-one-job")
+        self.assertEqual(page.locator("dialog button").count(), 1, "nobody at the site can change the answer")
+        self.assertEqual([len(one.get("unwatched", [])) for one in self.fullshift.jobs.values()], [1] + [0] * (len(self.fullshift.jobs) - 1), "only what was before the shift")
+
+    def test_a_short_stop_does_not_end_the_job(self):
+        self.start()
+        self.work("one left")
+        self.page.wait_for_timeout(1500)                       # less than the four seconds that end a job
+        self.bench("bench.moving = true;")
+        self.page.wait_for_timeout(1500)
+        self.bench("bench.moving = false; bench.scene = 'done';")
+        self.comes("finished")
+
+    def test_a_camera_that_moved(self):
+        page = self.start()
+        self.bench("bench.shift['dev-a'] = [9, -6];")          # a nudge: everything is still in the picture
+        self.comes("not a job")
+        self.assertNotIn("unseen", self.fullshift.jobs[1])
+        self.bench("bench.shift['dev-a'] = [520, 0];")         # turned away: half of the table is outside
+        self.comes("not a job", "can't tell")
+        self.assertEqual(self.fullshift.jobs[2]["unseen"], ["above"])
+        page.get_by_role("alert").filter(has_text="does not show the whole job any more").wait_for()
+        self.shot("13-moved")
+        self.bench("bench.shift['dev-a'] = [0, 0];")           # put back: nobody has to press anything
+        self.until(lambda: page.get_by_role("alert").count() == 0, say="it still says that the camera moved")
+        self.until(lambda: 3 in self.fullshift.jobs)
+        self.assertNotIn("unseen", self.fullshift.jobs[3])
+
+    def test_a_camera_that_is_covered_or_dark(self):
+        page = self.start()
+        for how in ("covered", "dark"):
+            self.bench(f"bench.{how}.add('dev-a');")
+            page.get_by_role("alert").filter(has_text={"covered": "is covered", "dark": "sees only black"}[how]).wait_for()
+            self.until(lambda: self.fullshift.jobs and self.fullshift.jobs[max(self.fullshift.jobs)].get("unseen") == ["above"], say="the job went as if nothing was wrong")
+            self.bench(f"bench.{how}.delete('dev-a');")
+            self.until(lambda: page.get_by_role("alert").count() == 0, say="it still says so")
+
+    def test_a_camera_is_pulled_out_and_comes_back(self):
+        page = self.start()
+        self.bench("bench.moving = true;")
+        page.wait_for_timeout(1500)
+        self.bench("bench.unplug('dev-b');")
+        page.get_by_role("button", name="Get it back").wait_for()
+        self.bench("bench.moving = false; bench.scene = 'done';")
+        self.comes("can't tell")
+        self.assertNotIn("side", [one["camera"] for one in self.fullshift.jobs[1]["photos"] if one["when"] == "after"])
+        self.bench("bench.plug('dev-b');")
+        self.until(lambda: page.get_by_role("alert").count() == 0, say="it still says that the camera is gone")
+        self.assertNotIn("dev-f", self.bench("return bench.opened;"), "a personal camera is never a stand-in")
+
+    def test_a_camera_that_is_stuck(self):
+        page = self.start()
+        self.bench("bench.frozen.add('dev-b');")
+        page.get_by_role("alert").filter(has_text="is stuck on one picture").wait_for()
+        self.work()
+        self.comes("can't tell")
+        self.assertEqual(self.fullshift.jobs[1]["unseen"], ["side"], "the page said that these jobs are not counted")
+
+    def test_new_photos_are_only_taken_after_a_question(self):
+        page = self.start()
+        self.bench("bench.shift['dev-a'] = [520, 0];")
+        page.get_by_role("alert").filter(has_text="does not show the whole job any more").wait_for()
+        self.tap("Take the photos again")
+        self.reads("The example photos", "dialog h2")
+        self.assertIn("Nothing is watched until the new ones are done", page.locator("dialog").inner_text())
+        self.shot("15-again")
+        page.locator("dialog").get_by_role("button", name="Close").click()
+        page.locator("dialog").wait_for(state="detached")
+        self.assertEqual(self.look("step"), "watch")
+        self.tap("Take the photos again")
+        self.tap("Take them again")
+        self.reads("Do the job once")
+
+    def test_an_example_photo_that_is_gone_costs_no_job(self):
+        run = runs.example(self.station, "practice", self.station.facts)["run"]
+        (self.station.home / "runs" / run / "after-side.jpg").unlink()
+        self.start()
+        self.work()
+        self.comes("finished")
+        self.assertTrue(self.troubles)                                                                    # it is said in the log
+        self.troubles.clear()
+
+    def test_the_disk_is_full(self):
+        page = self.start()
+        with mock.patch.object(files, "write_bytes", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+            self.work()
+            alert = page.get_by_role("alert").filter(has_text="The last job could not be saved")
+            alert.wait_for()
+            self.assertIn("disk is full", alert.inner_text())
+            self.shot("16-full")
+            page.reload()
+            self.reads("Nobody is watching", "h2")
+            page.get_by_text("disk is full").wait_for()
+        self.reads("Waiting for the next job", "h2")
+        page.wait_for_timeout(2500)
+        self.work("start")
+        self.comes("not a job")
+        self.assertEqual(page.get_by_role("alert").count(), 0)
+        times = self.fullshift.jobs[1]["unwatched"]
+        self.assertEqual(len(times), 2)
+        self.assertGreater(runs.moment(times[1]["to"]) - runs.moment(times[1]["from"]), 3, "the job that was lost is in it")
+
+    def test_a_photo_that_could_not_be_saved(self):
+        page, save = self.start(), runs.write_bytes
+
+        def once(path, data):
+            if "after-" in str(path):
+                raise OSError(errno.EIO, "Input/output error")
+            save(path, data)
+        with mock.patch.object(runs, "write_bytes", once):
+            self.work()
+            page.get_by_role("alert").filter(has_text="The last job could not be saved").wait_for()
+        self.troubles.clear()                                                                             # the browser notes the answer 500
+        self.assertEqual([one for one in runs.everything(self.station) if one["kind"] == "work"], [], "its photos go away again")
+        self.work("start")
+        self.comes("not a job")
+        self.until(lambda: page.get_by_role("alert").count() == 0, say="the next one was saved, and it still says so")
+        self.assertEqual(len(self.fullshift.jobs[1]["unwatched"]), 2)
+
+    def test_the_computer_sleeps_in_the_middle_of_a_job(self):
+        self.start()
+        self.bench("bench.moving = true;")
+        self.reads("A job is going on", "h2")
+        began = [one["started"] for one in runs.everything(self.station) if one["state"] == "running"]
+        self.until(lambda: began or began.extend(one["started"] for one in runs.everything(self.station) if one["state"] == "running"))
+        self.page.wait_for_timeout(1500)
+        self.sleep()
+        self.bench("bench.moving = false; bench.scene = 'done';")
+        self.until(lambda: not [one for one in runs.everything(self.station) if one["started"] == began[0] and one["kind"] == "work"], say="a job with a hole in it was kept")
+        self.page.wait_for_timeout(6000)
+        self.work("start")
+        self.until(lambda: self.fullshift.jobs, say="the next one was not sent")
+        self.assertIn(began[0], [one["from"] for one in self.fullshift.jobs[1]["unwatched"]])
+
+    def test_no_internet(self):
+        page = self.start()
+        self.fullshift.away = True
+        self.work()
+        page.get_by_text("Fullshift has not answered since").wait_for()
+        self.until(lambda: "1 job waits here" in page.locator("main").inner_text())
+        self.shot("14-no-internet")
+        self.fullshift.away = False
+        self.comes("finished")
+        self.until(lambda: "has not answered" not in page.locator("main").inner_text())
+
+    def test_a_second_window_goes_on_when_the_first_one_closes(self):
+        first = self.start()
+        second = self.open()
+        self.reads("Another window is watching", "h2")
+        first.evaluate("bench.moving = true")
+        first.wait_for_timeout(2000)
+        cut = [one["started"] for one in runs.everything(self.station) if one["state"] == "running"]
+        first.context.close()
+        self.reads("Waiting for the next job", "h2")
+        second.wait_for_timeout(2500)
+        self.work()
+        self.comes("finished")
+        self.assertEqual([one["from"] for one in self.fullshift.jobs[1]["unwatched"]][1:], cut, "the job nobody saw the end of leaves a gap")
+
+    def test_the_disk_is_almost_full(self):
+        """It is said while jobs are still saved, and it goes away by itself."""
+        page, usage = self.start(), namedtuple("usage", "total used free")
+        with mock.patch.object(server.shutil, "disk_usage", lambda path: usage(10**12, 10**12, 60_000_000)):
+            page.get_by_role("alert").filter(has_text="The disk is almost full").wait_for()
+            self.shot("17-almost-full")
+            self.work()
+            self.comes("finished")
+        self.until(lambda: page.get_by_role("alert").count() == 0, say="it still says that the disk is almost full")
+
+    def test_a_camera_that_is_stuck_starts_afresh(self):
+        page = self.start()
+        self.bench("bench.frozen.add('dev-b');")
+        page.get_by_role("alert").filter(has_text="is stuck on one picture").wait_for()
+        self.bench("bench.frozen.delete('dev-b'); bench.opened.length = 0;")
+        self.tap("Get it back")
+        self.until(lambda: page.get_by_role("alert").count() == 0, say="it still says so")
+        self.assertEqual(self.bench("return ['dev-a', 'dev-b'].map(bench.live).join() + ' ' + bench.opened.join();"), "1,1 dev-b")
+        self.assertEqual(page.evaluate("[...document.querySelectorAll('.views video')].map(one => one.srcObject.getVideoTracks()[0].readyState).join()"), "live,live", "the page still shows the old picture")
+
+
+class OneCamera(Browser):
+    """With no second camera, a job that this one cannot see is seen by nobody. Then that time is told, so a quiet hour is never made up."""
+
+    def nobody(self, how, says):
+        self.prepared(cameras=[("main", "dev-a")])
+        with mock.patch.object(runs, "LOST", 12):                                                       # instead of 40 seconds. The page tells every 10 that it sees the work
+            page = self.open()
+            self.reads("Waiting for the next job", "h2")
+            page.wait_for_timeout(2500)
+            self.bench(f"bench.{how}.add('dev-a');")
+            alert = page.get_by_role("alert").filter(has_text=says)
+            alert.wait_for()
+            self.until(lambda: time.time() - runs.watched_until(self.station) > 14, seconds=30, say="it goes on telling that it sees the work")
+            alert.filter(has_text="nobody sees the jobs").wait_for()
+            self.reads("Nobody is watching", "h2")
+            blind, had = runs.watched_until(self.station), len(self.fullshift.jobs)                      # putting something in front of a camera is a movement too
+            self.work()
+            page.wait_for_timeout(6000)
+            self.assertEqual(len(self.fullshift.jobs), had, "it did see one")
+            back = time.time()
+            self.bench(f"bench.{how}.delete('dev-a');")
+            self.until(lambda: page.get_by_role("alert").count() == 0, say="it still says so")
+            page.wait_for_timeout(3000)
+            self.work("start")
+            self.until(lambda: len(self.fullshift.jobs) > had, say="the next job was not seen")
+        self.told(blind, back)
+
+    def told(self, began, ended):
+        times = [(when(one["from"]).timestamp(), when(one["to"]).timestamp()) for job in self.fullshift.jobs.values() for one in job.get("unwatched", [])]
+        self.assertTrue([one for one in times if one[0] <= began + 1 and one[1] >= ended - 1], (began, ended, times))
+
+    def test_it_is_stuck(self):
+        self.nobody("frozen", "is stuck on one picture")
+
+    def test_it_sees_only_black(self):
+        self.nobody("dark", "sees only black")
+
+    def test_something_is_in_front_of_it(self):
+        self.nobody("covered", "is covered")
+
+    def test_it_is_back_soon(self):
+        """Stuck, and then pulled out, each time for less than the 40 seconds. A whole job fits into that, and here nothing shows afterwards that there was one."""
+        self.prepared(cameras=[("main", "dev-a")])
+        page = self.open()
+        self.reads("Waiting for the next job", "h2")
+        self.bench("bench.unplug('dev-b');")                                                            # the only other one with this name, or it would take its place
+        page.wait_for_timeout(2500)
+        blind = []
+        for gone, back in (("bench.frozen.add('dev-a');", "bench.frozen.delete('dev-a');"), ("bench.unplug('dev-a');", "bench.plug('dev-a');")):
+            self.bench(gone)
+            self.reads("Nobody is watching", "h2")
+            began = time.time()
+            self.work()
+            self.bench("bench.scene = 'start';")
+            blind.append((began, time.time()))
+            self.bench(back)
+            self.reads("Waiting for the next job", "h2")
+            page.wait_for_timeout(2500)
+        had = len(self.fullshift.jobs)
+        self.work()
+        self.until(lambda: len(self.fullshift.jobs) > had, say="the next job was not seen")
+        for began, ended in blind:
+            self.told(began, ended)
+
+
+    def test_it_is_back_and_the_program_does_not_hear_it(self):
+        """The page tells it once and is not heard. The time that nobody saw is told with the next look instead."""
+        self.prepared(cameras=[("main", "dev-a")])
+        page, (real, needs), deaf = self.open(), api.CALLS["watch.look"], []
+
+        def look(station, body):
+            if body.get("since") and not deaf:
+                deaf.append(body["since"])
+                raise OSError(errno.EIO, "Input/output error")
+            return real(station, body)
+        with mock.patch.dict(api.CALLS, {"watch.look": (look, needs)}):
+            self.reads("Waiting for the next job", "h2")
+            page.wait_for_timeout(2500)
+            self.bench("bench.frozen.add('dev-a');")
+            self.reads("Nobody is watching", "h2")
+            began = time.time()
+            self.work()
+            self.bench("bench.scene = 'start';")
+            ended = time.time()
+            self.bench("bench.frozen.delete('dev-a');")
+            self.until(lambda: deaf, say="it never told that it had seen nothing")
+            self.reads("Waiting for the next job", "h2")
+            page.wait_for_timeout(2500)
+            self.work()
+            self.until(lambda: self.fullshift.jobs, say="the next job was not seen")
+        self.troubles.clear()                                                                             # the browser notes the answer 500
+        self.told(began, ended)
+
+
+    def test_the_page_is_loaded_again(self):
+        """Somebody sees that nobody is watching and loads the page again. It watches before the 40 seconds are over, and a job had fitted into the time before."""
+        self.prepared(cameras=[("main", "dev-a")])
+        page = self.open()
+        self.reads("Waiting for the next job", "h2")
+        page.wait_for_timeout(2500)
+        self.bench("bench.frozen.add('dev-a');")
+        self.reads("Nobody is watching", "h2")
+        began = time.time()
+        self.work()
+        ended = time.time()
+        page.reload()
+        self.reads("Waiting for the next job", "h2")
+        page.wait_for_timeout(2500)
+        self.work()
+        self.until(lambda: self.fullshift.jobs, say="the next job was not seen")
+        self.told(began, ended)
+
+
+class Cameras(Browser):
+    """Every camera of the station is on once, none is on for nobody, and none belongs to another station."""
+
+    def setUp(self):
+        super().setUp()
+        self.prepared()
+
+    def waiting(self):
+        """The browser has no yes to the cameras yet, so the page waits for a press."""
+        page = self.open(allowed=False)
+        page.get_by_role("button", name="Turn on the cameras").wait_for()
+        return page
+
+    def on(self):
+        return self.bench("return ['dev-a', 'dev-b', 'dev-c', 'dev-f'].map(bench.live).join();")
+
+    def test_one_that_was_turned_along_a_straight_edge(self):
+        """The edge of a table fits itself wherever the camera turned along it. That alone does not say that the camera stayed."""
+        said = self.open().evaluate("""async () => {
+          const { hides, prepare } = await import("/sight.js"), out = {};
+          const photo = async (scene, by = [0, 0]) => { bench.shift["dev-a"] = by; const image = new Image(); image.src = "data:image/jpeg;base64," + bench.photo("dev-a", scene); bench.shift["dev-a"] = [0, 0]; await image.decode(); return prepare(image); };
+          const start = await photo("start"), end = await photo("done");
+          for (const scene of ["start", "done", "fallen"]) for (const by of [[0, 0], [9, -6], [60, 0], [120, 0], [0, -60], [250, 0], [-250, 0], [380, 0], [520, 0], [-520, 0], [0, 300], [0, -300]]) out[`${scene} ${by}`] = hides(start, end, await photo(scene, by));
+          return out;
+        }""")
+        self.assertEqual(len(said), 36)
+        for name, why in said.items():
+            far = max(abs(int(by)) for by in name.split()[1].split(","))
+            self.assertEqual(why, "outside" if far > 200 else "", name)
+
+    def test_a_browser_that_pauses_the_video_nobody_sees(self):
+        """Station reads each camera from a tiny video in the corner. A browser that pauses it must not make Station say that the camera is stuck."""
+        page = self.open()
+        page.locator(".views video").nth(1).wait_for()
+        said = page.evaluate("""async () => {
+          const { eyes } = await import("/eyes.js"), cam = eyes.get("side"), el = cam.video; el.pause(); const was = el.paused;
+          await new Promise(done => setTimeout(done, 500));                        // whatever was on its way has arrived
+          const { ok } = await eyes.still("side", { settle: 0, limit: 8000 });
+          return [was, ok, cam.video.paused, cam.state].join();                    // when the paused one does not go on, Station has a new video by now
+        }""")
+        self.assertEqual(said, "true,true,false,on")
+
+    def test_a_video_that_stands_still_while_its_camera_goes_on(self):
+        """WebKit now and then leaves a video on its first picture for good. Nobody is told to unplug a camera that works, and until pictures come again there is none."""
+        page = self.open()
+        page.locator(".views video").nth(1).wait_for()
+        said = page.evaluate("""async () => {
+          const { eyes } = await import("/eyes.js"), cam = eyes.get("side"), said = [], wait = ms => new Promise(done => setTimeout(done, ms));
+          eyes.on("state", (key, state) => said.push(key + " " + state));
+          const other = document.createElement("canvas"), g = other.getContext("2d"); other.width = 1280; other.height = 720; g.fillStyle = "#888"; g.fillRect(0, 0, 1280, 720);
+          const first = cam.video; first.srcObject = other.captureStream(15); first.play().catch(() => {}); await wait(500);
+          const { ok } = await eyes.still("side", { settle: 0, limit: 1500 });
+          for (let i = 0; i < 60 && cam.video === first; i++) await wait(200);                      // one picture, and then none
+          const from = performance.now(), again = await eyes.still("side", { settle: 0, limit: 15000 }), slow = performance.now() - from > 1500, greys = new Set(eyes.grey("side")).size;
+          await wait(4500);                                                                        // two more looks at all cameras
+          if (slow && said.join() === "side frozen,side on") said.length = 0;                      // this browser needed longer for a new video than Station waits, so it had to say so
+          return [ok, cam.video !== first, again.ok, greys > 5, eyes.get("side").state, ...said, document.querySelectorAll("body > video").length === eyes.keys().length].join();
+        }""")
+        self.assertEqual(said, "false,true,true,true,on,true")
+
+    def test_a_page_that_had_no_time_to_look(self):
+        """A busy computer can keep the page from looking for longer than a camera may stand still. It still reads the camera anew before it tells anybody to unplug it."""
+        page = self.open()
+        page.locator(".views video").nth(1).wait_for()
+        said = page.evaluate("""async () => {
+          const { eyes } = await import("/eyes.js"), cam = eyes.get("side"), said = [], first = cam.video;
+          eyes.on("state", (key, state) => said.push(key + " " + state));
+          first.srcObject = new MediaStream();
+          const end = performance.now() + 5500; while (performance.now() < end);
+          for (let i = 0; i < 200 && cam.video === first; i++) await new Promise(done => setTimeout(done, 50));
+          return [cam.video !== first, ...said].join();
+        }""")
+        self.assertEqual(said, "true")
+
+    def test_a_video_without_a_picture_is_not_a_dark_camera(self):
+        """A video can have nothing to show for a moment. That says nothing about the light at the table."""
+        page = self.open()
+        page.locator(".views video").nth(1).wait_for()
+        said = page.evaluate("""async () => {
+          const { eyes } = await import("/eyes.js"), cam = eyes.get("side"), said = [], first = cam.video, wait = ms => new Promise(done => setTimeout(done, ms));
+          eyes.on("state", (key, state) => said.push(key + " " + state));
+          first.srcObject = new MediaStream();
+          for (let i = 0; i < 60 && cam.video === first; i++) await wait(200);
+          await wait(4500);                                                                        // two more looks at all cameras
+          return [cam.video !== first, cam.state, ...said].join();
+        }""")
+        self.assertEqual(said, "true,on")
+
+    def test_a_look_that_ends_the_watching(self):
+        """A look can be what finds out that a camera is gone. Whoever hears that stops the watching in the middle of it, and then nothing more is said, not even by this look."""
+        said = self.open().evaluate("""async () => {
+          const { watch } = await import("/watch.js"), said = [];
+          const names = ["onstart", "onstill", "onagain", "onlost", "ontick"], told = Object.fromEntries(names.map(name => [name, () => said.push(name)]));
+          let looks = 0; const watching = watch({ ...told, roles: () => { looks += 1; if (looks === 3) { said.push("stop"); watching.stop(); } return ["above"]; } });
+          await new Promise(done => setTimeout(done, 2000)); return said;
+        }""")
+        self.assertEqual(said, ["ontick", "ontick", "stop"])
+
+    def test_a_plug_while_they_turn_on_opens_each_only_once(self):
+        """Somebody plugs a camera in and presses the button at once. The page hears of the plug while it is turning them on."""
+        page = self.waiting()
+        self.bench("bench.wait = 900; bench.allowed = 'granted';")
+        self.tap("Turn on the cameras")
+        self.bench("bench.plug('dev-c');")
+        page.locator(".views video").nth(1).wait_for()
+        page.wait_for_timeout(1500)
+        self.assertEqual(self.bench("return bench.opened.join();"), "dev-a,dev-b")
+        page.evaluate("bench.allowed = 'prompt'; import('/eyes.js').then(({ eyes }) => eyes.closeAll())")
+        self.assertEqual(self.on(), "0,0,0,0", "one was left on with nobody holding it")
+
+    def test_one_that_opens_after_everything_was_turned_off_is_let_go(self):
+        page = self.waiting()
+        self.bench("bench.wait = 400;")
+        self.tap("Turn on the cameras")
+        page.wait_for_timeout(200)
+        self.assertEqual(page.evaluate("import('/eyes.js').then(async ({ eyes }) => { await eyes.closeAll(); await new Promise(done => setTimeout(done, 1500)); return eyes.keys().join(); })"), "")
+        self.assertEqual(self.on(), "0,0,0,0")
+
+    def hurry(self):
+        """A camera has two seconds to answer here."""
+        self.page.evaluate("import('/eyes.js').then(({ eyes }) => { eyes.limit = 2000; })")
+
+    def test_one_that_never_answers_does_not_hold_up_the_other(self):
+        """Also when it is the very first, right after the person said yes, and when the browser does not say whether they did."""
+        for silent in (False, True):
+            with self.subTest(silent=silent):
+                page = self.waiting()
+                if silent:
+                    page.evaluate("() => { navigator.permissions.query = async () => { throw new TypeError('camera is not a permission'); }; }")
+                self.hurry()
+                self.bench("bench.hangs['dev-a'] = 9;")
+                self.tap("Turn on the cameras")
+                self.reads("Waiting for the next job", "h2")
+                self.until(lambda: self.on() == "0,1,0,0")
+                page.context.close()
+
+    def test_one_that_answers_the_second_time(self):
+        self.waiting()
+        self.hurry()
+        self.bench("bench.hangs['dev-a'] = 1;")
+        self.tap("Turn on the cameras")
+        self.until(lambda: self.on() == "1,1,0,0")
+
+    def test_a_person_may_take_their_time_to_say_yes(self):
+        page = self.waiting()
+        self.hurry()
+        self.bench("const real = navigator.mediaDevices.getUserMedia; navigator.mediaDevices.getUserMedia = async want => { await new Promise(done => { bench.yes = done; }); return real(want); };")
+        self.tap("Turn on the cameras")
+        page.wait_for_timeout(5000)
+        self.assertEqual(page.get_by_text("did not start").count(), 0)
+        self.bench("bench.allowed = 'granted'; bench.yes(); setInterval(() => bench.yes(), 50);")
+        self.until(lambda: self.on() == "1,1,0,0")
+
+    def test_a_new_station_where_the_first_one_never_answers(self):
+        page = self.open(new=True, allowed=False)
+        self.hurry()
+        self.bench("bench.hangs['dev-f'] = 9;")
+        self.tap("Choose the cameras")
+        self.reads("Which camera is which?")
+        self.until(lambda: self.on() == "1,1,1,0")
+        self.assertEqual(page.get_by_text("FaceTime HD Camera stays off.").count(), 1)
+
+    def test_one_that_opens_after_the_person_has_left_the_screen(self):
+        page = self.open()
+        self.reads("Waiting for the next job", "h2")
+        self.until(lambda: self.on() == "1,1,0,0")
+        self.bench("bench.wait = 1500;")
+        page.goto(self.base + "/#/cameras")
+        self.reads("Which camera is which?")
+        page.goto(self.base + "/#/shift")
+        self.reads("Waiting for the next job", "h2")
+        page.wait_for_timeout(3000)
+        self.assertEqual(self.on(), "1,1,0,0")
+
+    def test_another_station_has_its_own_cameras(self):
+        """Another window opened another station. This one still has the cameras of the first, under the same names."""
+        self.open()
+        self.until(lambda: self.on() == "1,1,0,0")
+        photos = "performance.getEntriesByType('resource').filter(one => one.name.includes('/files/')).length"
+        self.until(lambda: self.page.evaluate(photos) >= 4, say="the page never looked at the practice photos")          # it asks for them once, and not in the middle of what follows
+        other = place.make("Another one").resolve()
+        with Station(other).edit() as facts:
+            facts["parts"] = {"camera:side": {"rev": 1, "mount": "fixed", "label": "Small USB Camera", "source": {"kind": "browser", "device": "dev-c"}}}
+        api.call("station.open", None, {"path": str(other)})
+        self.reads("What should it do?")
+        self.until(lambda: self.on() == "0,0,1,0", say="the cameras of the station before are still on")
+        side = "import('/eyes.js').then(({ eyes }) => eyes.has('side') && eyes.get('side').device)"          # the camera is open a moment before its first picture is there
+        self.until(lambda: self.page.evaluate(side) == "dev-c", say="the side camera is not the one of this station")
+
+
+class Door(Browser):
+    def test_somebody_types_the_address(self):
+        self.open()
+        context = self.browser.new_context()
+        self.addCleanup(context.close)
+        page = context.new_page()
+        page.add_init_script(path=str(Path(__file__).with_name("cameras.js")))
+        page.goto(self.base)
+        page.locator("h1", has_text="Open Station from its icon.").wait_for()
+        self.assertEqual((page.evaluate("bench.asked"), page.locator("button, a").count()), (0, 0))
+
+    def program(self, port):
+        """Station the way it runs for a person: a program of its own. → (it, the address it says)"""
+        it = subprocess.Popen([sys.executable, str(ROOT / "desktop.py"), "--serve", "--port", str(port), "--say"], stdout=subprocess.PIPE, text=True, env={**os.environ, "FULLSHIFT_ADDRESS": fullshift.ADDRESS})
+        self.addCleanup(it.stdout.close)
+        self.addCleanup(it.wait, 10)
+        self.addCleanup(it.kill)
+        return it, it.stdout.readline().split("/open")[0]
+
+    def test_a_window_from_before_station_was_started_again(self):
+        """Its words are no good any more, because another program may have heard them meanwhile. It says so, and lets its cameras go. The new window has them."""
+        self.prepared()
+        first, self.base = self.program(0)
+        old = self.open()
+        states, live = "import('/page.js').then(({ page }) => page.state.cameras.map(one => one.state).join())", "['dev-a', 'dev-b'].map(bench.live).join()"
+        self.until(lambda: old.evaluate(states) == "on,on")
+        first.kill()
+        first.wait(10)
+        old.get_by_role("alert").filter(has_text="Station has stopped").wait_for()
+        old.evaluate("() => { const real = Date.now; Date.now = () => real() + 60000; }")          # it has been open for a while
+        self.troubles.clear()                                  # a browser notes every question that nobody answers
+        second, base = self.program(self.base.rsplit(":", 1)[1])
+        self.assertEqual(base, self.base)
+        old.get_by_role("heading", name="Open Station from its icon.").wait_for()
+        self.assertEqual(old.get_by_role("alert").count(), 0)
+        new = self.open()
+        self.until(lambda: new.evaluate(states) == "on,on", say="the new program does not hear what the cameras do")
+        self.reads("Waiting for the next job", "h2")
+        self.assertEqual((old.evaluate(live), new.evaluate(live)), ("0,0", "1,1"))
+        self.troubles.clear()
+
+
+class Closed(Browser):
+    """The station cannot be read. The page says why, and what else there is."""
+
+    def test_a_damaged_one_and_the_way_to_another(self):
+        self.prepared()
+        other = place.make("Cell 2")
+        for name in ("station.json", "station.json.before"):
+            (other / name).write_text("{", encoding="utf-8")
+        self.serve(None)
+        page = self.open()
+        self.reads("Cell-2 did not open.")
+        self.assertIn("damaged", page.locator("main").inner_text())
+        self.tap("Bench")
+        self.reads("Waiting for the next job", "h2")
+
+    def test_its_folder_goes_away_during_the_shift_and_comes_back(self):
+        """Somebody pulls out the disk that it is on. Whatever screen is showing."""
+        self.prepared()
+        page = self.open()
+        self.reads("Waiting for the next job", "h2")
+        page.goto(self.base + "/#/setup")
+        self.until(lambda: self.bench("return ['dev-a', 'dev-b'].map(bench.live).join();") == "1,1")
+        home, away = self.station.home, self.temp / "away"
+        home.rename(away)
+        self.reads("Bench did not open.")
+        self.assertIn("Plug in the disk", page.locator("main").inner_text())
+        self.assertEqual(page.get_by_role("alert").count(), 0, "Station has not stopped")
+        self.assertEqual(self.bench("return ['dev-a', 'dev-b'].map(bench.live).join();"), "0,0")
+        away.rename(home)
+        self.troubles.clear()                                  # a browser notes every picture that is not there any more
+        page.get_by_role("link", name="Shift").click()
+        self.reads("Waiting for the next job", "h2")
+        self.until(lambda: self.bench("return ['dev-a', 'dev-b'].map(bench.live).join();") == "1,1")
+
+
+if __name__ == "__main__":
+    unittest.main()

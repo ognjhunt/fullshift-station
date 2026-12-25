@@ -1,0 +1,27 @@
+# What a station saves belongs to that station, not to this folder's code.
+/records/
+/index.html
+/days/
+/summary.json
+/site-station.json
+/pack.zip
+__pycache__/
+
+/operations/
+*.sqlite*
+
+.fleet.json
+.fleet-*
+/runs/
+/attempts.csv
+/ai.csv
+/controller.csv
+/orders.csv
+/dist/
+/build/
+*.spec
+!desktop.spec
+/camera-feed/
+.camera-watch.sqlite*
+/camera-private/
+.camera-alert.json
