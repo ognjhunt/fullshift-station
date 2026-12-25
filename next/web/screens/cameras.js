@@ -76,7 +76,7 @@ screen("cameras", {
         catch (error) { eyes.name(cameras.map(one => [one.role, one.from])); throw error; }
         for (const one of on) if (!cameras.some(camera => camera.device === one.id)) eyes.close(shown(one));
         for (const { role } of cameras) if (eyes.has(role)) await call("camera.state", { role, state: eyes.get(role).state });
-        go("");
+        await ctx.refresh(); go("");                                          // the next screen turns on what the page's state names. The one of before still has the camera that was just left out
       };
       const text = single ? ["Is this your work cell?", "Move the camera until the whole job is in the picture."]
         : ["Which camera is which?", busy ? "Opening them one by one." : left.length ? "Choose under each picture." : `${named.length === 1 ? "One camera" : named.length + " cameras"} will watch the work.`];

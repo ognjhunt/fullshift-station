@@ -82,14 +82,42 @@ class FirstDay(Browser):
         page.locator(".tile").nth(0).get_by_role("button", name="From the side").click()
         page.locator(".tile").nth(1).get_by_role("button", name="From above").click()
         page.locator(".tile").nth(2).get_by_role("button", name="Leave out").click()
-        self.tap("Use these")
-        self.reads("Do the job once")
+        real = server.App.state
+        with mock.patch.object(server.App, "state", lambda *more: (real(*more), time.sleep(.5))[0]):         # a slow computer: the page hears late what it has just changed
+            self.tap("Use these")
+            self.reads("Do the job once")
         self.assertEqual({one["role"]: self.station.facts["parts"]["camera:" + one["role"]]["source"]["device"] for one in self.look("cameras")}, {"side": "dev-a", "above": "dev-b"})
         self.until(lambda: self.bench("return ['dev-a', 'dev-b', 'dev-c'].map(bench.live).join();") == "1,1,0", say="a camera that is left out is still on")
         found = "async () => { const { eyes } = await import('/eyes.js'); return eyes.roles().sort().join(); }"
         self.bench("bench.unplug('dev-c'); bench.plug('dev-c');")                                          # the browser looks at all cameras again
         page.wait_for_timeout(1500)
         self.assertEqual((page.evaluate(found), self.bench("return bench.live('dev-c');")), ("above,side", 0))
+
+    def test_a_second_camera_during_the_shift(self):
+        """The first one gets another name then. It is on already, so nobody turns it on once more under the old one."""
+        self.prepared(cameras=[("main", "dev-a")])
+        page = self.open()
+        self.reads("Waiting for the next job", "h2")
+        page.goto(self.base + "/#/cameras")
+        self.reads("Which camera is which?")
+        page.locator(".tile video").nth(2).wait_for()
+        for tile, name in enumerate(("From above", "From the side", "Leave out")):
+            page.locator(".tile").nth(tile).get_by_role("button", name=name).click()
+        self.sleep()                                                                                       # the page looks for missing cameras every 15 seconds at most
+        self.tap("Use these")
+        self.reads("Do the job once")
+        page.wait_for_timeout(1500)
+        self.assertEqual(page.evaluate("import('/eyes.js').then(({ eyes }) => eyes.roles().sort().join())"), "above,side")
+        self.assertEqual(self.bench("return ['dev-a', 'dev-b', 'dev-c'].map(bench.live).join();"), "1,1,0")
+
+    def test_who_waits_for_the_state_gets_one_that_knows_the_change(self):
+        """Also when something else asks for it meanwhile."""
+        page = self.open()
+        real = server.Handler.send
+        with mock.patch.object(server.Handler, "send", lambda answer, *more: ("after=" in answer.path and time.sleep(2), real(answer, *more))):          # the question that waits for news would bring it too
+            name = page.evaluate("""async () => { const { call, page, refresh } = await import('/page.js'); await call('station.name', { name: 'Cell 2' });
+                const first = refresh(); refresh(); await first; return page.state.station.name; }""")
+        self.assertEqual(name, "Cell 2")
 
     def test_a_mistake_made_on_purpose(self):
         self.do("camera.use", cameras=[{"role": "above", "device": "dev-a", "label": "Work Camera"}, {"role": "side", "device": "dev-b", "label": "Work Camera"}])

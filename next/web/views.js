@@ -34,6 +34,7 @@ export function turnOn() {
 
 /** On its own only where the browser already has the person's yes, so no question ever comes out of nowhere. */
 export async function turnOnQuietly() {
+  if (document.querySelector(".screen.cameras") && eyes.roles().length) return;                 // the person is naming them there, and the state still has the names of before
   const roles = page.state && page.state.station ? rolesOf(page.state) : [];
   if (roles.length && !roles.every(role => eyes.has(role)) && await eyes.allowed() === "granted") try { await turnOn(); } catch (error) { report(error); }
 }

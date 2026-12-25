@@ -7,7 +7,7 @@ export function screen(name, definition) { screens[name] = { name, ...definition
 /** What Station gave this browser when it opened the window. */
 export const pass = localStorage.getItem("station") || "0";
 
-export const page = { state: null, turn: 0 };
+export const page = { state: null };
 
 class Told extends Error { constructor(text, status) { super(text); this.told = true; this.status = status; } }
 
@@ -61,10 +61,9 @@ function take(state) {
   for (const fn of [...listeners]) { try { fn(state); } catch (error) { report(error); } }
 }
 
-/** Read the state again now, because we just changed something. */
+/** Read the state again now, because we just changed something. Whoever waits for it has a state from after that change, also when another question was asked meanwhile. */
 export async function refresh() {
-  const turn = ++page.turn;
-  try { const state = await fetchState(); if (turn === page.turn) take(state); return page.state; }
+  try { take(await fetchState()); return page.state; }
   catch (error) { if (error.told) throw error; return page.state; }
 }
 
