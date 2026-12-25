@@ -528,6 +528,65 @@ class OneCamera(Browser):
     def test_something_is_in_front_of_it(self):
         self.nobody("covered", "is covered")
 
+    def test_it_was_turned_right_away(self):
+        self.nobody("away", "shows something else")
+
+    def asked(self):
+        """The page with one camera. What a look finds comes from `bench.finds` here and not from the pictures, and its clock only goes on when the test says so."""
+        self.prepared(cameras=[("main", "dev-a")])
+        real = server.Handler.send
+
+        def send(answer, code, body=b"", *more):
+            if "/sight.js" in answer.path:
+                body = body.replace(b"export function hides(", b"export const hides = () => (bench.finds || []).shift() || '';\nfunction unused(")
+            return real(answer, code, body, *more)
+        with mock.patch.object(server.Handler, "send", send):
+            page = Shift.start(self)
+        page.evaluate("""import('/eyes.js').then(({ eyes }) => { let now = Date.now(); const real = eyes.stills; Date.now = () => now; bench.later = ms => { now += ms; };
+            eyes.stills = async (...all) => { const none = bench.none, got = await real.apply(eyes, all); await new Promise(done => setTimeout(done, bench.slow || 0)); return none ? [] : got; }; })""")
+        return page
+
+    def looks(self, *finds):
+        """What the page says after each look. While something is wrong or in doubt, the next one comes soon."""
+        said = []
+        for find in finds:
+            self.bench(f"bench.finds = ['{find}']; bench.later({5000 if said else 21000});")
+            self.until(lambda: not self.bench("return bench.finds.length;"), seconds=20, say=f"it did not look again after {said}")
+            said.append(self.page.evaluate("import('/shift.js').then(({ shift }) => shift.hidden.main || '')"))
+        return said
+
+    def test_a_view_it_does_not_know(self):
+        """That can also be somebody who stands in front of it. So the page says it at the third look in a row, and until then what it said before."""
+        page = self.asked()
+        self.assertEqual(self.looks("unsure", "unsure", ""), ["", "", ""])
+        self.assertEqual(self.looks("unsure", "unsure", ""), ["", "", ""], "these are not three in a row")
+        self.assertEqual(self.looks("outside", "unsure", "unsure", "unsure", ""), ["outside", "outside", "outside", "other", ""])
+        self.looks("unsure", "unsure")
+        self.bench("bench.none = true; bench.later(5000);")                                              # no photo comes
+        page.wait_for_timeout(1000)
+        self.bench("bench.none = false;")
+        self.assertEqual(self.looks("unsure"), ["other"], "a look without a photo is none")
+
+    def test_somebody_stands_in_front_of_it_when_a_job_ends(self):
+        """The photos of its end are one look, and not two."""
+        page = self.asked()
+        self.looks("unsure")
+        self.bench("bench.finds = ['unsure', 'unsure'];")
+        self.work()
+        self.bench("bench.later(5000);")
+        self.until(lambda: self.fullshift.jobs, say="the job was not seen")
+        page.wait_for_timeout(1000)
+        self.assertEqual(self.bench("return bench.finds;"), ["unsure"])
+
+    def test_somebody_stood_in_front_of_it_and_walks_off(self):
+        """That happens just while the third look is taken. Now no camera sees this movement end, so the page has to look again before it does."""
+        self.asked()
+        self.looks("unsure", "unsure")
+        self.bench("bench.slow = 2000; bench.finds = ['unsure']; bench.moving = true; bench.later(5000);")
+        self.reads("Nobody is watching", "h2")
+        self.bench("bench.moving = false; bench.later(5000);")
+        self.reads("Waiting for the next job", "h2")
+
     def test_it_is_back_soon(self):
         """Stuck, and then pulled out, each time for less than the 40 seconds. A whole job fits into that, and here nothing shows afterwards that there was one."""
         self.prepared(cameras=[("main", "dev-a")])
@@ -567,6 +626,7 @@ class OneCamera(Browser):
             self.reads("Waiting for the next job", "h2")
             page.wait_for_timeout(2500)
             self.bench("bench.frozen.add('dev-a');")
+            page.get_by_role("alert").filter(has_text="is stuck on one picture").wait_for()              # before that it tries a new video, and a slow page sees nothing for a moment
             self.reads("Nobody is watching", "h2")
             began = time.time()
             self.work()
@@ -589,6 +649,7 @@ class OneCamera(Browser):
         self.reads("Waiting for the next job", "h2")
         page.wait_for_timeout(2500)
         self.bench("bench.frozen.add('dev-a');")
+        page.get_by_role("alert").filter(has_text="is stuck on one picture").wait_for()                  # before that it tries a new video, and a slow page sees nothing for a moment
         self.reads("Nobody is watching", "h2")
         began = time.time()
         self.work()
@@ -623,13 +684,33 @@ class Cameras(Browser):
           const { hides, prepare } = await import("/sight.js"), out = {};
           const photo = async (scene, by = [0, 0]) => { bench.shift["dev-a"] = by; const image = new Image(); image.src = "data:image/jpeg;base64," + bench.photo("dev-a", scene); bench.shift["dev-a"] = [0, 0]; await image.decode(); return prepare(image); };
           const start = await photo("start"), end = await photo("done");
-          for (const scene of ["start", "done", "fallen"]) for (const by of [[0, 0], [9, -6], [60, 0], [120, 0], [0, -60], [250, 0], [-250, 0], [380, 0], [520, 0], [-520, 0], [0, 300], [0, -300]]) out[`${scene} ${by}`] = hides(start, end, await photo(scene, by));
+          for (const scene of ["start", "done", "fallen"]) for (const by of [[0, 0], [9, -6], [60, 0], [120, 0], [0, -60], [250, 0], [-250, 0], [380, 0], [520, 0], [-520, 0], [0, 300], [0, -300], [0, 560], [0, -580]]) out[`${scene} ${by}`] = hides(start, end, await photo(scene, by));
           return out;
         }""")
-        self.assertEqual(len(said), 36)
+        self.assertEqual(len(said), 42)
         for name, why in said.items():
             far = max(abs(int(by)) for by in name.split()[1].split(","))
-            self.assertEqual(why, "outside" if far > 200 else "", name)
+            self.assertEqual(why, "other" if far > 550 else "outside" if far > 200 else "", name)          # with none of the work left in it, it shows as little as a covered one
+
+    def test_one_that_shows_hardly_anything_of_the_old_view(self):
+        """That is too little to be sure. Station only doubts it when nothing speaks for the work being in the picture. Behind something large, or in the dark, it is still there.
+        But a light wall above a dark floor speaks for nothing: the other end of a hall has them too."""
+        said = self.open().evaluate("""async () => {
+          const { hides, prepare } = await import("/sight.js");
+          const camera = (seed, wall, floor) => (work, { turned = 0, front = 0, dark = 0 } = {}) => {                    // things of many shades in a hall twice as wide as the picture, and the work on the left
+            const data = new Uint8ClampedArray(640 * 360 * 4), some = most => (seed = seed * 16807 % 2147483647) % most, first = seed;
+            const box = (x, y, w, h, grey) => { for (let j = y; j < Math.min(360, y + h); j++) if (x + w > 0 && x < 640) data.fill(grey, (j * 640 + Math.max(0, x)) * 4, (j * 640 + Math.min(640, x + w)) * 4); };
+            const things = from => {
+              box(from, 0, 1280, 180, wall); box(from, 180, 1280, 180, floor);
+              for (let i = 0; i < 180; i++) { const [x, y, w, h, grey] = [1240, 360, 40, 40, 140].map(one => some(one)); box(from + x, y, 14 + w, 14 + h, (y < 180 ? wall : floor) - 70 + grey); }
+            };
+            things(-turned); box(10 - turned, 160, 50, 50, work); if (front) things(640 - front);
+            if (dark) for (let y = 0; y < 360; y += 2) for (let x = 0; x < 640; x += 2) box(x, y, 2, 2, data[(y * 640 + x) * 4] / dark + some(75));          // a camera shows more grain then
+            seed = first; return prepare({ data, width: 640, height: 360 });
+          };
+          return [camera(17, 128, 128), camera(35, 170, 70)].map(photo => [{}, { front: 550 }, { dark: 6 }, { turned: 560 }].map(how => hides(photo(20), photo(230), photo(230, how))));
+        }""")
+        self.assertEqual(said, [["", "", "", "unsure"]] * 2)
 
     def test_a_browser_that_pauses_the_video_nobody_sees(self):
         """Station reads each camera from a tiny video in the corner. A browser that pauses it must not make Station say that the camera is stuck."""
