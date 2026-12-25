@@ -186,6 +186,8 @@ function whole(v) {
   return sum;
 }
 const same = (a, b) => { for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false; return true; };
+/** Nothing was drawn at all: the video has no picture to show at this moment. That says nothing about the light. */
+const empty = print => !print.some((value, i) => i % 4 === 3 && value);
 
 /** Every two seconds: is each camera still sending, does its picture still change, and is there any light. */
 function watch() {
@@ -193,7 +195,8 @@ function watch() {
     if (cam.stopped || cam.state === "lost" || opening.has(cam.key)) continue;
     const n = frames(cam), t = now(), was = cam.seen;
     if (cam.track.readyState !== "live") { set(cam, "lost"); continue; }
-    if (n && n === was.n) {
+    const print = n && n === was.n ? null : windows(cam.video);
+    if (!print || empty(print)) {
       const quiet = t - was.t;
       if (quiet > (document.hidden ? 15000 : 5000)) { if (cam.state !== "frozen") cam.stuck = n; set(cam, "frozen"); }
       // It may be the video that stands still and not the camera: WebKit now and then leaves one on its first picture for good. So read the camera through
@@ -204,7 +207,7 @@ function watch() {
     if (!goes(cam)) { cam.seen = { ...was, n }; continue; }
     cam.stuck = 0;
     cam.fps = n > was.n && t > was.t ? (n - was.n) / (t - was.t) * 1000 : null;
-    const print = windows(cam.video); let lo = 255, hi = 0;
+    let lo = 255, hi = 0;
     for (let i = 1; i < print.length; i += 4) { if (print[i] < lo) lo = print[i]; if (print[i] > hi) hi = print[i]; }
     // New frames, but the same pixels to the last one. A camera that has shown its noise for twenty seconds on end and then shows
     // none is stuck. One that has been this still before and moved again by itself is just a clean camera, and is never accused again.

@@ -623,6 +623,20 @@ class Cameras(Browser):
         }""")
         self.assertEqual(said, "false,true,true,true,on,true")
 
+    def test_a_video_without_a_picture_is_not_a_dark_camera(self):
+        """A video can have nothing to show for a moment. That says nothing about the light at the table."""
+        page = self.open()
+        page.locator(".views video").nth(1).wait_for()
+        said = page.evaluate("""async () => {
+          const { eyes } = await import("/eyes.js"), cam = eyes.get("side"), said = [], first = cam.video, wait = ms => new Promise(done => setTimeout(done, ms));
+          eyes.on("state", (key, state) => said.push(key + " " + state));
+          first.srcObject = new MediaStream();
+          for (let i = 0; i < 60 && cam.video === first; i++) await wait(200);
+          await wait(4500);                                                                        // two more looks at all cameras
+          return [cam.video !== first, cam.state, ...said].join();
+        }""")
+        self.assertEqual(said, "true,on")
+
     def test_a_look_that_ends_the_watching(self):
         """A look can be what finds out that a camera is gone. Whoever hears that stops the watching in the middle of it, and then nothing more is said, not even by this look."""
         said = self.open().evaluate("""async () => {
