@@ -12,8 +12,8 @@ Fullshift marks every job from the photos: finished, not finished, can't tell, o
 ## Good to know
 
 - **Everything that moves is photographed.** Somebody who walks through the picture begins a job too, and those photos also go to Fullshift, which should mark them "not a job".
-- **The photos also stay on this computer.** Station deletes only those of a practice run that you throw away, and of a job whose end it did not see or could not save. They are ordinary files: other accounts on the computer cannot open them, but programs in your own account can.
-- **A job is over when nothing has moved for a while:** 1.6 times the longest pause in the practice run, at least 4 and at most 90 seconds. A robot that now and then stands still for longer, for example because an AI agent thinks between two moves, shows one job as two.
+- **The photos also stay on this computer.** Station deletes only those of a practice run that you throw away, and of a job that it gives up while its page is open, for example because the computer slept. If the page is closed in the middle of a job, the photos taken so far stay here and are never sent. They are ordinary files: other accounts on the computer cannot open them, but programs in your own account can.
+- **A job is over when nothing has moved for a while:** 1.6 times the longest pause in the practice run, at least 4 and at most 90 seconds. Leave the finished work in the picture until the page says "Waiting for the next job". Whatever moves sooner, a hand or the next job, counts as the same job. And a robot that stands still for longer in the middle of its work, for example because an AI agent thinks between two moves, shows one job as two.
 
 ## Start it
 
@@ -21,7 +21,7 @@ Fullshift marks every job from the photos: finished, not finished, can't tell, o
 
 It sends to a Fullshift on the same computer, `http://127.0.0.1:8750/api/fleet`, unless `FULLSHIFT_ADDRESS` says otherwise.
 
-Only the window that Station opened itself gets in. An address typed by hand shows nothing.
+Only the browser that Station opened gets in. Any other one only tells you to open Station from its icon.
 
 ## Test it
 
