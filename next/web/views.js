@@ -3,7 +3,8 @@ import { h, put, button } from "./ui.js";
 import { eyes } from "./eyes.js";
 import { call, page, report, onState } from "./page.js";
 
-const NAMES = { above: "From above", side: "From the side", robot: "On the robot", main: "Your station" };
+const NAMES = { above: "From above", side: "From the side", robot: "On the robot", main: "Your station",
+  opposite: "Second side", front: "From the front", wrist2: "Second wrist" };
 export const nameOf = role => NAMES[role] || role.replace(/-/g, " ").replace(/^./, c => c.toUpperCase());
 const ORDER = { side: 0, above: 1, main: 0, robot: 9 };
 export const inOrder = roles => [...roles].sort((a, b) => (ORDER[a] ?? 5) - (ORDER[b] ?? 5) || a.localeCompare(b));
@@ -24,7 +25,7 @@ export function turnOn() {
   const home = page.state.home; if (opening && opening.home === home) return opening.done;
   const before = opening && opening.done, mine = { home };                                  // of the station that was open until now
   opening = mine; mine.done = (async () => {
-    await (before || Promise.resolve()).catch(() => {}); const problems = {}, out = await eyes.openStation(page.state.station.parts);
+    await (before || Promise.resolve()).catch(() => {}); const problems = {}, out = await eyes.openStation(page.state.station.parts, !!page.state.hardware);
     if (page.state.home !== home) return problems;
     for (const [role, one] of Object.entries(out)) { if (one instanceof Error) problems[role] = one; tell(role, one instanceof Error ? "lost" : one.state); }
     return problems;

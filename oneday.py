@@ -120,11 +120,10 @@ STEPS = [
           "robot, tool, and software or model are written down",
           "Ask the robot's own software. What nobody can find out is written down as not known.",
           due="three days before"),
-    _step("restart", "Pull the plug at home", "before", "you", 30,
-          "Pull the plug, put it back, and time how long it takes until the robot can work. Then let somebody who has never done "
-          "it do it from your card.",
-          "somebody else has restarted it from the card",
-          "Then the site would wait for you each time. Rewrite the card and try again.",
+    _step("restart", "Review the recovery instructions", "before", "you", 30,
+          "Read the robot maker's recovery instructions and check the card against them. Leave the equipment as it is.",
+          "the card explains who can restore service and when to call for help",
+          "Correct the card before you bring it to the site.",
           due="two days before"),
     _step("bag", "Pack the bag", "before", "you", 30,
           "Spare gripper parts, a spare camera, cables, power strip, mounts, clamps, tape, tape measure, level, plug tester, "
@@ -162,13 +161,6 @@ STEPS = [
           "measure and photograph.",
           late=15, needs=("fix",),
           meanwhile="list the devices and any cameras, and compare names and versions with what was written down at home"),
-    _step("stop", "The stop button test", "day", "you", 5,
-          "With nobody near it, press the red stop button. The robot's own screen must say that it is stopped, and it must stay "
-          "so until it is reset its usual way.",
-          "the button was pressed and the robot stopped",
-          "If it does not stop, switch the power off. Nothing moves until a technician has put it right.",
-          late=10, needs=("power",), never=True, undone_by=("robot", "controller", "firmware"),
-          note="what the robot did when the button was pressed"),
     _step("robot", "Read the robot", "day", "agent", 20,
           "Connect the robot's controller, or what its software saves, so that its stops and its units are known. When this robot "
           "cannot be read, a person says so, and who will write down its stops.",
@@ -192,28 +184,28 @@ STEPS = [
           late=20, needs=("power", "eyes"),
           meanwhile="show each fresh picture beside the one from home"),
     _step("arm", "The arm check", "day", "you", 20,
-          "Stand where you can press the stop button. Make one small move at a time, a few centimetres. Your agent asks the "
+          "Keep the stop control within reach. Make one small move at a time, a few centimetres. Your agent asks the "
           "robot's software for it after your yes. If it cannot, you make the move with the robot's own controls. Say each time "
           "what you saw.",
           "an arm check that passed is saved, and nothing was changed after it",
           "Stop at the first wrong move and leave the robot where it is. That is a job for a technician.",
-          late=15, needs=("permission", "review", "versions", "stop", "cameras"), never=True, undone_by=MOVING,
+          late=15, needs=("permission", "review", "versions", "power", "cameras"), never=True, undone_by=MOVING,
           meanwhile="compare what was asked, what the robot reports and what any pictures show, and save the result. Where there "
                     "are cameras, it keeps a picture from each place of the arm for a better approval"),
     _step("walk", "The safety walk", "day", "site", 20,
           "Walk round the cell with whoever answers for safety here: whether it stands where the safety review says, how far it "
-          "reaches, where people pass, the stop button, how it is switched off and locked, who may restart it. Hang the card on "
+          "reaches, where people pass, the stop control, how it is switched off and locked, who may restart it. Hang the card on "
           "the cell. Have them sign.",
           "they have signed",
           "Without a signature it does not run with people near. Being late is no exception.",
-          late=10, needs=("stop",), never=True, undone_by=("robot", "tool", "bench"),
+          late=10, needs=("power",), never=True, undone_by=("robot", "tool", "bench"),
           note="who signed it, and what they answer for at the site",
-          meanwhile="write the card for the cell: who to call, the line to stay behind, the red button"),
+          meanwhile="write the card for the cell: who to call, the line to stay behind, the stop control"),
     _step("watch", "Start the watch", "day", "agent", 10,
           "Start the watch and leave it running, and see that the site's hours cover today's real work.",
           "the watch is running, and will be looking when the real work begins",
           "Ask for a look at the whole station: it says what is wrong.",
-          due="work", needs=("stop", "cameras")),            # sooner, it calls people about cameras in the van and about the stop test
+          due="work", needs=("power", "cameras")),
     _step("first", "The first unit", "day", "you", 20,
           "Let the robot make one unit, slowly, with your hand on the stop. Watch it from start to end.",
           "one unit came out right since the last change",
@@ -242,13 +234,13 @@ STEPS = [
           "Under half the agreed pace after an hour: take only the easiest items, leave the rest to hands, and tell the site.",
           late=30, needs=("job", "walk", "bad", "trials", "watch"),
           meanwhile="check every unit, and see that the watch notices and tells"),
-    _step("drills", "Try three mishaps", "day", "site", 25,
-          "From now on nothing is changed until tomorrow. Pull the internet cable, cover a camera if there is one, from outside "
-          "the robot's reach, and let somebody from the site restart the cell from the card.",
-          "each of them was tried and somebody from the site did the restart",
-          "What did not work goes on the handover, and the cell is not left running with nobody there.",
+    _step("drills", "Check alerts and review recovery", "day", "site", 25,
+          "Check the alerts for lost internet and, if fitted, a blocked camera using the site's approved test method. "
+          "Read through the recovery card with the site. Leave robot power and controls alone.",
+          "the alerts were checked and the site knows who can restore service",
+          "Record any problems at handover and keep the cell supervised.",
           late=10, needs=("work",),
-          note="who from the site did the restart, and what happened in each",
+          note="how the alerts worked and who can restore service",
           meanwhile="see that the watch notices, and help to end the trouble it opens before the handover"),
     _step("handover", "Hand it over", "day", "site", 25,
           "Hold your count against the site's. Say what the cell can do and what it cannot, who is called, and when you are back "
@@ -261,7 +253,7 @@ STEPS = [
 ]
 BY_ID = {step["id"]: step for step in STEPS}
 # Everything that must come before a step, however far back. Only the watch counts just for the step that names it: it has to run when
-# the real work begins and when the cell is handed over, and the restart that is tried between the two stops it.
+# the real work begins and when the cell is handed over, and checking alerts between the two can interrupt it.
 NEEDS = {}
 for _one in STEPS:
     NEEDS[_one["id"]] = list(dict.fromkeys(name for need in _one["needs"] for name in (*(far for far in NEEDS[need] if far != "watch"), need)))
@@ -271,8 +263,8 @@ STILL = {name for step in STEPS if step["stage"] == "day" for name in NEEDS[step
 STANDS = ("spot", "samples", "tries", "restart", "bag", "meet", "unload", "fix", "power")
 # What the files show counts only from the moment these were shown here. Before that the robot had no power, or had not moved, at this place.
 # The cameras are not among them: the arm check itself asks for a better approval.
-AFTER = {"stop": ("power",), "arm": ("power", "stop"), "first": ("arm",), "bad": ("arm",)}
-SHOWN = {"power": "the robot was switched on here", "stop": "the stop button was tested here", "arm": "the arm check here"}
+AFTER = {"arm": ("power",), "first": ("arm",), "bad": ("arm",)}
+SHOWN = {"power": "the robot was switched on here", "arm": "the arm check here"}
 
 BEGIN = 'start-day by="FIRST LAST"'
 STANDING = "save site standing=true"
@@ -282,7 +274,7 @@ GATE = "Go through this list two days before. Whatever is still open then: move 
 KEEPS = "What was shown at the robot in the 24 hours before the day still counts."
 BEGINS = f"When somebody stands at the robot, at the site, the day begins: {BEGIN}"
 ANOTHER = ("Another site, or another place here? Save its hours and its people, and get its permission and a safety review of the new spot. "
-           "If you bring the robot there, tick spot, samples, restart and bag before you drive.",
+           "Before bringing the robot, check the spot, samples, recovery instructions and supplies.",
            f"If the robot already stands there: {STANDING}", f"Then, once somebody stands at it: {BEGIN}")
 CUT = ("the second kind of item: only the easiest one runs today", "speed: let it run as slowly as it does now",
        "the connection to the Fullshift website", "the link to the site's own order system: count on a sheet of paper")
@@ -291,8 +283,8 @@ ALONE = (
     "Not on the first day. Companies that do this for a living stay for the first day, and some of them for weeks.",
     "Before the site decides that nobody has to stand beside it: 59 units in a row without a miss mean that at least 95 in 100 come out "
     "right, and 299 in a row mean 99. Twenty only show that nothing is badly wrong.",
-    "Also: everybody on the list has answered a test alert, somebody can be reached all through the shift, and the site has restarted the "
-    "cell without you.",
+    "Also: everybody on the list has answered a test alert, somebody can be reached all through the shift, and the site knows how to "
+    "restore service without you.",
     "That is the site's decision, with the person who signed the safety review. Station does not give it.")
 
 
@@ -327,9 +319,18 @@ class Seen:
         """With `again`, as if the newest start were not there, as long as nobody has said a word since."""
         self.root, self.now = Path(root), now
         written = [dict(one, at=at) for one in common.lines(self.root / "watch" / "oneday.jsonl") for at in [self.time(one.get("at"))] if at]
-        # A start that another one follows before anybody said a word was a mistake. So is one that nobody ever said a word after.
-        self.written = [one for one, after in zip(written, written[1:] + [None]) if one.get("event") != "start"
-                        or (after.get("event") != "start" if after else not again and (now - one["at"]).total_seconds() <= OVER)]
+        # On an installed robot the first real work may be a saved arm check, with no manual tick.
+        # Keep that day resumable, but still ignore an accidental start with no work after it.
+        def keep(one, after):
+            if one.get("event") != "start" or (after and after.get("event") != "start"):
+                return True
+            if not after and not again and (now - one["at"]).total_seconds() <= OVER:
+                return True
+            end = after["at"] if after else now
+            return one.get("standing") and any(one["at"] < at <= end and (at - one["at"]).total_seconds() <= OVER
+                                               and _passed(look) for at, look in self.looks)
+
+        self.written = [one for one, after in zip(written, written[1:] + [None]) if keep(one, after)]
         starts = [one for one in self.written if one.get("event") == "start"]
         over = [one for one in self.written if one.get("step") == "handover"]
         first = last = len(starts) - 1
@@ -490,12 +491,7 @@ class Seen:
 
 def _said(see, step, how="Nobody has said so yet."):
     """What a person said about a step that no file can show. The newest word stands."""
-    if step["id"] == "stop":                                 # the monthly checks ask for the same button, so it is kept with them
-        said = [dict(thing, at=see.time(one["at"]), by=one.get("by"), passed=thing["answer"] == rounds.PASSED, note=thing["says"])
-                for one in common.lines(see.root / "watch" / "checks.jsonl") if one.get("round") == "by hand" and see.time(one["at"])
-                for thing in one["items"] if thing["item"] == "stop button" and common.is_person(one.get("by"))]
-    else:
-        said = [one for one in see.written if one.get("event") == "said" and one.get("step") == step["id"]]
+    said = [one for one in see.written if one.get("event") == "said" and one.get("step") == step["id"]]
     begins = see.since if step["stage"] == "day" else (see.begun or see.now) - KEPT
     if step["stage"] == "before" and see.ended:              # it was about another day, and perhaps about another place
         begins = max(begins, see.ended + timedelta(seconds=1))
@@ -885,8 +881,12 @@ def _fits(see):
 def _trouble(root, now):
     """The open trouble that nothing may go past: ([the lines], is anybody in danger)."""
     try:
+        problem = rounds.stop_failure(root)
         found = [one for one in incidents.every(Path(root), still_open=True) if one["level"] in ("danger", "now")]
-        return [incidents.line(one, now) for one in found], any(one["level"] == "danger" for one in found)
+        lines = [incidents.line(one, now) for one in found]
+        if problem:
+            return [problem, *lines], True
+        return lines, any(one["level"] == "danger" for one in found)
     except (OSError, ValueError, KeyError, TypeError) as problem:
         return [f"The record of trouble cannot be read: {words(problem, 200)}"], False
 
@@ -1125,7 +1125,7 @@ def tick_off(root, now, step, by, note="", passed=None):
         raise ValueError(f"There is no step {words(step, 40)}. There are: {', '.join(BY_ID)}.")
     one, by, note, see = BY_ID[step], _person(by), words(note or ""), _look(root, now)
     state = see.states[step]
-    if one["stage"] == "day" and see.stage == "before" and not (step == "stop" and see.standing):
+    if one["stage"] == "day" and see.stage == "before":
         raise ValueError(f"The day at the site has not begun. When somebody stands at the robot, begin it: {BEGIN}." + (
             f" If the robot already stands where it will work, say that first: {STANDING}" if see.asked is None else ""))
     if step == "handover" and see.finished:
@@ -1136,8 +1136,6 @@ def tick_off(root, now, step, by, note="", passed=None):
                          f"Nobody can tick this off: the station's own files show it. It is done when {one['done']}. So far: {state['how']}")
     if passed is not False:
         first = [BY_ID[name] for name in NEEDS[step] if see.states[name]["done"] is False]
-        if step == "stop" and see.states["power"]["done"] is not False:
-            first = []                                       # the button can be tested whenever the robot has power
         if first:
             begin = first[0]
             how = f"When a person says that it is done: {_hint(begin)}" if see.states[begin["id"]]["hand"] else f"It is done when {begin['done']}."
@@ -1152,12 +1150,10 @@ def tick_off(root, now, step, by, note="", passed=None):
             raise ValueError(f"It cannot be handed over while there is trouble: {'; '.join(trouble[:3])}. What is missing: trouble. "
                              "When that takes too long today, leave the cell stopped and go on tomorrow.")
     passed = passed is not False
-    if step == "stop":
-        rounds.by_hand(root, now, "stop button", rounds.PASSED if passed else rounds.FAILED, by, note)
     said = {"at": stamp(now), "event": "said", "step": step, "by": by, "note": note, "passed": passed, "job": see.job}
     if see.stage == "running" and state["again"] and state["at"]:        # said again after a change, so it is about this place and not the next one
         said["here"] = True
-    common.append(Path(root) / "watch" / "oneday.jsonl", said)           # the stop button too: a day on which it was tested was no mistake
+    common.append(Path(root) / "watch" / "oneday.jsonl", said)
     if step == "handover" and passed:
         _clear(root)
     return plan(root, now)

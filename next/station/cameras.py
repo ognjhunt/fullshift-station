@@ -13,15 +13,22 @@ def use(station, body):
     if not isinstance(wanted, list) or not wanted:
         raise Trouble("Say what at least one camera sees.")
     roles = [slug(one.get("role") or "", "main")[:40].strip("-") for one in wanted]
+    kit = station.memory.get("kit")
+    if kit and sorted(roles) != sorted(kit["views"]):
+        raise Trouble("Choose every camera in the assigned setup.")
     if len(set(roles)) < len(roles):
         raise Trouble("Two cameras have the same place. Give each its own.")
-    if set(roles) == {"robot"}:
+    if kit:
+        devices = [one.get("device") for one in wanted]
+        if not all(isinstance(d, str) and d for d in devices) or len(set(devices)) != len(devices):
+            raise Trouble("Choose a different work camera for each view.")
+    if not set(roles) - {"robot", "wrist2"}:
         raise Trouble("One camera has to stand still and see the whole job.")
     with station.edit() as facts:
         parts = facts["parts"]
         for role, one in zip(roles, wanted):
             name, old = "camera:" + role, parts.get("camera:" + role) or {}
-            values = {"mount": "moving" if role == "robot" else "fixed", "label": str(one.get("label") or "Camera")[:80], "source": {"kind": "browser", "device": one.get("device")}}
+            values = {"mount": "moving" if role in {"robot", "wrist2"} else "fixed", "label": str(one.get("label") or "Camera")[:80], "source": {"kind": "browser", "device": one.get("device")}}
             same = old and not old.get("gone") and old.get("label") == values["label"] and (old.get("source") == values["source"] or one.get("same"))
             if not same:                           # another camera: photos made with the old one say nothing about it
                 values.update(rev=int(old.get("rev", 0)) + 1, since=now())
@@ -42,6 +49,8 @@ def state(station, body):
         return {}
     before = station.live.get(role)
     station.live[role] = value
+    if value != "on":
+        station.memory.get("commissioning", {}).get("checked", {}).pop(role, None)
     if before != value and (value != "on" or before in ("lost", "frozen", "dark")):
         station.note(f"{capital('the ' + camera_name(role))} {'works again' if value == 'on' else STATES[value]}.")
     return {}

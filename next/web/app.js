@@ -39,11 +39,11 @@ const settled = state => !!state.station && (state.step === "watch" || state.rec
 
 function drawTop() {
   const state = page.state, here = showing && showing.name, menu = settled(state), name = state.station && state.station.name;
-  const seen = JSON.stringify([here, menu, name]); if (drawTop.seen === seen) return; drawTop.seen = seen;
-  const link = (to, text) => h("a", { href: "#/" + to, "aria-current": (here === "shift") === (to === "shift") ? "page" : null }, text);
+  const seen = JSON.stringify([here, menu, name, state.hardware?.id]); if (drawTop.seen === seen) return; drawTop.seen = seen;
+  const link = (to, text) => h("a", { href: "#/" + to, "aria-current": here === to ? "page" : null }, text);
   put(top, h("a.brand", { href: "#/", "aria-label": "Fullshift Station" }, h("img", { src: "/mark.svg", alt: "" }), "Fullshift"),
     name && (state.fullshift.managed ? h("span.where", {}, name) : h("button.where", { type: "button", onclick: stations, title: "Change station" }, name)),
-    menu && h("nav", { "aria-label": "Station" }, link("shift", "Shift"), link("setup", "Setup")));
+    (menu || state.hardware) && h("nav", { "aria-label": "Station" }, state.hardware && link("hardware", "Hardware"), menu && link("shift", "Shift"), menu && link("setup", "Setup")));
 }
 
 /** The stations on this computer: open one, make one, rename this one. */
@@ -71,6 +71,11 @@ let step = null;
 onState(state => {
   const next = state.trouble ? "closed" : state.step, shut = next === "closed" || step === "closed";
   const moved = step !== null && step !== next && (shut || !location.hash.replace(/^#\/?/, "")); step = next;
+  // On reopening a managed installation, review its cameras before taking examples.
+  if (!showing && !location.hash.replace(/^#\/?/, "") && ["practice", "mistake"].includes(next) && state.hardware &&
+      (!state.hardware.verified || state.hardware.views.some(k => !state.hardware.aligned.includes(k)))) {
+    history.replaceState(null, "", "#/hardware");
+  }
   if (!showing || moved) show();                   // the next step came by itself, for instance when Fullshift answered
   if (showing && showing.update) showing.update(state);
   drawTop();

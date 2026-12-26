@@ -1,11 +1,13 @@
 """One station folder: its cameras, its job, and what changed when."""
 import copy
+import os
 from contextlib import contextmanager
 from pathlib import Path
 
 from .files import Trouble, add_line, inside, lock, now, read_json, read_lines, write_json
 
-VIEWS = {"above": "camera above", "side": "side camera", "main": "camera", "robot": "camera on the robot"}
+VIEWS = {"above": "camera above", "side": "side camera", "main": "camera", "robot": "camera on the robot",
+         "opposite": "second side camera", "front": "front camera", "wrist2": "second wrist camera"}
 
 
 def camera_name(role):
@@ -24,6 +26,9 @@ class Station:
         self.home = Path(home).resolve()
         self.live, self.memory = {}, {}                  # what the cameras do right now, and things worth keeping only while the program runs
         self._mark, self._facts = None, None
+        if os.environ.get("FULLSHIFT_MANAGED_JOB") and self.path.is_file():
+            from . import hardware
+            hardware.assign(self, self.facts.get("equipment"))
 
     @property
     def path(self):

@@ -20,7 +20,7 @@ from test_view import scene
 
 DAY = datetime(2026, 12, 24, 8, 0, tzinfo=timezone.utc)
 WHO = "Ana Silva"
-NOTES = {"stop": "it stopped and stayed so", "walk": "Bo Lind, shift manager, signed", "drills": "Bo restarted it, all fine",
+NOTES = {"walk": "Bo Lind, shift manager, signed", "drills": "Both alerts arrived, Bo handles recovery",
          "handover": "Bo took it, 60 and 60", "permission": "Bo Lind, yesterday", "review": "C. Roy, safety engineer, signed on Monday",
          "robot": "no feed on this arm, Bo writes down stops"}
 HANDS = [step["id"] for step in oneday.STEPS if step["stage"] == "day" and step["who"] != "agent"]
@@ -151,8 +151,8 @@ class Table(unittest.TestCase):
                 seen.add(step["id"])
 
     def test_what_can_never_be_dropped(self):
-        self.assertEqual({step["id"] for step in oneday.STEPS if step["never"]}, {"permission", "review", "stop", "call", "arm", "walk", "bad"})
-        for name in ("permission", "review", "stop", "arm", "walk", "bad"):
+        self.assertEqual({step["id"] for step in oneday.STEPS if step["never"]}, {"permission", "review", "call", "arm", "walk", "bad"})
+        for name in ("permission", "review", "arm", "walk", "bad"):
             self.assertIn(name, oneday.NEEDS["work"])
         self.assertIn("call", oneday.NEEDS["handover"])
 
@@ -227,26 +227,29 @@ class People(Cell):
         self.station(settled_by=["scale"])
         self.begin()
         with self.assertRaisesRegex(ValueError, "First: Meet the site"):
-            oneday.tick_off(self.root, self.now, "stop", WHO, NOTES["stop"], True)
+            oneday.tick_off(self.root, self.now, "power", WHO, "", True)
 
-    def test_a_stop_button_that_an_agent_reported_was_not_pressed(self):
+    def test_no_stop_demonstration_or_invented_result_but_a_reported_failure_blocks_work(self):
         self.station(settled_by=["scale"])
         self.begin()
         self.until("power")
-        rounds.by_hand(self.root, self.now, "stop button", rounds.PASSED, "agent", "it worked")
-        self.assertFalse(self.step("stop")["done"])
-        oneday.tick_off(self.root, self.now, "stop", WHO, NOTES["stop"], True)
-        self.assertTrue(self.step("stop")["done"])
-        self.later(1)
+        self.assertEqual(self.plan()["now"]["id"], "arm")
+        self.assertNotIn("stop", oneday.BY_ID)
+        self.assertNotIn("tick stop", oneday.says(self.plan()))
+        self.assertFalse(any(entry.get("item") == "stop button" for row in common.lines(self.root / "watch/checks.jsonl")
+                             for entry in row.get("items", [])))
         rounds.by_hand(self.root, self.now, "stop button", rounds.FAILED, WHO, "it ran on")
-        plan = self.plan()
-        self.assertEqual((plan["now"]["id"], plan["now"]["wrong"]), ("stop", True))
-        self.assertIn("switch the power off", oneday.says(plan))
+        self.assertTrue(self.plan()["danger"])
+        self.assertIsNone(self.plan()["now"])
+        rounds.by_hand(self.root, self.now, "stop button", rounds.PASSED, "agent", "it worked")
+        self.assertTrue(self.plan()["danger"])
+        rounds.by_hand(self.root, self.now, "stop button", rounds.PASSED, WHO, "repaired")
+        self.assertFalse(self.plan()["danger"])
 
     def test_what_is_not_right_is_open(self):
         self.station(settled_by=["scale"])
         self.begin()
-        self.until("stop")
+        self.until("power")
         oneday.tick_off(self.root, self.now, "walk", WHO, "Bo wants a second barrier", passed=False)
         self.assertEqual((self.step("walk")["done"], self.step("walk")["wrong"]), (False, True))
 
@@ -322,7 +325,7 @@ class Day(Cell):
         self.watch()
         self.assertIn("The robot may not move yet. Still missing: The safety review (review)", oneday.says(self.plan()))
         self.assertEqual(self.plan()["now"]["id"], "meet")
-        for name in ("meet", "unload", "fix", "power", "stop", "walk"):
+        for name in ("meet", "unload", "fix", "power", "walk"):
             self.assertEqual(self.plan()["now"]["id"], name)
             self.do(name)
         self.assertEqual(self.plan()["now"]["id"], "review")
@@ -367,7 +370,7 @@ class Day(Cell):
         self.later(4)
         self.assertEqual(self.step("watch")["how"], "The watch is not running.")
 
-    def test_the_restart_that_is_tried_stops_the_watch_and_can_still_be_said(self):
+    def test_the_alert_checks_can_be_recorded_while_the_watch_is_down(self):
         self.station(settled_by=["scale"])
         self.begin()
         self.watch()
@@ -514,7 +517,7 @@ class Undone(Cell):
         self.station(("overhead", "fixed"))
         self.begin()
         self.until("trials")
-        for name, damage in (("watch/cameras.json", "{ half"), ("watch/site.json", "{ half"), ("watch/setups.jsonl", "{ half"), ("watch/checks.jsonl", "[]"),
+        for name, damage in (("watch/cameras.json", "{ half"), ("watch/site.json", "{ half"), ("watch/setups.jsonl", "{ half"),
                              ("jobs/boxes.json", "{ half"), ("jobs/boxes.json", "{}"), ("watch/now.json", "[]")):
             kept = (self.root / name).read_text()
             (self.root / name).write_text(damage)
@@ -556,7 +559,7 @@ class Late(Cell):
         self.assertEqual(plan["late_s"], 0)
 
     def test_when_only_the_handover_does_not_fit(self):
-        self.station(settled_by=["scale"], stop_by=self.local(5.75))
+        self.station(settled_by=["scale"], stop_by=self.local(5 + 40 / 60))
         self.begin()
         plan = self.plan()
         self.assertIn("everything up to: The first real work.", oneday.says(plan))
@@ -642,14 +645,11 @@ class OnlyHere(Cell):
         self.begin()
         self.later(5)
         self.look(arm=True)
-        rounds.by_hand(self.root, self.now, "stop button", rounds.PASSED, WHO, "it stopped")
         self.unit("test", "not delivered")
         for _ in range(21):
             self.unit(minutes=0.2)
         self.assertEqual([one["id"] for one in self.plan()["steps"] if one["stage"] == "day" and one["done"] is True], [])
         self.until("power")
-        self.assertIn("saved before the robot was switched on here", self.step("stop")["how"])
-        self.do("stop")
         self.assertIn("saved before the robot was switched on here", self.step("arm")["how"])
         self.do("walk")
         self.assertEqual((self.plan()["now"]["id"], self.plan()["ready"]), ("arm", False))
@@ -659,21 +659,18 @@ class OnlyHere(Cell):
         self.do("first")
         self.assertEqual([self.step(name)["done"] for name in ("first", "bad", "trials")], [True, False, False])
 
-    def test_an_arm_check_before_the_stop_button_was_tested(self):
+    def test_an_arm_check_after_power_counts_without_a_stop_demonstration(self):
         self.station(settled_by=["scale"])
         self.begin()
         self.until("power")
         self.later(1)
         self.look(arm=True)
-        self.do("stop")
-        self.assertIn("saved before the stop button was tested here", self.step("arm")["how"])
+        self.assertTrue(self.step("arm")["done"])
 
     def test_a_check_that_is_made_again_takes_nothing_away(self):
         self.station(settled_by=["scale"])
         self.begin()
         self.until("trials")
-        self.later(5)
-        oneday.tick_off(self.root, self.now, "stop", WHO, NOTES["stop"], True)
         self.later(5)
         self.look(arm=True)
         self.watch()
@@ -715,7 +712,7 @@ class Written(Cell):
         self.assertEqual(self.after_the_tries(bench="moved 30 cm to the left"), ["arm", "walk", "first", "bad", "trials"])
 
     def test_the_controller_was_swapped(self):
-        self.assertEqual(self.after_the_tries(controller="swapped for the spare"), ["stop", "arm", "first", "bad", "trials"])
+        self.assertEqual(self.after_the_tries(controller="swapped for the spare"), ["arm", "first", "bad", "trials"])
 
     def test_a_new_tool_after_the_review_is_shown_to_whoever_signed_it(self):
         self.station(settled_by=["scale"])
@@ -735,7 +732,7 @@ class Written(Cell):
     def test_before_the_arm_check_it_is_learning(self):
         self.station(settled_by=["scale"])
         self.begin()
-        self.until("stop")
+        self.until("power")
         setups.change(self.root, self.now, {"bench": "74 cm high", "firmware": "5.22"}, WHO)
         self.until("trials")
         self.assertEqual([one["id"] for one in self.plan()["steps"] if one["again"]], [])
@@ -783,7 +780,7 @@ class Versions(Cell):
         self.assertTrue(self.plan()["ready"], self.plan()["why not"])
         self.later(1)
         setups.change(self.root, self.now, {"controller": "another CB3"}, WHO)
-        self.assertIn("stop", [one["id"] for one in self.plan()["steps"] if one["again"]])
+        self.assertIn("arm", [one["id"] for one in self.plan()["steps"] if one["again"]])
 
 
 class Work(Cell):
@@ -840,7 +837,7 @@ class Work(Cell):
         self.station(settled_by=["scale"])
         self.begin()
         self.watch()
-        self.until("stop")
+        self.until("power")
         self.assertIn("Real work may not begin yet. Still to do: the arm check, the safety walk, the first unit, the bad case, twenty tries here.",
                       oneday.says(self.plan()))
 
@@ -884,9 +881,9 @@ class Words(Cell):
         self.begin()
         self.until("power")
         with self.assertRaisesRegex(ValueError, "passed=true when it was right, passed=false when it was not"):
-            oneday.tick_off(self.root, self.now, "stop", WHO, "it ran on for two seconds")
-        self.assertFalse(self.step("stop")["done"])
-        for name in ("permission", "review", "walk"):
+            oneday.tick_off(self.root, self.now, "walk", WHO, "a barrier is missing")
+        self.assertFalse(self.step("walk")["done"])
+        for name in ("permission", "review"):
             with self.subTest(name), self.assertRaises(ValueError):
                 oneday.tick_off(self.root, self.now, name, WHO, NOTES[name])
 
@@ -894,40 +891,46 @@ class Words(Cell):
         self.station(settled_by=["scale"])
         self.begin()
         self.until("power")
-        hint = 'tick stop by="FIRST LAST" passed=true note="WHAT THEY SAW"'
+        self.do("arm")
+        hint = 'tick walk by="FIRST LAST" passed=true note="WHAT THEY SAW"'
         self.assertIn(hint, oneday.says(self.plan()))
         with self.assertRaises(ValueError) as refused:
-            oneday.tick_off(self.root, self.now, "stop", WHO, "")
+            oneday.tick_off(self.root, self.now, "walk", WHO, "")
         self.assertIn(hint, str(refused.exception))
-        self.do("stop")
-        self.do("arm")
+        self.do("walk")
         self.assertNotIn("tick first", oneday.says(self.plan()))        # the files show that one
 
-    def test_a_stop_test_without_power_is_told_what_to_do(self):
+    def test_a_safety_walk_without_power_is_told_what_to_do(self):
         self.station(settled_by=["scale"])
         with self.assertRaises(ValueError) as refused:
-            oneday.tick_off(self.root, self.now, "stop", WHO, NOTES["stop"], True)
+            oneday.tick_off(self.root, self.now, "walk", WHO, NOTES["walk"], True)
         self.assertIn('start-day by="FIRST LAST"', str(refused.exception))
         self.assertIn("""save site standing=true""", str(refused.exception))
         self.begin()
         self.until("unload")
         with self.assertRaises(ValueError) as refused:
-            oneday.tick_off(self.root, self.now, "stop", WHO, NOTES["stop"], True)
+            oneday.tick_off(self.root, self.now, "walk", WHO, NOTES["walk"], True)
         self.assertIn("First: Set it down and fix it, Power and start.", str(refused.exception))
         self.assertIn('tick fix by="FIRST LAST"', str(refused.exception))
 
-    def test_the_stop_button_can_be_tested_whenever_there_is_power(self):
+    def test_recovery_guidance_does_not_request_a_physical_power_cycle(self):
+        for name in ("restart", "drills"):
+            step = oneday.BY_ID[name]
+            instructions = " ".join(step[key] or "" for key in ("title", "say", "done", "note", "then"))
+            self.assertNotRegex(instructions.lower(), "pull the plug|unplug|restart the|restarted|did the restart|cycle power")
+            self.assertIn("recovery", instructions.lower())
+
+    def test_retired_stop_step_cannot_be_ticked_off(self):
         self.station(settled_by=["scale"])
         self.begin()
         self.until("power")
-        oneday.tick_off(self.root, self.now, "permission", WHO, "Bo's boss wants to see it first", False)
-        oneday.tick_off(self.root, self.now, "stop", WHO, NOTES["stop"], True)
-        self.assertTrue(self.step("stop")["done"])
+        with self.assertRaisesRegex(ValueError, "no step"):
+            oneday.tick_off(self.root, self.now, "stop", WHO, "old command", True)
 
     def test_a_camera_on_the_arm_is_not_matched_edge_by_edge(self):
         self.station(("wrist", "arm"), settled_by=["person"])
         self.begin()
-        self.until("stop")
+        self.until("power")
         say = self.plan()["now"]["say"]
         self.assertEqual(self.plan()["now"]["id"], "cameras")
         self.assertIn("Approve one picture now. During the arm check your agent keeps one from each place", say)
@@ -936,7 +939,7 @@ class Words(Cell):
     def test_with_cameras_on_and_off_the_arm_both_are_said(self):
         self.station(("overhead", "fixed"), ("wrist", "arm"))
         self.begin()
-        self.until("stop")
+        self.until("power")
         say = self.plan()["now"]["say"]
         self.assertIn("edges of the table", say)
         self.assertIn("a camera on the arm (wrist) shows something else", say)
@@ -1004,7 +1007,7 @@ class Words(Cell):
         oneday.tick_off(self.root, self.now, "bag", WHO)
         self.begin()
         said = oneday.says(self.plan())
-        self.assertIn("This day began without: See the place, Get the real items, Twenty tries at home, Pull the plug at home.", said)
+        self.assertIn("This day began without: See the place, Get the real items, Twenty tries at home, Review the recovery instructions.", said)
         self.assertIn("expect the first units to take longer", said)
 
     def test_a_day_that_was_prepared_does_not(self):
@@ -1014,10 +1017,10 @@ class Words(Cell):
 
 
 class Watching(Cell):
-    def test_the_watch_waits_for_the_cameras_and_the_stop_test(self):
+    def test_the_watch_waits_for_the_cameras_and_power(self):
         self.station(("overhead", "fixed"))
         self.begin()
-        for name in ("meet", "unload", "fix", "power", "stop"):
+        for name in ("meet", "unload", "fix", "power"):
             self.assertNotIn("watch", [one["id"] for one in self.plan()["beside"]], name)
             self.do(name)
         self.do("cameras")
@@ -1076,6 +1079,17 @@ class NextPlace(Cell):
         self.answered()
         self.until("handover")
 
+    def test_after_handover_old_reminders_disappear_but_real_stop_failures_still_show(self):
+        self.handed_over()
+        self.watch(shift={"state": "off"}, cameras=[], robot={}, due=["stop button", "tool check"])
+        said = actions.do(self.root, "next", {}, self.now)
+        self.assertNotIn("stop button", said)
+        self.assertIn("Due by hand: tool check", said)
+        with self.assertRaisesRegex(ValueError, "passed=true or passed=false"):
+            actions.do(self.root, "done", {"check": "stop button", "by": WHO}, self.now)
+        actions.do(self.root, "done", {"check": "stop button", "by": WHO, "passed": False}, self.now)
+        self.assertIn("Stop control failure reported", actions.do(self.root, "next", {}, self.now))
+
     def test_a_yes_for_the_last_site_is_no_yes_for_the_next(self):
         self.handed_over()
         self.assertEqual([self.step(name)["done"] for name in ("permission", "review")], [True, True])
@@ -1115,14 +1129,12 @@ class NextPlace(Cell):
         self.handed_over()
         self.later(5)
         setups.change(self.root, self.now, {"tool": "a vacuum cup"}, WHO)
-        for name in ("stop", "walk"):
-            self.later(5)
-            self.look(arm=True)
-            rounds.by_hand(self.root, self.now, "stop button", rounds.PASSED, WHO, "it stops")
+        self.later(5)
+        self.look(arm=True)
         self.later(15 * 60)
         self.write("watch/site.json", {"hours": "always", "settled_by": ["scale"], "standing": True})
         oneday.start(self.root, self.now, WHO)
-        self.assertEqual([self.step(name)["done"] for name in ("stop", "arm", "walk", "first", "bad", "trials")], [False] * 6)
+        self.assertEqual([self.step(name)["done"] for name in ("arm", "walk", "first", "bad", "trials")], [False] * 5)
 
     def test_what_is_done_at_home_for_the_next_place_is_written_down(self):
         self.handed_over()
@@ -1177,7 +1189,7 @@ class NextPlace(Cell):
 
 class Standing(Cell):
     """The robot already stands where it will work."""
-    LEFT = ["stop", "cameras", "arm", "walk", "first", "bad", "trials", "work", "drills", "handover"]
+    LEFT = ["cameras", "arm", "walk", "first", "bad", "trials", "work", "drills", "handover"]
 
     def here(self, *listed, **site):
         self.write("jobs/boxes.json", {"title": "Boxes into the bin", "test": "leave one box beside the bin"})
@@ -1233,23 +1245,21 @@ class Standing(Cell):
     def test_what_was_shown_there_within_a_day_counts(self):
         self.here(settled_by=["person"])
         self.later(5)
-        oneday.tick_off(self.root, self.now, "stop", WHO, NOTES["stop"], True)
-        self.later(5)
         self.look(arm=True)
-        self.assertIn("Already shown at the robot, and it counts if the day begins within a day: the stop button test, the arm check.",
+        self.assertIn("Already shown at the robot, and it counts if the day begins within a day: the arm check.",
                       oneday.says(self.plan()))
         self.assertFalse(self.plan()["ready"])
         self.begin()
-        self.assertEqual([one["id"] for one in self.plan()["steps"] if one["stage"] == "day" and one["done"] is True], ["stop", "call", "arm"])
+        self.assertEqual([one["id"] for one in self.plan()["steps"] if one["stage"] == "day" and one["done"] is True], ["call", "arm"])
         self.assertEqual(self.plan()["now"]["id"], "walk")
         self.assertEqual(self.plan()["late_s"], 0)
 
     def test_what_was_shown_longer_ago_or_before_a_change_does_not(self):
         self.here(settled_by=["person"])
         self.now = DAY - timedelta(hours=25)
-        oneday.tick_off(self.root, self.now, "stop", WHO, NOTES["stop"], True)
+        self.look(arm=True)
         self.begin()
-        self.assertFalse(self.step("stop")["done"])
+        self.assertFalse(self.step("arm")["done"])
         self.now = DAY - timedelta(hours=1)
 
     def test_a_second_day_in_the_same_place_keeps_what_was_shown_within_a_day(self):
@@ -1258,7 +1268,7 @@ class Standing(Cell):
         self.until("arm")
         self.later(20 * 60)
         oneday.start(self.root, self.now, WHO, goes_on=False)
-        self.assertEqual([self.step(name)["done"] for name in ("permission", "review", "stop", "arm")], [True] * 4)
+        self.assertEqual([self.step(name)["done"] for name in ("permission", "review", "arm")], [True] * 3)
 
     def test_a_day_to_which_the_robot_was_brought_may_have_been_elsewhere(self):
         self.station(settled_by=["person"])
@@ -1267,17 +1277,16 @@ class Standing(Cell):
         self.write("watch/site.json", {"hours": "always", "standing": True, "settled_by": ["person"]})
         self.later(20 * 60)
         oneday.start(self.root, self.now, WHO, goes_on=False)
-        self.assertEqual([self.step(name)["done"] for name in ("permission", "review", "stop", "arm")], [False] * 4)
+        self.assertEqual([self.step(name)["done"] for name in ("permission", "review", "arm")], [False] * 3)
 
-    def test_a_day_on_which_only_the_stop_button_was_tested_can_go_on(self):
+    def test_a_day_with_only_an_arm_check_can_go_on(self):
         self.here(settled_by=["person"])
         self.begin()
-        self.do("stop")
         self.do("arm")
         self.later(3 * 24 * 60)
         self.assertIn("goes_on=true", oneday.says(self.plan()))
         oneday.start(self.root, self.now, WHO, goes_on=True)
-        self.assertEqual([self.step(name)["done"] for name in ("stop", "arm")], [True, True])
+        self.assertTrue(self.step("arm")["done"])
 
     def test_a_review_is_for_the_tool_that_was_there(self):
         for tool, signed in (("Vacuum VG10", False), ("a Robotiq gripper", True)):          # a fuller name is no other tool
@@ -1288,10 +1297,10 @@ class Standing(Cell):
                 setups.change(self.root, self.now, {"tool": tool}, WHO)
                 self.assertEqual(self.step("review")["done"], signed)
 
-    def test_a_stop_test_that_failed_before_the_day_is_said(self):
+    def test_a_stop_failure_reported_before_the_day_is_said(self):
         self.here(settled_by=["person"])
-        oneday.tick_off(self.root, self.now, "stop", WHO, "it ran on", False)
-        self.assertIn("switch the power off", oneday.says(self.plan()))
+        rounds.by_hand(self.root, self.now, "stop button", rounds.FAILED, WHO, "it ran on")
+        self.assertIn("Stop control failure reported", oneday.says(self.plan()))
 
     def test_saying_it_in_the_middle_of_a_day_brings_nothing_back(self):
         self.station(settled_by=["scale"])
@@ -1301,7 +1310,7 @@ class Standing(Cell):
         self.until("meet")
         self.write("watch/site.json", {"hours": "always", "settled_by": ["scale"], "standing": True})
         self.assertFalse(self.step("arm")["done"])
-        self.assertEqual(self.plan()["now"]["id"], "stop")
+        self.assertEqual(self.plan()["now"]["id"], "arm")
 
     def test_the_next_place_is_asked_about_anew(self):
         self.here(settled_by=["person"])

@@ -103,11 +103,15 @@ def connect(station, body):
     write_json(_file(station), {"key": answer["token"], **options}, private=True)
     station.memory.pop("shift_end", None)
     station.memory.update(later=0, away=None)
+    from . import hardware
+    hardware.assign(station, answer.get("hardware"))
     station.note("The station was connected to Fullshift.")
     return {}
 
 
 def _disconnected(station):
+    from . import hardware
+    hardware.assign(station, None)
     write_json(_file(station), {}, private=True)
     station.note("Fullshift does not know this station any more.")
     raise Away("disconnected")

@@ -83,7 +83,7 @@ class App:
                 times.append(str((station.home / name).stat().st_mtime_ns))
             except OSError:
                 times.append("-")
-        for name in ("watch", "today"):            # a window that died, and midnight, are news that no file shows
+        for name in ("watch", "today", "hardware"):            # a window that died, and midnight, are news that no file shows
             try:
                 times.append(str(api.PIECES[name](station)) if name in api.PIECES else "")
             except Exception:                      # view() says what is wrong with it

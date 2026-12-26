@@ -31,8 +31,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m unittest tests.test_station tests.test_safe tests.test_managed      # nothing is installed first: Station needs only Python
+      - run: python -m unittest tests.test_station tests.test_safe tests.test_managed tests.test_hardware tests.test_position      # nothing is installed first: Station needs only Python
       - run: python desktop.py --check-build
+      - name: Check camera references with synthetic images
+        if: runner.os == 'Linux' && matrix.python == '3.11'
+        run: |
+          python -m pip install opencv-python-headless==4.14.0.94
+          python -m unittest tests.test_hardware
   page:                                # a real browser with drawn cameras
     strategy:
       fail-fast: false

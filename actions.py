@@ -77,7 +77,7 @@ INCIDENT = text("The incident's id, as `trouble` shows it. It may be left out wh
 def next_(root, now):
     import oneday
     plan = oneday.plan(root, now)
-    if plan["stage"] != "running":
+    if plan["stage"] != "running" or plan["danger"]:
         return oneday.says(plan)
     again = [f"- {one['title']}. {one['how']}" + (f" Then: {oneday._hint(oneday.BY_ID[one['id']])}" if one["by_hand"] else "")
              for one in plan["steps"] if one["id"] in oneday.NEEDS["work"] and one["id"] != "watch" and not one["done"]]
@@ -102,7 +102,7 @@ def tick(root, now, step, by, note="", passed=None):
 
 
 def _due(root, now):
-    out = [f"- {rounds.BY_HAND[name][1]} Then: done \"{name}\" by=\"FIRST LAST\"{' passed=true' * (name == 'stop button')}"
+    out = [f"- {rounds.BY_HAND[name][1]} Then: done \"{name}\" by=\"FIRST LAST\""
            for name in rounds.due(root, now)[:4]]
     return out or ["- Nothing is due by hand."]
 
@@ -130,8 +130,9 @@ def now_(root, now):
         now_right = {one["id"] for one in seen["cameras"] if one.get("at") and not one["says"]}
         old = dict(seen["last round"], items=[one for one in seen["last round"]["items"] if one["part"] not in now_right])
         out += ["", f"The last round, {spoken(max(0, since(old['at'], now)))} ago. " + rounds.says(old)]
-    if seen.get("due"):
-        out.append("Due by hand: " + ", ".join(seen["due"]))
+    due = [name for name in seen.get("due") or [] if name in rounds.BY_HAND]
+    if due:
+        out.append("Due by hand: " + ", ".join(due))
     out += [f"Not working in the watch itself: {one}" for one in seen.get("problems") or []]
     return "\n".join(out)
 
@@ -335,7 +336,7 @@ def stepped_in(root, now, on=True, where="at the robot", by=None, what=None):
 
 
 @action("A check done by hand", "One of the checks that only a person can make is done. The list says what each one is.", decides=True,
-        check=text("Which one.", True, list(rounds.BY_HAND)), by=BY, says=text("What was found."), passed=yes("false when something was wrong. True if left out, but the stop button always needs one of the two."))
+        check=text("Which one.", True, list(rounds.REPORTABLE)), by=BY, says=text("What was found."), passed=yes("false when something was wrong. Optional stop reports need an explicit result."))
 def done(root, now, check, by, says="", passed=None):
     if passed is None and check == "stop button":            # whether it stops a robot is never taken for granted
         raise ValueError("Did everything stop? Say passed=true or passed=false, as that person saw it.")
