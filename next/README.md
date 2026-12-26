@@ -109,6 +109,36 @@ The controller integration is installed once per approved model. Its read-only c
 4. With I2RT, use `vendor_report.on_check(folder, profile, inspect, yam_arms=arms)` in that loop. Pass one or two already connected SDK objects in installation order. Here `inspect()` supplies the same fields as `i2rt` except the arms, including the individual calibration results. The helper checks the joint readings automatically. Each on-demand response is tied to that press. A late response cannot approve the next press.
 5. Validate the adapter against the specific controller, firmware and tooling before field use. The built-in fixtures exercise the protocol without physical equipment.
 
+### Unattended calibration for this installation
+
+Use **Jobs → the job → Station → Unattended calibration**. The setting starts off for every new installation. A person approves the first camera references in Station and completes any required manufacturer setup and physical trial. When the paired Station reports a qualified controller and matching views, the team can choose **Allow unattended calibration** once. There is no per-run confirmation.
+
+Station then checks the controller and all assigned views when it opens, between shifts and when a completed off-shift check expires after 30 minutes. Leave Station and its local readers running. A browser camera needs an open Station window with existing camera permission. With an approved background reader, the window may close. Open Station for a fresh live comparison before monitoring. Starting a shift is always separate.
+
+**On hold** means the result was withheld. Follow the site's fault procedure, resolve the problem and choose **Recheck after resolving** in Hardware. A restart, new shift, returning camera or healthy heartbeat cannot clear the hold. A changed installation, test procedure or reference requires a new approval. Turn off unattended calibration in Jobs to service the installation, update its references or return to supervised checks. Re-pairing, restoring the office or assigning a new setup removes the approval.
+
+Station requests observations only. It cannot home, move, re-zero, reset or stop the equipment. Its hold blocks verification for new monitoring. During monitoring, Station reports a loss of protection without starting another calibration. The on-site safeguards and controller must independently detect faults, maintain a safe condition and prevent unintended restart even if Station, Jobs or their connection fails. The status file is a report from trusted local software. It cannot establish physical safety by itself.
+
+#### What the integrator supplies
+
+Use the same manufacturer's reader as above. A live stream alone is insufficient. Answer Station's one-time request and keep sending fresh status, including an explicit simulation flag, a distinct connection identifier per session and the actual calibration result for every arm. Include a `protection` dictionary from the installation's validated supervisor. For I2RT pass the function as `reader.tick(arms, results=read_service_results, protection=read_protection)`. For other manufacturers include the dictionary in the result of `reader.report` or `vendor_report.on_check` and in ordinary publications. For networked UR and xArm installations include it in the existing `Runner.tick` inspection result. All callbacks must be read-only and run outside the real-time control loop.
+
+| Local field | Required observation |
+| --- | --- |
+| `setup`, `asset`, `revision` | Assigned hardware ID, stable installed asset ID and revision of the tested procedure. Include all devices and their order in the asset identity. Change the revision if the failure coverage or response changes. |
+| `at` | Unix seconds when the supervisor observed the current state, at most 12 seconds old. A requested reply needs a new reading after the request. |
+| `monitoring`, `holdReady`, `clear`, `idle` | Explicit booleans for protection online, containment available, no unresolved fault, and equipment idle. All must be true to start or pass a check. Only idle may be false during the authorized shift. |
+| `tests` | A dictionary keyed by the failure cases below. Each case has separate boolean `detected` and `held` results from commissioning. Both must be true for every reported case. |
+| `cameras` (optional) | Each assigned role mapped to a unique native device `id` and `size` as [width, height]. Include only when the controller already has the matching camera feeds and the background reader is installed. |
+
+Use the actual failure tests for this procedure. The minimum cases are `controller` (connection loss), `guard` (safeguard unavailable), `feedback` (missing or stale feedback), `timeout`, `camera` (lost, frozen or incorrect view) and `disagreement` (conflicting results). Include `wrongArm` for two arms, `instrument` for an independent measurement and `program` for a workcell plan. Include additional site-specific cases as needed. Do not synthesize successful tests from a healthy reading. Report unavailable protection and keep faults latched at the source. The site's assessment determines whether these checks may be left unattended.
+
+Send the same asset, procedure, test coverage and camera identities on the requested reply and the continuous reports. A later healthy status cannot replace a failed reply. If the reader or its configuration changes before approval, use **Check robot** in Hardware to get a new response.
+
+For a background check, call `station.calibration_feed.on_check(folder, profile, connection=connection, video=video, roles=roles, devices=devices)` from a separate local camera worker. Use the same live controller session and device map as the status report. Map each Station role to its name in the existing `optical_feed.Stream` source. The worker reads two new synchronized sets, compares each directly to its original reference and returns measurements locally. No browser-only wrist correction is applied in the background. It never opens a camera or saves an image. An unavailable source, expired request or mismatch cannot fall back to another camera.
+
+The office sends permission only on a current off-shift check-in. A calibration round lasts at most 30 seconds. Its local record is written before the request. A lost connection or unfinished check requires attention. The approval is bound to this job, Station, hardware, asset, procedure, camera identities, original measurements and any independent plan. The office receives an opaque identifier and limited status, including whether background checks are available or were used. Camera IDs, controller sessions, measurements, test details and images stay local to calibration.
+
 ### Movement evidence
 
 Camera framing, arm setup and a successful job have separate results. The internal NexArm lift experiment is optional and is excluded from the normal Jobs path. A saved correction or completed experimental sequence cannot qualify a manufacturer check. Diagnostic photos, commands, serial data and service notes remain local.

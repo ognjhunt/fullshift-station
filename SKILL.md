@@ -97,6 +97,8 @@ A camera that has moved since the last setup matters only when part of the works
 
 ## Checking the arm against the cameras
 
+For an assigned job in the managed Station app, look in **Hardware** first. **Unattended calibration** is a capability of the approved installation. When Jobs has allowed it and the local supervisor reports working failure detection and containment, Station requests new controller results and compares the original views automatically. Leave a hold in place until its cause is resolved. See [the reader requirements](next/README.md#unattended-calibration-for-this-installation). This permission covers observations only. It gives no authority to start a motion test or a shift, supply missing results, or replace an approved view.
+
 For a managed internal NexArm job, use **Hardware** in Station and Hiwonder’s setup procedure. Station reads live controller status, records the source of a completed manufacturer check and compares approved camera views separately. A connected arm or matched camera cannot prove calibration. Never attest for the installer. Do not start the optional bench lift experiment, request a reset or use an experimental correction to qualify the job.
 
 The following separate diagnostic is only for explicitly requested engineering work.

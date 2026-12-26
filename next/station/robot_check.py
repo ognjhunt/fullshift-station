@@ -6,6 +6,7 @@ import time
 from .files import read_json, replace, write_json
 
 REQUEST = "robot-check-request.json"
+RESPONSE = "robot-check-response.json"
 TTL = 30
 
 
@@ -19,10 +20,10 @@ def reset(mem):
         mem.pop(key, None)
 
 
-def begin(station, profile):
+def begin(station, profile, *, token=None):
     mem = station.memory
     run = dict(id=profile["id"], driver=profile["driver"], arms=count(profile),
-               at=time.time(), token=os.urandom(16).hex())
+               at=time.time(), token=token or os.urandom(16).hex())
     # An existing local adapter may answer this specific request. There is no shell,
     # remote URL, download or device open. Ordinary live publishers work too.
     write_json(station.home / REQUEST, run, private=True)
@@ -35,11 +36,38 @@ def current(mem):
     return run and run["id"] == mem["kit"]["id"] and run["cycle"] == mem.get("cycle", 0)
 
 
+def publish_status(folder, row):
+    """Keep the one requested observation even if a faster stream supersedes it."""
+    if "reply_to" in row and "protection" in row:
+        write_json(folder / RESPONSE, row, private=True)
+    write_json(folder / "robot-status.json", row, private=True)
+
+
+def response(station, sample):
+    """Return only the response to this request, never one ahead of the live sample."""
+    mem = station.memory
+    if not current(mem):
+        return None
+    token = mem["robot_check"]["token"]
+    row = read_json(station.home / RESPONSE)
+    if not isinstance(row, dict) or row.get("reply_to") != token:
+        row = sample
+    if (row.get("reply_to") == token and type(row.get("at")) in (float, int)
+            and type(sample.get("at")) in (float, int) and row["at"] <= sample["at"]):
+        return row
+    return None
+
+
 def matches_request(mem, data):
     """A stream is independent of clicks. A one-shot response belongs to exactly one click."""
     if "reply_to" not in data:
         return True
     run = mem.get("robot_check")
+    # While issuing a new automatic request the previous reply is useful as a
+    # live health reading only. unattended.observe still requires the new nonce.
+    if ((mem.get("kit") or {}).get("unattended") and type(data.get("at")) in (int, float)
+            and (not current(mem) or data["at"] < run["at"])):
+        return True
     return (current(mem) and data["reply_to"] == run["token"]
             and type(data.get("at")) in (int, float) and 0 <= data["at"]-run["at"] <= TTL)
 

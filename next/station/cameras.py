@@ -50,7 +50,8 @@ def state(station, body):
     before = station.live.get(role)
     station.live[role] = value
     if value != "on":
-        station.memory.get("commissioning", {}).get("checked", {}).pop(role, None)
+        from .hardware import camera_lost
+        camera_lost(station, role)
     if before != value and (value != "on" or before in ("lost", "frozen", "dark")):
         station.note(f"{capital('the ' + camera_name(role))} {'works again' if value == 'on' else STATES[value]}.")
     return {}

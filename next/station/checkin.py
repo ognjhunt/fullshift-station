@@ -29,7 +29,21 @@ def apply_answers(station, there, changes):
             facts["decisions"] = {"to": there["id"], "sequence": last}
 
 
-@every(10)
+@every(1)
+def report_changes(station):
+    """Keep ordinary heartbeats at ten seconds. Send a change of calibration state promptly."""
+    mem = station.memory
+    approval = (mem.get("kit") or {}).get("unattended")
+    run = mem.get("auto_check") or {}
+    marker = (approval, mem.get("cycle", 0), run.get("state"), run.get("native")) if approval else None
+    now = time.monotonic()
+    previous, due = mem.setdefault("heartbeat", (None, now + 9))
+    if marker == previous and now < due:
+        return
+    mem["heartbeat"] = (marker, now + 10)
+    check_in(station)
+
+
 def check_in(station):
     there = fullshift.link(station)
     if not there or not there.get("shifts"):
@@ -52,25 +66,22 @@ def check_in(station):
     except fullshift.Away:
         # An outage never discards a pending job or extends the authorized shift.
         station.memory["unreachable"] = station.memory.get("unreachable") or time.time()
+        station.memory.pop("calibration_allowed", None)
         return
     if fullshift.link(station) != there:
+        station.memory.pop("calibration_allowed", None)
         return
     station.memory.pop("unreachable", None)
-    if code == 401:
-        station.memory.pop("shift_end", None)
-        try:
-            fullshift._disconnected(station)
-        except fullshift.Away:
-            return
     if code != 200:
+        station.memory.pop("calibration_allowed", None)
+        if code == 401:
+            station.memory.pop("shift_end", None)
+            try:
+                fullshift._disconnected(station)
+            except fullshift.Away:
+                pass
         return
-    hardware.assign(station, reply.get("hardware"))
-    cycle = reply.get("cycle", 0)
-    if type(cycle) is int and cycle != station.memory.get("cycle", 0):
-        station.memory.update(cycle=cycle, commissioning={})
-        station.memory.pop("confirmed", None)
-    until = reply.get("until")
-    station.memory["shift_end"] = until / 1000 if isinstance(until, (int, float)) and reply.get("monitoring") is True else 0
+    hardware.receive(station, reply)
     apply_answers(station, there, reply.get("changes"))
     if number and reply.get("renew") is True and fullshift.setup(station)["sent"] == sent:
         fullshift._remember(station, {**sent, "ready": False, "because": "The setup changed. Take fresh examples for Fullshift."})

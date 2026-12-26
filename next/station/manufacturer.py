@@ -125,7 +125,7 @@ class Controller:
         self._last = now
         return token or ""
 
-    def tick(self, arms, *, results=None):
+    def tick(self, arms, *, results=None, protection=None):
         """For I2RT. One call per second in the existing process. Pass live service results if available.
 
         results is a function returning one bool per arm, in the approved order.
@@ -160,7 +160,8 @@ class Controller:
                     raise ValueError("Supply the actual check result for every arm.")
             publish(self.folder, self.profile, connected=connected, simulated=simulated,
                     fault=fault, connection=self.connection, calibrated=checked is not None,
-                    arm_results=checked, _reply=token or None, _health=rows)
+                    arm_results=checked, _reply=token or None, _health=rows,
+                    protection=protection() if protection is not None else None)
             return True
         except Exception:
             write_json(self.folder / "robot-status.json", {}, private=True)
