@@ -7,6 +7,21 @@ const sources = { nexarm: "NexArm bench", anvil: "Anvil Web", i2rt: "I2RT report
 const messages = { offline: "No recent signal", check: "Check the manufacturer's software", fault: "Fault reported", sim: "Simulator", online: "Connected" };
 const isWrist = role => role === "robot" || role === "wrist2";
 
+function makerReadings(health) {
+  if (health?.anvil) {
+    const {tools, axes, home, plans} = health.anvil;
+    return h("div.stack.tight", {},
+      tools !== undefined && h("p.small", {}, "Anvil Web · " + tools + (tools === 1 ? " tool position" : " tool positions") +
+        " · " + axes + " actuator readings · " + (home ? "Home reported" : "Home pending")),
+      plans && h("p.small", {}, "Automatic zeroing plan · " + plans.map((steps, i) =>
+        "Arm " + (i+1) + (steps ? " has " + steps + " steps" : " unavailable")).join(" / ") + ". No zeroing started."));
+  }
+  const words = {responding:"responding", simulation:"simulated", unknown:"unsupported controller",
+    stale:"old feedback", incomplete:"missing readings", limits:"outside joint limits", fault:"motor or controller fault"};
+  return health?.yam && h("p.small", {}, "I2RT · " + health.yam.map(([code, axes], i) =>
+    "Arm " + (i+1) + " · " + (axes ? axes + " joints · " : "") + words[code]).join(" / "));
+}
+
 function robotCheck(kit) {
   if (kit.movement === "diagnostic") return null;
   const info = kit.robotCheck, count = kit.armCount || 1;
@@ -21,11 +36,16 @@ function robotCheck(kit) {
     expired: "The controller report is too old. Restore live reporting and check again.",
     wrong: "The report belongs to a different setup. Check the assigned controller.",
     pending: "Waiting for the controller to answer this check.",
+    sdk: "The Hiwonder reading is incomplete or disagrees with the bench. Check the connection.",
     offline: offline[kit.driver], missing: offline[kit.driver],
     changed: "The controller changed. Check again.",
     fault: "Stop. Resolve the controller fault with the manufacturer before checking again.",
     sim: "Simulator detected. A simulation cannot verify the installed robot.",
     count: "Waiting for a separate result from each of the " + count + " assigned arms.",
+    readiness: "Anvil started with missing equipment. Review the startup report.",
+    layout: "Anvil’s saved setup does not match the assigned OpenYAM arms.",
+    telemetry: "Anvil has not reported all the tool and joint readings.",
+    zeroing: "Check the zeroing screen in Anvil Web. Station needs an idle controller with no unresolved error.",
     home: "Anvil has not confirmed its home position. Follow the approved Anvil procedure.",
     measurement: "Waiting for the required independent movement measurements.",
     again: "No current result. Complete the maker’s check, then check again.",
@@ -37,7 +57,9 @@ function robotCheck(kit) {
     !kit.active && button("Check robot", () => call("hardware.check", {id:kit.id})),
     !kit.active && !info && h("p.small", {}, "Reads " + sources[kit.driver] + " for " + count +
       (count === 1 ? " robot." : " arms.") + " No movement or changes to calibration."),
-    info && h("strong", {role:"status"}, next[reason] || "Waiting for the controller."),
+    info && !(kit.driver === "nexarm" && reason === "manufacturer") &&
+      h("strong", {role:"status"}, next[reason] || "Waiting for the controller."),
+    makerReadings(kit.makerHealth),
     info?.results?.length > 1 && h("p.small", {}, info.results.map((value,i) =>
       "Arm " + (i+1) + (value ? " · reported calibrated" : " · check needed")).join(" / ")),
     info && !kit.verified && kit.serviceStep && !["sim","fault"].includes(reason) &&
@@ -45,7 +67,9 @@ function robotCheck(kit) {
     info && kit.driver === "i2rt" && !kit.verified &&
       h("a", {href:"https://doc.i2rt.com/products/yam", target:"_blank", rel:"noopener noreferrer"}, "I2RT YAM guide"),
     info && kit.driver === "anvil" && !kit.verified &&
-      h("a", {href:"https://docs.anvil.bot/", target:"_blank", rel:"noopener noreferrer"}, "Anvil guide"),
+      h("p.small", {}, h("a", {href:"http://127.0.0.1:8026/", target:"_blank", rel:"noopener noreferrer"}, "Open Anvil Web"),
+        " · ", h("a", {href:"http://127.0.0.1:8026/settings?tab=zeroing", target:"_blank", rel:"noopener noreferrer"}, "View zeroing options"),
+        " · ", h("a", {href:"https://docs.anvil.bot/", target:"_blank", rel:"noopener noreferrer"}, "Anvil guide")),
     reason === "manual" && !kit.active && !kit.verified && kit.arm === "online" &&
       button("I verified the Anvil check", () => call("hardware.verify", {id:kit.id, confirmed:true})));
 }
@@ -81,13 +105,15 @@ function evidence(kit) {
 }
 
 function hiwonderGuide(kit, form) {
-  const {stage, stopped, height, prompt, adapter} = kit.bench || {};
+  const {stage, stopped, height, prompt, adapter, sdk} = kit.bench || {};
+  const difference = height && Math.round((height.target - height.actual) * 10) / 10;
   const link = (label, href) => h("a", {href, rel:"noopener noreferrer", target:"_blank"}, label);
   const status = kit.source === "installer" ? "Hiwonder check recorded by installer." :
     kit.source === "controller" ? "Hiwonder check reported by controller." :
     kit.arm === "fault" ? "Controller fault. Pause and follow Hiwonder’s service instructions." :
     kit.arm === "sim" ? "Simulator connected. No physical check recorded." :
     kit.arm === "offline" ? "Waiting for a live NexArm connection." :
+    stage === "feedback" ? "Hiwonder position could not be confirmed." :
     stage === "busy" ? "The bench is in use. Waiting for it to be free." :
     adapter ? "Waiting for the current Hiwonder result from the installed adapter." :
     "Controller connected. Hiwonder check pending.";
@@ -105,10 +131,13 @@ function hiwonderGuide(kit, form) {
   }
   return h("div.stack.tight", {},
     h("strong", {role:"status"}, status),
+    sdk?.firmware && h("p.small", {}, "Hiwonder software · Firmware " + sdk.firmware +
+      " · " + sdk.servos + " servo readings. Both programs read the same controller reply."),
     stopped && !kit.verified && h("p.small", {}, "Earlier lift experiment stopped. ",
       height && "Controller height " + height.actual + " mm · Target " + height.target + " mm. ",
-      "Check the discrepancy before running a job. No experimental correction applied."),
-    !kit.verified && h("p.small", {}, "Use Hiwonder’s software for arm setup. Live positions alone cannot confirm calibration. Keep one controller connected at a time."),
+      difference ? Math.abs(difference) + " mm " + (difference > 0 ? "short. " : "above target. ") : "",
+      "Verify the lift before running a job. No correction applied."),
+    !kit.verified && h("p.small", {}, "A position reading cannot confirm physical calibration. Use one controller at a time."),
     h("p.small", {}, link("Hiwonder setup guide", "https://wiki.hiwonder.com/projects/NexArm/en/esp32-version/docs/1_Getting_Started_NexArm.html"),
       " · ", link("NexArm PC software", "https://drive.google.com/drive/folders/1P7NKTjMPhBCG6COqJYFpmO8moWevGSiS?usp=sharing"),
       " · ", link("View NexArm bench", "http://127.0.0.1:8737/")),

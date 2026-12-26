@@ -14,7 +14,8 @@ def count(profile):
 
 
 def reset(mem):
-    for key in ("robot_check", "robot_result", "robot_units", "robot_file", "robot_link", "robot_detail", "anvil_report"):
+    for key in ("robot_check", "robot_result", "robot_units", "robot_file", "robot_link", "robot_detail",
+                "anvil_report", "anvil_clock", "maker_health", "sdk_connection"):
         mem.pop(key, None)
 
 
@@ -52,12 +53,30 @@ def inspect_report(mem, profile, data):
     if type(at) not in (int, float) or not 0 <= time.time()-at <= TTL:
         mem["robot_detail"] = "expired"
         return "offline"
+    if data.get("driver") == "i2rt" and "yam" in data:
+        health = data["yam"]
+        states = ("simulation","responding","unknown","stale","incomplete","fault","limits")
+        if (not isinstance(health, list) or len(health) != count(profile) or any(
+                not isinstance(row, list) or len(row) != 2 or row[0] not in states
+                or type(row[1]) is not int or row[1] not in (0,6,7) for row in health)):
+            return "check"
+        mem["maker_health"] = {"yam": health}
+        if any(status == "simulation" for status, _ in health):
+            return "sim"
+        if any(status in ("fault","limits") for status, _ in health):
+            return "fault"
+        if any(status != "responding" or not axes for status, axes in health):
+            return "offline"
+        if "arms" not in data and data.get("calibrated") is False:
+            mem["robot_detail"] = "manufacturer"
     if data.get("sim") is True:
         return "sim"
     if data.get("fault") is True:
         return "fault"
     if not matches_request(mem, data):
         mem["robot_detail"] = "pending"
+        return "check"
+    if mem.get("robot_detail") == "manufacturer":
         return "check"
     if data.get("connected") is not True:
         return "offline"
@@ -112,6 +131,8 @@ def summary(mem, p, status, verified):
         reason = mem.get("robot_detail", "offline")
     elif p.get("movement"):
         reason = "measurement"
+    elif mem.get("robot_detail") == "sdk":
+        reason = "sdk"
     elif p["driver"] == "nexarm":
         reason = "manufacturer"
     elif run.get("interrupted"):

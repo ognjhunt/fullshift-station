@@ -13,7 +13,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import api, robot_check, hiwonder, movement, nexarm_evidence, nexarm_position, nexarm_status, optical_feed
+from . import api, anvil_status, robot_check, hiwonder, movement, nexarm_evidence, nexarm_position, nexarm_status, optical_feed
 from .api import offer, part_of_state
 from .files import Trouble, lock, now, read_json, write_json
 
@@ -331,27 +331,24 @@ def reading(station, driver):
     profile = station.memory["kit"]
     measured = profile.get("movement") == "instrument"
     if driver == "anvil":
-        status = local(8026, "/api/v1/robot")
-        if status.get("sim") is True:
-            return "sim"
-        if (status.get("faults") or status.get("hardware_unsupported") or status.get("unreachable_links")
-                or status.get("error") or status.get("fault_tick") or status.get("phase") in ("failed", "estopped")):
-            return "fault"
-        if status.get("sim") is not False or status.get("phase") != "up":
-            return "offline"
-        if status.get("homed") is not True:
-            station.memory["robot_detail"] = "home"
-            return "check"
+        result = anvil_status.read(station.memory, profile, local)
+        if result != "online":
+            return result
         # "Homed" by itself is not a factory calibration result.
         if not measured and not (station.home / "robot-status.json").exists() and not station.memory.get("anvil_report"):
             if robot_check.count(profile) > 1:
-                station.memory["robot_detail"] = "count"
+                station.memory["robot_detail"] = "manufacturer"
                 return "check"
             return "online"
         station.memory["anvil_report"] = True
     data = read_json(station.home / "robot-status.json")
     station.memory["robot_file"] = True
     result = robot_check.inspect_report(station.memory, profile, data)
+    if driver == "anvil" and result == "online":
+        if not anvil_status.after_start(station.memory, data):
+            station.memory["robot_detail"] = "expired"
+            return "check"
+        station.memory["robot_link"] = (station.memory["anvil_clock"][0], station.memory.get("robot_link"))
     if result != "online":
         return result
     return observe_instrument(station, profile, data) if measured else "online"
@@ -364,7 +361,7 @@ def poll(station):
         return
     if p.get("movement") == "instrument":
         station.memory.pop("motion", None)
-    for key in ("robot_file","robot_units","robot_detail","robot_link"):
+    for key in ("robot_file","robot_units","robot_detail","robot_link","maker_health"):
         station.memory.pop(key, None)
     try:
         arm = reading(station, p["driver"])
@@ -465,6 +462,8 @@ def state(station):
     check = robot_check.summary(station.memory, p, arm, verified)
     if check:
         local_info["robotCheck"] = check
+    if station.memory.get("maker_health") and time.monotonic()-station.memory.get("arm_at", -100) < 30:
+        local_info["makerHealth"] = station.memory["maker_health"]
     if p.get("computerOS") in ("Linux", "macOS", "Windows"):
         local_info["localOS"] = {"linux": "Linux", "darwin": "macOS", "win32": "Windows"}.get(sys.platform, "Other")
     return {**p, **local_info, "arm": arm, "lens": {k:v["rms"] for k,v in saved.get("lens", {}).items()},

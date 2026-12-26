@@ -326,7 +326,7 @@ class Hardware(Bench):
             self.assertEqual(hardware.report(self.station)["arm"], "sim")
             get.assert_called_once_with(8026,"/api/v1/robot")
             row.update(sim=False)
-            self.assertEqual(hardware.report(self.station)["arm"], "online")
+            self.assertEqual(hardware.report(self.station)["arm"], "check")  # no actuator feedback
             row.update(unreachable_links=["arm"])
             self.assertEqual(hardware.report(self.station)["arm"], "fault")
 
