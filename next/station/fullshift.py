@@ -1,7 +1,6 @@
 """What goes to Fullshift, and what comes back: this station's setup, and every job with its photos.
 
-Fullshift marks every job. Station keeps each photo until Fullshift says it has that exact photo, sends the jobs in order, and
-sends again whenever it is not sure. The same call twice changes nothing there.
+Station retries unacknowledged jobs in order. Managed photos expire under the site's agreement, even offline.
 """
 import base64
 import hashlib
@@ -13,7 +12,7 @@ import time
 import traceback
 from urllib.parse import urlsplit
 
-from . import runs
+from . import retention, runs
 from .api import every, offer, part_of_state
 from .files import Trouble, now, picture_in, read_json, write_json
 
@@ -33,7 +32,7 @@ class Busy(Away):
         self.status = status
 
 
-def ask(method, path, key, body=None):
+def ask(method, path, key, body=None, timeout=90):
     """One call. → (status, answer) when Fullshift itself says something about the call.
 
     A server in between, another program or an older website says other things, and then nothing here is given up for good:
@@ -42,7 +41,7 @@ def ask(method, path, key, body=None):
     target = urlsplit(ADDRESS)
     if target.scheme != "https" and target.hostname != "127.0.0.1":
         raise Trouble("Fullshift's address has to begin with https.")
-    client = (http.client.HTTPSConnection if target.scheme == "https" else http.client.HTTPConnection)(target.hostname, target.port, timeout=90)
+    client = (http.client.HTTPSConnection if target.scheme == "https" else http.client.HTTPConnection)(target.hostname, target.port, timeout=timeout)
     try:
         client.request(method, target.path + path, None if body is None else json.dumps(body), {"Authorization": "Bearer " + key, "Content-Type": "application/json"})
         reply = client.getresponse()
@@ -70,8 +69,12 @@ def _file(station):
 
 def link(station):
     """{"key", "id"} of this station at Fullshift, or None."""
-    key = (read_json(_file(station)) or {}).get("key")
-    return {"key": key, "id": key.split(".")[0]} if key else None
+    saved = read_json(_file(station)) or {}
+    key = saved.get("key")
+    if not key:
+        return None
+    shifts = {"shifts": True, "job": saved.get("job")} if saved.get("shifts") else {}
+    return {"key": key, "id": key.split(".")[0], **shifts}
 
 
 @offer("fullshift.connect")
@@ -80,15 +83,25 @@ def connect(station, body):
     code = re.sub(r"[\s-]", "", str(body.get("code") or "")).upper()
     if not re.fullmatch("[A-F0-9]{16}", code):
         raise Trouble("The code has 16 letters and numbers.")
+    managed = os.environ.get("FULLSHIFT_MANAGED_JOB")
     try:
-        status, answer = ask("POST", "/pair", code, {})
+        status, answer = ask("POST", "/pair", code, {"job": managed} if managed else {})
     except Away as problem:
         if getattr(problem, "status", None) != 401:
             raise Trouble("Fullshift does not answer. Check the internet connection, then try again.") from None
         status, answer = 401, {}
     if status != 200 or not re.fullmatch(r"[0-9a-f]{64}\.[A-Za-z0-9_-]{43}", str(answer.get("token"))):
         raise Trouble("This code does not work any more. Ask Fullshift for a new one.")
-    write_json(_file(station), {"key": answer["token"]}, private=True)
+    options = {}
+    if answer.get("shifts") is True and re.fullmatch("FS-[A-F0-9]{12}", str(answer.get("job"))):
+        options = {"shifts": True, "job": answer["job"]}
+    if managed and options.get("job") != managed:
+        raise Trouble("This code belongs to another job. Ask for the code for this station.")
+    if options and type(answer.get("retention")) is int and 1 <= answer["retention"] <= 3650:
+        with station.edit() as facts:
+            facts["v2_retention"] = answer["retention"]
+    write_json(_file(station), {"key": answer["token"], **options}, private=True)
+    station.memory.pop("shift_end", None)
     station.memory.update(later=0, away=None)
     station.note("The station was connected to Fullshift.")
     return {}
@@ -114,6 +127,9 @@ def setup(station, facts=None):
 
 def passed(station):
     """The setup a job is watched with: {"to", "number"}. Nothing is watched without one."""
+    there = link(station)
+    if there and there.get("shifts") and station.memory.get("shift_end", 0) <= time.time():
+        raise Trouble("Start monitoring in Fullshift before recording work.")
     one = setup(station)["sent"]
     if not (one and one["ready"]):
         raise Trouble("Fullshift has to try the example photos first.")
@@ -128,6 +144,8 @@ def _remember(station, sent):
 
 def _photos(station, one, when=None):
     """A run's photos as the calls want them. A file that is gone, or that nobody can read, is left out, and Fullshift will say it is missing."""
+    if retention.due(one):
+        return []
     out = []
     for shot in one["photos"]:
         path = when in (None, shot["when"]) and picture_in(station.home / "runs" / one["run"], shot["file"])
@@ -178,7 +196,7 @@ def _send_setup(station, key):
 # ---------------------------------------------------------------- the jobs
 
 def unsent(station):
-    return [one for one in runs.work(station) if not one.get("kept") and not one.get("refused")]
+    return [one for one in runs.work(station) if not one.get("kept") and not one.get("refused") and not retention.due(one)]
 
 
 def _number(station, there):
@@ -276,8 +294,13 @@ def outbox(station):
 def state(station):
     here, there, target = setup(station), link(station), urlsplit(ADDRESS)
     sent, away = here["sent"] or {}, station.memory.get("away")
-    return {"connected": bool(there), "unsent": len(unsent(station)), "away": away if there and station.memory.get("tries", 0) > 1 else None,
-            "page": f"{target.scheme}://{target.netloc}/" + (f"?cell={there['id']}" if there else ""),
+    private = bool(there and there.get("shifts"))
+    status = {"scheduled": private, "monitoring": private and station.memory.get("shift_end", 0) > time.time(),
+              "offline": bool(station.memory.get("unreachable"))} if private else {}
+    if os.environ.get("FULLSHIFT_MANAGED_JOB"):
+        status.update(managed=True, onsite=target.scheme == "https", retention=station.facts.get("v2_retention"))
+    return {**status, "connected": bool(there), "unsent": len(unsent(station)), "away": away if there and station.memory.get("tries", 0) > 1 else None,
+            "page": f"{target.scheme}://{target.netloc}/" + (f"jobs#/jobs/{there['job']}/station" if private else f"?cell={there['id']}" if there else ""),
             "setup": {"number": sent.get("number"), "ready": sent.get("ready"), "because": sent.get("because", ""), "longest_pause_s": (here["practice"] or {}).get("longest_pause_s", 0),
                       "took_s": round(runs.moment(here["practice"]["ended"]) - runs.moment(here["practice"]["started"])) if here["practice"] else 0,
                       **{kind: here[kind] and runs.pictures(here[kind]) for kind in ("practice", "mistake")}}}

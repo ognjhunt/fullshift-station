@@ -19,9 +19,10 @@ screen("setup", {
         ["Fullshift", connected ? "Connected" : "Not connected", () => go("connect/again")]];
       const next = JSON.stringify([list.map(one => one.slice(0, 2)), state.station.name, state.history.length]); if (next === key) return; key = next;
       put(words, headline(state.station.name.replace(/\.?$/, ".")),
-        h("ul.rows", {}, list.map(([name, value, act]) => h("li", {}, h("button.row-button", { type: "button", onclick: act }, h("span.name", {}, name), h("span.value.small", {}, value))))),
+        h("ul.rows", {}, list.map(([name, value, act]) => name === "Job" && state.fullshift.managed ? h("li", {}, h("p.small", {}, value)) : h("li", {}, h("button.row-button", { type: "button", onclick: act }, h("span.name", {}, name), h("span.value.small", {}, value))))),
+        state.fullshift.retention && h("p.small", {}, "Photo retention · " + state.fullshift.retention + " days"),
         more("What happened here", rows([...state.history].reverse().slice(0, 25).map(one => [one.what, h("span.small", {}, clock(one.at))]))),
-        quiet("Rename it, or open another station", stations));
+        !state.fullshift.managed && quiet("Rename it, or open another station", stations));
     };
     update(ctx.state);
     return { update, leave: view.leave };

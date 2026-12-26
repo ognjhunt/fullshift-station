@@ -20,6 +20,8 @@ screen("connect", {
       put(root, h("div.stage", {}, h("div.words", {},
         failed ? [headline("These photos do not show it."), h("p.lead", {}, setup.because), button("Take the photos again", () => call("setup.again")),
           h("div.line", {}, quiet("Change the words", () => go("job/edit")), quiet("Change the cameras", () => go("cameras")))]
+          : state.fullshift.scheduled ? [headline("Review the examples in Fullshift."), h("p.lead", {}, away ? "Station will retry when Fullshift is available." : "Monitoring waits for Fullshift to accept these photos."),
+            h("a", { href: page, target: "_blank", rel: "noopener" }, "Open job")]
           : [headline("Fullshift is trying your photos."), h("p.lead", {}, "It looks at them a few times without knowing which one is finished. Only when it is right every time does it count jobs here."),
             h("p.muted", {}, away ? "Fullshift does not answer. Station keeps trying." : setup.because || "This takes about a minute.")]), h("div.pictures", {}, beside(photos, ["finished", "mistake"]))));
     };

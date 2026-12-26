@@ -9,7 +9,7 @@ import shutil
 import time
 from datetime import datetime, timezone
 
-from . import api
+from . import api, retention
 from .api import every, offer, part_of_state
 from .files import Trouble, fresh, inside, is_picture, lock, now, read_json, when, write_bytes, write_json
 
@@ -111,7 +111,7 @@ def work(station):
 def example(station, kind, facts):
     """The newest practice run or mistake that fits the cameras and the job as they are now."""
     since = moment(facts.get("photos_since")) if facts.get("photos_since") else 0.0
-    return next((one for one in reversed(everything(station)) if one["kind"] == kind and one["state"] == "finished" and one["views"] == station.views(facts)
+    return next((one for one in reversed(everything(station)) if one["kind"] == kind and not retention.due(one) and one["state"] == "finished" and one["views"] == station.views(facts)
                  and one["job"]["id"] == (facts.get("job") or {}).get("id") and moment(one["finished_at"]) > since), None)
 
 
@@ -124,7 +124,7 @@ def start(station, body):
         raise Trouble("A run is practice, a mistake or work.")
     if not facts.get("job"):
         raise Trouble("Say what the job is first.")
-    value = {"kind": kind, "state": "running", "started": now(), "job": facts["job"], "views": station.views(facts), "tab": body.get("tab"), "photos": []}
+    value = {**retention.policy(facts), "kind": kind, "state": "running", "started": now(), "job": facts["job"], "views": station.views(facts), "tab": body.get("tab"), "photos": []}
     if kind == "work":
         if value["tab"]:
             look(station, {"tab": value["tab"]})     # this window saw it begin
@@ -151,6 +151,8 @@ def photo(station, body):
         raise Trouble("Say which camera took the photo, and whether it is from before, during or after.")
 
     def add(value):
+        if retention.due(value) or value["state"] != "running":
+            raise Trouble("That run is over.")
         same = sum(one["when"] == at and one["camera"] == camera for one in value["photos"])
         file = f"{at}-{camera}{'-' + str(same + 1) if same else ''}.jpg"
         write_bytes(inside(path, file), bytes(data))
@@ -183,6 +185,11 @@ def finish(station, body):
             one["longest_pause_s"] = round(max([float(pause) for pause in body.get("pauses") or []], default=0.0), 1)
         if one["kind"] == "work":
             one["unwatched"] = untold(station)
+            if one.get("v2_job"):
+                # A terminal refusal or an offline expiry must still leave a sequence gap for Fullshift.
+                from .fullshift import _number
+                to = one["setup"]["to"]
+                one["sent"] = {"to": to, "number": _number(station, {"id": to}), "setup": one["setup"]["number"]}
     with lock(station.home):
         value = edit(station, value["run"], end)
         if value.get("unwatched"):
@@ -254,6 +261,9 @@ def look(station, body):
         if not going or not memory.get("watch") or last.get("gone") and stamp(watched_until(station)) != now():
             gap(station)
         memory["watch"] = {"tab": tab, "last": time.time()}
+        if isinstance(body.get("hidden"), list):
+            memory["watch"]["hidden"] = [role for role in station.views(station.facts) if role in body["hidden"]][:6]
+            memory["watch"]["fault"] = body.get("fault") is True
         watched_until(station, time.time())
     return {"mine": True}
 
@@ -400,4 +410,6 @@ def recent(station, most=SHOWN):
 
 
 def pictures(one):
+    if retention.due(one):
+        return []
     return [{"when": shot["when"], "camera": shot["camera"], "at": shot["at"], "path": f"runs/{one['run']}/{shot['file']}"} for shot in one["photos"]]

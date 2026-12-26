@@ -42,7 +42,7 @@ function drawTop() {
   const seen = JSON.stringify([here, menu, name]); if (drawTop.seen === seen) return; drawTop.seen = seen;
   const link = (to, text) => h("a", { href: "#/" + to, "aria-current": (here === "shift") === (to === "shift") ? "page" : null }, text);
   put(top, h("a.brand", { href: "#/", "aria-label": "Fullshift Station" }, h("img", { src: "/mark.svg", alt: "" }), "Fullshift"),
-    name && h("button.where", { type: "button", onclick: stations, title: "Change station" }, name),
+    name && (state.fullshift.managed ? h("span.where", {}, name) : h("button.where", { type: "button", onclick: stations, title: "Change station" }, name)),
     menu && h("nav", { "aria-label": "Station" }, link("shift", "Shift"), link("setup", "Setup")));
 }
 

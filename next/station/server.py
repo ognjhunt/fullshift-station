@@ -18,7 +18,7 @@ from socketserver import TCPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import VERSION, api, place, runs
+from . import VERSION, api, place, retention, runs
 from .facts import Station
 from .files import Trouble, hold, inside, let_go, now, read_json, write_json
 
@@ -88,6 +88,8 @@ class App:
                 times.append(str(api.PIECES[name](station)) if name in api.PIECES else "")
             except Exception:                      # view() says what is wrong with it
                 times.append("-")
+        # The receiver starts and ends monitoring without touching a file. Wake a long poll at expiry, too.
+        times.append(str((station.memory.get("shift_end", 0) > time.time(), bool(station.memory.get("unreachable")))))
         times.append(str((station.memory.get("away"), station.memory.get("tries", 0) > 1, self.full())))
         return f"{self.turn}-{abs(hash((str(station.home), *times))):x}"
 
@@ -310,6 +312,11 @@ class Handler(BaseHTTPRequestHandler):
         file = station and inside(station.home, unquote(name))
         if not file or file.suffix != ".jpg" or not file.is_file():
             raise Trouble("That picture is not here.")
+        if os.environ.get("FULLSHIFT_MANAGED_JOB"):
+            if file.relative_to(station.home).parts[0] in ("runs", "older"):
+                run = read_json(file.parent / "run.json")
+                if not isinstance(run, dict) or retention.due(run):
+                    raise Trouble("That picture is not here.")
         self.send(200, file.read_bytes(), TYPES[".jpg"])
 
     def gone(self):

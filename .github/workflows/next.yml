@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m unittest tests.test_station tests.test_safe      # nothing is installed first: Station needs only Python
+      - run: python -m unittest tests.test_station tests.test_safe tests.test_managed      # nothing is installed first: Station needs only Python
       - run: python desktop.py --check-build
   page:                                # a real browser with drawn cameras
     strategy:

@@ -1,5 +1,6 @@
 """What the page can call, what it always knows, and what runs by itself."""
 import errno
+import os
 
 from .files import Trouble
 
@@ -34,6 +35,8 @@ def every(seconds):
 
 
 def call(name, station, body=None):
+    if os.environ.get("FULLSHIFT_MANAGED_JOB") and name in ("station.name", "station.make", "station.open", "job.choose", "job.save"):
+        raise Trouble("This station belongs to one job. Open a different job from Fullshift.")
     if name not in CALLS:
         raise Trouble("This version of Station cannot do that. Close the page and open Station again.")
     function, needs_station = CALLS[name]

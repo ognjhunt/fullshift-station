@@ -27,17 +27,18 @@ last.words = () => ({ since: blindSince });
 /** Tell the program that this window sees the work, and since when it had not. What does not arrive is told the next time. */
 async function here() {
   const since = blindSince; blindSince = null;
-  try { return (await call("watch.look", { tab, since })).mine; } catch (error) { blindSince = since || blindSince; throw error; }
+  try { return (await call("watch.look", { tab, since, fault: !!shift.unsaved,
+      hidden: rolesOf(page.state).filter(role => !eyes.has(role) || eyes.get(role).state !== "on" || shift.hidden[role]) })).mine; } catch (error) { blindSince = since || blindSince; throw error; }
 }
 
 /** Begin or end, as things are now. Called whenever anything changed. */
 async function check() {
   const state = page.state, other = state && state.watch && state.watch.tab !== tab;
-  const able = state && state.station && state.step === "watch" && !other && fixedRoles(state).some(role => eyes.has(role));
+  const able = state && state.station && state.step === "watch" && (!state.fullshift.scheduled || state.fullshift.monitoring) && !other && fixedRoles(state).some(role => eyes.has(role));
   const key = able ? JSON.stringify([state.home, state.fullshift.setup.number, rolesOf(state)]) : "";
   if (going && going.key !== key) { going.stop(); going = null; if (!able) blindSince = blindSince || new Date().toISOString(); }
   if (!able) {
-    if (state && state.step === "watch" && !other && Date.now() - tried > 15000) { tried = Date.now(); turnOnQuietly(); }
+    if (state && state.step === "watch" && (!state.fullshift.scheduled || state.fullshift.monitoring) && !other && Date.now() - tried > 15000) { tried = Date.now(); turnOnQuietly(); }
     return tell({ phase: other ? "elsewhere" : "off", hidden: {}, blind: false });
   }
   if (going || asking) return;
