@@ -13,12 +13,12 @@ import threading
 import time
 from pathlib import Path
 
-from . import api, anvil_status, robot_check, hiwonder, movement, nexarm_evidence, nexarm_position, nexarm_status, optical_feed
+from . import workcell, api, anvil_status, robot_check, hiwonder, movement, nexarm_evidence, nexarm_position, nexarm_status, optical_feed
 from .api import offer, part_of_state
 from .files import Trouble, lock, now, read_json, write_json
 
 ROLES = {"above", "side", "robot", "opposite", "front", "wrist2", "main"}
-DRIVERS = {"nexarm", "anvil", "i2rt", "vendor"}
+DRIVERS = {*workcell.NETWORK, "nexarm", "anvil", "i2rt", "vendor"}
 LIFETIME = 30 * 60
 WRISTS = {"robot", "wrist2"}
 
@@ -99,7 +99,8 @@ def assign(station, value):
              and (value.get("driver") != "nexarm" or value.get("armCount", 1) == 1)
              and ("serviceStep" not in value or (isinstance(value["serviceStep"], str)
                   and 0 < len(value["serviceStep"]) <= 240 and value["serviceStep"].isprintable()))
-             and set(value) - {"armCount", "serviceStep", "computerOS", "packing", "models", "alignment", "wristRecovery", "movement", "calibration"} == {"id", "name", "driver", "views"}
+             and workcell.valid(value)
+             and set(value) - {"workcell", "armCount", "serviceStep", "computerOS", "packing", "models", "alignment", "wristRecovery", "movement", "calibration"} == {"id", "name", "driver", "views"}
              and re.fullmatch("HW-[A-F0-9]{12}", str(value.get("id")))
              and isinstance(value["name"], str) and 1 <= len(value["name"]) <= 80
              and value.get("alignment", "scene") in ("scene", "grid")
@@ -343,6 +344,10 @@ def reading(station, driver):
         station.memory["anvil_report"] = True
     data = read_json(station.home / "robot-status.json")
     station.memory["robot_file"] = True
+    if driver in workcell.NETWORK:
+        outcome = workcell.evaluate(station, profile, data)["state"]
+        if outcome in ("offline", "simulation", "fault"):
+            return {"simulation": "sim"}.get(outcome, outcome)
     result = robot_check.inspect_report(station.memory, profile, data)
     if driver == "anvil" and result == "online":
         if not anvil_status.after_start(station.memory, data):
@@ -459,6 +464,8 @@ def state(station):
                 local_info["probe"] = probe["state"]
     if p.get("movement") == "instrument" and verified:
         local_info["source"] = "controller"
+    if p.get("workcell"):
+        local_info["cell"] = workcell.status(station, p)
     check = robot_check.summary(station.memory, p, arm, verified)
     if check:
         local_info["robotCheck"] = check
@@ -482,6 +489,8 @@ def report(station):
         station.memory["confirmed"] = True
     if current:
         values = {k: current[k] for k in ("id", "arm", "verified", "missing", "aligned", "alignment")}
+        if current.get("cell"):
+            values["cell"] = current["cell"]["state"]
         if current.get("source") and current["verified"]:
             values["calibration"] = current["source"]
         if current.get("armCount") == 2 and current.get("source") == "controller" and current["verified"]:
@@ -499,7 +508,7 @@ def check_reply(station):
     """Pick up local replies promptly between normal check-ins, without opening hardware."""
     mem = station.memory
     run = mem.get("robot_check")
-    if (not run or not robot_check.current(mem) or run["driver"] not in ("i2rt", "vendor")
+    if (not run or not robot_check.current(mem) or run["driver"] not in ("i2rt", "vendor", *workcell.NETWORK)
             or mem["kit"].get("movement")
             or run.get("interrupted") or time.monotonic()-run["started"] > robot_check.TTL):
         return
@@ -537,6 +546,18 @@ def check_robot(station, body):
     station.note("Checked robot.", hardware=profile["id"], driver=profile["driver"],
                  arms=result["arms"], outcome=result["reason"])
     return result
+
+
+@offer("hardware.reviewTrial")
+@_serial_read
+def review_trial(station, body):
+    p = installation(station, body)
+    poll(station)
+    checked = state(station)
+    if (p != installation(station, body) or not p.get("workcell") or not checked["verified"]
+            or checked["missing"] or set(checked["aligned"]) != set(p["views"])):
+        raise Trouble("Check the arm and match every camera before reviewing this trial.")
+    workcell.save_review(station, p, body)
 
 
 @offer("hardware.verify")

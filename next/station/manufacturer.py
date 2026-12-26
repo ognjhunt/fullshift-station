@@ -67,12 +67,12 @@ def _joint_snapshot(arm):
     return "responding", axes
 
 
-def _assigned(folder, job, setup):
+def _assigned(folder, job, setup, drivers):
     facts = read_json(Path(folder) / "station.json")
     if not isinstance(facts, dict) or facts.get("name") != job:
         return None
     p = facts.get("equipment")
-    if (not isinstance(p, dict) or p.get("id") != setup or p.get("driver") not in ("i2rt", "vendor", "anvil")
+    if (not isinstance(p, dict) or p.get("id") != setup or p.get("driver") not in drivers
             or type(count(p)) is not int or count(p) not in (1, 2)):
         return None
     return dict(id=setup, driver=p["driver"], armCount=count(p))
@@ -80,6 +80,8 @@ def _assigned(folder, job, setup):
 
 class Controller:
     """One observer per installed controller session. Call tick from a non-realtime loop."""
+
+    drivers = ("i2rt", "vendor", "anvil")
 
     @classmethod
     def from_package(cls):
@@ -104,7 +106,7 @@ class Controller:
             roots = [Path(os.environ["FULLSHIFT_STATIONS"])]
         choices = ([Path(folder)] if folder is not None else
                    [f.parent for root in roots for f in root.glob("*/station.json")])
-        assigned = [(f, _assigned(f, job, setup)) for f in choices]
+        assigned = [(f, _assigned(f, job, setup, self.drivers)) for f in choices]
         found = [(f, p) for f, p in assigned if p]
         if len(found) != 1:
             raise ValueError("Open the matching Station first. Select its local folder if there are two copies.")
@@ -114,7 +116,7 @@ class Controller:
         self._last = float("-inf")
 
     def _check(self):
-        if self.profile != _assigned(self.folder, self.job, self.setup):
+        if self.profile != _assigned(self.folder, self.job, self.setup, self.drivers):
             raise ValueError("Station changed. Pair the assigned hardware again.")
         token = take_request(self.folder, self.profile)
         now = time.monotonic()

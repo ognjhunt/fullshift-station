@@ -25,7 +25,7 @@ export async function take() {
  *   onstill()         nothing has moved for `still` seconds
  *   onagain()         it moved again after onstill
  *   onlost()          the computer slept in the middle of it, so nobody saw what happened. The next one may begin
- *   ontick({phase, seconds, blind})   after every look
+ *   ontick({phase, seconds, blind, before})   after every look
  * The camera on the robot is never used to decide, because its whole picture moves.
  */
 export function watch({ roles, still = 4, start = 0.004, onstart = () => {}, onstill = () => {}, onagain = () => {}, onlost = () => {}, ontick = () => {} }) {
@@ -63,7 +63,7 @@ export function watch({ roles, still = 4, start = 0.004, onstart = () => {}, ons
     }
     if (over) return;
     const t = performance.now(), moving = level > start;
-    if (blind) { quietSince = t; return ontick({ phase, blind, seconds: began ? since(began) : 0 }); }           // no picture is not a still picture
+    if (blind) { quietSince = t; return ontick({ phase, blind, before, seconds: began ? since(began) : 0 }); }           // no picture is not a still picture
     hot = moving ? Math.min(hot + 1, 4) : Math.max(hot - 1, 0);
     if (phase === "waiting") {
       if (hot >= 2) { phase = "moving"; began = t - 500; quietSince = t; pauses = []; stops = []; during = []; duringAt = t; onstart(before); }
@@ -80,7 +80,7 @@ export function watch({ roles, still = 4, start = 0.004, onstart = () => {}, ons
       if (as) { pauses.length = as.pauses; quietSince = as.since; } else stops.push({ looks: { ...last }, pauses: pauses.length, since: quietSince });
       phase = "still"; onstill();
     }
-    if (!over) ontick({ phase, blind, seconds: began ? since(began) : 0 });                  // asking for a picture can be what finds out that the camera is gone, and then the watching has ended
+    if (!over) ontick({ phase, blind, before, seconds: began ? since(began) : 0 });                  // asking for a picture can be what finds out that the camera is gone, and then the watching has ended
   };
 
   /** Ready for the next one. `pictures` were taken just now, while nothing moved. */

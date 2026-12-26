@@ -152,6 +152,8 @@ class Stereo:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--ready"]:
+        print("ready", flush=True)
     try:
         fields = json.load(sys.stdin)
         rig = Stereo(fields["geometry"])
@@ -162,6 +164,6 @@ if __name__ == "__main__":
         else:
             expect(len(pair) == 2 and all(pair[0][k] != pair[1][k] for k in rig.roles))
             result = {"travel":rig.travel(*(rig.markers(x) for x in pair))}
-        print(json.dumps(result,allow_nan=False))
+        print(json.dumps(result,allow_nan=False), flush=True)
     except (ValueError, TypeError, OverflowError, KeyError, IndexError, AttributeError, cv2.error, np.linalg.LinAlgError):
         print('{"error":"unconfirmed"}')

@@ -33,11 +33,11 @@ screen("shift", {
       wrong.className = "wrong stack"; now.className = "words now";
       once(wrong, [bad && bad.say, bad && bad.because, shift.unsaved], () => [bad && h("div.words", { role: "alert" }, h("h2", {}, bad.say), h("p.muted", {}, bad.because), bad.do && button(...bad.do, { kind: "plain" })),
         shift.unsaved && h("div.words", { role: "alert" }, h("h2", {}, "The last job could not be saved."), h("p.muted", {}, shift.unsaved))]);
-      once(now, [step, state.fullshift.monitoring, shift.phase, shift.since, shift.why, shift.blind, long], () => step !== "watch" ? [h("h2", {}, "Nobody is watching"), h("p.muted", {}, "The setup is not complete."), button("Go on with the setup", () => go(""))]
+      once(now, [step, state.fullshift.monitoring, shift.phase, shift.since, shift.why, shift.blind, shift.captured, long], () => step !== "watch" ? [h("h2", {}, "Nobody is watching"), h("p.muted", {}, "The setup is not complete."), button("Go on with the setup", () => go(""))]
         : state.fullshift.scheduled && !state.fullshift.monitoring ? [h("h2", {}, "Off shift"), h("p.muted", {}, "Start monitoring from the job in Fullshift. No work is being recorded.")]
         : shift.blind ? [h("h2", {}, "Nobody is watching"), h("p.muted", {}, "No camera shows the work.")]
         : shift.phase === "working" ? [h("h2", {}, "A job is going on"), h("p.muted", {}, `Since ${clock(new Date(shift.since))}.${long ? " That is much longer than the practice run. If the robot has stopped, something else in the picture keeps moving." : ""}`)]
-        : shift.phase === "waiting" ? [h("h2", {}, "Waiting for the next job"), h("p.muted", {}, "Station sees it begin by itself. Keep this page open.")]
+        : shift.phase === "waiting" ? [h("h2", {}, "Waiting for the next job"), h("p.muted", {}, shift.captured ? "Starting views captured. Keep this page open." : "Waiting for starting pictures from every camera. Keep the work area still.")]
         : shift.phase === "elsewhere" ? [h("h2", {}, "Another window is watching"), h("p.muted", {}, "This one only shows the numbers.")]
         : [h("h2", {}, "Nobody is watching"), h("p.muted", {}, shift.why || "The cameras are not on.")]);
       once(film, recent.map(one => [one.run, one.answer]), () => recent.length > 0 && strip(recent));

@@ -4,6 +4,8 @@ The local supervisor supplies current fixture/guard observations. Neither a came
 match, a previous approval nor an HTTP parameter can stand in for the live inputs.
 """
 import base64
+from contextlib import contextmanager
+import threading
 from dataclasses import dataclass
 import hashlib
 import json
@@ -120,18 +122,49 @@ class Stream:
         return Batch(min(pts),tuple(cameras),images,sizes)
 
 
-def geometry(spec, pair, python=None):
+@contextmanager
+def prepared(python):
+    """Load OpenCV before sampling. Do not spend the frame's freshness budget importing libraries."""
+    exe = python or os.environ.get("FULLSHIFT_HARDWARE_PYTHON") or sys.executable
+    try:
+        worker = str(Path(__file__).with_name("stereo.py"))
+        proc = subprocess.Popen([exe, "-I", "-B", worker, "--ready"], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError as exc:
+        raise Hold("independent camera measurement unavailable") from exc
+    with proc:
+        timer = threading.Timer(10, proc.kill)
+        try:
+            timer.start()
+            check(proc.stdout.readline(16) == b"ready\n", "camera worker did not start")
+            timer.cancel()
+            yield proc
+        finally:
+            timer.cancel()
+            if proc.poll() is None:
+                proc.kill()
+
+
+def geometry(spec, pair, python=None, *, worker=None):
     """OpenCV worker is separate from the process that owns the arm. No target or feedback input."""
+    if worker is None:
+        with prepared(python) as child:
+            return geometry(spec, pair, worker=child)
     try:
         roles = spec["roles"]
         photos = [{role:base64.b64encode(sample.images[role]).decode() for role in roles} for sample in pair]
         check(len(photos) in (1,2) and all(tuple(spec["lenses"][role]["size"]) == tuple(sample.sizes[role])
               for role in roles for sample in pair), "unverified camera mode")
-        worker = str(Path(__file__).with_name("stereo.py"))
-        exe = python or os.environ.get("FULLSHIFT_HARDWARE_PYTHON") or sys.executable
-        proc = subprocess.run([exe, "-I","-B",worker],input=json.dumps(dict(geometry=spec,images=photos)).encode(),
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=2, check=True)
-        result = json.loads(proc.stdout)
+        message = json.dumps(dict(geometry=spec, images=photos)).encode()
+        # One response per worker. Collect it without waiting for Python and OpenCV teardown.
+        deadline = threading.Timer(2, worker.kill)
+        try:
+            deadline.start()
+            worker.stdin.write(message)
+            worker.stdin.close()
+            result = json.loads(worker.stdout.readline(8192))
+        finally:
+            deadline.cancel()
         check(isinstance(result,dict) and not result.get("error"), "cannot resolve both references")
         if len(pair)==1:
             check(set(result)=={"tool","base"},"unmeasured position")
@@ -189,13 +222,14 @@ class BenchObserver:
 
     def capture(self):
         check(len(self.samples) < 4, "observer consumed")
-        batch = self.stream.sample()
-        if len(self.samples) in (1,3):
-            delta = geometry(self.spec, [self.latest,batch], self.python)
-            check(all(abs(delta[k]) <= (0.4 if k=="pitch" else 1.) for k in delta),
-                  "unsettled optical position")
-        else:
-            geometry(self.spec, [batch], self.python)
+        with prepared(self.python) as child:
+            batch = self.stream.sample()
+            if len(self.samples) in (1,3):
+                delta = geometry(self.spec, [self.latest,batch], worker=child)
+                check(all(abs(delta[k]) <= (0.4 if k=="pitch" else 1.) for k in delta),
+                      "unsettled optical position")
+            else:
+                geometry(self.spec, [batch], worker=child)
         status = self.guard(batch)
         self.samples[batch.cameras] = self.latest = batch
         return Reading(batch.at, self.connection, self.setup, batch.cameras,
