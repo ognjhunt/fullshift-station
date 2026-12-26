@@ -4,6 +4,7 @@ import time
 
 from .files import read_json
 from .nexarm_status import number
+from .robot_check import matches_request
 
 
 def idle(data):
@@ -111,7 +112,7 @@ def observe(station, data, connection, measured):
             return hold("sim", "sim")
         if report.get("fault") is True:
             return hold("fault", "fault")
-        if not (report.get("connected") is True and report.get("fault") is False
+        if not (matches_request(mem, report) and report.get("connected") is True and report.get("fault") is False
                 and report.get("sim") is False and report.get("calibrated") is True
                 and number(report.get("checked_at"))
                 and mem.get("maker_after", 0) < report["checked_at"] <= report["at"]):

@@ -2,16 +2,18 @@
 Never open a serial device, import a controller, run vendor commands or transmit camera frames.
 """
 from datetime import datetime
+from functools import wraps
 import http.client
 import json
 import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
-from . import api, hiwonder, movement, nexarm_evidence, nexarm_position, nexarm_status, optical_feed
+from . import api, robot_check, hiwonder, movement, nexarm_evidence, nexarm_position, nexarm_status, optical_feed
 from .api import offer, part_of_state
 from .files import Trouble, lock, now, read_json, write_json
 
@@ -19,6 +21,19 @@ ROLES = {"above", "side", "robot", "opposite", "front", "wrist2", "main"}
 DRIVERS = {"nexarm", "anvil", "i2rt", "vendor"}
 LIFETIME = 30 * 60
 WRISTS = {"robot", "wrist2"}
+
+
+_reader = threading.RLock()
+
+
+def _serial_read(function):
+    # The page, fast reply reader and scheduled check-in share one installation.
+    # Never change the active request while another thread is evaluating a reply.
+    @wraps(function)
+    def read(*args, **kwargs):
+        with _reader:
+            return function(*args, **kwargs)
+    return read
 
 
 def recovery_enabled(p):
@@ -80,7 +95,11 @@ def assign(station, value):
         value.setdefault("calibration", "manufacturer")
     valid = (isinstance(value, dict) and valid_packing(value.get("packing", []))
              and value.get("computerOS", "Other") in ("Linux", "macOS", "Windows", "Other")
-             and set(value) - {"computerOS", "packing", "models", "alignment", "wristRecovery", "movement", "calibration"} == {"id", "name", "driver", "views"}
+             and type(value.get("armCount", 1)) is int and 1 <= value.get("armCount", 1) <= 2
+             and (value.get("driver") != "nexarm" or value.get("armCount", 1) == 1)
+             and ("serviceStep" not in value or (isinstance(value["serviceStep"], str)
+                  and 0 < len(value["serviceStep"]) <= 240 and value["serviceStep"].isprintable()))
+             and set(value) - {"armCount", "serviceStep", "computerOS", "packing", "models", "alignment", "wristRecovery", "movement", "calibration"} == {"id", "name", "driver", "views"}
              and re.fullmatch("HW-[A-F0-9]{12}", str(value.get("id")))
              and isinstance(value["name"], str) and 1 <= len(value["name"]) <= 80
              and value.get("alignment", "scene") in ("scene", "grid")
@@ -119,6 +138,7 @@ def assign(station, value):
         station.memory["kit"] = profile
         return
     if station.memory.get("kit") != profile:
+        robot_check.reset(station.memory)
         clear_motion(station.memory)
         hiwonder.forget(station.memory)
         station.memory.pop("maker_adapter", None)
@@ -319,29 +339,33 @@ def reading(station, driver):
             return "fault"
         if status.get("sim") is not False or status.get("phase") != "up":
             return "offline"
-        if not measured or status.get("homed") is not True:
-            return "online" if status.get("homed") is True else "check"
-    data = read_json(station.home / "robot-status.json") or {}
-    if (data.get("driver") != driver or data.get("id") != station.memory["kit"]["id"]
-            or not 0 <= time.time() - data.get("at", 0) <= 30):
-        return "offline"
-    if data.get("sim") is True:
-        return "sim"
-    if data.get("fault") is True:
-        return "fault"
-    if data.get("connected") is not True:
-        return "offline"
-    if data.get("calibrated") is not True or data.get("fault") is not False or data.get("sim") is not False:
-        return "check"
+        if status.get("homed") is not True:
+            station.memory["robot_detail"] = "home"
+            return "check"
+        # "Homed" by itself is not a factory calibration result.
+        if not measured and not (station.home / "robot-status.json").exists() and not station.memory.get("anvil_report"):
+            if robot_check.count(profile) > 1:
+                station.memory["robot_detail"] = "count"
+                return "check"
+            return "online"
+        station.memory["anvil_report"] = True
+    data = read_json(station.home / "robot-status.json")
+    station.memory["robot_file"] = True
+    result = robot_check.inspect_report(station.memory, profile, data)
+    if result != "online":
+        return result
     return observe_instrument(station, profile, data) if measured else "online"
 
 
+@_serial_read
 def poll(station):
     p = station.memory.get("kit")
     if not p:
         return
     if p.get("movement") == "instrument":
         station.memory.pop("motion", None)
+    for key in ("robot_file","robot_units","robot_detail","robot_link"):
+        station.memory.pop(key, None)
     try:
         arm = reading(station, p["driver"])
     except (ValueError, OSError, TypeError, KeyError, AttributeError, OverflowError, http.client.HTTPException):
@@ -360,6 +384,9 @@ def poll(station):
         forget_wrist(station.memory.get("commissioning") or {})
     if arm != "online":
         station.memory.pop("confirmed", None)
+    if station.memory.get("robot_file"):
+        station.memory.pop("confirmed", None)
+    robot_check.finish(station.memory, p, arm)
     station.memory["arm_status"] = arm
     station.memory["arm_at"] = time.monotonic()
 
@@ -419,7 +446,10 @@ def state(station):
         else:
             verified = bool(detail and detail["stage"] in ("verified", "enabled", "trial") and arm == "online")
     else:
-        verified = bool(station.memory.get("confirmed")) and arm == "online"
+        automatic = bool(robot_check.current(station.memory) and station.memory.get("robot_result"))
+        verified = arm == "online" and (automatic or bool(station.memory.get("confirmed")))
+        if verified:
+            local_info["source"] = "controller" if automatic else "installer"
     if p.get("movement"):
         proof = station.memory.get("motion") if arm not in ("offline", "fault") else None
         local_info["motion"] = proof
@@ -430,6 +460,11 @@ def state(station):
             probe = station.memory.get("probe")
             if probe and not missing and all(pos["checked"].get(k) for k in p["views"]) and time.monotonic()-probe["at"] < 90:
                 local_info["probe"] = probe["state"]
+    if p.get("movement") == "instrument" and verified:
+        local_info["source"] = "controller"
+    check = robot_check.summary(station.memory, p, arm, verified)
+    if check:
+        local_info["robotCheck"] = check
     if p.get("computerOS") in ("Linux", "macOS", "Windows"):
         local_info["localOS"] = {"linux": "Linux", "darwin": "macOS", "win32": "Windows"}.get(sys.platform, "Other")
     return {**p, **local_info, "arm": arm, "lens": {k:v["rms"] for k,v in saved.get("lens", {}).items()},
@@ -450,11 +485,32 @@ def report(station):
         values = {k: current[k] for k in ("id", "arm", "verified", "missing", "aligned", "alignment")}
         if current.get("source") and current["verified"]:
             values["calibration"] = current["source"]
+        if current.get("armCount") == 2 and current.get("source") == "controller" and current["verified"]:
+            values["armsVerified"] = 2
         if current.get("motion"):
             values["motion"] = {key:current["motion"][key] for key in ("state","checked","total")}
         if station.memory.get("cycle"):
             values["cycle"] = station.memory["cycle"]
         return values
+
+
+@api.every(1)
+@_serial_read
+def check_reply(station):
+    """Pick up local replies promptly between normal check-ins, without opening hardware."""
+    mem = station.memory
+    run = mem.get("robot_check")
+    if (not run or not robot_check.current(mem) or run["driver"] not in ("i2rt", "vendor")
+            or mem["kit"].get("movement")
+            or run.get("interrupted") or time.monotonic()-run["started"] > robot_check.TTL):
+        return
+    try:
+        stamp = (station.home / "robot-status.json").stat().st_mtime_ns
+    except FileNotFoundError:
+        stamp = None
+    if stamp != run.get("file_at"):
+        run["file_at"] = stamp
+        poll(station)
 
 
 def installation(station, body):
@@ -464,6 +520,24 @@ def installation(station, body):
     if positions(station)["active"]:
         raise Trouble("End monitoring before checking the installation.")
     return p
+
+
+@offer("hardware.check")
+@_serial_read
+def check_robot(station, body):
+    """Select the assigned local status source. This handler cannot initiate robot motion."""
+    profile = installation(station, body)
+    if set(body) != {"id"} or profile.get("movement") == "diagnostic":
+        raise Trouble("Open the assigned manufacturer's setup.")
+    robot_check.begin(station, profile)
+    poll(station)
+    if installation(station, body) != profile:
+        raise Trouble("The hardware setup changed. Check again.")
+    checked = state(station)
+    result = checked["robotCheck"]
+    station.note("Checked robot.", hardware=profile["id"], driver=profile["driver"],
+                 arms=result["arms"], outcome=result["reason"])
+    return result
 
 
 @offer("hardware.verify")
@@ -476,6 +550,8 @@ def verify(station, body):
     poll(station)
     if p != station.memory.get("kit") or state(station)["arm"] != "online":
         raise Trouble("Check the robot in its own software first.")
+    if p["driver"] != "anvil" or robot_check.count(p) != 1 or station.memory.get("robot_file"):
+        raise Trouble("Use Check robot to read the manufacturer's result.")
     if body.get("confirmed") is not True:
         raise Trouble("Confirm the manufacturer's checks first.")
     station.memory["confirmed"] = True
