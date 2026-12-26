@@ -97,7 +97,9 @@ A camera that has moved since the last setup matters only when part of the works
 
 ## Checking the arm against the cameras
 
-For a managed internal NexArm job, open **Hardware**. Station reads the existing bench result and checks saved camera references automatically. If positioning is unavailable, report the hold without handing off a reset or asking for a manual pass. Station does not control motion. Only the bench can produce the calibration evidence.
+For a managed internal NexArm job, use **Hardware** in Station and Hiwonder’s setup procedure. Station reads live controller status, records the source of a completed manufacturer check and compares approved camera views separately. A connected arm or matched camera cannot prove calibration. Never attest for the installer. Do not start the optional bench lift experiment, request a reset or use an experimental correction to qualify the job.
+
+The following separate diagnostic is only for explicitly requested engineering work.
 
 This is the calibration check: does the robot go where it is told? Do it only when the operator has said in this conversation that you may move the robot, and is there to watch. Use the robot software's own way of asking for a move, as `station.md` describes; never talk to the robot's port yourself.
 

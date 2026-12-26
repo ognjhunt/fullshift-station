@@ -21,6 +21,26 @@ class Hardware(Bench):
         self.kit = dict(id="HW-123456ABCDEF", name="Bench", views=["above", "side"], driver="nexarm")
         hardware.assign(self.station, self.kit)
 
+    def test_optional_packing_list_is_informational(self):
+        row = dict(group="Computer", name="Example PC", qty=1, supply="bring")
+        old = self.station.facts.get("photos_since")
+        hardware.positions(self.station)
+        self.station.memory["confirmed"] = True
+        hardware.assign(self.station, dict(self.kit, packing=[row]))
+        self.assertEqual(self.station.memory["kit"]["packing"], [row])
+        self.assertEqual(self.station.facts.get("photos_since"), old)
+        self.assertTrue(self.station.memory["confirmed"])
+        with patch("sys.platform", "darwin"):
+            hardware.assign(self.station, dict(self.kit, packing=[row], computerOS="Linux"))
+            self.assertEqual(hardware.state(self.station)["localOS"], "macOS")
+            self.assertTrue(self.station.memory["confirmed"])
+        hardware.assign(self.station, dict(self.kit, computerOS="invalid"))
+        self.assertIsNone(self.station.memory["kit"])
+        for invalid in (dict(qty=True), dict(qty=0), dict(price=1), dict(name="one\ntwo"),
+                        dict(supply="run"), dict(name="x"*171), dict(group="script")):
+            hardware.assign(self.station, dict(self.kit, packing=[{**row, **invalid}]))
+            self.assertIsNone(self.station.memory["kit"])
+
     @skipUnless(importlib.util.find_spec("cv2"), "OpenCV required")
     def test_nexarm_tip_spacing_is_optional_and_ambiguous_pairs_are_ignored(self):
         import numpy as np
@@ -33,9 +53,136 @@ class Hardware(Bench):
         self.assertEqual(nexarm_jaws(example)["gap"], 74)
         self.assertEqual(nexarm_jaws(np.roll(example, 200, axis=0))["gap"], 74)
         self.assertIsNone(nexarm_jaws(example[:, :1440]))
+        shifted = example.copy()
+        shifted[275:377,1405:1440] = 20
+        shifted[364:385,1260:1440] = 20
+        self.assertEqual(nexarm_jaws(shifted)["gap"], 74)
         example[344:373, 1342:1440] = 20
         example[447:476, 1344:1440] = 20
         self.assertIsNone(nexarm_jaws(example))
+
+    @skipUnless(importlib.util.find_spec("cv2"), "optional calibration worker")
+    def test_wrist_image_registration_requires_stable_bounded_overlap(self):
+        import cv2
+        import numpy as np
+        from station.alignment import features, scene_check
+        bg = np.random.default_rng(7).integers(0, 225, size=(480,640), dtype=np.uint8)
+        def shot(x, y, exposure=0, scale=1):
+            frame = cv2.warpAffine(bg+exposure, np.float32([[scale,0,x],[0,scale,y]]), (640,480))
+            return base64.b64encode(cv2.imencode(".jpg",frame)[1]).decode()
+        ref = features(shot(0,0))
+        def check(a, b, wrist=True):
+            return scene_check(dict(prior=ref, first=a, jpeg=b, wrist_recheck=wrist))
+        a, b = shot(2,-86), shot(2,-86,5)
+        result = check(a, b)
+        self.assertTrue(result.get("ok"), result)
+        self.assertEqual((result["correction"]["x"],result["correction"]["y"]), (-2,86))
+        self.assertFalse(check(a, b, False).get("ok"))
+        for first, last in [(a,a), (a,shot(2,-96)), (shot(0,-110),shot(0,-110,5)),
+                            (shot(0,-50,0,1.08),shot(0,-50,5,1.08))]:
+            self.assertFalse(check(first,last).get("ok"))
+        self.assertNotIn("correction",check(shot(0,0),shot(0,0,4)))
+
+    @skipUnless(importlib.util.find_spec("cv2"), "optional calibration worker")
+    def test_guided_search_checks_both_sides_without_inventing_missing_detail(self):
+        import cv2
+        import numpy as np
+        from station.alignment import features, wrist_offset
+        scene = np.random.default_rng(19).integers(0,225,size=(480,640),dtype=np.uint8)
+        def extract(img):
+            return features(base64.b64encode(cv2.imencode(".jpg",img)[1]))
+        shifted = np.roll(scene,-48,axis=0)
+        # First pass finds the shift on the left. Confirm it independently on the right.
+        a = np.float32([(x/100,y/100) for x in range(5,46,10) for y in range(20,91,10)])
+        offset = np.float32([0,-.1])
+        fit = a, a+offset, np.tile(offset,(4,1)), len(a)
+        with patch("station.alignment.registration",return_value=fit):
+            source = extract(scene)
+            self.assertTrue(np.allclose(wrist_offset(source,extract(shifted))[0],offset))
+            shifted[:,320:] = 0
+            with self.assertRaises(ValueError):
+                wrist_offset(source,extract(shifted))
+
+    @skipUnless(importlib.util.find_spec("cv2"), "optional calibration worker")
+    def test_wrist_recheck_retains_approval_needs_both_anchors_and_tracks_pose(self):
+        import cv2
+        import numpy as np
+        hardware.assign(self.station, dict(self.kit, views=["robot","above","side"]))
+        self.cameras("robot","above","side")
+        def shot(role, y=0, light=0):
+            seed = ["robot","above","side"].index(role)
+            img = np.random.default_rng(seed).integers(0,200,size=(480,640),dtype=np.uint8)
+            return base64.b64encode(cv2.imencode(".jpg", np.roll(img+light,y,axis=0))[1]).decode()
+        def align(role, y=0, **kw):
+            return self.do("hardware.align",role=role,id=self.kit["id"],
+                           first=shot(role,y), jpeg=shot(role,y,5), **kw)
+        for role in ["robot","above","side"]:
+            self.do("camera.state",role=role,state="on")
+            self.assertTrue(align(role,save=True,by="Reviewer")["matched"])
+        path = self.station.home / "alignment.json"
+        approved = path.read_bytes()
+        status = self.bench_status()
+        status["arm"]["pose"].update(x=188,z=190,pitch=-3.7)
+        status["station_check"] = dict(phase="idle",reserved=False)
+        def read(*_):
+            status["stamp"] = time.monotonic()
+            status["feedback"]["measured"] = status["stamp"] - .2
+            return status
+        with patch.object(hardware,"local",side_effect=read):
+            hardware.poll(self.station)
+            self.assertTrue(align("robot",-80)["matched"])
+            self.assertEqual(hardware.state(self.station)["corrections"]["robot"]["y"],80)
+            report = hardware.report(self.station)
+            self.assertNotIn("corrections",report)
+            self.assertFalse(report["verified"])
+            self.assertIn("robot",report["aligned"])
+            status["arm"]["pose"] = dict(status["arm"]["pose"], x=191)
+            self.assertNotIn("robot",hardware.report(self.station)["aligned"])
+            self.assertTrue(align("robot",-80)["matched"])
+            self.do("camera.state",role="above",state="lost")
+            self.do("camera.state",role="above",state="on")
+            self.assertFalse(hardware.state(self.station)["corrections"])
+            self.assertFalse(align("robot",-80)["matched"])
+            self.assertTrue(align("above")["matched"])
+            self.assertTrue(align("robot",-80)["matched"])
+            self.assertFalse(align("robot",-135)["matched"])
+            self.assertFalse(hardware.state(self.station)["corrections"])
+        self.assertEqual(path.read_bytes(),approved)
+
+    def test_shift_correction_uses_approved_views_for_other_drivers(self):
+        profile = dict(self.kit,driver="i2rt",views=["robot","front","opposite","wrist2"])
+        hardware.assign(self.station,profile)
+        self.assertFalse(hardware.state(self.station)["wristRecovery"])
+        for invalid in (dict(wristRecovery="yes"),dict(wristRecovery=True,alignment="grid"),
+                        dict(wristRecovery=True,views=["side"])):
+            hardware.assign(self.station,dict(profile,**invalid))
+            self.assertIsNone(hardware.state(self.station))
+        profile["wristRecovery"] = True
+        hardware.assign(self.station,profile)
+        self.cameras(*profile["views"])
+        for role in profile["views"]:
+            self.do("camera.state",role=role,state="on")
+        def check(role, **kw):
+            return self.do("hardware.align",role=role,id=profile["id"],first="one",jpeg="two",**kw)
+        def solver(msg):
+            if not msg["prior"]:
+                return dict(ok=True,change=0,features={"sample":True})
+            if msg["wrist_recheck"]:
+                return dict(ok=True,change=11,correction={"x":0,"y":80})
+            return dict(ok=False,change=11)
+        with patch.object(hardware,"solve",side_effect=solver), patch.object(hardware,"local") as net:
+            for role in profile["views"]:
+                check(role,save=True,by="Reviewer")
+            self.assertFalse(check("robot")["matched"])
+            vendor_report.publish(self.station.home,profile,connected=True,calibrated=True,fault=False)
+            for role in ("robot","wrist2"):
+                self.assertTrue(check(role)["matched"])
+            self.assertEqual(set(hardware.state(self.station)["corrections"]),{"robot","wrist2"})
+            self.assertFalse(hardware.report(self.station)["verified"])
+            self.assertFalse(check("front")["matched"])
+            self.assertFalse(hardware.state(self.station)["corrections"])
+            self.assertFalse(check("wrist2")["matched"])
+            net.assert_not_called()
 
     def test_profile_is_data_only(self):
         other = dict(self.kit, driver="http://example.com")
@@ -64,7 +211,9 @@ class Hardware(Bench):
 
     def bench_status(self, minutes=0):
         began = datetime.now(timezone.utc) - timedelta(minutes=minutes)
-        return {"arm": {"connected": True, "feedback_age_s": .2,
+        tick = time.monotonic()
+        return {"stamp":tick, "feedback":dict(connection="c"*32, measured=tick-.2),
+                "arm": {"connected": True, "feedback_age_s": .2,
                         "pose": dict(x=200, y=0, z=200, pitch=0, roll=0, claw=-49)},
                 "idle_key": "secret", "trial": None,
                 "station_check": dict(phase="verified", reserved=True, key="private", frame=21,
@@ -76,18 +225,18 @@ class Hardware(Bench):
         with patch.object(hardware, "local", return_value=row) as get:
             report = hardware.report(self.station)
             get.assert_called_once_with(8737, "/api/status")
-            self.assertEqual(report, dict(id=self.kit["id"], alignment="scene", arm="online", aligned=[], missing=["above","side"], verified=True))
-            self.assertEqual(hardware.state(self.station)["bench"], {"stage": "verified"})
+            self.assertEqual(report, dict(id=self.kit["id"], alignment="scene", arm="check", aligned=[], missing=["above","side"], verified=False))
+            self.assertEqual(hardware.state(self.station)["bench"], {"stage": "busy"})
             row["arm"]["motion_fault"] = "shoulder"
             self.assertEqual(hardware.report(self.station)["arm"], "fault")
             del row["arm"]["motion_fault"]
             row["arm"]["feedback_age_s"] = 20
             self.assertEqual(hardware.report(self.station)["arm"], "offline")
             self.assertEqual(hardware.state(self.station)["bench"], {})
-        self.assertEqual(Station(self.station.home).memory["kit"], dict(self.kit, alignment="scene"))
+        self.assertEqual(Station(self.station.home).memory["kit"], dict(self.kit, alignment="scene",calibration="manufacturer"))
 
     def test_autonomous_approach_only_previews_from_status(self):
-        hardware.assign(self.station, dict(self.kit, views=["above","side","robot"]))
+        hardware.assign(self.station, dict(self.kit, views=["above","side","robot"],movement="diagnostic"))
         row = self.bench_status()
         row["arm"]["pose"].update(x=188, y=-1, z=190, pitch=-3.7)
         row["station_check"] = dict(phase="failed", frame=1, note="Stopped. Need a raised, level arm near X 200")
@@ -105,6 +254,7 @@ class Hardware(Bench):
     def test_nexarm_position_is_separate_from_controller_fault(self):
         row = self.bench_status()
         row["arm"]["pose"].update(x=188, y=-1, z=190, pitch=-3.6)
+        hardware.assign(self.station,dict(self.kit, movement="diagnostic"))
         check = row["station_check"]
         check.update(phase="failed", frame=1, note="Stopped. Need a raised, level arm near X 200...")
         with patch.object(hardware, "local", return_value=row):
@@ -123,6 +273,7 @@ class Hardware(Bench):
             self.assertEqual(hardware.report(self.station)["arm"], "fault")
 
     def test_return_to_start_requires_fresh_camera_comparison_once(self):
+        hardware.assign(self.station,dict(self.kit, movement="diagnostic"))
         row = self.bench_status()
         row["station_check"] = {"phase": "idle"}
         row["arm"]["pose"]["x"] = 188
@@ -159,10 +310,10 @@ class Hardware(Bench):
         row = self.bench_status()
         row["station_check"]["phase"] = "enabled"
         with patch.object(hardware, "local", return_value=row):
-            self.assertTrue(hardware.report(self.station)["verified"])
+            self.assertFalse(hardware.report(self.station)["verified"])
             self.station.memory["shift_end"] = time.time()+90
             row.update(station_check=None, trial={"id":"abc", "phase":"running", "goal":"private"})
-            self.assertTrue(hardware.report(self.station)["verified"])
+            self.assertFalse(hardware.report(self.station)["verified"])
             self.assertNotIn("private", str(hardware.state(self.station)))
             row["trial"]["id"] = "xyz"
             self.assertFalse(hardware.report(self.station)["verified"])

@@ -9,6 +9,9 @@ START = {"x": (200, 6), "y": (0, 6), "z": (200, 9),
          "pitch": (0, 3), "roll": (0, 3), "claw": (-49, 3)}
 SESSION_SECONDS = 900
 STEPS = 20
+# The bench's three-sample fit uses an 8 mm maximum single-lift error, even
+# though its general near-position test accepts 9 mm. Show the problem early.
+LIFT_LIMIT = 8
 
 
 def number(value):
@@ -36,7 +39,8 @@ def inspect(data):
     phase = check.get("phase")
     if data.get("station_work") or data.get("check_work") or data.get("returning") or data.get("measuring"):
         return "check", {"stage": "busy"}
-    if phase == "failed" and not (check.get("frame") == 1 and str(check.get("note", "")).startswith(
+    stopped = phase == "failed" and check.get("note") == "Stopped. Stop requested. No return or retry."
+    if phase == "failed" and not stopped and not (check.get("frame") == 1 and str(check.get("note", "")).startswith(
             "Stopped. Need a raised, level arm near ")):
         return "fault", {"stage": "failed"}
     trial = data.get("trial") or {}
@@ -45,9 +49,14 @@ def inspect(data):
     pose = arm.get("pose") or {}
     if not all(number(pose.get(axis)) for axis in START):
         return "check", {"stage": "unknown"}
-    if phase in ("ready", "review"):
+    if stopped or phase in ("ready", "review"):
         step = re.match(r"^(\d{1,2})/20\b", str(check.get("next", "")))
-        return "check", {"stage": phase, "step": int(step[1]) if step else None}
+        index = int(step[1]) if step else None
+        detail = {"stage": "stopped" if stopped else phase, "step": index}
+        if ((stopped or phase == "review") and index in (1, 13, 15) and check.get("frame") == index+1
+                and abs(pose["z"]-220) > LIFT_LIMIT):
+            detail["lift"] = {"target":220, "actual":pose["z"], "limit":LIFT_LIMIT}
+        return "check", detail
     outside = [{"axis": axis, "actual": pose[axis], "target": goal, "tolerance": tolerance}
                for axis, (goal, tolerance) in START.items() if abs(pose[axis] - goal) > tolerance]
     if outside:
