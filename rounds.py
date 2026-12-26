@@ -28,10 +28,11 @@ BY_HAND = {
     "lenses": (7, "With the cell stopped the usual way, wipe every camera lens with a dry lens cloth."),
     "sample": (7, "Judge ten units yourself that the agent has already judged, picked at random. Write down where you differ."),
     "site review": (7, "Fifteen minutes with the site: the stops that came back, whether last week's fixes held, what to order."),
-    "stop button": (30, "Press the red stop button while the cell runs empty. Does everything stop? Then start again its usual way."),
     "bolts and cables": (30, "Camera mounts, tool, base and cables, by the robot maker's own list."),
     "test call": (30, "Send everybody on the list a test alert. Whoever does not answer cannot be counted on."),
 }
+# Retain voluntary reports and old records without scheduling a demonstration.
+REPORTABLE = (*BY_HAND, "stop button")
 
 
 # ------------------------------------------------------------------------------------------------ what the site said about itself
@@ -203,22 +204,43 @@ def look_round(seen, now, cameras, robot_there):
     return out
 
 
+def stop_failure(root, checks=None):
+    """An explicit failure needs attention. No report implies no test result."""
+    if checks is None:
+        checks = common.lines(Path(root) / "watch" / "checks.jsonl")
+    for row in reversed(checks):
+        if row.get("round") != "by hand" or not isinstance(row.get("items"), list):
+            continue
+        for entry in row["items"]:
+            if not isinstance(entry, dict) or entry.get("item") != "stop button":
+                continue
+            if entry.get("answer") == FAILED:
+                return "Stop control failure reported. Leave the robot stopped for a technician."
+            if entry.get("answer") == PASSED and common.is_person(row.get("by")) and common.dated(row.get("at")):
+                return None
+    return None
+
+
 def before_shift(root, seen, now, cameras, robot_there, reachable):
     """The look round, and what else has to be right before work counts tonight."""
     out = look_round(seen, now, cameras, robot_there)
     left = incidents.every(root, still_open=True)
     out.append(item("old trouble", FAILED if left else PASSED, "; ".join(incidents.line(one, now) for one in left[:5]) or "Nothing is open."))
     out.append(item("somebody to call", *reachable))
-    for name in due(root, now):
-        if BY_HAND[name][0] == 0 or name in ("stop button", "test call"):
+    checks = common.lines(Path(root) / "watch" / "checks.jsonl")
+    problem = stop_failure(root, checks)
+    if problem:
+        out.append(item("stop button", FAILED, problem))
+    for name in due(root, now, checks):
+        if BY_HAND[name][0] == 0 or name == "test call":
             out.append(item(name, UNCHECKED, BY_HAND[name][1]))
     return out
 
 
 def by_hand(root, now, name, answer, by, says=""):
-    """A person did one of BY_HAND. Its answer stands beside Station's own checks."""
-    if name not in BY_HAND:
-        raise ValueError(f"No such check: {name}. One of: {', '.join(BY_HAND)}.")
+    """A person reported a check. Its answer stands beside Station's own checks."""
+    if name not in REPORTABLE:
+        raise ValueError(f"No such check: {name}. One of: {', '.join(REPORTABLE)}.")
     if answer not in (PASSED, FAILED):
         raise ValueError("A check has passed or failed.")
     common.append(Path(root) / "watch" / "checks.jsonl", {"at": stamp(now), "round": "by hand", "by": words(by, 60),
@@ -239,7 +261,7 @@ def due(root, now, checks=None):
     """What a person still has to do, the longest overdue first. Something done within its time is not asked for again.
 
     Weekly things count from the first round here: a station that began today has no sample to judge and no stops to talk about.
-    The stop button and the test call are due from the first minute.
+    The test call is due from the first minute.
     """
     checks = [one for one in (checks if checks is not None else common.lines(Path(root) / "watch" / "checks.jsonl"))
               if common.dated(one.get("at")) and isinstance(one.get("items"), list)]
@@ -247,7 +269,8 @@ def due(root, now, checks=None):
     for one in checks:
         if one.get("round") == "by hand":
             for thing in one["items"]:
-                last[thing.get("item")] = one["at"]
+                if isinstance(thing, dict) and thing.get("item") in BY_HAND:
+                    last[thing["item"]] = one["at"]
     answered = _answered(root)
     if answered and answered >= (common.dated(last.get("test call") or "") or answered):
         last["test call"] = stamp(answered)

@@ -3,7 +3,8 @@ import { h, put, button } from "./ui.js";
 import { eyes } from "./eyes.js";
 import { call, page, report, onState } from "./page.js";
 
-const NAMES = { above: "From above", side: "From the side", robot: "On the robot", main: "Your station" };
+const NAMES = { above: "From above", side: "From the side", robot: "On the robot", main: "Your station",
+  opposite: "Second side", front: "From the front", wrist2: "Second wrist" };
 export const nameOf = role => NAMES[role] || role.replace(/-/g, " ").replace(/^./, c => c.toUpperCase());
 const ORDER = { side: 0, above: 1, main: 0, robot: 9 };
 export const inOrder = roles => [...roles].sort((a, b) => (ORDER[a] ?? 5) - (ORDER[b] ?? 5) || a.localeCompare(b));

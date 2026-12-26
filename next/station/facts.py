@@ -6,7 +6,8 @@ from pathlib import Path
 
 from .files import Trouble, add_line, inside, lock, now, read_json, read_lines, write_json
 
-VIEWS = {"above": "camera above", "side": "side camera", "main": "camera", "robot": "camera on the robot"}
+VIEWS = {"above": "camera above", "side": "side camera", "main": "camera", "robot": "camera on the robot",
+         "opposite": "second side camera", "front": "front camera", "wrist2": "second wrist camera"}
 
 
 def camera_name(role):

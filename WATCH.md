@@ -39,7 +39,7 @@ Want to see it work first? This plays a made-up night with a camera that gets kn
 | 45 minutes before the shift | Is the station ready? There is still time to put something right. |
 | Five minutes after the shift | The shift sheet: good units, time, trouble, what changed, what is still open. |
 | After anything changed or was repaired | Fresh proof before work counts again. |
-| Each shift, week and month | The few checks only a person can make, such as the gripper and the stop button. |
+| Each shift, week and month | The few checks only a person can make, such as the gripper and camera mounts. A reported stop failure blocks work until it is resolved. |
 
 It never recalibrates on a timer, and it never recalibrates by itself. Doing that every day would hide a loose mount. It checks, and says when somebody has to.
 

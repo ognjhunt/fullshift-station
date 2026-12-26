@@ -71,6 +71,11 @@ let step = null;
 onState(state => {
   const next = state.trouble ? "closed" : state.step, shut = next === "closed" || step === "closed";
   const moved = step !== null && step !== next && (shut || !location.hash.replace(/^#\/?/, "")); step = next;
+  // On reopening a managed installation, review its cameras before taking examples.
+  if (!showing && !location.hash.replace(/^#\/?/, "") && ["practice", "mistake"].includes(next) && state.hardware &&
+      (!state.hardware.verified || state.hardware.views.some(k => !state.hardware.aligned.includes(k)))) {
+    history.replaceState(null, "", "#/hardware");
+  }
   if (!showing || moved) show();                   // the next step came by itself, for instance when Fullshift answered
   if (showing && showing.update) showing.update(state);
   drawTop();

@@ -132,8 +132,23 @@ class Rounds(Folder):
         self.assertEqual((line["answer"], line["shift"]), ("failed", stamp(at(22, 22))))
         self.assertIn("failed: old trouble. Something is stuck", rounds.says(line))
 
+    def test_no_scheduled_stop_demonstration_and_a_failure_is_never_ignored(self):
+        def before():
+            items = rounds.before_shift(self.root, {"looks": {}, "robot": {}}, at(2, 22), [], False, (rounds.PASSED, "ok"))
+            return {item["item"]: item["answer"] for item in items}
+        self.assertNotIn("stop button", rounds.due(self.root, at(1, 22)))
+        self.assertNotIn("stop button", before())
+        rounds.by_hand(self.root, at(1, 22), "stop button", rounds.FAILED, "Ana Silva", "it ran on")
+        checks = self.root / "watch/checks.jsonl"
+        with checks.open("a") as log:
+            log.write('[]\n{"round":"by hand","items":[null]}\n')
+        self.assertEqual(before()["stop button"], rounds.FAILED)
+        self.assertNotIn("stop button", rounds.due(self.root, at(31, 23)))
+        rounds.by_hand(self.root, at(2, 20), "stop button", rounds.PASSED, "Ana Silva", "repaired")
+        self.assertNotIn("stop button", before())
+
     def test_what_only_a_person_can_do_is_asked_for_again_in_its_own_time(self):
-        self.assertIn("stop button", rounds.due(self.root, at(1, 22)))
+        self.assertIn("test call", rounds.due(self.root, at(1, 22)))
         for name in rounds.BY_HAND:
             rounds.by_hand(self.root, at(1, 22), name, rounds.PASSED, "sam")
         self.assertEqual(rounds.due(self.root, at(2, 9)), [])
