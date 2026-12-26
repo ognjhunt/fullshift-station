@@ -39,11 +39,11 @@ const settled = state => !!state.station && (state.step === "watch" || state.rec
 
 function drawTop() {
   const state = page.state, here = showing && showing.name, menu = settled(state), name = state.station && state.station.name;
-  const seen = JSON.stringify([here, menu, name]); if (drawTop.seen === seen) return; drawTop.seen = seen;
-  const link = (to, text) => h("a", { href: "#/" + to, "aria-current": (here === "shift") === (to === "shift") ? "page" : null }, text);
+  const seen = JSON.stringify([here, menu, name, state.hardware?.id]); if (drawTop.seen === seen) return; drawTop.seen = seen;
+  const link = (to, text) => h("a", { href: "#/" + to, "aria-current": here === to ? "page" : null }, text);
   put(top, h("a.brand", { href: "#/", "aria-label": "Fullshift Station" }, h("img", { src: "/mark.svg", alt: "" }), "Fullshift"),
     name && (state.fullshift.managed ? h("span.where", {}, name) : h("button.where", { type: "button", onclick: stations, title: "Change station" }, name)),
-    menu && h("nav", { "aria-label": "Station" }, link("shift", "Shift"), link("setup", "Setup")));
+    (menu || state.hardware) && h("nav", { "aria-label": "Station" }, state.hardware && link("hardware", "Hardware"), menu && link("shift", "Shift"), menu && link("setup", "Setup")));
 }
 
 /** The stations on this computer: open one, make one, rename this one. */

@@ -1,5 +1,6 @@
 """One station folder: its cameras, its job, and what changed when."""
 import copy
+import os
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -24,6 +25,9 @@ class Station:
         self.home = Path(home).resolve()
         self.live, self.memory = {}, {}                  # what the cameras do right now, and things worth keeping only while the program runs
         self._mark, self._facts = None, None
+        if os.environ.get("FULLSHIFT_MANAGED_JOB") and self.path.is_file():
+            from . import hardware
+            hardware.assign(self, self.facts.get("equipment"))
 
     @property
     def path(self):

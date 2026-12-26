@@ -1,7 +1,7 @@
 """Report camera health only to the paired receiver that requests shift monitoring."""
 import time
 
-from . import fullshift, runs
+from . import fullshift, runs, hardware
 from .api import every
 
 
@@ -44,6 +44,9 @@ def check_in(station):
               "hidden": watch.get("hidden", []) if watching else [],
               "fault": bool(watch.get("fault")) if watching else False,
               "queued": len(fullshift.unsent(station)), "last": fullshift._number(station, there) - 1}
+    report = hardware.report(station)
+    if report:
+        status["hardware"] = report
     try:
         code, reply = fullshift.ask("POST", "/live", there["key"], status, timeout=5)
     except fullshift.Away:
@@ -61,6 +64,11 @@ def check_in(station):
             return
     if code != 200:
         return
+    hardware.assign(station, reply.get("hardware"))
+    cycle = reply.get("cycle", 0)
+    if type(cycle) is int and cycle != station.memory.get("cycle", 0):
+        station.memory.update(cycle=cycle, commissioning={})
+        station.memory.pop("confirmed", None)
     until = reply.get("until")
     station.memory["shift_end"] = until / 1000 if isinstance(until, (int, float)) and reply.get("monitoring") is True else 0
     apply_answers(station, there, reply.get("changes"))

@@ -13,6 +13,9 @@ def use(station, body):
     if not isinstance(wanted, list) or not wanted:
         raise Trouble("Say what at least one camera sees.")
     roles = [slug(one.get("role") or "", "main")[:40].strip("-") for one in wanted]
+    kit = station.memory.get("kit")
+    if kit and sorted(roles) != sorted(kit["views"]):
+        raise Trouble("Choose every camera in the assigned setup.")
     if len(set(roles)) < len(roles):
         raise Trouble("Two cameras have the same place. Give each its own.")
     if set(roles) == {"robot"}:

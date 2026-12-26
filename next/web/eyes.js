@@ -269,8 +269,8 @@ export const eyes = {
   },
 
   /** Open the cameras this station uses, one after another, by id or by a name only one camera has. */
-  openStation(parts) { return turning = turning || this.each(parts).finally(() => { turning = null; }); },
-  async each(parts) {
+  openStation(parts, strict = false) { return turning = turning || this.each(parts, strict).finally(() => { turning = null; }); },
+  async each(parts, strict = false) {
     const since = era, out = {}, wanted = Object.entries(parts).filter(([name, part]) => name.startsWith("camera:") && !part.gone && part.source && part.source.kind === "browser").map(([name, part]) => [name.slice(7), part]);
     own.clear(); for (const [role, part] of wanted) own.set(role, this.has(role) ? cams.get(role) : { device: part.source.device, label: part.label });
     const before = new Set(cams.keys()), hidden = () => list.every(one => one.nameless); let list = await this.list(), asked = false;
@@ -282,14 +282,14 @@ export const eyes = {
       if (hidden() && !asked) {
         let no = null; asked = true;
         try { out[role] = await this.open(role, { device: part.source.device, role }); } catch (error) { no = error; }
-        if (no && no.code === "gone") { try { await this.ask(); no = null; } catch (error) { no = error; } }
+        if (!strict && no && no.code === "gone") { try { await this.ask(); no = null; } catch (error) { no = error; } }
         list = await this.list();
         if (no && hidden()) { for (const [other] of wanted) out[other] = out[other] || no; break; }                    // the answer was no, and that goes for all of them
         if (no) out[role] = no;
         if (out[role]) continue;
       }
       try {
-        const { id } = meant(list, own.get(role), role);
+        const { id } = meant(strict ? list.filter(one => !one.personal) : list, own.get(role), role);
         if (cams.has(id) && !before.has(id)) { this.name([[id, role]]); out[role] = cams.get(role); } else out[role] = await this.open(role, { device: id, role });
       } catch (error) { out[role] = error; }
     }

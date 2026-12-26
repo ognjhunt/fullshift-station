@@ -33,3 +33,24 @@ Only the browser that Station opened gets in. Any other one only tells you to op
 
 - `python3 -m unittest tests.test_station tests.test_safe tests.test_managed`: the program, a few seconds.
 - `python3 -m unittest tests.browser.test_page`: the page with drawn cameras in a real browser, several minutes. It needs Playwright and Pillow.
+
+## Managed hardware checks
+
+An assigned profile adds **Hardware** beside Setup. It names the required camera roles and a read-only status source. A profile never supplies an executable, credentials, an arbitrary URL or a robot command. The technician confirms the manufacturer's checks. A connected arm can still be out of calibration.
+
+1. Install `opencv-python-headless==4.14.0.94` in the Python environment used for the optional image worker. Set `FULLSHIFT_HARDWARE_PYTHON` to that environment's Python executable if Station runs separately. A station without a profile does not need it.
+2. Allow the dedicated cameras in the browser's site settings. Assign each role by checking the picture. If the robot has exclusive use of its own cameras, configure Station for its separate webcam and check the robot views with the manufacturer's tools.
+3. Open Hardware. Print the grid with its white border. Mark its position and orientation for each camera. Place it in the same spot with the same wrist reference pose for every check. Approve a reference only after verifying the intended view. Capture a second picture to compare. The default flags a corner displacement over 1.5% in normalized image coordinates. This is a visual drift check. A moved target can cause the same warning as a moved camera. A symmetric grid cannot identify a 180-degree rotation.
+4. For a new lens, optional calibration uses 10 to 25 distinct grid views. Station saves the fitted camera matrix, image dimensions, distortion and pixel error to `alignment.json` locally. It does not write settings to the camera or controller. Only corner measurements enter the alignment record. Example and shift photos have their own retention rules.
+5. Remove the grid before recording examples. Repeat verification before the next shift or after reopening Station. A changed hardware assignment requires new examples. The initial checks expire after 30 minutes if a shift has not started. The shift continues to observe and report faults. Station cannot stop an arm.
+
+### Status sources
+
+- NexArm reads only `GET http://127.0.0.1:8737/api/status` from the already running bench. Anvil reads only `GET http://127.0.0.1:8026/api/v1/robot` from Anvil Web. Never send a controller key to Station. Neither connection runs a calibration procedure.
+- For another controller, have the already running vendor program write `robot-status.json` in the station folder about every 10 seconds. The profile ID must match and a timestamp older than 30 seconds is offline. See [vendor_report.py](station/vendor_report.py). For the I2RT driver, call `i2rt(folder, profile, arms, calibrated=..., fault=..., simulated=...)` from the existing program with its own arm objects. Use the manufacturer's actual calibration and fault results. Only `get_joint_pos()` is read. Do not open a second controller connection. For a generic driver, use `publish` or write the file atomically with this shape, replacing the example time with current Unix seconds.
+
+```json
+{"id":"HW-123456ABCDEF","driver":"vendor","at":0,"connected":false,"calibrated":false,"sim":false,"fault":true}
+```
+
+The paired service receives a setup ID, a shift counter, arm status, confirmation and lists of missing and aligned camera roles. Hardware checks do not upload frames. The existing job evidence workflow still sends the agreed job photos.

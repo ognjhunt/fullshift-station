@@ -8,6 +8,8 @@ screen("cameras", {
   title: "Cameras",
   show(root, ctx) {
     const { eyes } = ctx, chosen = {}, problems = {}; let list = [], gone = false, was = false;
+    const required = ctx.state.hardware?.views;
+    const places = required?.includes("main") ? [["main", "Station webcam"], ["out", "Leave out"]] : PLACES;
     const saved = Object.fromEntries((ctx.state.cameras || []).map(({ role }) => [role, ctx.state.station.parts["camera:" + role]]));
 
     /** A camera that opens when the person has gone on already goes off again. Not when they are back on this screen. */
@@ -22,7 +24,11 @@ screen("cameras", {
 
     const start = async () => {
       put(root, h("div.words", {}, headline("Choose Allow."), h("p.lead", {}, "Your browser asks whether this page may use the cameras. Station takes photos whenever something moves in the picture, also when somebody walks by, and sends them to Fullshift.")));
-      try { list = await mine(eyes.ask()); } catch (error) { return gone || failed(error); }
+      try { list = await mine(required ? eyes.list() : eyes.ask());
+        if (required) {
+          list = list.filter(one => !one.personal && !one.nameless);
+          if (!list.length) return failed({code: "none", message: "Connect the dedicated work cameras and allow camera access for this page in your browser’s site settings. Personal cameras stay off."});
+        } } catch (error) { return gone || failed(error); }
       for (const one of list) for (const [role, part] of Object.entries(saved)) if (part.source.device === one.id) chosen[one.id] = role;
       const work = list.filter(one => !one.personal || chosen[one.id] || list.every(other => other.personal));
       draw();
@@ -46,7 +52,7 @@ screen("cameras", {
       for (const other of list) if (other !== one && role !== "out" && chosen[other.id] === role) delete chosen[other.id];
       chosen[one.id] = role;
       // One camera and one place left: that is where it is.
-      const open = list.filter(other => shown(other) && !chosen[other.id]), left = PLACES.slice(0, 3).map(([key]) => key).filter(key => !Object.values(chosen).includes(key));
+      const open = list.filter(other => shown(other) && !chosen[other.id]), left = places.slice(0, -1).map(([key]) => key).filter(key => !Object.values(chosen).includes(key));
       if (open.length === 1 && left.length === 1) chosen[open[0].id] = left[0];
       draw();
     };
@@ -60,7 +66,7 @@ screen("cameras", {
       const el = h("div.tile", {},
         video ? h("figure.photo", {}, video) : h("div.photo", {}, h("div.waits", {}, problems[one.id] ? h("strong", {}, one.label) : "Opening", problems[one.id] && h("span", {}, problems[one.id].message))),
         problems[one.id] ? h("div.line", {}, quiet("Try this one again", async () => { delete problems[one.id]; try { await mine(eyes.open(one.id)); } catch (error) { problems[one.id] = error; } draw(); }), quiet("Leave it out", () => { delete problems[one.id]; pick(one, "out"); }))
-          : video && working > 1 ? choices(PLACES, chosen[one.id], role => pick(one, role), "What does this camera see?") : null);
+          : video && working > 1 ? choices(places, chosen[one.id], role => pick(one, role), "What does this camera see?") : null);
       tiles.set(one.id, { key, el, video, from: shown(one) });
       return el;
     };
@@ -70,13 +76,15 @@ screen("cameras", {
       const on = list.filter(shown), named = on.filter(one => chosen[one.id] && chosen[one.id] !== "out"), left = on.filter(one => !chosen[one.id]), single = on.length === 1;
       const busy = list.some(one => !one.personal && chosen[one.id] !== "out" && !shown(one) && !problems[one.id]);
       const done = async () => {
-        const cameras = (single ? on.filter(one => chosen[one.id] !== "out") : named).map(one => ({ role: chosen[one.id] || "main", label: one.label, device: one.id, from: shown(one) }));
+        const cameras = (single ? on.filter(one => chosen[one.id] !== "out") : named).map(one => ({ role: chosen[one.id] || (required?.length === 1 ? required[0] : "main"), label: one.label, device: one.id, from: shown(one) }));
+        if (required && cameras.map(c => c.role).sort().join() !== [...required].sort().join())
+          return failed({ message: "Choose the assigned views: " + required.join(", ") + "." });
         eyes.name(cameras.map(one => [one.from, one.role]));                  // first, because the page goes on as soon as the program knows them
         try { if (!ctx.state.station) await call("station.make"); await call("camera.use", { cameras: cameras.map(({ from, ...rest }) => rest) }); }
         catch (error) { eyes.name(cameras.map(one => [one.role, one.from])); throw error; }
         for (const one of on) if (!cameras.some(camera => camera.device === one.id)) eyes.close(shown(one));
         for (const { role } of cameras) if (eyes.has(role)) await call("camera.state", { role, state: eyes.get(role).state });
-        await ctx.refresh(); go("");                                          // the next screen turns on what the page's state names. The one of before still has the camera that was just left out
+        await ctx.refresh(); go(required ? "hardware" : "");                                          // the next screen turns on what the page's state names. The one of before still has the camera that was just left out
       };
       const text = single ? ["Is this your work cell?", "Move the camera until the whole job is in the picture."]
         : ["Which camera is which?", busy ? "Opening them one by one." : left.length ? "Choose under each picture." : `${named.length === 1 ? "One camera" : named.length + " cameras"} will watch the work.`];
