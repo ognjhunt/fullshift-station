@@ -142,7 +142,8 @@ class StereoWorker:
         try:
             # Startup is before the first sample. Never extend the deadline
             # for a frame, workspace report, movement or measurement.
-            check(self.exchange(None, 15) == b"ready\n", "camera reader did not start")
+            # The worker prints a text line, but the pipe is binary on both platforms.
+            check(self.exchange(None, 15) in (b"ready\n", b"ready\r\n"), "camera reader did not start")
         except BaseException:
             self.close()
             raise

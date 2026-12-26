@@ -71,6 +71,18 @@ def pictures(x, offset=0):
 
 
 class IsolatedReader(unittest.TestCase):
+    def test_worker_accepts_only_complete_native_ready_lines(self):
+        for line in (b"ready\n", b"ready\r\n", b" ready\n", b"ready\r\r\n", b"ready"):
+            code = f"import sys; sys.stdout.buffer.write({line!r})"
+            with self.subTest(line=line), patch.object(
+                    reader.workers, "command", return_value=[sys.executable, "-I", "-c", code]):
+                if line in (b"ready\n", b"ready\r\n"):
+                    worker = reader.StereoWorker(None)
+                    worker.close()
+                else:
+                    with self.assertRaises(Hold):
+                        reader.StereoWorker(None)
+
     def test_silence_and_eof_never_supply_a_measurement(self):
         for done in ("", "import time; time.sleep(10)"):
             code = "print('ready', flush=True); input()\n" + done
