@@ -15,12 +15,25 @@ const NEXT = { testing: "connect", failed: "connect", watch: "shift" };
 const place = () => {
   if (page.state.trouble) return { name: "closed", rest: "" };                     // the station cannot be read, whatever the address says
   const [name, ...rest] = decodeURIComponent(location.hash.replace(/^#\/?/, "")).split("/"), next = page.state.step;
-  return { name: screens[name] ? name : NEXT[next] || next, rest: rest.join("/") };
+  if (name && screens[name]) return { name, rest: rest.join("/") };
+  // The unpinned route follows the actual work. Never interrupt an active
+  // recording to navigate to setup or take a new reference.
+  const { hardware: kit, cameras, fullshift } = page.state;
+  if (kit && !kit.active && !fullshift.monitoring && !["testing", "failed", "connect"].includes(next)) {
+    const assigned = cameras.length === kit.views.length && kit.views.every(k => cameras.some(c => c.role === k));
+    if (!assigned) return { name: "cameras", rest: "" };
+    if (!kit.verified || kit.missing.length || kit.views.some(k => !kit.aligned.includes(k) || !eyes.ready(k))
+        || (kit.workcell && kit.cell?.state !== "matched")) {
+      return { name: "hardware", rest: "" };
+    }
+  }
+  return { name: NEXT[next] || next, rest: "" };
 };
 
 function show() {
   if (!page.state) return;                         // an address typed before the first answer is here: opened as soon as it is
-  const { name, rest } = place(), key = name + "/" + rest;
+  const { name, rest } = place();
+  const key = [name, rest, page.state.hardware?.id].join("/");
   if (showing && showing.key === key) return;
   if (showing && showing.leave) { try { showing.leave(); } catch (error) { report(error); } }
   document.querySelectorAll("dialog").forEach(box => box.close());
@@ -39,10 +52,10 @@ const settled = state => !!state.station && (state.step === "watch" || state.rec
 
 function drawTop() {
   const state = page.state, here = showing && showing.name, menu = settled(state), name = state.station && state.station.name;
-  const seen = JSON.stringify([here, menu, name, state.hardware?.id]); if (drawTop.seen === seen) return; drawTop.seen = seen;
+  const seen = JSON.stringify([here, menu, name, state.hardware?.id, state.job?.title]); if (drawTop.seen === seen) return; drawTop.seen = seen;
   const link = (to, text) => h("a", { href: "#/" + to, "aria-current": here === to ? "page" : null }, text);
   put(top, h("a.brand", { href: "#/", "aria-label": "Fullshift Station" }, h("img", { src: "/mark.svg", alt: "" }), "Fullshift"),
-    name && (state.fullshift.managed ? h("span.where", {}, name) : h("button.where", { type: "button", onclick: stations, title: "Change station" }, name)),
+    name && (state.fullshift.managed ? h("span.where", { title: name }, state.job?.title || name) : h("button.where", { type: "button", onclick: stations, title: "Change station" }, name)),
     (menu || state.hardware) && h("nav", { "aria-label": "Station" }, state.hardware && link("hardware", "Hardware"), menu && link("shift", "Shift"), menu && link("setup", "Setup")));
 }
 
@@ -67,16 +80,8 @@ function lost(how) {
   if (!line) document.body.prepend(h("div.lost-link", { role: "alert" }, "Station has stopped. Open it again from its icon. Everything saved is still there."));
 }
 
-let step = null;
 onState(state => {
-  const next = state.trouble ? "closed" : state.step, shut = next === "closed" || step === "closed";
-  const moved = step !== null && step !== next && (shut || !location.hash.replace(/^#\/?/, "")); step = next;
-  // On reopening a managed installation, review its cameras before taking examples.
-  if (!showing && !location.hash.replace(/^#\/?/, "") && ["practice", "mistake"].includes(next) && state.hardware &&
-      (!state.hardware.verified || state.hardware.views.some(k => !state.hardware.aligned.includes(k)))) {
-    history.replaceState(null, "", "#/hardware");
-  }
-  if (!showing || moved) show();                   // the next step came by itself, for instance when Fullshift answered
+  show();  // Already on the right screen? show keeps the form, focus and live streams.
   if (showing && showing.update) showing.update(state);
   drawTop();
 });
@@ -84,8 +89,11 @@ addEventListener("hashchange", show);
 
 (async () => {
   try {
+    const receipt = /^#install\/([A-Za-z0-9_-]{43}|manual)$/.exec(location.hash);
+    if (receipt) history.replaceState(null, "", "/");
     const list = await (await fetch("/screens.json")).json();
     await Promise.all(list.map(name => import("./screens/" + name).catch(report)));
+    if (receipt) await call("install.receive", {receipt: receipt[1]}).catch(() => {});
     await refresh();
   } catch (error) { if (!error.told) report(error); }
   show(); poll(lost);

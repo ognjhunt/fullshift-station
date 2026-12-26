@@ -25,7 +25,7 @@ export function turnOn() {
   const home = page.state.home; if (opening && opening.home === home) return opening.done;
   const before = opening && opening.done, mine = { home };                                  // of the station that was open until now
   opening = mine; mine.done = (async () => {
-    await (before || Promise.resolve()).catch(() => {}); const problems = {}, out = await eyes.openStation(page.state.station.parts, !!page.state.hardware);
+    await (before || Promise.resolve()).catch(() => {}); const problems = {}, out = await eyes.openStation(page.state.station.parts, !!page.state.fullshift.managed);
     if (page.state.home !== home) return problems;
     for (const [role, one] of Object.entries(out)) { if (one instanceof Error) problems[role] = one; tell(role, one instanceof Error ? "lost" : one.state); }
     return problems;
@@ -37,17 +37,26 @@ export function turnOn() {
 export async function turnOnQuietly() {
   if (document.querySelector(".screen.cameras") && eyes.roles().length) return;                 // the person is naming them there, and the state still has the names of before
   const roles = page.state && page.state.station ? rolesOf(page.state) : [];
-  if (roles.length && !roles.every(role => eyes.has(role)) && await eyes.allowed() === "granted") try { await turnOn(); } catch (error) { report(error); }
+  if (!roles.length || roles.every(role => eyes.has(role))) return;
+  const home = page.state.home;
+  const allowed = await eyes.allowed();
+  // Some browsers have permission but don't implement the camera query.
+  // Only use the labels of cameras the operator previously assigned.
+  const visible = allowed === "prompt" && page.state.fullshift.managed &&
+    (await eyes.list().catch(() => [])).some(d => !d.nameless && !d.personal &&
+      roles.some(role => page.state.station?.parts["camera:" + role]?.source?.device === d.id));
+  if (page.state.home === home && (allowed === "granted" || visible)) try { await turnOn(); } catch (error) { report(error); }
 }
 
 /** live() → {el, leave()}: one large picture and the others small. Tap a small one to make it large. */
 export function live() {
   const box = h("div.pictures");
-  let big = localStorage.getItem("big") || null, drawn = "";
+  let big = localStorage.getItem("big") || null, drawn = "", starting = !!page.state.fullshift.managed;
   const draw = () => {
     const list = rolesOf(page.state), on = list.filter(role => eyes.has(role)); if (!list.length) return;
-    const key = JSON.stringify([list, on, big, on.map(role => eyes.get(role).n)]);
+    const key = JSON.stringify([list, on, big, !on.length && starting, on.map(role => eyes.get(role).n)]);
     if (key === drawn) return; drawn = key;
+    if (!on.length && starting) return void put(box, h("div.photo", {}, h("div.waits", {role:"status"}, "Opening work cameras…")));
     if (!on.length) return void put(box, h("div.photo", {}, h("div.waits", {}, button("Turn on the cameras", async () => { const all = Object.values(await turnOn()); if (all.length === list.length) throw all[0]; }))));
     const first = on.includes(big) ? big : on[0], rest = on.filter(role => role !== first);
     put(box, h("div.views.shy" + (rest.length ? rest.length === 1 ? ".with-one" : "" : ".one"), {},
@@ -55,8 +64,15 @@ export function live() {
       rest.map(role => h("button.photo", { type: "button", "aria-label": "Show large: " + nameOf(role), onclick: () => { big = role; localStorage.setItem("big", role); draw(); } }, eyes.video(role), h("span.tag", {}, nameOf(role))))));
   };
   const off = [eyes.on("change", draw), onState(draw)];
-  draw(); turnOnQuietly().then(draw);
-  return { el: box, leave() { off.forEach(stop => stop()); } };
+  if (page.state.fullshift.managed) {
+    const retry = () => { if (box.isConnected && !document.hidden) turnOnQuietly().then(draw); };
+    window.addEventListener("focus", retry);
+    document.addEventListener("visibilitychange", retry);
+    off.push(() => window.removeEventListener("focus", retry), () => document.removeEventListener("visibilitychange", retry));
+  }
+  draw();
+  const started = turnOnQuietly().catch(report).then(() => { starting = false; if (box.isConnected) draw(); });
+  return { el: box, started, leave() { off.forEach(stop => stop()); } };
 }
 
 /** While Station watches, the computer must not go to sleep. Returns a function that lets it sleep again. */

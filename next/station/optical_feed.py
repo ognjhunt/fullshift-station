@@ -4,19 +4,18 @@ The local supervisor supplies current fixture/guard observations. Neither a came
 match, a previous approval nor an HTTP parameter can stand in for the live inputs.
 """
 import base64
-from contextlib import contextmanager
-import threading
 from dataclasses import dataclass
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import stat
 import subprocess
-import sys
 import time
+import threading
+import weakref
 
+from . import workers
 from .nexarm_position import Hold
 from .nexarm_status import number
 
@@ -122,49 +121,72 @@ class Stream:
         return Batch(min(pts),tuple(cameras),images,sizes)
 
 
-@contextmanager
-def prepared(python):
-    """Load OpenCV before sampling. Do not spend the frame's freshness budget importing libraries."""
-    exe = python or os.environ.get("FULLSHIFT_HARDWARE_PYTHON") or sys.executable
-    try:
-        worker = str(Path(__file__).with_name("stereo.py"))
-        proc = subprocess.Popen([exe, "-I", "-B", worker, "--ready"], stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    except OSError as exc:
-        raise Hold("independent camera measurement unavailable") from exc
-    with proc:
-        timer = threading.Timer(10, proc.kill)
+def _reap(process):
+    if process.poll() is None:
+        process.kill()
+    process.wait()
+    process.stdin.close()
+    process.stdout.close()
+
+
+class StereoWorker:
+    """Load OpenCV before observing. Keep one isolated worker per observation sequence."""
+    def __init__(self, python):
         try:
-            timer.start()
-            check(proc.stdout.readline(16) == b"ready\n", "camera worker did not start")
-            timer.cancel()
-            yield proc
+            self.process = subprocess.Popen([*workers.command("stereo", python), "--session"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            raise Hold("independent camera measurement unavailable") from exc
+        self.close = weakref.finalize(self, _reap, self.process)
+        self.lock = threading.Lock()
+        try:
+            # Startup is before the first sample. Never extend the deadline
+            # for a frame, workspace report, movement or measurement.
+            check(self.exchange(None, 15) == b"ready\n", "camera reader did not start")
+        except BaseException:
+            self.close()
+            raise
+
+    def exchange(self, payload, timeout=2):
+        check(self.close.alive and self.lock.acquire(blocking=False), "camera reader unavailable")
+        try:
+            process = self.process
+            reply = []
+            def read():
+                try:
+                    if payload is not None:
+                        process.stdin.write(payload + b"\n")
+                        process.stdin.flush()
+                    reply.append(process.stdout.readline(8192))
+                except (OSError, ValueError):
+                    return
+
+            # Bound both the write of the pictures and the wait for a reply.
+            task = threading.Thread(target=read, daemon=True)
+            task.start()
+            task.join(timeout)
+            if not reply or not reply[0].endswith(b"\n"):
+                self.close()
+                raise Hold("independent camera measurement unavailable")
+            return reply[0]
         finally:
-            timer.cancel()
-            if proc.poll() is None:
-                proc.kill()
+            self.lock.release()
 
 
-def geometry(spec, pair, python=None, *, worker=None):
+def geometry(spec, pair, python=None, worker=None):
     """OpenCV worker is separate from the process that owns the arm. No target or feedback input."""
-    if worker is None:
-        with prepared(python) as child:
-            return geometry(spec, pair, worker=child)
     try:
         roles = spec["roles"]
         photos = [{role:base64.b64encode(sample.images[role]).decode() for role in roles} for sample in pair]
         check(len(photos) in (1,2) and all(tuple(spec["lenses"][role]["size"]) == tuple(sample.sizes[role])
               for role in roles for sample in pair), "unverified camera mode")
-        message = json.dumps(dict(geometry=spec, images=photos)).encode()
-        # One response per worker. Collect it without waiting for Python and OpenCV teardown.
-        deadline = threading.Timer(2, worker.kill)
-        try:
-            deadline.start()
-            worker.stdin.write(message)
-            worker.stdin.close()
-            result = json.loads(worker.stdout.readline(8192))
-        finally:
-            deadline.cancel()
+        payload = json.dumps(dict(geometry=spec,images=photos)).encode()
+        if worker is None:
+            proc = subprocess.run(workers.command("stereo", python), input=payload,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=2, check=True)
+            result = json.loads(proc.stdout)
+        else:
+            result = json.loads(worker.exchange(payload))
         check(isinstance(result,dict) and not result.get("error"), "cannot resolve both references")
         if len(pair)==1:
             check(set(result)=={"tool","base"},"unmeasured position")
@@ -205,6 +227,7 @@ class BenchObserver:
         self.samples = {}
         self.latest = None
         self.used = False
+        self.worker = None
 
     def guard(self, batch):
         # The local host supplies guard state tied to this exact observation.
@@ -222,14 +245,25 @@ class BenchObserver:
 
     def capture(self):
         check(len(self.samples) < 4, "observer consumed")
-        with prepared(self.python) as child:
-            batch = self.stream.sample()
-            if len(self.samples) in (1,3):
-                delta = geometry(self.spec, [self.latest,batch], worker=child)
-                check(all(abs(delta[k]) <= (0.4 if k=="pitch" else 1.) for k in delta),
-                      "unsettled optical position")
-            else:
-                geometry(self.spec, [batch], worker=child)
+        if self.worker is None:
+            self.worker = StereoWorker(self.python)
+        try:
+            return self._capture()
+        except BaseException:
+            self.worker.close()
+            raise
+        finally:
+            if len(self.samples) == 4:
+                self.worker.close()
+
+    def _capture(self):
+        batch = self.stream.sample()
+        if len(self.samples) in (1,3):
+            delta = geometry(self.spec, [self.latest,batch], worker=self.worker)
+            check(all(abs(delta[k]) <= (0.4 if k=="pitch" else 1.) for k in delta),
+                  "unsettled optical position")
+        else:
+            geometry(self.spec, [batch], worker=self.worker)
         status = self.guard(batch)
         self.samples[batch.cameras] = self.latest = batch
         return Reading(batch.at, self.connection, self.setup, batch.cameras,
@@ -253,6 +287,6 @@ class BenchObserver:
         check(not self.used and len(self.samples)==3 and (first,second) == tuple(self.samples)[1:],
               "wrong observation sequence")
         self.used = True
-        travel = geometry(self.spec,[self.samples[first],self.samples[second]],self.python)
+        travel = geometry(self.spec,[self.samples[first],self.samples[second]],worker=self.worker)
         check(abs(travel["y"]) <= 2., "unexpected lateral travel")
         return travel

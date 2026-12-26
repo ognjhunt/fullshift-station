@@ -7,6 +7,8 @@ import tempfile
 import threading
 import time
 import unittest
+import sys
+from unittest.mock import patch
 
 from station import optical_feed as reader
 from station.nexarm_position import Hold
@@ -68,6 +70,30 @@ def pictures(x, offset=0):
     return result
 
 
+class IsolatedReader(unittest.TestCase):
+    def test_silence_and_eof_never_supply_a_measurement(self):
+        for done in ("", "import time; time.sleep(10)"):
+            code = "print('ready', flush=True); input()\n" + done
+            with patch.object(reader.workers, "command", return_value=[sys.executable, "-I", "-c", code]):
+                worker = reader.StereoWorker(None)
+                self.addCleanup(worker.close)
+                with self.assertRaises(Hold):
+                    worker.exchange(b"{}", timeout=.2)
+                self.assertIsNotNone(worker.process.poll())
+                with self.assertRaises(Hold):
+                    worker.exchange(b"{}")
+
+    def test_preparation_cannot_extend_the_lifetime_of_a_frame(self):
+        observer = reader.BenchObserver.__new__(reader.BenchObserver)
+        observer.connection, observer.setup = "connected", "assigned"
+        batch = reader.Batch(time.monotonic() - 2, (), {}, {})
+        observer.workspace = lambda value: dict(connection=observer.connection, setup=observer.setup,
+            at=time.monotonic(), clear=True, empty=True, frames=value.cameras,
+            matches={k: True for k in reader.NATIVE})
+        with self.assertRaisesRegex(Hold, "live workspace unconfirmed"):
+            observer.guard(batch)
+
+
 @unittest.skipUnless(cv2, "needs the local OpenCV worker")
 class Measurement(unittest.TestCase):
     def test_controller_reader_with_real_jpeg_worker_and_synthetic_inputs(self):
@@ -109,7 +135,9 @@ class Measurement(unittest.TestCase):
         reader1 = reader.BenchObserver(Source(),manifest,connection=link,setup=setup,workspace=workspace)
         self.assertFalse(reader1.current())
         reader1.capture()
+        process = reader1.worker.process
         before = reader1.capture()
+        self.assertIs(process, reader1.worker.process)
         self.assertTrue(reader1.current())
         after = reader1.capture()
         travel = reader1.travel(before.cameras,after.cameras)
@@ -117,6 +145,7 @@ class Measurement(unittest.TestCase):
         with self.assertRaises(Hold):
             reader1.travel(before.cameras,after.cameras)
         reader1.capture()
+        self.assertIsNotNone(process.poll())
         clear = False
         with self.assertRaises(Hold):
             reader1.current()

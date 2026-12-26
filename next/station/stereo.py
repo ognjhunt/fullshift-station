@@ -151,11 +151,8 @@ class Stereo:
         return dict(x=float(delta[0]), y=float(delta[1]), z=float(delta[2]), pitch=pitch(r1)-pitch(r0))
 
 
-if __name__ == "__main__":
-    if sys.argv[1:] == ["--ready"]:
-        print("ready", flush=True)
+def compute(fields):
     try:
-        fields = json.load(sys.stdin)
         rig = Stereo(fields["geometry"])
         pair = fields["images"]
         if len(pair) == 1:
@@ -164,6 +161,23 @@ if __name__ == "__main__":
         else:
             expect(len(pair) == 2 and all(pair[0][k] != pair[1][k] for k in rig.roles))
             result = {"travel":rig.travel(*(rig.markers(x) for x in pair))}
-        print(json.dumps(result,allow_nan=False), flush=True)
+        return json.dumps(result, allow_nan=False)
     except (ValueError, TypeError, OverflowError, KeyError, IndexError, AttributeError, cv2.error, np.linalg.LinAlgError):
-        print('{"error":"unconfirmed"}')
+        return '{"error":"unconfirmed"}'
+
+
+if __name__ == "__main__":
+    if sys.argv[-1:] == ["--session"]:
+        # One observer, at most four captures and one travel comparison.
+        # Every request has all its own images and geometry.
+        print("ready", flush=True)
+        for _ in range(5):
+            line = sys.stdin.buffer.readline(16 * 1024 * 1024)
+            if not line.endswith(b"\n"):
+                break
+            print(compute(json.loads(line)), flush=True)
+            del line
+    else:
+        if sys.argv[-1:] == ["--ready"]:
+            print("ready", flush=True)
+        print(compute(json.load(sys.stdin)), flush=True)

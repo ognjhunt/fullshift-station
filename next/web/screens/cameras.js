@@ -1,5 +1,6 @@
 import { h, put, headline, button, quiet, choices, photo } from "../ui.js";
 import { screen, call, go } from "../page.js";
+import { assignment } from "../assignments.js";
 import { nameOf } from "../views.js";
 
 const PLACES = [["above", "From above"], ["side", "From the side"], ["robot", "On the robot"], ["out", "Leave out"]];
@@ -10,6 +11,9 @@ screen("cameras", {
   show(root, ctx) {
     const { eyes } = ctx, chosen = {}, problems = {}; let list = [], gone = false, was = false;
     const required = ctx.state.hardware?.views;
+    const managed = !!ctx.state.fullshift?.managed;
+    const editing = !!location.hash.replace(/^#\/?/, "");
+    let discovering = false, waiting = false;
     const places = required ? [...required.map(k => [k, k === "main" ? "Station webcam" : nameOf(k)]), ["out", "Leave out"]] : PLACES;
     const expected = role => ctx.state.hardware?.models?.[role];
     const description = required?.map(k => (k === "main" ? "Station webcam" : nameOf(k)) + (expected(k) ? " · " + expected(k) : "")).join(" / ");
@@ -20,32 +24,104 @@ screen("cameras", {
     const drop = () => { for (const key of eyes.keys()) if (!eyes.get(key).role) eyes.close(key); };
 
     /** The first page of an empty station: three pictures say what a station is better than a paragraph would. */
-    const first = () => put(root, h("div.stage.words-first", {}, h("div.words", {}, headline("Set up your work cell."), h("p.lead", {}, "Station watches each job through your cameras. Fullshift looks at the photos and says which jobs are finished."), button("Choose the cameras", start)),
+    const first = () => put(root, h("div.stage.words-first", {}, h("div.words", {}, headline("Set up your work cell."), h("p.lead", {}, "Station watches each job through your cameras. Fullshift looks at the photos and says which jobs are finished."), button("Choose the cameras", () => managed ? discover() : start())),
       h("div.pictures", {}, h("div.views", {}, photo("/pictures/example-side.jpg", "From the side", { alt: "An example: a small robot arm putting a blue cube on a tower, seen from the side" }),
         photo("/pictures/example-above.jpg", "From above", { alt: "The same table seen from above" }), photo("/pictures/example-robot.jpg", "On the robot", { alt: "The same moment seen by a camera on the robot" })),
         h("p.small", {}, required ? "Example images. Your assigned views: " + description : "An example, drawn by a computer. One camera is enough to start."))));
 
-    const start = async () => {
-      put(root, h("div.words", {}, headline("Choose Allow."), h("p.lead", {}, "Your browser asks whether this page may use the cameras. Station takes photos whenever something moves in the picture, also when somebody walks by, and sends them to Fullshift.")));
-      try { list = await mine(required ? eyes.list() : eyes.ask());
-        if (required) {
+    const discover = async () => {
+      if (gone || discovering) return;
+      discovering = true;
+      waiting = false;
+      try {
+        const available = await eyes.list();
+        if (gone) return;
+        const result = required ? assignment(available, ctx.state.hardware, saved) : { devices: [] };
+        if (result.devices.length) {
+          Object.assign(chosen, result.chosen);
+          return await start(result.devices, result.devices.every(d => chosen[d.id]), result.twins);
+        }
+        const work = available.filter(one => !one.nameless && !one.personal);
+        const visible = work.length > 0;
+        const known = available.some(one => !one.nameless) || await eyes.allowed() === "granted";
+        if (gone) return;
+        if (work.length === 1 && required?.length === 1 && !expected(required[0]) && !saved[required[0]]) {
+          const [one] = work;
+          waiting = true;
+          put(root, h("div.words", {}, headline("Use this work camera?"),
+            h("p.lead", {}, one.label + " · " + description),
+            h("p.small", {}, "Job photos go to Fullshift."),
+            button("Use " + one.label, () => { chosen[one.id] = required[0]; return start(work, true); })));
+          return;
+        }
+        if (visible && !required) return await start();
+        const permissionStep = /Firefox/i.test(navigator.userAgent)
+          ? "In Firefox, allow camera access for this page in site permissions."
+          : /Safari/i.test(navigator.userAgent) && !/Chrome|Chromium/i.test(navigator.userAgent)
+            ? "In Safari, open Settings for This Website and allow Camera."
+            : "Open the site controls beside the address and allow Camera.";
+        waiting = true;
+        put(root, h("div.words", {},
+          headline(visible ? "Choose your work cameras." : known ? "Connect the work cameras." : "Allow the work cameras."),
+          h("p.lead", {}, visible ? "Check the pictures to match the connected cameras to this setup." :
+            known ? "Station will look again when a dedicated camera is connected." : permissionStep + " Station will look again when you return."),
+          h("p.small", {}, description), h("p.small", {}, "Only dedicated work cameras can be used. Job photos go to Fullshift."),
+          button(visible ? "Choose the cameras" : "Check again", () => visible ? start() : discover())));
+      } catch (error) { if (!gone) failed(error); }
+      finally { discovering = false; }
+    };
+
+    const start = async (known, automatic = false, twins = null) => {
+      waiting = false;
+      for (const id of Object.keys(problems)) delete problems[id];
+      put(root, h("div.words", {}, headline(managed ? "Opening work cameras." : "Choose Allow."),
+        h("p.lead", {}, managed ? "Keep the work area in view. Job photos go to Fullshift." :
+          "Allow camera access when asked. Station sends job photos to Fullshift.")));
+      try { list = known || await mine(managed ? eyes.list() : eyes.ask());
+        if (gone) return;
+        if (managed) {
           list = list.filter(one => !one.personal && !one.nameless);
           if (!list.length) return failed({code: "none", message: "Connect the dedicated work cameras and allow camera access for this page in your browser’s site settings. Personal cameras stay off."});
         } } catch (error) { return gone || failed(error); }
       for (const one of list) for (const [role, part] of Object.entries(saved)) if (part.source.device === one.id && (!required || required.includes(role))) chosen[one.id] = role;
       const work = list.filter(one => !one.personal || chosen[one.id] || list.every(other => other.personal));
-      draw();
+      if (!automatic && !twins) draw();
       for (const one of work) {
         if (gone) return;
         try { if (!shown(one)) await mine(eyes.open(one.id)); } catch (error) { problems[one.id] = error; }
-        draw();
+        if (!automatic && !twins) draw();
+      }
+      if (twins && !gone && work.every(one => shown(one) && !problems[one.id])) {
+        const pair = work.filter(one => !chosen[one.id]);
+        const [first, second] = twins;
+        let assigning = false;
+        const assign = async one => {
+          if (assigning || gone) return;
+          if (!work.every(d => shown(d) && eyes.ready(shown(d))))
+            return failed({message:"Check that the work cameras are connected and lit, then try again."});
+          assigning = true;
+          chosen[one.id] = first;
+          chosen[pair.find(other => other !== one).id] = second;
+          try { await use(work); } catch (error) { if (!gone) failed(error); }
+        };
+        put(root, h("div.stack.loose", {},
+          h("div.words.wide", {}, headline("Which view is " + nameOf(first).toLowerCase() + "?"),
+            h("p.lead", {}, "Both cameras have the same name. The other view will be " + nameOf(second).toLowerCase() + ".")),
+          h("div.tiles.twin-cameras", {}, pair.map((one, index) =>
+            button([eyes.video(shown(one)), h("span", {}, "Use camera " + (index + 1))],
+              () => assign(one), {kind:"tile"}))),
+          quiet("Choose all views manually", draw)));
+        return;
+      }
+      if (automatic && !gone && work.every(one => shown(one) && !problems[one.id])) {
+        try { return await use(work); } catch (error) { return failed(error); }
       }
       for (const one of list) if (one.personal && !work.includes(one)) chosen[one.id] = "out";
       draw();
     };
 
     const failed = error => {
-      put(root, h("div.words", {}, headline(error.code === "none" ? "No camera yet." : "The camera did not open."), h("p.lead", {}, error.message), button("Try again", start)));
+      put(root, h("div.words", {}, headline(error.code === "none" ? "No camera yet." : "The camera did not open."), h("p.lead", {}, error.message), button("Try again", () => managed && !editing ? discover() : start())));
       root.querySelector("h1").focus({ preventScroll: true });
     };
 
@@ -75,21 +151,27 @@ screen("cameras", {
       return el;
     };
 
+    async function use(devices) {
+      const cameras = devices.map(one => ({ role: chosen[one.id] || (required?.length === 1 ? required[0] : "main"),
+        label: one.label, device: one.id, from: shown(one) }));
+      if (required && cameras.map(c => c.role).sort().join() !== [...required].sort().join())
+        return failed({ message: "Choose the assigned views: " + description + "." });
+      eyes.name(cameras.map(one => [one.from, one.role]), managed);
+      try {
+        if (!ctx.state.station) await call("station.make");
+        await call("camera.use", { cameras: cameras.map(({ from, ...rest }) => rest) });
+      } catch (error) { eyes.name(cameras.map(one => [one.role, one.from])); throw error; }
+      for (const one of list) if (shown(one) && !cameras.some(camera => camera.device === one.id)) eyes.close(shown(one));
+      for (const { role } of cameras) if (eyes.has(role)) await call("camera.state", { role, state: eyes.get(role).state });
+      await ctx.refresh();
+      if (!gone) go("");
+    }
+
     const draw = () => {
       if (gone) return;
       const on = list.filter(shown), named = on.filter(one => chosen[one.id] && chosen[one.id] !== "out"), left = on.filter(one => !chosen[one.id]), single = on.length === 1;
       const busy = list.some(one => !one.personal && chosen[one.id] !== "out" && !shown(one) && !problems[one.id]);
-      const done = async () => {
-        const cameras = (single ? on.filter(one => chosen[one.id] !== "out") : named).map(one => ({ role: chosen[one.id] || (required?.length === 1 ? required[0] : "main"), label: one.label, device: one.id, from: shown(one) }));
-        if (required && cameras.map(c => c.role).sort().join() !== [...required].sort().join())
-          return failed({ message: "Choose the assigned views: " + description + "." });
-        eyes.name(cameras.map(one => [one.from, one.role]));                  // first, because the page goes on as soon as the program knows them
-        try { if (!ctx.state.station) await call("station.make"); await call("camera.use", { cameras: cameras.map(({ from, ...rest }) => rest) }); }
-        catch (error) { eyes.name(cameras.map(one => [one.role, one.from])); throw error; }
-        for (const one of on) if (!cameras.some(camera => camera.device === one.id)) eyes.close(shown(one));
-        for (const { role } of cameras) if (eyes.has(role)) await call("camera.state", { role, state: eyes.get(role).state });
-        await ctx.refresh(); go(required ? "hardware" : "");                                          // the next screen turns on what the page's state names. The one of before still has the camera that was just left out
-      };
+      const done = () => use(single ? on.filter(one => chosen[one.id] !== "out") : named);
       const text = single ? ["Is this your work cell?", "Move the camera until the whole job is in the picture."]
         : ["Which camera is which?", busy ? "Opening them one by one." : left.length ? "Choose under each picture." : `${named.length === 1 ? "One camera" : named.length + " cameras"} will watch the work.`];
       const ready = (single ? !busy : named.length > 0 && !left.length && !busy) &&
@@ -111,8 +193,27 @@ screen("cameras", {
       was = ready;
     };
 
-    const off = eyes.on("change", () => { if (list.length) draw(); });
-    if (Object.keys(saved).length) start(); else first();
-    return { leave() { gone = true; off(); drop(); } };
+    const retry = () => { if (waiting && !document.hidden) discover(); };
+    const off = eyes.on("change", () => { if (waiting) retry(); else if (list.length && !discovering) draw(); });
+    let permission;
+    if (managed && navigator.permissions) {
+      navigator.permissions.query({ name: "camera" }).then(status => {
+        if (gone) return;
+        permission = status;
+        status.addEventListener?.("change", retry);
+        if (status.state === "granted") retry();
+      }).catch(() => {}); // Some browsers report access only through devicechange.
+    }
+    window.addEventListener("focus", retry);
+    document.addEventListener("visibilitychange", retry);
+    if (managed && required && !editing) discover();
+    else if (Object.keys(saved).length || (required && editing)) start();
+    else first();
+    return { leave() {
+      gone = true; off(); drop();
+      permission?.removeEventListener?.("change", retry);
+      window.removeEventListener("focus", retry);
+      document.removeEventListener("visibilitychange", retry);
+    } };
   },
 });

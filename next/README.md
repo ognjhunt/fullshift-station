@@ -1,4 +1,16 @@
-# The next Fullshift Station
+# Fullshift Station for an assigned job
+
+## Start from the job
+
+When the office has assigned this computer, use **Open Station** in Jobs. The first open starts Station and connects it to that job. On a separate site computer, open the technician visit link there, select **Install and connect Station** and open the download with the same browser within ten minutes. If the visit is on a phone, choose **Get Station link** and open the one-use installer link on the camera computer. Keep the Station window open. The office must accept the installation before Station can send work. The job and required camera views come from the assignment.
+
+On an assigned Apple silicon Mac the bundled download opens as **Fullshift Station** and can keep a copy in Applications. On x64 Windows or Linux, extract the whole folder and open **Open Station.cmd** or **Open Station.sh**. On later visits, find **Fullshift Station** in the Start or applications menu. If your computer does not allow this, keep the extracted folder and open it there. These packages include the camera checks. A source-only package has separate prerequisites below.
+
+Allow the work cameras for the local Station page. Station uses the saved devices and can match a complete set of unique camera names. If two cameras are identical, choose the requested picture. If the setup is incomplete, use **Choose the cameras**. Do not select personal cameras. Check the actual views against the approved plan before saving their first reference.
+
+The page advances to the next step as checks complete. It asks for practice examples when needed. Only the site or office can start monitoring. Station does not control the robot. A pairing code remains available for a different browser or an expired visit handoff.
+
+## Installation details
 
 Managed installations can include a **Computer, software and accessories** list under Hardware. Check the quantities and any items marked Bring or Confirm before the visit. This list is for preparation only. Editing the list alone preserves camera references and commissioning checks. Station never installs software from it. If the computer runs a different operating system from the one assigned, Hardware shows a reminder. This advisory check runs locally and does not confirm that drivers or devices work.
 
@@ -6,7 +18,7 @@ This one is a trial. The private NexArm trial reads three real cameras and live 
 
 Station watches one work cell through its cameras. It does two things, whatever runs the robot:
 
-1. **Setup.** Choose the cameras, say the job in your own words, do the job once, and make one mistake on purpose. Fullshift has to tell the two apart before anything counts. Do it again whenever something changed.
+1. **Setup.** The assigned job supplies the goal. A standalone trial asks for it. Show a finished example and an unfinished example. Fullshift checks that the pictures distinguish them before work can count.
 2. **The shift.** Station sees by itself when a job begins and ends, takes photos before, during and after, and sends them to Fullshift. When nobody watched, or a job could not be saved, the shift shows that time.
 
 Fullshift marks every job from the photos: finished, not finished, can't tell, or not a job. Station never marks anything, never asks what runs the robot, and never moves it.
@@ -40,11 +52,11 @@ Only the browser that Station opened gets in. Any other one only tells you to op
 
 An assigned profile adds **Hardware** beside Setup. It names the required camera roles and a read-only status source. A profile never supplies an executable, credentials, an arbitrary URL or a robot command. Choose **Hardware → Check robot**. Station reads the assigned controller and reports the next step. A connected arm can still be out of calibration. This check does not require matching the cameras, use cloud AI, start a controller, move an arm or change a joint offset.
 
-1. Install `opencv-python-headless==4.14.0.94` in the Python environment used for the optional image worker. Set `FULLSHIFT_HARDWARE_PYTHON` to that environment's Python executable if Station runs separately. A station without a profile does not need it.
-2. Allow the dedicated cameras in the browser's site settings. Assign each role by checking the picture. If the robot has exclusive use of its own cameras, configure Station for its separate webcam and check the robot views with the manufacturer's tools.
-3. Open **Hardware** and choose **Check robot**. If a result is missing, follow the assigned manufacturer's procedure and check again. For the separate camera check, compare the live views to the installation plan and keep the wrist in its reference pose. Enter the approver's name and choose **Save and check views**. Station compares two fresh pictures for each new view. For NexArm, opening Hardware checks the saved views automatically once the cameras are ready. **Check all views** also runs the comparison on demand. Check lighting, focus, the camera mount and the work area if a view fails. Existing references cannot be overwritten by a retry. A new assignment or changed camera needs new approval.
-4. Only for a setup assigned the grid method, print the linked target with its white border. Mark its position and orientation for each camera. Place it in the same spot with the same wrist reference pose for every check. Save each approved view, then compare a fresh picture. A moved target can cause the same warning as a moved camera. A symmetric grid cannot identify a 180-degree rotation. For a new lens, optional calibration uses 10 to 25 distinct grid views and records a matrix, image dimensions, distortion and pixel error. Remove the target before recording examples.
-5. Repeat verification before the next shift or after reopening Station. A changed hardware assignment requires new examples. The initial checks expire after 30 minutes if a shift has not started. The shift continues to observe and report faults. Station cannot stop an arm.
+1. Only when running from source, install `opencv-python-headless==4.14.0.94` in the Python environment used for the optional image worker. Set `FULLSHIFT_HARDWARE_PYTHON` to that environment's Python executable if Station runs separately. A station without a profile does not need it.
+2. Allow the dedicated cameras in the browser's site settings. Confirm only the roles Station cannot match. If the robot has exclusive use of its own cameras, configure Station for its separate webcam and check the robot views with the manufacturer's tools.
+3. Station requests a current, read-only controller check. If a result is missing, follow the assigned manufacturer's procedure and use **Check robot** to retry. For the separate camera check, compare the live views to the installation plan and keep the wrist in its reference pose. Enter the approver's name and choose **Save and check views**. Station compares two fresh pictures for each new view. When the cameras are ready, Station compares the saved views automatically. Use **Setup details** for the full result and manual controls. Check lighting, focus, the camera mount and the work area if a view fails. Existing references cannot be overwritten by a retry. A new assignment or changed camera needs new approval.
+4. Only for a setup assigned the grid method, print the linked target with its white border. Mark its position and orientation for each camera. Place it in the same spot with the same wrist reference pose for every check. Save each approved view once. Station compares a fresh picture automatically. A moved target can cause the same warning as a moved camera. A symmetric grid cannot identify a 180-degree rotation. For a new lens, optional calibration uses 10 to 25 distinct grid views and records a matrix, image dimensions, distortion and pixel error. Remove the target before recording examples.
+5. Station rechecks the assigned setup when you open it and before a new shift. Resolve any reported issue. A changed hardware assignment requires new examples. The initial checks expire after 30 minutes if a shift has not started. The shift continues to observe and report faults. Station cannot stop an arm.
 
 ### Status sources
 
@@ -111,16 +123,16 @@ The Hardware page can compare the installed tool, tool load, tool tip, fixture a
 
 ### Before travel
 
-Open the downloaded package and read **Start here.txt**. For a job with a program check, run **Check software.py** using the same Python as Station. It checks imports and displays local versions without opening a device. The SDK may be in the separate job program's environment. Check that environment as well. Obtain the manufacturer's software separately. Bring the exact control equipment and the approved installation drawing. Do not attach a second process to a robot bus.
+For a job with a program check, the bundled Station verifies its camera library and job settings on launch. Optional offline checks and **Start here.txt** are in **Support** or the Mac app’s **Contents/Resources** folder. Use **Check software.cmd** on Windows, **Check software.sh** on Linux or the Mac executable with **--check**. In source packages run **Check software.py** with the same Python as Station. These diagnostics display local versions without opening a device. The SDK may be in the separate job program’s environment. Check that environment as well. Obtain the manufacturer's software separately. Bring the exact control equipment and the approved installation drawing. Do not attach a second process to a robot bus.
 
 1. In the maker's software, a qualified person verifies the actual arm, tool, configured load, tool tip and orientation, mounting, workspace references and site safeguards. Follow the manufacturer's service procedure when needed. The camera alignment check cannot establish these.
-2. Open **Hardware → Check robot**. Address any manufacturer issue first. Match the real camera views. Never treat a service flag as evidence of physical performance.
+2. Station checks the controller automatically. Address any manufacturer issue first and use **Check robot** to retry. Match the real camera views. Never treat a service flag as evidence of physical performance.
 3. Under **Check the job at this site**, compare the displayed program version and fixture with the actual installation. Have the qualified operator run one supervised trial with the approved job software. Keep its completed result available until inspection. Record the observed result and reviewer. A failed trial needs a new attempt. A lost connection or stale report cannot qualify work.
 4. Submit examples of the starting state, a reject or unfinished result and a correct finish for independent review. No trial creates a paid attempt. Only start observation after site acceptance. Reissue the setup after changing the tool, fixture, camera layout, software or servicing that invalidates the trial.
 
 ### Connect the existing external program once
 
-The following Python API runs in the trusted local integration, outside Station's web server. Install the released Station package on the approved computer. Use the extracted package as an import root. Start Station for this job first. Use one Runner per controller session. Its folder is discovered using the assigned job and hardware IDs. Create a new instance after reconnecting. A second local copy needs an explicit folder.
+The following Python API runs in the trusted local integration, outside Station's web server. Install the released Station package on the approved computer. Use the directory containing the supplied `station` module as an import root. Look in **Support** or extract **Contents/Resources/Station tools.zip** from the Mac app. Start Station for this job first. Use one Runner per controller session. Its folder is discovered using the assigned job and hardware IDs. Create a new instance after reconnecting. A second local copy needs an explicit folder.
 
 ```python
 from station.workcell import Runner, subscribe_ur
