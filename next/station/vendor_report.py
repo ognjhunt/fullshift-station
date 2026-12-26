@@ -8,7 +8,7 @@ from .robot_check import count, take_request
 
 
 def publish(folder, profile, *, connected, calibrated, fault, simulated=False,
-            connection=None, movement=None, checked_at=None, arm_results=None, _reply=None):
+            connection=None, movement=None, checked_at=None, arm_results=None, _reply=None, _health=None):
     """Call from the manufacturer's existing loop every 10 seconds with its current check results."""
     hiwonder = profile.get("driver") == "nexarm" and profile.get("calibration") == "manufacturer"
     if not hiwonder and profile.get("driver") not in ("i2rt", "vendor", "anvil"):
@@ -18,6 +18,8 @@ def publish(folder, profile, *, connected, calibrated, fault, simulated=False,
     extra = {}
     if _reply is not None:
         extra["reply_to"] = _reply
+    if _health is not None:
+        extra["yam"] = _health
     if hiwonder:
         # This is an adapter contract, not a claim that the stock ESP32
         # firmware exposes a calibration flag. Do not infer it from pose.
@@ -54,6 +56,10 @@ def i2rt(folder, profile, arms, *, calibrated, fault, simulated, connection=None
         raise ValueError("Choose the I2RT profile.")
     try:
         connected = len(arms) == count(profile) and len({id(arm) for arm in arms}) == len(arms)
+        if connected and any(type(arm).__module__ == "i2rt.robots.sim_robot"
+                             or type(getattr(arm, "motor_chain", None)).__module__ == "i2rt.robots.sim_motor_chain"
+                             for arm in arms):
+            simulated = True
         for arm in arms if connected and not (fault or simulated) else ():
             joints = arm.get_joint_pos()
             connected = connected and len(joints) >= 6 and all(math.isfinite(float(x)) for x in joints)

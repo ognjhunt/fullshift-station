@@ -27,6 +27,8 @@ class Manufacturer(Bench):
             # A distinct sample for each reply even on older Windows clocks.
             self.row["stamp"] = time.perf_counter()
             self.row["feedback"]["measured"] = self.row["stamp"]-.2
+            if "hiwonder" in self.row["feedback"]:
+                self.row["feedback"]["hiwonder"]["measured"] = self.row["feedback"]["measured"]
             return self.row
         server = patch.object(hardware,"local",side_effect=read)
         self.get = server.start()
@@ -48,6 +50,27 @@ class Manufacturer(Bench):
         values = dict(id=self.kit["id"],result="Synthetic manufacturer's service note",passed=True,
                       prompt=self.details().get("prompt"))
         self.do("hardware.hiwonder", **{**values, **kw})
+
+    def test_sdk_crosscheck_is_local_and_not_a_calibration(self):
+        reading = dict(firmware="1.0.2", servoCount=6, pose=dict(self.row["arm"]["pose"]))
+        self.row["feedback"]["hiwonder"] = reading
+        self.assertEqual(self.do("hardware.check", id=self.kit["id"])["reason"], "manufacturer")
+        self.assertEqual(self.details()["sdk"], {"firmware":"1.0.2", "servos":6})
+        self.assertFalse(self.report()["verified"])
+        self.assertNotIn("firmware", str(self.report()))
+        self.record()
+        self.assertTrue(self.report()["verified"])
+        reading["pose"]["z"] = 220
+        self.assertFalse(self.report()["verified"])
+        self.assertEqual(self.details()["sdk"]["problem"], "different")
+        self.assertNotIn("prompt", self.details())
+        reading["pose"]["z"] = 211
+        self.assertFalse(self.report()["verified"])
+        reading["servoCount"] = 5
+        self.assertEqual(self.do("hardware.check", id=self.kit["id"])["reason"], "sdk")
+        self.row["feedback"].pop("hiwonder")
+        self.assertFalse(self.report()["verified"])
+        self.assertEqual(self.details()["sdk"]["problem"], "missing")
 
     def test_old_profiles_and_old_lift_cannot_qualify_or_require_the_experiment(self):
         with self.station.edit() as facts:

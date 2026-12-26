@@ -1,5 +1,6 @@
 """Hiwonder setup and the local bench are independent. This reader never drives the arm."""
 import os
+import re
 import time
 
 from .files import read_json
@@ -35,6 +36,27 @@ def condition(data):
     return check.get("phase"), check.get("sample"), check.get("frame")
 
 
+def decoded(mem, data, connection, measured):
+    """Check the SDK's interpretation of this very same ESP32 reading, never a saved pose."""
+    reply = data["feedback"].get("hiwonder")
+    if "hiwonder" not in data["feedback"] and mem.get("sdk_connection") != connection:
+        return None  # An older bench can still provide its own status.
+    mem["sdk_connection"] = connection
+    if not isinstance(reply, dict) or "error" in reply:
+        return {"problem": "missing"}
+    if (not number(reply.get("measured")) or reply["measured"] != measured
+            or type(reply.get("servoCount")) is not int or reply["servoCount"] != 6
+            or not isinstance(reply.get("firmware"), str)
+            or not re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}", reply["firmware"])):
+        return {"problem": "incomplete"}
+    axes = reply.get("pose")
+    if (not isinstance(axes, dict) or any(not number(axes.get(key))
+            or axes[key] != data["arm"]["pose"][key] for key in ("x","y","z","pitch","roll","claw"))):
+        return {"problem": "different"}
+    # No raw joint ticks, port, connection ID or service text in page state.
+    return {"firmware": reply["firmware"], "servos": 6}
+
+
 def observe(station, data, connection, measured):
     """Use a live manufacturer's report or an explicit local record of a real service check.
 
@@ -68,6 +90,13 @@ def observe(station, data, connection, measured):
     else:
         mem.pop("maker_trial", None)
 
+    sdk = decoded(mem, data, connection, measured)
+    if sdk and sdk.get("problem"):
+        forget(mem)
+        mem["maker_after"] = current
+        mem["robot_detail"] = "sdk"
+        return "check", dict(stage="feedback", sdk=sdk)
+
     previous = mem.get("maker_feedback")
     stamp = data["stamp"]
     elapsed = time.monotonic()
@@ -90,6 +119,8 @@ def observe(station, data, connection, measured):
             mem["maker_after"] = current
     mem["maker_feedback"] = dict(connection=connection, measured=measured, stamp=stamp, elapsed=elapsed, event=event)
     detail = dict(stage="trial" if running else "manufacturer")
+    if sdk:
+        detail["sdk"] = sdk
     if event[0] == "failed" and not running:
         detail["stopped"] = True
         target = (arm.get("target") or {}).get("z")

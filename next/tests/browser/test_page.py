@@ -434,13 +434,19 @@ class Shift(Browser):
         began = [one["started"] for one in runs.everything(self.station) if one["state"] == "running"]
         self.until(lambda: began or began.extend(one["started"] for one in runs.everything(self.station) if one["state"] == "running"))
         self.page.wait_for_timeout(1500)
-        self.sleep()
-        self.bench("bench.moving = false; bench.scene = 'done';")
+        with self.page.expect_request("**/api/run.drop") as dropped:
+            self.sleep()
+            self.bench("bench.moving = false; bench.scene = 'done';")
         self.until(lambda: not [one for one in runs.everything(self.station) if one["started"] == began[0] and one["kind"] == "work"], say="a job with a hole in it was kept")
         self.page.wait_for_timeout(6000)
         self.work("start")
         self.until(lambda: self.fullshift.jobs, say="the next one was not sent")
-        self.assertIn(began[0], [one["from"] for one in self.fullshift.jobs[1]["unwatched"]])
+        # The browser can see the movement a second before Station saves the run.
+        # The gap must cover the earlier of the two starts, even across a second boundary.
+        browser_start = runs.moment(dropped.value.post_data_json["began"])
+        self.assertGreater(browser_start, 0)
+        expected = runs.stamp(min(browser_start, runs.moment(began[0])))
+        self.assertIn(expected, [one["from"] for one in self.fullshift.jobs[1]["unwatched"]])
 
     def test_no_internet(self):
         page = self.start()
