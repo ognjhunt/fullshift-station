@@ -30,10 +30,11 @@ class Hardware(Bench):
         self.assertEqual(self.station.memory["kit"]["packing"], [row])
         self.assertEqual(self.station.facts.get("photos_since"), old)
         self.assertTrue(self.station.memory["confirmed"])
-        with patch("sys.platform", "darwin"):
-            hardware.assign(self.station, dict(self.kit, packing=[row], computerOS="Linux"))
+        hardware.assign(self.station, dict(self.kit, packing=[row], computerOS="Linux"))
+        # Keep file locks native on Windows. Only the operating system label is under test.
+        with patch.object(hardware, "sys", Mock(platform="darwin")):
             self.assertEqual(hardware.state(self.station)["localOS"], "macOS")
-            self.assertTrue(self.station.memory["confirmed"])
+        self.assertTrue(self.station.memory["confirmed"])
         hardware.assign(self.station, dict(self.kit, computerOS="invalid"))
         self.assertIsNone(self.station.memory["kit"])
         for invalid in (dict(qty=True), dict(qty=0), dict(price=1), dict(name="one\ntwo"),
