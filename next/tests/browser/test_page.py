@@ -954,6 +954,32 @@ class Closed(Browser):
         self.reads("Waiting for the next job", "h2")
         self.until(lambda: self.bench("return ['dev-a', 'dev-b'].map(bench.live).join();") == "1,1")
 
+    def test_close_while_the_first_frame_is_pending(self):
+        """A track already belongs to the page even while video.play is waiting."""
+        page = self.open(new=True, allowed=False)
+        self.reads("Set up your work cell")
+        result = page.evaluate("""async () => {
+          const { eyes } = await import("/eyes.js");
+          const play = HTMLMediaElement.prototype.play;
+          let started, resume;
+          const waiting = new Promise(done => started = done);
+          HTMLMediaElement.prototype.play = function () {
+            started();
+            return new Promise((done, reject) => resume = () => reject(new Error("Closed")));
+          };
+          try {
+            const opening = eyes.open("dev-b").catch(() => {});
+            await Promise.race([waiting, opening.then(() => { throw new Error("No pending video"); })]);
+            const live = bench.live("dev-b");
+            const closed = eyes.closeAll();
+            const left = bench.live("dev-b");
+            resume();
+            await Promise.all([opening, closed]);
+            return [live, left, bench.live("dev-b"), eyes.has("dev-b")];
+          } finally { HTMLMediaElement.prototype.play = play; }
+        }""")
+        self.assertEqual(result, [1, 0, 0, False])
+
 
 if __name__ == "__main__":
     unittest.main()
