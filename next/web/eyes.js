@@ -44,6 +44,8 @@ export function explain(error) {
   return out("unknown", "This camera did not open (" + name + ").", true);
 }
 
+const starting = new Set();             // a live stream can still be waiting for play or resize
+const turnedOff = () => Object.assign(new Error("The cameras were turned off meanwhile."), { told: true, code: "off", again: true });
 const cams = new Map();                  // role, or the device id while it has no role yet → camera
 const own = new Map(), opening = new Set();   // role → {device, label}: the cameras of this station, also the ones that are not on
 let turning = null, era = 0, made = 0;        // the station's cameras are being turned on; how often everything was turned off; how many streams there were
@@ -76,12 +78,15 @@ function read(cam) {
 async function begin(stream, more) {
   const track = stream.getVideoTracks()[0];
   const cam = { n: ++made, stream, track, before: 0, small: document.createElement("canvas"), label: plain(track.label), state: "on", since: Date.now(), seen: { n: 0, t: now() }, ...more };
+  let cancel;
+  const closed = new Promise((resolve, reject) => { cancel = () => { stop(cam); reject(turnedOff()); }; });
+  starting.add(cancel);
   try {
-    await within(read(cam), 10000).catch(error => {                                // the camera is on, but this browser shows a video only after a click
+    await within(Promise.race([read(cam), closed]), 10000).catch(error => {                                // the camera is on, but this browser shows a video only after a click
       throw error.name === "NotAllowedError" ? Object.assign(new Error("The browser waits for a click before it shows a camera. Press the button once more."), { told: true, code: "tap", again: true }) : error;
     });
-    if (!cam.video.videoWidth) await within(new Promise(done => cam.video.addEventListener("resize", done, { once: true })), 6000);
-  } catch (error) { stop(cam); throw error; }
+    if (!cam.video.videoWidth) await within(Promise.race([new Promise(done => cam.video.addEventListener("resize", done, { once: true })), closed]), 6000);
+  } catch (error) { if (!cam.stopped) stop(cam); throw error; } finally { starting.delete(cancel); }
   cam.seen = { n: frames(cam), t: now(), changed: now(), print: null };
   track.addEventListener("ended", () => set(cam, "lost"));
   return cam;
@@ -128,11 +133,13 @@ async function openDevice(id) {
   let last; const tried = [], since = era;
   for (const [name, want, pause] of [["1280 x 720", WANT, 0], ["1280 x 720 again", WANT, 700], ["800 x 600", LESS, 300]]) {
     if (pause) await wait(pause);
+    if (since !== era) throw turnedOff();
     tried.push(name);
     try {
       const stream = await answer(navigator.mediaDevices.getUserMedia({ audio: false, video: { ...want, ...(id ? { deviceId: { exact: id } } : {}) } }));
+      if (since !== era) { stream.getTracks().forEach(track => track.stop()); throw turnedOff(); }
       const cam = await begin(stream, { device: stream.getVideoTracks()[0].getSettings().deviceId, tried });
-      if (since !== era) { stop(cam); throw Object.assign(new Error("The cameras were turned off meanwhile."), { told: true, code: "off", again: true }); }
+      if (since !== era) { stop(cam); throw turnedOff(); }
       return cam;
     } catch (error) { last = explain(error); if (!["refused", "slow", "busy"].includes(last.code)) break; }
   }
@@ -322,7 +329,13 @@ export const eyes = {
   },
 
   close(key) { own.delete(key); const cam = cams.get(key); if (cam) { stop(cam); cams.delete(key); tell("change"); } },
-  async closeAll() { era++; own.clear(); for (const cam of cams.values()) stop(cam); cams.clear(); tell("change"); await wait(50); },
+  async closeAll() {
+    era++; own.clear();
+    for (const cancel of starting) cancel();
+    starting.clear();
+    for (const cam of cams.values()) stop(cam);
+    cams.clear(); tell("change"); await wait(50);
+  },
 
   get: key => cams.get(key),
   has: key => cams.has(key) && cams.get(key).state !== "lost",
