@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from . import workcell, api, anvil_status, robot_check, hiwonder, movement, nexarm_evidence, nexarm_position, nexarm_status, optical_feed
-from . import workers
+from . import workers, unattended
 from .api import offer, part_of_state
 from .files import Trouble, lock, now, read_json, write_json
 
@@ -82,9 +82,10 @@ def valid_packing(rows):
 
 def configuration(profile):
     # Editing a travel checklist must not invalidate an unchanged physical installation.
-    return {k: v for k, v in profile.items() if k not in ("packing", "computerOS")} if profile else None
+    return {k: v for k, v in profile.items() if k not in ("packing", "computerOS", "unattended")} if profile else None
 
 
+@_serial_read
 def assign(station, value):
     if not os.environ.get("FULLSHIFT_MANAGED_JOB"):
         return
@@ -101,7 +102,9 @@ def assign(station, value):
              and ("serviceStep" not in value or (isinstance(value["serviceStep"], str)
                   and 0 < len(value["serviceStep"]) <= 240 and value["serviceStep"].isprintable()))
              and workcell.valid(value)
-             and set(value) - {"workcell", "armCount", "serviceStep", "computerOS", "packing", "models", "alignment", "wristRecovery", "movement", "calibration"} == {"id", "name", "driver", "views"}
+             and ("unattended" not in value or (unattended.approved(value["unattended"])
+                  and value.get("movement") != "diagnostic"))
+             and set(value) - {"workcell", "armCount", "serviceStep", "computerOS", "packing", "models", "alignment", "wristRecovery", "movement", "calibration", "unattended"} == {"id", "name", "driver", "views"}
              and re.fullmatch("HW-[A-F0-9]{12}", str(value.get("id")))
              and isinstance(value["name"], str) and 1 <= len(value["name"]) <= 80
              and value.get("alignment", "scene") in ("scene", "grid")
@@ -136,10 +139,14 @@ def assign(station, value):
                 facts.pop("equipment", None)
             if configuration(previous) != configuration(profile):
                 facts["photos_since"] = datetime.now().astimezone().isoformat()
-    if profile and configuration(station.memory.get("kit")) == configuration(profile):
+    current = station.memory.get("kit") or {}
+    if (profile and configuration(current) == configuration(profile)
+            and current.get("unattended") == profile.get("unattended")):
         station.memory["kit"] = profile
         return
     if station.memory.get("kit") != profile:
+        if (station.memory.get("auto_check") or {}).get("state") == "checking":
+            unattended.hold(station, "interrupted")
         robot_check.reset(station.memory)
         clear_motion(station.memory)
         hiwonder.forget(station.memory)
@@ -148,8 +155,34 @@ def assign(station, value):
         for key in ("nexarm", "nexarm_trial", "nexarm_sample", "awaiting_start"):
             station.memory.pop(key, None)
         station.memory.update(kit=profile, arm_status="offline", commissioning={})
+        unattended.restore(station)
         station.memory.pop("confirmed", None)
         station.memory.pop("shift_end", None)
+
+
+@_serial_read
+def receive(station, reply):
+    """Only a current paired check-in can authorize a cycle. Cached job files cannot."""
+    assign(station, reply.get("hardware"))
+    mem = station.memory
+    cycle = reply.get("cycle", 0)
+    if type(cycle) is int and cycle >= 0 and cycle != mem.get("cycle", 0):
+        phase = (mem.get("auto_check") or {}).get("state")
+        if phase == "checking":
+            unattended.hold(station, "interrupted")
+        elif phase == "passed":
+            # The live camera window may still be finishing the old shift.
+            # Retire its pass while waiting for off-shift permission.
+            mem.pop("auto_check", None)
+            mem.pop("robot_result", None)
+        mem.update(cycle=cycle, commissioning={})
+        mem.pop("confirmed", None)
+    until = reply.get("until")
+    mem["shift_end"] = until / 1000 if type(until) in (float, int) and reply.get("monitoring") is True else 0
+    mem.pop("calibration_allowed", None)
+    if ((mem.get("kit") or {}).get("unattended") and reply.get("calibrationAllowed") is True
+            and reply.get("monitoring") is False and not until and type(reply.get("cycle")) is int and cycle >= 0):
+        mem["calibration_allowed"] = (time.monotonic(), time.time())
 
 
 def local(port, path):
@@ -268,14 +301,14 @@ def observe_instrument(station, profile, data):
         return "check"
 
 
-def reading(station, driver):
+def reading(station, driver, sample=None):
     """Keep bench keys, task text and images outside Station and the paired receiver."""
     if driver == "nexarm":
         data = local(8737, "/api/status")
         mem = station.memory
         if mem["kit"].get("calibration") == "manufacturer":
             connection, measured = feedback(data)
-            arm, detail = hiwonder.observe(station, data, connection, measured)
+            arm, detail = hiwonder.observe(station, data, connection, measured, sample)
             if connection != mem.get("motion_connection"):
                 forget_wrist(mem.get("commissioning") or {})
             mem["motion_connection"] = connection
@@ -346,6 +379,8 @@ def reading(station, driver):
             return "online"
         station.memory["anvil_report"] = True
     data = read_json(station.home / "robot-status.json")
+    if sample is not None and isinstance(data, dict):
+        sample.update(data)
     station.memory["robot_file"] = True
     if driver in workcell.NETWORK:
         outcome = workcell.evaluate(station, profile, data)["state"]
@@ -363,7 +398,7 @@ def reading(station, driver):
 
 
 @_serial_read
-def poll(station):
+def poll(station, retry=False):
     p = station.memory.get("kit")
     if not p:
         return
@@ -371,8 +406,9 @@ def poll(station):
         station.memory.pop("motion", None)
     for key in ("robot_file","robot_units","robot_detail","robot_link","maker_health"):
         station.memory.pop(key, None)
+    sample = {}
     try:
-        arm = reading(station, p["driver"])
+        arm = reading(station, p["driver"], sample)
     except (ValueError, OSError, TypeError, KeyError, AttributeError, OverflowError, http.client.HTTPException):
         arm = "offline"
     if p != station.memory.get("kit"):
@@ -394,6 +430,10 @@ def poll(station):
     robot_check.finish(station.memory, p, arm)
     station.memory["arm_status"] = arm
     station.memory["arm_at"] = time.monotonic()
+    if p.get("unattended") or "protection" in sample:
+        unattended.observe(station, sample, arm, positions(station), reference(station), retry)
+    else:
+        station.memory.pop("candidate", None)
 
 
 def positions(station):
@@ -408,7 +448,7 @@ def positions(station):
         station.memory["commissioning"] = old
     if not active and now - old["at"] > LIFETIME:
         forget_wrist(old)
-        old.update(checked={}, at=now, times={})
+        old.update(checked={}, at=now, times={}, expired=True)
         station.memory.pop("confirmed", None)
     old["active"] = active
     return old
@@ -416,6 +456,10 @@ def positions(station):
 
 def reference(station):
     saved = read_json(station.home / "alignment.json") or {}
+    if (not isinstance(saved, dict)
+            or any(not isinstance(saved.get(field, {}), dict) for field in ("features", "points", "lens"))
+            or any(not isinstance(lens, dict) or "rms" not in lens for lens in saved.get("lens", {}).values())):
+        return {}
     key = positions(station)["key"]
     # Older references only contain checkerboard corners.
     if key[2] == "grid" and saved.get("key") == key[:2]:
@@ -430,7 +474,8 @@ def state(station):
         return None
     pos = positions(station)
     arm = station.memory.get("arm_status", "offline") if time.monotonic()-station.memory.get("arm_at", -100) < 35 else "offline"
-    absent = api.running and api.running.station is station and not api.running.watched()
+    absent = ((api.running and api.running.station is station and not api.running.watched())
+              or (station.memory.get("auto_check") or {}).get("native"))
     views = station.views()
     missing = [r for r in p["views"] if absent or station.live.get(r) != "on" or r not in views]
     for role in missing:
@@ -471,6 +516,16 @@ def state(station):
         local_info["cell"] = workcell.status(station, p)
     if station.memory.get("reviewer_hint") and not references:
         local_info["reviewerHint"] = station.memory["reviewer_hint"]
+    complete = (not missing and all(pos["checked"].get(role) and role in references for role in p["views"])
+                and (not p.get("workcell") or local_info["cell"]["state"] == "matched"))
+    auto = unattended.summary(station.memory, verified, complete)
+    if auto:
+        local_info["autoCalibration"] = auto
+    if p.get("unattended"):
+        verified = bool(auto and auto["state"] == "passed")
+        run = station.memory.get("auto_check") or {}
+        if auto and auto["state"] == "checking" and run.get("ticket") and not run["native"]:
+            local_info["cameraCheck"] = run["ticket"]
     check = robot_check.summary(station.memory, p, arm, verified)
     if check:
         local_info["robotCheck"] = check
@@ -487,6 +542,7 @@ def state(station):
             "saved": list(references), "active": pos["active"]}
 
 
+@_serial_read
 def report(station):
     poll(station)
     current = state(station)
@@ -496,6 +552,8 @@ def report(station):
         values = {k: current[k] for k in ("id", "arm", "verified", "missing", "aligned", "alignment")}
         if current.get("cell"):
             values["cell"] = current["cell"]["state"]
+        if current.get("autoCalibration"):
+            values["unattended"] = current["autoCalibration"]
         if current.get("source") and current["verified"]:
             values["calibration"] = current["source"]
         if current.get("armCount") == 2 and current.get("source") == "controller" and current["verified"]:
@@ -514,6 +572,11 @@ def check_reply(station):
     mem = station.memory
     profile = mem.get("kit")
     if not profile:
+        return
+    if profile.get("unattended"):
+        # The controller can answer without an open browser. It never owns the
+        # office decision or the approved camera references.
+        poll(station)
         return
     # One read-only request per installation and off-shift cycle. A fault, a
     # rejected result or a timeout stays visible until a person chooses Retry.
@@ -553,8 +616,13 @@ def check_robot(station, body):
     profile = installation(station, body)
     if set(body) != {"id"} or profile.get("movement") == "diagnostic":
         raise Trouble("Open the assigned manufacturer's setup.")
-    robot_check.begin(station, profile)
-    poll(station)
+    if profile.get("unattended"):
+        if (station.memory.get("auto_check") or {}).get("state") != "held":
+            raise Trouble("This installation checks itself automatically.")
+        poll(station, retry=True)
+    else:
+        robot_check.begin(station, profile)
+        poll(station)
     if installation(station, body) != profile:
         raise Trouble("The hardware setup changed. Check again.")
     checked = state(station)
@@ -579,6 +647,8 @@ def review_trial(station, body):
 @offer("hardware.verify")
 def verify(station, body):
     p = installation(station, body)
+    if p.get("unattended"):
+        raise Trouble("This installation needs a current controller result.")
     if p["driver"] == "nexarm":
         raise Trouble("Record the result from Hiwonder’s software in Hardware.")
     if p.get("movement"):
@@ -598,7 +668,7 @@ def verify(station, body):
 def record_hiwonder(station, body):
     """Record a technician's result for this controller session. No calibration command."""
     p = installation(station, body)
-    if p.get("calibration") != "manufacturer" or p["driver"] != "nexarm":
+    if p.get("unattended") or p.get("calibration") != "manufacturer" or p["driver"] != "nexarm":
         raise Trouble("Open the assigned Hiwonder setup.")
     note = body.get("result")
     if not isinstance(note, str) or not 1 <= len(note.strip()) <= 240 or body.get("passed") is not True:
@@ -698,6 +768,83 @@ def solve(data):
 @offer("hardware.align")
 def align(station, body):
     p = installation(station, body)
+    if not p.get("unattended"):
+        if "round" in body:
+            raise Trouble("This calibration check has ended.")
+        return _align(station, body)
+    with _reader:
+        run = _camera_round(station, body)
+        role = body.get("role")
+        if (role not in p["views"] or role in run["views"] or run.get("reading")
+                or body.get("save") is not False):
+            raise Trouble("Use the active calibration check.")
+        run["reading"] = role
+    try:
+        stamps = body.get("times")
+        device = station.facts["parts"]["camera:" + role]["source"].get("device")
+        if (not device or body.get("device") != device
+                or not isinstance(stamps, list) or len(stamps) != 4 or not all(map(movement.valid, stamps))
+                or not run["at"] * 1000 - 5 <= stamps[0] <= stamps[1] < stamps[2] <= stamps[3] <= time.time()*1000 + 5
+                or not body.get("first") or body["first"] == body.get("jpeg")):
+            raise Trouble("Station needs two fresh pictures from the work camera.")
+        result = _align(station, body)
+        with _reader:
+            _camera_round(station, body)
+            if result.get("matched"):
+                run["views"].add(role)
+                run.pop("reading", None)
+            else:
+                unattended.hold(station, "camera")
+        return result
+    except Exception:
+        with _reader:
+            if station.memory.get("auto_check") is run:
+                unattended.hold(station, "camera")
+        raise
+
+
+@_serial_read
+def camera_lost(station, role):
+    station.memory.get("commissioning", {}).get("checked", {}).pop(role, None)
+    run = station.memory.get("auto_check") or {}
+    if not run.get("native") and run.get("state") in ("checking", "passed"):
+        unattended.hold(station, "camera")
+
+
+def _camera_round(station, body):
+    run = station.memory.get("auto_check") or {}
+    if (not installation(station, body).get("unattended") or run.get("state") != "checking"
+            or run["native"] or run["ticket"] != body.get("round") or not unattended.allowed(station.memory)
+            or not run.get("tab") or run["tab"] != body.get("tab")
+            or not api.running or run["tab"] not in api.running.pages):
+        raise Trouble("This calibration check has ended.")
+    return run
+
+
+@offer("hardware.calibrationViews")
+@_serial_read
+def calibration_views(station, body):
+    """Only one window can supply a round of images. It cannot report a pass."""
+    p = installation(station, body)
+    run = station.memory.get("auto_check") or {}
+    tab = body.get("tab")
+    if (not p.get("unattended") or run.get("state") != "checking" or run["native"]
+            or run["ticket"] != body.get("round")
+            or not unattended.allowed(station.memory) or not isinstance(tab, str)
+            or not api.running or tab not in api.running.pages):
+        return {"mine": False}
+    if body.get("failed") is True:
+        _camera_round(station, body)
+        unattended.hold(station, "camera")
+        return {"mine": False}
+    if run.get("tab") or state(station)["missing"]:
+        return {"mine": False}
+    run["tab"] = tab
+    return {"mine": True}
+
+
+def _align(station, body):
+    p = installation(station, body)
     role = body.get("role")
     if role not in p["views"] or role in state(station)["missing"]:
         raise Trouble("Choose this camera and check its picture first.")
@@ -734,7 +881,7 @@ def align(station, body):
                    and attempts.get(k) is anchor_tokens[k] for k in fixed)
 
     before = wrist_reading(station, p) if recover and anchors() else None
-    found = solve({"method": p["alignment"], "jpeg": body.get("jpeg"),
+    found = solve({"method": p["alignment"], "jpeg": body.get("jpeg"), "pair": bool(p.get("unattended")),
                    "first": body.get("first"), "prior": prior, "nexarm_above": jaw,
                    "wrist_recheck": before is not None})
     correction = found.get("correction")
@@ -776,6 +923,8 @@ def align(station, body):
 def lens(station, body):
     """Optional camera intrinsics from varied grid positions. Keep only corners, never photographs."""
     p = installation(station, body)
+    if p.get("unattended"):
+        raise Trouble("Turn off unattended calibration in Jobs before changing the lens setup.")
     if p["alignment"] != "grid":
         raise Trouble("This setup uses the approved camera views.")
     role = body.get("role")

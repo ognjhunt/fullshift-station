@@ -56,9 +56,9 @@ function robotCheck(kit) {
   };
   const reason = info?.reason;
   return h("div.stack.tight", {},
-    !kit.active && quiet("Check robot", () => call("hardware.check", {id:kit.id})),
-    !kit.active && !info && h("p.small", { role:"status" }, "Checking " + sources[kit.driver] + "…"),
-    info && !kit.verified && !(kit.driver === "nexarm" && reason === "manufacturer") &&
+    !kit.active && !kit.unattended && quiet("Check robot", () => call("hardware.check", {id:kit.id})),
+    !kit.active && !kit.unattended && !info && h("p.small", { role:"status" }, "Checking " + sources[kit.driver] + "…"),
+    info && !kit.verified && (!kit.unattended || ["fault", "sim"].includes(reason)) && !(kit.driver === "nexarm" && reason === "manufacturer") &&
       h("strong", {role:"status"}, next[reason] || "Waiting for the controller."),
     setupGuide(kit),
     makerReadings(kit.makerHealth),
@@ -72,8 +72,40 @@ function robotCheck(kit) {
       h("p.small", {}, h("a", {href:"http://127.0.0.1:8026/", target:"_blank", rel:"noopener noreferrer"}, "Open Anvil Web"),
         " · ", h("a", {href:"http://127.0.0.1:8026/settings?tab=zeroing", target:"_blank", rel:"noopener noreferrer"}, "View zeroing options"),
         " · ", h("a", {href:"https://docs.anvil.bot/", target:"_blank", rel:"noopener noreferrer"}, "Anvil guide")),
-    reason === "manual" && !kit.active && !kit.verified && kit.arm === "online" &&
+    reason === "manual" && !kit.unattended && !kit.active && !kit.verified && kit.arm === "online" &&
       button("I verified the Anvil check", () => call("hardware.verify", {id:kit.id, confirmed:true})));
+}
+
+function calibration(kit) {
+  const run = kit.autoCalibration;
+  if (!run) return null;
+  const problems = {
+    camera: "Check each work camera, its position and lighting.",
+    protection: "Station cannot confirm the local safeguards are working. Check the safety monitor and its hold function.",
+    blocked: "The local safeguards report an unresolved fault. Check the controller for the cause.",
+    busy: "The equipment is not idle. Wait for the current operation to end.",
+    tests: "Review the missing or failed fault tests with the installer.",
+    controller: "Check the controller connection and the result for each arm.",
+    measurement: "Check the independent instrument and its readings.",
+    program: "Check the tool, job settings and reviewed trial.",
+    changed: "The installation changed. Review this hardware in Jobs.",
+    interrupted: "The check was interrupted. Check the connection to Jobs.",
+    timeout: "The controller or cameras did not answer in time."
+  };
+  const held = run.state === "held";
+  const status = {
+    available: "Unattended calibration is available for this setup in Jobs.",
+    unqualified: "Supervised checks only. " + problems[run.reason],
+    checking: "Checking the controller and approved views automatically…",
+    waiting: "Waiting for Jobs to end monitoring and for the equipment to be idle.",
+    passed: run.background ? "Background checks passed. Waiting for live camera views." :
+      "Unattended calibration checks passed.",
+    held: problems[run.reason]
+  };
+  return h("div.stack.tight", {},
+    h("p", {role:held ? "alert" : "status"}, status[run.state]),
+    held && h("p.small", {}, "Station has withheld the result. It cannot stop or reset the robot."),
+    held && !kit.active && button("Recheck after resolving", () => call("hardware.check", {id:kit.id})));
 }
 
 function evidence(kit) {
@@ -145,7 +177,7 @@ function hiwonderGuide(kit, form) {
     h("p.small", {}, link("Hiwonder setup guide", "https://wiki.hiwonder.com/projects/NexArm/en/esp32-version/docs/1_Getting_Started_NexArm.html"),
       " · ", link("NexArm PC software", "https://drive.google.com/drive/folders/1P7NKTjMPhBCG6COqJYFpmO8moWevGSiS?usp=sharing"),
       " · ", link("View NexArm bench", "http://127.0.0.1:8737/")),
-    prompt && !kit.active && !kit.verified && form);
+    prompt && !kit.unattended && !kit.active && !kit.verified && form);
 }
 
 // Only the separate diagnostic profile displays the experimental controls.
@@ -304,7 +336,7 @@ screen("hardware", {
       const wrist = kit.views.some(isWrist);
       // One comparison per change, on every approved setup. A failed
       // comparison cannot rewrite a reference or turn into an endless retry.
-      if (active || saving || missing) autoKey = undefined;
+      if (kit.unattended || active || saving || missing) autoKey = undefined;
       else if (!busy && !kit.moved.length && kit.views.some(k => !kit.aligned.includes(k))) {
         const stage = kit.bench?.stage;
         const ready = !kit.wristRecovery || (kit.driver === "nexarm"
@@ -366,7 +398,7 @@ screen("hardware", {
             adjusted.y && (Math.abs(adjusted.y) + " px " + (adjusted.y > 0 ? "down" : "up")),
             adjusted.overlap + "% overlap"
           ].filter(Boolean).join(" · "))), h("span.small", {}, status),
-          grid && !active && !missing && quiet(!saved ? "Save approved view" : "Check view", () => align(role)));
+          grid && !kit.unattended && !active && !missing && quiet(!saved ? "Save approved view" : "Check view", () => align(role)));
       }));
       if (kit.packing?.length) {
         const supply = {bring: "Bring", site: "On site", confirm: "Confirm before visit"};
@@ -376,7 +408,9 @@ screen("hardware", {
       }
       const aligned = kit.views.every(role => kit.aligned.includes(role));
       const blocked = ["fault", "sim"].includes(arm) || kit.bench?.stopped && !verified;
-      const heading = blocked ? "Check the robot." : opening ? "Opening cameras." : missing ? "Check the cameras." :
+      const heading = kit.autoCalibration?.state === "held" ? "Calibration on hold." :
+        kit.autoCalibration?.state === "checking" ? "Checking calibration." :
+        blocked ? "Check the robot." : opening ? "Opening cameras." : missing ? "Check the cameras." :
         saving ? (grid ? "Line up the grid." : "Confirm the views.") :
         !aligned ? (kit.moved.length && !busy ? "Check camera position." : "Checking views.") :
         !verified ? "Check the robot." :
@@ -392,28 +426,30 @@ screen("hardware", {
           kit.driver === "nexarm" ? armProgress(kit) : null,
         evidence(kit)];
       const robot = h("section.check-group", {},
-        h("h2", {}, verified ? (kit.armCount === 2 ? "Both arms passed." : "Robot check passed.") : "Check the arm"),
+        h("h2", {}, verified ? (kit.armCount === 2 ? "Both arms passed." : "Robot check passed.") :
+          kit.unattended ? "Controller" : "Check the arm"),
+        !verified && kit.unattended && h("p.small", {}, sources[kit.driver] + " · " + messages[arm]),
         !verified && armInfo);
       const choose = !active && quiet("Choose cameras", () => go("cameras"));
       const cameras = h("section.check-group", {},
         h("h2", {}, aligned && !missing ? matched : "Work cameras"),
-        !active && grid && !aligned && h("p.small", {}, "Print ", h("a", {href:"/target.svg", target:"_blank", rel:"noopener"}, "this grid"),
+        !kit.unattended && !active && grid && !aligned && h("p.small", {}, "Print ", h("a", {href:"/target.svg", target:"_blank", rel:"noopener"}, "this grid"),
           ". Fix it in the marked position for each view. Save each approved view once. Station checks a second picture automatically."),
-        !active && !grid && saving && !missing && h("p.small", {}, "Compare the pictures with the installation plan. Station will check them again before each shift.",
+        !kit.unattended && !active && !grid && saving && !missing && h("p.small", {}, "Compare the pictures with the installation plan. Station will check them again before each shift.",
           wrist && " Keep the wrist in its reference pose."),
-        !active && !grid && !saving && !aligned && !missing && !busy && h("p.small", {}, kit.moved.length ?
+        !kit.unattended && !active && !grid && !saving && !aligned && !missing && !busy && h("p.small", {}, kit.moved.length ?
           "Restore the original position and lighting, then check again." :
           kit.wristRecovery && arm !== "online" ? "Waiting for the controller to check wrist framing." : "Comparing with the saved views…"),
         !opening && (!aligned || missing) && !simple && info,
-        !active && !grid && saving && !missing && h("label.approval", {}, "Approved by", reviewer),
-        !active && !grid && !missing && !aligned && button(saving ? "Save and check views" : "Check all views", () => checkViews(kit), { disabled: busy }),
+        !kit.unattended && !active && !grid && saving && !missing && h("label.approval", {}, "Approved by", reviewer),
+        !kit.unattended && !active && !grid && !missing && !aligned && button(saving ? "Save and check views" : "Check all views", () => checkViews(kit), { disabled: busy }),
         feedback, missing && !opening && choose);
       put(details, h("summary", {}, "Setup details"),
         h("div.stack.tight", {},
           h("p.small", {}, id + " · " + sources[kit.driver] + " · " + messages[arm]),
           verified && armInfo,
-          ((aligned && !missing) || simple) && info, !active && aligned && !missing && !grid && quiet("Check all views", () => checkViews(kit)),
-          !missing && choose, !active && grid && lens,
+          ((aligned && !missing) || simple) && info, !kit.unattended && !active && aligned && !missing && !grid && quiet("Check all views", () => checkViews(kit)),
+          !missing && choose, !kit.unattended && !active && grid && lens,
           kit.wristRecovery && h("p.small", {}, "Wrist corrections affect image comparison only. The approved views stay unchanged.")));
       const review = kit.workcell && !active && verified && aligned && !missing && kit.cell?.state !== "matched";
       if (review && !inspector.dataset.suggested && reviewer.value.trim()) {
@@ -424,6 +460,7 @@ screen("hardware", {
       const input = document.activeElement;
       const typing = words.contains(input) && input.matches("input, textarea");
       put(words, h("p.setup-name", {}, kit.name), headline(heading),
+        calibration(kit),
         kit.localOS && kit.localOS !== kit.computerOS ? h("p.trouble", { role:"alert" }, "This setup calls for " + kit.computerOS + ". Station is running on " + kit.localOS + ".") : null,
         review && work,
         blocked || (!verified && aligned) ? [robot, cameras] : [cameras, robot],

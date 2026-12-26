@@ -57,7 +57,7 @@ def decoded(mem, data, connection, measured):
     return {"firmware": reply["firmware"], "servos": 6}
 
 
-def observe(station, data, connection, measured):
+def observe(station, data, connection, measured, sample=None):
     """Use a live manufacturer's report or an explicit local record of a real service check.
 
     NexArm position feedback alone carries no calibration result. A stopped bench
@@ -134,6 +134,8 @@ def observe(station, data, connection, measured):
         mem.pop("maker_record", None)
         mem["maker_adapter"] = True
         report = read_json(path) or {}
+        if sample is not None and isinstance(report, dict):
+            sample.update(report)
         detail["adapter"] = True
         if not (report.get("id") == mem["kit"]["id"] and report.get("driver") == "nexarm"
                 and report.get("connection") == connection and number(report.get("at"))

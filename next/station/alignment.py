@@ -263,6 +263,24 @@ def scene_check(request):
 
 
 def check(request):
+    if request.get("pair"):
+        # A later good image cannot erase an earlier mismatch. The bounded
+        # wrist algorithm itself already compares both frames when correcting.
+        if not request.get("first") or request["first"] == request.get("jpeg"):
+            return {"error": "Two different live images are required."}
+        if "size" in request:
+            try:
+                if any(list(decode(request[k]).shape[::-1]) != request["size"] for k in ("first", "jpeg")):
+                    return {"error": "The camera resolution changed."}
+            except (TypeError, ValueError, cv2.error):
+                return {"error": "Check the two work camera images."}
+        request = dict(request, pair=False)
+        current = check(request)
+        if current.get("ok") and not current.get("correction"):
+            first = check(dict(request, jpeg=request["first"], wrist_recheck=False))
+            if not first.get("ok"):
+                return first
+        return current
     if request.get("method") == "scene":
         return scene_check(request)
     if "samples" in request:

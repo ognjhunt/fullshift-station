@@ -560,11 +560,13 @@ def _again(app, seconds, function):
 def _housekeeping(app):
     """Leave when nobody needs it: no page open, and nothing left to send."""
     from .fullshift import link, unsent
+    from .unattended import background
     quiet = 0                                      # seconds, counted here: some computers count the hours they sleep, and then a window has no time to say that it is there
     while True:
         time.sleep(5)
         try:
-            busy = app.watched() or bool(app.station and link(app.station) and unsent(app.station))
+            busy = app.watched() or bool(app.station and link(app.station)
+                                         and (unsent(app.station) or background(app.station)))
         except Trouble:
             busy = False
         quiet = 0 if busy else quiet + 5

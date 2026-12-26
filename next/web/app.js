@@ -3,6 +3,7 @@ import { h, put, ask, button, rows, say, field } from "./ui.js";
 import { screens, page, call, go, poll, refresh, onState, report } from "./page.js";
 import { eyes } from "./eyes.js";
 import "./shift.js";
+import "./calibration.js";
 
 const main = document.getElementById("main"), top = document.getElementById("top");
 let showing = null;

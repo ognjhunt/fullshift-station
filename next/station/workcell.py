@@ -5,7 +5,7 @@ import time
 
 from .files import Trouble, read_json, write_json
 from .manufacturer import Controller
-from .robot_check import take_request
+from .robot_check import publish_status, take_request
 
 NETWORK = ("ur5e", "ur10e", "xarm6")
 SUPPORTED = NETWORK + ("anvil", "i2rt", "nexarm")
@@ -128,6 +128,8 @@ class Runner(Controller):
                     row["reply_to"] = reply
                 if "movement" in live:
                     row["movement"] = live["movement"]
+                if "protection" in live:
+                    row["protection"] = live["protection"]
             else:
                 kg, tcp = live["kg"], live["tcp"]
             if (not number(kg) or kg < 0 or not vector(tcp, 3) or not 0 <= time.time()-start <= 3
@@ -136,6 +138,8 @@ class Runner(Controller):
             row["actual"] = {**{k: live[k] for k in LABELS}, "grams": round(kg*1000),
                              "tcp": [round(x, 3) for x in tcp]}
             row.update(asset=live["asset"], phase=phase)
+            if "protection" in row:
+                row["at"] = time.time()
             attempt = live.get("attempt")
             if phase in ("running", "completed") and not label(attempt):
                 raise ValueError("Identify the current attempt.")
@@ -153,7 +157,10 @@ class Runner(Controller):
             self._seen = start
             if self._finished:
                 row["completed"] = attempt
-            write_json(self.path, row, private=True)
+            if driver in NETWORK:
+                publish_status(self.folder, row)
+            else:
+                write_json(self.path, row, private=True)
             return True
         except Exception:
             self.disconnect()
@@ -189,9 +196,10 @@ def evaluate(station, p, data):
     return {"state": "trial", "phase": data["phase"]}
 
 
-def status(station, p):
+def status(station, p, data=None):
     file = "robot-status.json" if p["driver"] in NETWORK else "work-status.json"
-    data = read_json(station.home / file)
+    if data is None:
+        data = read_json(station.home / file)
     result = evaluate(station, p, data)
     if result["state"] != "trial":
         return result

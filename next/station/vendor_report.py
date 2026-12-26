@@ -4,15 +4,25 @@ import time
 from pathlib import Path
 
 from .files import write_json
-from .robot_check import count, take_request
+from .robot_check import count, publish_status, take_request
+
+_UNSPECIFIED = object()
 
 
-def publish(folder, profile, *, connected, calibrated, fault, simulated=False,
-            connection=None, movement=None, checked_at=None, arm_results=None, _reply=None, _health=None):
+def publish(folder, profile, *, connected, calibrated, fault, simulated=_UNSPECIFIED,
+            connection=None, movement=None, checked_at=None, arm_results=None, protection=None,
+            _reply=None, _health=None):
     """Call from the manufacturer's existing loop every 10 seconds with its current check results."""
     hiwonder = profile.get("driver") == "nexarm" and profile.get("calibration") == "manufacturer"
     if not hiwonder and profile.get("driver") not in ("i2rt", "vendor", "anvil"):
         raise ValueError("Use the status file only for an assigned file-based driver.")
+    if protection is not None and type(simulated) is not bool:
+        # An unattended heartbeat must distinguish real and simulated controllers
+        # explicitly, even when published outside the one-shot request handler.
+        write_json(Path(folder) / "robot-status.json", {}, private=True)
+        raise ValueError("Supply the controller's explicit simulation flag.")
+    if simulated is _UNSPECIFIED:
+        simulated = False  # Preserve the original supervised publisher contract.
     if any(type(v) is not bool for v in (connected, calibrated, fault, simulated)):
         raise ValueError("Supply explicit boolean status values.")
     extra = {}
@@ -20,6 +30,10 @@ def publish(folder, profile, *, connected, calibrated, fault, simulated=False,
         extra["reply_to"] = _reply
     if _health is not None:
         extra["yam"] = _health
+    if protection is not None:
+        # Only a live, identified controller can offer unattended checks. The
+        # receiver validates all fields, including negative and partial tests.
+        extra["protection"] = protection
     if hiwonder:
         # This is an adapter contract, not a claim that the stock ESP32
         # firmware exposes a calibration flag. Do not infer it from pose.
@@ -44,13 +58,14 @@ def publish(folder, profile, *, connected, calibrated, fault, simulated=False,
         calibrated = calibrated and all(arm_results)
     elif count(profile) > 1:
         calibrated = False
-    write_json(Path(folder) / "robot-status.json", {
+    publish_status(Path(folder), {
         "id": profile["id"], "driver": profile["driver"], "at": time.time(),
         "connected": connected, "fault": fault, "calibrated": calibrated, "sim": simulated, **extra,
-    }, private=True)
+    })
 
 
-def i2rt(folder, profile, arms, *, calibrated, fault, simulated, connection=None, movement=None, _reply=None):
+def i2rt(folder, profile, arms, *, calibrated, fault, simulated, connection=None, movement=None,
+         protection=None, _reply=None):
     """Read both existing I2RT YAM drivers (or one). A joint read alone cannot prove calibration."""
     if profile.get("driver") != "i2rt":
         raise ValueError("Choose the I2RT profile.")
@@ -68,7 +83,7 @@ def i2rt(folder, profile, arms, *, calibrated, fault, simulated, connection=None
     results = calibrated if isinstance(calibrated, (tuple,list)) else None
     publish(folder, profile, connected=connected, calibrated=all(results) if results else calibrated,
             arm_results=results, fault=fault, simulated=simulated, connection=connection, movement=movement,
-            _reply=_reply)
+            protection=protection, _reply=_reply)
 
 
 def on_check(folder, profile, inspect, *, yam_arms=None):
