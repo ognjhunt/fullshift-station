@@ -73,7 +73,7 @@ def unpack(scene):
     return xy, desc.astype(np.float32)
 
 
-def compare(reference, current):
+def registration(reference, current):
     if reference["size"] != current["size"]:
         raise ValueError
     a, da = unpack(reference)
@@ -91,16 +91,84 @@ def compare(reference, current):
                                                   ransacReprojThreshold=.006)
     if transform is None or not np.isfinite(transform).all():
         raise ValueError
-    inliers = a[x[mask.ravel() == 1]]
+    good = mask.ravel() == 1
+    inliers = a[x[good]]
     # A few points on the gripper or on a single object cannot prove alignment.
     if (len(inliers) < max(20, .5 * len(pairs), .06 * len(a)) or
-            cv2.contourArea(cv2.convexHull(inliers)) < .15 or
-            len(set(map(tuple, (inliers*3).astype(int)))) < 5):
+            cv2.contourArea(cv2.convexHull(inliers)) < .15):
         raise ValueError
     corners = np.float64([[0, 0], [1, 0], [0, 1], [1, 1]])
     predicted = corners @ transform[:, :2].T + transform[:, 2]
-    delta = np.linalg.norm(predicted - corners, axis=1).max()
+    return inliers, b[y[good]], predicted - corners, len(pairs)
+
+
+def compare(reference, current):
+    inliers, _, shifts, _ = registration(reference, current)
+    if len(set(map(tuple, (inliers*3).astype(int)))) < 5:
+        raise ValueError
+    delta = np.linalg.norm(shifts, axis=1).max()
     return {"ok": bool(delta <= .015), "change": round(float(delta)*100, 2), "matches": len(inliers)}
+
+
+def guided_points(reference, frame, offset):
+    """Use the initial fit to resolve similar-looking details on the other side.
+
+    Only use these points to test coverage. They never vote for the transform
+    that predicted their locations. Both directions must select the same point.
+    """
+    a, da = unpack(reference)
+    b, db = unpack(frame)
+    distance = np.linalg.norm((a+offset)[:, None, :] - b[None, :, :], axis=2)
+    nearby = (distance < .03).astype(np.uint8)
+    matcher = cv2.BFMatcher(cv2.NORM_L2)
+
+    def distinctive(src, dst, mask):
+        return {(m.queryIdx, m.trainIdx) for pair in matcher.knnMatch(src, dst, k=2, mask=mask)
+                if pair for m in pair[:1] if m.distance < 180
+                and (len(pair) == 1 or m.distance < .74 * pair[1].distance)}
+
+    forward = distinctive(da, db, nearby)
+    reverse = distinctive(db, da, nearby.T.copy())
+    pairs = [(i,j) for i,j in forward if (j,i) in reverse and distance[i,j] < .009]
+    if not pairs:
+        raise ValueError
+    i,j = np.array(pairs).T
+    return a[i], b[j]
+
+
+def wrist_offset(reference, frame):
+    """Estimate image translation only. Do not fit away zoom, roll or perspective."""
+    a, b, shifts, total = registration(reference, frame)
+    offset = np.median(b-a, axis=0)
+    # Require support on both sides of the gripper and across its height.
+    # The centre 60% of the original image must still be inside the live view.
+    overlap = float(np.prod(1 - np.abs(offset)))
+    residual = np.linalg.norm(shifts-offset, axis=1).max()
+    if (len(a) < .65 * total or np.any(np.abs(offset) > .20) or overlap < .80
+            or residual > .015 or np.percentile(np.linalg.norm(b-offset-a, axis=1), 90) > .009):
+        raise ValueError
+    def covered(points):
+        return (np.count_nonzero(points[:, 0] < .4) >= 5 and np.count_nonzero(points[:, 0] > .6) >= 5
+                and np.ptp(points[:, 1]) >= .32 and cv2.contourArea(cv2.convexHull(points)) >= .18)
+    if not (covered(a) and covered(b)):
+        x, y = guided_points(reference, frame, offset)
+        if not (covered(x) and covered(y)):
+            raise ValueError
+    return offset, residual, overlap
+
+
+def register_wrist(reference, first, current):
+    """Two independent measurements against the original, never the last correction."""
+    if not compare(first, current)["ok"]:
+        raise ValueError
+    start, r1, o1 = wrist_offset(reference, first)
+    end, r2, o2 = wrist_offset(reference, current)
+    if np.linalg.norm(start-end) > .004 or min(np.linalg.norm(start), np.linalg.norm(end)) <= .015:
+        raise ValueError
+    # Add this correction to live points to compare them in the reference frame.
+    dx, dy = -(start+end)/2 * reference["size"]
+    return {"x": round(float(dx)), "y": round(float(dy)), "overlap": int(100*min(o1,o2)),
+            "residual": round(float(max(r1,r2))*100, 2)}
 
 
 def nexarm_jaws(frame):
@@ -113,9 +181,24 @@ def nexarm_jaws(frame):
     band = image[60:620, 1260:1450] < 105
     solid = band[:, :-2] & band[:, 1:-1] & band[:, 2:]
     edges = np.where(solid.any(axis=1), solid.argmax(axis=1) + 1260, 1450)
+    # The tool housing can join one fingertip in projection as the wrist levels.
+    # Check multiple cuts through the same outline and reject competing pairs.
+    candidates = {}
+    for cut in (1410, 1400, 1390, 1380, 1370, 1360):
+        pairs = _jaw_pairs(image, width, height, edges, cut)
+        if len(pairs)>1:
+            return None
+        for pair in pairs:
+            key = tuple(pair.values())
+            candidates[key] = (pair, candidates.get(key,(None,0))[1]+1)
+    supported = [pair for pair, count in candidates.values() if count >= 2]
+    return supported[0] if len(supported)==1 else None
+
+
+def _jaw_pairs(image, width, height, edges, cut):
     tips = []
-    for group in np.split(np.arange(len(edges)), np.flatnonzero(np.diff(edges < 1410)) + 1):
-        if len(group) < 8 or edges[group].min() >= 1410:
+    for group in np.split(np.arange(len(edges)), np.flatnonzero(np.diff(edges < cut)) + 1):
+        if len(group) < 8 or edges[group].min() >= cut:
             continue
         x = float(np.median(np.sort(edges[group])[:5]))
         if 1280 < x < 1410:
@@ -143,7 +226,7 @@ def nexarm_jaws(frame):
                 and np.median(np.abs(centers-center)) <= 3):
             pairs.append({"x": round(x*width/1920), "y": round(center*height/1080),
                           "gap": round(gap*width/1920), "width": width})
-    return pairs[0] if len(pairs) == 1 else None
+    return pairs
 
 
 def scene_check(request):
@@ -153,7 +236,23 @@ def scene_check(request):
             if request["first"] == request["jpeg"]:
                 return {"error": "The same frame arrived twice. Check the live camera and retry."}
             prior = features(request["first"])
-        result = compare(prior, features(request["jpeg"]))
+        current = features(request["jpeg"])
+        recover = request.get("wrist_recheck") and request.get("prior") is not None
+        try:
+            result = compare(prior, current)
+        except ValueError:
+            if not recover:
+                raise
+            result = {"ok": False, "change": None}
+        if recover and not result["ok"]:
+            if request["first"] == request["jpeg"]:
+                return {"error": "The same frame arrived twice. Check the live camera and retry."}
+            try:
+                result["correction"] = register_wrist(prior, features(request["first"]), current)
+                result["ok"] = True
+            except ValueError:
+                if result["change"] is None:
+                    raise
         if request.get("nexarm_above") and result["ok"]:
             result["jaws"] = nexarm_jaws(decode(request["jpeg"]))
         if result["ok"] and request.get("prior") is None:

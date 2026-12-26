@@ -5,10 +5,76 @@ import { live } from "../views.js";
 const labels = { above: "Overhead", side: "Side", robot: "Wrist", opposite: "Second side", front: "Front", wrist2: "Second wrist", main: "Station webcam" };
 const sources = { nexarm: "NexArm bench", anvil: "Anvil Web", i2rt: "I2RT report", vendor: "Manufacturer report" };
 const messages = { offline: "No recent signal", check: "Check the manufacturer's software", fault: "Fault reported", sim: "Simulator", online: "Connected" };
+const isWrist = role => role === "robot" || role === "wrist2";
 
-// Fixed local bench only. No key, controller instructions or arbitrary text from the job.
+function evidence(kit) {
+  if (!kit.movement) return null;
+  const proof = kit.motion;
+  const notes = {
+    waiting: "Waiting for the first measured movement.",
+    checking: "The controller and independent observations agree so far.",
+    held: "Movement evidence incomplete. No pass recorded.",
+    reviewed: "The bench review and camera directions agree. This checks the raised arm only.",
+    measured: "The independent instrument and the controller agree."
+  };
+  const reasons = {
+    views: "This bench check needs overhead, side and wrist cameras.",
+    view: "A camera view is missing, repeated or unclear.",
+    direction: "The gripper moved differently in the pictures.",
+    feedback: "The arm readings did not match the request.",
+    expired: "The controller session changed or expired.",
+    record: "The controller record is incomplete.",
+    lift: "The lift is outside the bench’s correction range. No correction applied.",
+    stopped: "The check ended without a pass."
+  };
+  return h("div.stack.tight", {},
+    h("strong", {}, proof ? proof.checked + " of " + proof.total + " movements checked" : "Waiting for movement evidence"),
+    h("p.small", {}, proof ? (reasons[proof.reason] || notes[proof.state]) :
+      kit.movement === "diagnostic" ? "Waiting for a current bench connection." :
+      "Waiting for the controller and independent instrument for this setup."),
+    kit.probe && h("p.small", {}, kit.probe === "steady" ?
+      "Two fresh readings and both fixed views show a steady gripper. No movement counted." :
+      "The two pictures could not confirm a steady gripper."));
+}
+
+function hiwonderGuide(kit, form) {
+  const {stage, stopped, height, prompt, adapter} = kit.bench || {};
+  const link = (label, href) => h("a", {href, rel:"noopener noreferrer", target:"_blank"}, label);
+  const status = kit.source === "installer" ? "Hiwonder check recorded by installer." :
+    kit.source === "controller" ? "Hiwonder check reported by controller." :
+    kit.arm === "fault" ? "Controller fault. Pause and follow Hiwonder’s service instructions." :
+    kit.arm === "sim" ? "Simulator connected. No physical check recorded." :
+    kit.arm === "offline" ? "Waiting for a live NexArm connection." :
+    stage === "busy" ? "The bench is in use. Waiting for it to be free." :
+    adapter ? "Waiting for the current Hiwonder result from the installed adapter." :
+    "Controller connected. Hiwonder check pending.";
+  if (prompt && form.dataset.prompt !== prompt) {
+    form.dataset.prompt = prompt;
+    form.open = false;
+    const result = h("input", {maxlength:240, autocomplete:"off", placeholder:"What did the manufacturer check show?"});
+    const submit = () => call("hardware.hiwonder", {
+      id:kit.id, prompt, result:result.value.trim(), passed:true, resolved:!!stopped
+    });
+    put(form, h("summary", {}, "Record a Hiwonder check"),
+      h("p.small", {}, "Use this only after completing Hiwonder’s procedure and verifying movement. The note stays on this computer."),
+      h("label", {}, "Hiwonder result or service record", result),
+      button(stopped ? "I verified movement and resolved the stop" : "I verified the Hiwonder check", submit));
+  }
+  return h("div.stack.tight", {},
+    h("strong", {role:"status"}, status),
+    stopped && !kit.verified && h("p.small", {}, "Earlier lift experiment stopped. ",
+      height && "Controller height " + height.actual + " mm · Target " + height.target + " mm. ",
+      "Check the discrepancy before running a job. No experimental correction applied."),
+    !kit.verified && h("p.small", {}, "Use Hiwonder’s software for arm setup. Live positions alone cannot confirm calibration. Keep one controller connected at a time."),
+    h("p.small", {}, link("Hiwonder setup guide", "https://wiki.hiwonder.com/projects/NexArm/en/esp32-version/docs/1_Getting_Started_NexArm.html"),
+      " · ", link("NexArm PC software", "https://drive.google.com/drive/folders/1P7NKTjMPhBCG6COqJYFpmO8moWevGSiS?usp=sharing"),
+      " · ", link("View NexArm bench", "http://127.0.0.1:8737/")),
+    prompt && !kit.active && !kit.verified && form);
+}
+
+// Only the separate diagnostic profile displays the experimental controls.
 function armProgress(kit) {
-  const {stage, outside, step, approach} = kit.bench || {};
+  const {stage, outside, step, approach, lift} = kit.bench || {};
   const missing = kit.views.filter(k => !kit.aligned.includes(k));
   const planned = approach?.state === "planned";
   const delta = approach?.change || {};
@@ -21,14 +87,23 @@ function armProgress(kit) {
     busy: "The bench is busy. Waiting for a settled reading.",
     fault: "The controller reported a motion fault. Leave the arm stopped.",
     failed: "The bench stopped its check. No motion will be repeated.",
+    stopped: "Arm check stopped" + progress + ". No return or retry.",
     incomplete: "The calibration result is incomplete or expired.",
     unknown: "Waiting for a complete position and calibration reading.",
-    verified: "Raised lift verified. The correction is inactive.",
-    enabled: "Raised lift verified for one run. This does not measure tabletop accuracy.",
+    verified: kit.movement && kit.motion?.state !== "reviewed" ?
+      "The bench finished its check. Station still needs the movement evidence." :
+      "Raised lift verified. The correction is inactive.",
+    enabled: kit.movement && !kit.verified ?
+      "The bench enabled a correction. Station has not verified this check." :
+      "Raised lift verified for one run. This does not measure tabletop accuracy.",
     trial: "A bench run is in progress."
   };
   return h("div.stack.tight", {},
-    h("p", {role:"status"}, notes[stage] || "Waiting for fresh NexArm readings."),
+    h("p", {role:"status"}, stage === "review" && lift ? "Stop the check. The lift cannot pass calibration." :
+      notes[stage] || "Waiting for fresh NexArm readings."),
+    lift && h("p", {}, "Lift target " + lift.target + " mm · Reported " + lift.actual + " mm · " +
+      Math.abs(lift.target - lift.actual) + " mm " + (lift.actual < lift.target ? "short" : "high") +
+      ". The bench can correct at most " + lift.limit + " mm."),
     stage === "position" && approach && h("div.stack.tight", {},
       h("strong", {}, "Automatic positioning · On hold"),
       planned ? h("p", {}, "Planned change · " + [
@@ -37,7 +112,11 @@ function armProgress(kit) {
         delta.pitch && ("level wrist by " + Math.abs(delta.pitch) + "°")
       ].filter(Boolean).join(" · ")) : h("p", {}, "Outside the range for a short, raised approach."),
       missing.length > 0 && h("p.small", {}, "Views still unconfirmed · " + missing.map(k => labels[k]).join(", ")),
-      h("p.small", {}, "This connection can read the arm. The controller cannot run an automatic approach through it.")),
+      h("p.small", {}, kit.bench.measurement === "missing" ?
+        "The cameras can check framing. There’s no matching calibration to measure gripper travel in millimeters and degrees." :
+        kit.bench.measurement === "configured" ?
+          "A distance calibration is on file. The bench still needs fresh measurements and a clear workspace." :
+          "The bench needs an independent distance and angle measurement before automatic positioning.")),
     (outside || []).map(({axis, actual, target, tolerance}) => {
       const unit = "xyz".includes(axis) ? " mm" : "°";
       const name = {pitch:"Pitch", roll:"Roll", claw:"Gripper"}[axis] || axis.toUpperCase();
@@ -58,10 +137,27 @@ screen("hardware", {
     put(root, h("div.stage", {}, words, view.el));
     let last, lensOpen = false, busy = false, autoKey;
     const reviewer = h("input", { "aria-label": "Approved by", maxlength: 80, placeholder: "Your name", autocomplete: "off" });
+    const makerForm = h("details", {});
     async function picture(role) {
       const photo = await ctx.eyes.still(role, { wide: 1280 });
       if (!photo.ok) throw Object.assign(new Error("Check the live camera and try again."), { told: true });
       return photo.canvas.toDataURL("image/jpeg", 0.93).split(",")[1];
+    }
+    async function probe(kit) {
+      const id = kit.id;
+      const {token} = await call("hardware.probe", {id});
+      async function sample() {
+        if (!root.isConnected || ctx.state.hardware?.id !== id) throw new Error();
+        const batch = await ctx.eyes.stills(kit.views, {wide:1280, quality:.93});
+        if (!batch.every(p => p.ok) || batch.spread > 500) throw new Error();
+        return Object.fromEntries(batch.map(p => [p.camera, {
+          at:p.at, jpeg:p.canvas.toDataURL("image/jpeg", .93).split(",")[1]
+        }]));
+      }
+      const first = await sample();
+      // The bench reads idle feedback every two seconds.
+      await new Promise(resolve => setTimeout(resolve, 2100));
+      return call("hardware.probe", {id, token, sets:[first, await sample()]});
     }
     async function checkViews(kit) {
       if (busy) return;
@@ -74,17 +170,19 @@ screen("hardware", {
       busy = true;
       const issues = [];
       try {
-        for (const role of kit.views) {
+        // Fixed views anchor the wrist comparison, regardless of assignment order.
+        const order = kit.wristRecovery ? [...kit.views.filter(k => !isWrist(k)), ...kit.views.filter(isWrist)] : kit.views;
+        for (const role of order) {
           if (!root.isConnected || kit.id !== ctx.state.hardware?.id) return;
           feedback.textContent = "Checking " + labels[role].toLowerCase() + "…";
           try {
             const save = !kit.saved.includes(role);
-            const first = save ? await picture(role) : undefined;
+            const first = save || (kit.wristRecovery && isWrist(role)) ? await picture(role) : undefined;
             const jpeg = await picture(role);
             const result = await call("hardware.align", { id: kit.id, method: "scene", role, save, first, jpeg, by: save ? by : undefined });
             if (!result.matched) issues.push(labels[role] + " does not match its approved view.");
           } catch (error) {
-            if (kit.driver === "nexarm" && ["robot","wrist2"].includes(role)
+            if (isWrist(role)
                 && error.told && error.message.startsWith("Cannot match enough detail")) {
               issues.push(labels[role] + " · Too little matching detail. Lighting, background and wrist angle can all affect this view.");
             } else {
@@ -92,15 +190,23 @@ screen("hardware", {
             }
           }
         }
+        if (!issues.length && kit.movement === "diagnostic" &&
+            ["start","position","verified","enabled"].includes(kit.bench?.stage)) {
+          feedback.textContent = "Comparing two live readings with the cameras…";
+          try { await probe(kit); }
+          catch (error) { issues.push(error.told ? error.message : "Could not sample the three views together."); }
+        }
       } finally {
         busy = false;
         last = null;
         const latest = (await ctx.refresh()).hardware;
         feedback.textContent = issues.join(" ") || (latest && kit.views.every(k => latest.aligned.includes(k))
-          ? "All " + kit.views.length + " camera views matched." : "Check the cameras and try again.");
+          ? (Object.keys(latest.corrections || {}).length ? "Wrist framing recalibrated for this position. Approved views are unchanged."
+            : "All " + kit.views.length + " camera views matched.") : "Check the cameras and try again.");
       }
     }
     const lens = h("details", {ontoggle: () => { lensOpen = lens.open; }});
+    const list = h("details", {});
     function update(state) {
       const kit = state.hardware;
       if (!kit) { put(words, headline("No setup assigned"), button("Back to Station", () => go(""))); return; }
@@ -110,16 +216,19 @@ screen("hardware", {
       const { id, arm, verified, active } = kit;
       const grid = kit.alignment === "grid";
       const saving = kit.views.some(k => !kit.saved.includes(k));
-      const wrist = kit.views.some(k => k === "robot" || k === "wrist2");
-      // Check only saved references. Never save new ones, overwrite a mismatch, or retry on a timer.
-      if (kit.driver === "nexarm" && !grid && !active && !busy && !saving) {
-        const key = JSON.stringify([id, kit.views, verified, kit.bench?.stage === "start"]);
-        if (kit.missing.length || ["ready","review"].includes(kit.bench?.stage)) autoKey = undefined;
-        else if (key !== autoKey && !["ready","review","busy","trial"].includes(kit.bench?.stage)) {
+      const wrist = kit.views.some(isWrist);
+      // A controller update, reconnection or pose change can trigger one fresh comparison.
+      // Never rewrite the reference, repeat on a timer or move the robot.
+      if ((kit.driver === "nexarm" || kit.wristRecovery) && !grid && !active && !busy && !saving) {
+        const stage = kit.bench?.stage;
+        const ready = kit.driver === "nexarm" ? ["manufacturer","start","position","verified","enabled"].includes(stage) : arm === "online";
+        const key = JSON.stringify([id, kit.views, verified, stage, kit.viewRevision]);
+        if (kit.missing.length || !ready) autoKey = undefined;
+        else if (key !== autoKey) {
           autoKey = key;
-          if (!kit.moved.length && kit.views.some(k => !kit.aligned.includes(k))) {
+          if (kit.views.some(k => !kit.aligned.includes(k))) {
             queueMicrotask(() => {
-              if (root.isConnected && ctx.state.hardware?.id === id && !busy) checkViews(kit);
+              if (root.isConnected && ctx.state.hardware?.id === id && autoKey === key && !busy) checkViews(kit);
             });
           }
         }
@@ -158,32 +267,51 @@ screen("hardware", {
       lens.open = lensOpen;
       put(info, kit.views.map(role => {
         const missing = kit.missing.includes(role), matched = kit.aligned.includes(role), saved = kit.saved.includes(role);
-        const status = missing ? "No picture" : matched ? "Aligned" : !saved ? "No reference" :
+        const adjusted = matched && kit.corrections?.[role];
+        const status = missing ? "No picture" : adjusted ? "Recalibrated" : matched ? "Aligned" : !saved ? "No reference" :
           kit.moved.includes(role) ? "Check position" : "Ready to compare";
         const actual = state.cameras.find(c => c.role === role)?.label;
         const expected = kit.models?.[role];
         return h("div.line", {}, h("div", {}, h("strong", {}, labels[role]),
           expected && h("div.small", {}, "Expected " + expected),
-          actual && !missing && h("div.small", {}, "Connected " + actual)), h("span.small", {}, status),
+          actual && !missing && h("div.small", {}, "Connected " + actual),
+          adjusted && h("div.small", {}, "Image correction · " + [
+            adjusted.x && (Math.abs(adjusted.x) + " px " + (adjusted.x > 0 ? "right" : "left")),
+            adjusted.y && (Math.abs(adjusted.y) + " px " + (adjusted.y > 0 ? "down" : "up")),
+            adjusted.overlap + "% overlap"
+          ].filter(Boolean).join(" · "))), h("span.small", {}, status),
           grid && !active && !missing && quiet(!saved ? "Save approved view" : "Check view", () => align(role)));
       }));
+      if (kit.packing?.length) {
+        const supply = {bring: "Bring", site: "On site", confirm: "Confirm before visit"};
+        put(list, h("summary", {}, "Computer, software and accessories"),
+          ...kit.packing.map(row => h("p.small", {}, h("strong", {}, supply[row.supply] + " · " + row.group),
+            " · " + row.qty + " × " + row.name)));
+      }
       put(words, headline(kit.name),
+        kit.localOS && kit.localOS !== kit.computerOS ? h("p", {}, "Check the computer. This setup calls for " + kit.computerOS + " and Station is running on " + kit.localOS + ".") : null,
+        kit.packing?.length ? list : null,
         h("p.small", {}, id + " · " + sources[kit.driver] + " · " + (kit.driver === "nexarm" && arm === "check" ? "Check pending" : messages[arm])),
         kit.driver === "i2rt" || kit.driver === "vendor" ? h("p.small", {}, "Use the robot software to write robot-status.json in this station’s folder.") : null,
         h("h2", {}, "1. Check the arm"),
-        kit.driver === "nexarm" ? armProgress(kit) : verified ? h("p", {}, "Manufacturer checks confirmed.") :
+        kit.calibration === "manufacturer" ? hiwonderGuide(kit, makerForm) :
+          kit.driver === "nexarm" ? armProgress(kit) : kit.movement ? null : verified ? h("p", {}, "Manufacturer checks confirmed.") :
           h("p", {}, "Use the maker’s software to check calibration, the reference pose and any cameras it controls. Only confirm after these checks pass."),
-        kit.driver !== "nexarm" && !active && !verified && button("I checked the arm and its cameras", () => call("hardware.verify", {id, confirmed: true}), {disabled: arm !== "online"}),
+        evidence(kit),
+        kit.driver !== "nexarm" && !kit.movement && !active && !verified && button("I checked the arm and its cameras", () => call("hardware.verify", {id, confirmed: true}), {disabled: arm !== "online"}),
         h("h2", {}, "2. Line up the cameras"),
         !active && grid && h("p.small", {}, "Print ", h("a", {href:"/target.svg", target:"_blank", rel:"noopener"}, "this grid"),
           ". Fix it in the same marked spot for each view. Keep the wrist in its reference pose. Save each approved view once, then check it again. Only grid positions are saved."),
         !active && !grid && h("p.small", {}, saving
           ? "Check each live picture against the installation plan. Save only the views you approve. Station compares two pictures and keeps the reference details on this computer."
-          : kit.driver === "nexarm" ? (kit.bench?.stage === "position"
+          : kit.driver === "nexarm" || kit.wristRecovery ? (kit.bench?.stage === "position"
               ? "Station will check the saved views again automatically when the arm is back in its starting range."
               : "Station automatically compares the live cameras with their saved views.")
           : "Station compares each live picture with its approved view. If a camera moved, put it back and check again.",
-          wrist && (saving || kit.driver !== "nexarm") && " Keep the wrist in its reference pose."),
+          wrist && (saving || (!kit.wristRecovery && kit.driver !== "nexarm")) && " Keep the wrist in its reference pose."),
+        !active && !grid && !saving && kit.wristRecovery && h("p.small", {},
+          arm === "offline" ? "Waiting for robot status before checking for wrist camera shifts." :
+          "Station checks fixed views first, then compensates for a steady wrist image shift. This only changes the camera comparison."),
         info,
         !active && !grid && saving && h("label", {}, "Approved by", reviewer),
         !active && !grid && button(saving ? "Save and check views" : "Check all views", () => checkViews(kit),

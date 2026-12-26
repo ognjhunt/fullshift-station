@@ -11,40 +11,118 @@ import sys
 import time
 from pathlib import Path
 
-from . import api, nexarm_position, nexarm_status
+from . import api, hiwonder, movement, nexarm_evidence, nexarm_position, nexarm_status, optical_feed
 from .api import offer, part_of_state
 from .files import Trouble, lock, now, read_json, write_json
 
 ROLES = {"above", "side", "robot", "opposite", "front", "wrist2", "main"}
 DRIVERS = {"nexarm", "anvil", "i2rt", "vendor"}
 LIFETIME = 30 * 60
+WRISTS = {"robot", "wrist2"}
+
+
+def recovery_enabled(p):
+    # Original private trial installed before the per-profile choice was available.
+    legacy = p["driver"] == "nexarm" and set(p["views"]) == set(nexarm_position.ROLES)
+    return p["alignment"] == "scene" and p.get("wristRecovery", legacy)
+
+
+def forget_wrist(pos, role=None):
+    for key in list(pos.get("offsets", {})):
+        if role is None or role == key:
+            del pos["offsets"][key]
+            pos["checked"].pop(key, None)
+
+
+def wrist_reading(station, profile):
+    """Pose where available. Other adapters can attest only their own readiness."""
+    try:
+        driver = profile["driver"]
+        if driver != "nexarm":
+            return driver if reading(station, driver) == "online" else None
+        data = local(8737, "/api/status")
+        if profile.get("calibration") == "manufacturer":
+            connection, _ = feedback(data)
+            if hiwonder.idle(data) and connection and connection == station.memory.get("motion_connection"):
+                return hiwonder.pose(data)
+            return None
+        if nexarm_status.inspect(data)[1].get("stage") in ("position", "start", "verified", "enabled"):
+            return data["arm"]["pose"]
+    except (OSError, TypeError, ValueError, AttributeError, http.client.HTTPException):
+        pass
+    return None
+
+
+def valid_packing(rows):
+    # An informational list only. No commands, links or pricing fields.
+    return (isinstance(rows, list) and len(rows) <= 40 and all(
+        isinstance(row, dict) and set(row) == {"group", "name", "qty", "supply"}
+        and row["group"] in ("Computer", "Software", "Camera", "Accessory")
+        and row["supply"] in ("bring", "site", "confirm")
+        and type(row["qty"]) is int and 1 <= row["qty"] <= 99
+        and isinstance(row["name"], str) and 0 < len(row["name"]) <= 170
+        and row["name"].isprintable() for row in rows))
+
+
+def configuration(profile):
+    # Editing a travel checklist must not invalidate an unchanged physical installation.
+    return {k: v for k, v in profile.items() if k not in ("packing", "computerOS")} if profile else None
 
 
 def assign(station, value):
     if not os.environ.get("FULLSHIFT_MANAGED_JOB"):
         return
-    valid = (isinstance(value, dict) and set(value) - {"models", "alignment"} == {"id", "name", "driver", "views"}
+    # Migrate both pre-profile and cached experimental assignments. The old
+    # diagnostic can still be exercised in isolation, never as a Jobs result.
+    if isinstance(value, dict) and value.get("driver") == "nexarm" and value.get("movement") in (None, "bench"):
+        value = dict(value)
+        value.pop("movement", None)
+        value.setdefault("calibration", "manufacturer")
+    valid = (isinstance(value, dict) and valid_packing(value.get("packing", []))
+             and value.get("computerOS", "Other") in ("Linux", "macOS", "Windows", "Other")
+             and set(value) - {"computerOS", "packing", "models", "alignment", "wristRecovery", "movement", "calibration"} == {"id", "name", "driver", "views"}
              and re.fullmatch("HW-[A-F0-9]{12}", str(value.get("id")))
              and isinstance(value["name"], str) and 1 <= len(value["name"]) <= 80
              and value.get("alignment", "scene") in ("scene", "grid")
              and isinstance(value["driver"], str) and value["driver"] in DRIVERS
+             and ("calibration" not in value or
+                  (value["calibration"] == "manufacturer" and value["driver"] == "nexarm" and "movement" not in value))
+             and ("movement" not in value or
+                  (value["movement"] == "diagnostic" and value["driver"] == "nexarm") or
+                  (value["movement"] == "instrument" and value["driver"] != "nexarm"))
              and isinstance(value["views"], list) and 1 <= len(value["views"]) <= 4
              and all(isinstance(k, str) and k in ROLES for k in value["views"])
              and len(set(value["views"])) == len(value["views"])
              and ("main" not in value["views"] or len(value["views"]) == 1)
              and set(value["views"]) - {"robot", "wrist2"}
+             and type(value.get("wristRecovery", False)) is bool
+             and (not value.get("wristRecovery") or (value.get("alignment", "scene") == "scene"
+                  and set(value["views"]) & WRISTS))
              and isinstance(value.get("models", {}), dict)
              and all(k in value["views"] and isinstance(v, str) and 0 < len(v) <= 80
                      for k, v in value.get("models", {}).items()))
     profile = {"alignment": "scene", **value} if valid else None
     if station.facts.get("equipment") != profile:
         with station.edit() as facts:
+            previous = dict(facts.get("equipment") or {})
+            # Upgrading the status reader alone leaves the approved installation intact.
+            if previous.get("driver") == "nexarm" and previous.get("movement") in (None, "bench"):
+                previous.pop("movement", None)
+                previous.setdefault("calibration", "manufacturer")
             if profile:
                 facts["equipment"] = profile
             else:
                 facts.pop("equipment", None)
-            facts["photos_since"] = datetime.now().astimezone().isoformat()
+            if configuration(previous) != configuration(profile):
+                facts["photos_since"] = datetime.now().astimezone().isoformat()
+    if profile and configuration(station.memory.get("kit")) == configuration(profile):
+        station.memory["kit"] = profile
+        return
     if station.memory.get("kit") != profile:
+        clear_motion(station.memory)
+        hiwonder.forget(station.memory)
+        station.memory.pop("maker_adapter", None)
+        station.memory.pop("maker_after", None)
         for key in ("nexarm", "nexarm_trial", "nexarm_sample", "awaiting_start"):
             station.memory.pop(key, None)
         station.memory.update(kit=profile, arm_status="offline", commissioning={})
@@ -64,15 +142,145 @@ def local(port, path):
         client.close()
 
 
+def clear_motion(mem):
+    for name in ("motion", "probe", "probe_start", "motion_connection", "motion_cache", "measured_at", "feedback_clock",
+                 "confirmed", "nexarm_trial", "nexarm_sample"):
+        mem.pop(name, None)
+
+
+def feedback(data):
+    # Only the bench generates these identifiers. Never use an owner gesture key.
+    source = data.get("feedback") or {}
+    stamp, measured = data.get("stamp"), source.get("measured")
+    connection = source.get("connection")
+    age = (data.get("arm") or {}).get("feedback_age_s")
+    # macOS Python 3.9 can use a process-relative monotonic clock. Subtract
+    # only timestamps supplied by the same process, never two clock origins.
+    if (isinstance(connection, str) and re.fullmatch("[0-9a-f]{32}", connection)
+            and movement.valid(measured) and movement.valid(stamp) and 0 <= stamp-measured < 3
+            and movement.valid(age) and 0 <= age < 3 and abs(age-(stamp-measured)) < .005):
+        return connection, measured
+    return None, None
+
+
+def observe_bench(station, data, detail, arm):
+    mem = station.memory
+    connection, measured = feedback(data)
+    stage = detail.get("stage")
+    if connection != mem.get("motion_connection"):
+        clear_motion(mem)
+        mem.update(commissioning={}, motion_connection=connection, view_revision=mem.get("view_revision", 0)+1)
+    clock = mem.get("feedback_clock")
+    elapsed = time.monotonic()
+    if (not connection or arm in ("offline", "fault") or measured < mem.get("measured_at", -1)
+            or (clock and (data["stamp"] <= clock[0]
+                           or abs((data["stamp"]-clock[0]) - (elapsed-clock[1])) > 2))):
+        clear_motion(mem)
+        return arm if arm in ("offline", "fault") else "check"
+    mem["feedback_clock"] = (data["stamp"], elapsed)
+    mem["measured_at"] = measured
+    probe = mem.get("probe")
+    if probe and (stage != probe["stage"] or not nexarm_position.same(probe["pose"], data["arm"]["pose"])):
+        mem.pop("probe", None)
+    if stage == "stopped" or detail.get("lift"):
+        # Never treat a stopped review as a driver fault or a verified calibration.
+        clear_motion(mem)
+        mem.update(motion_connection=connection, measured_at=measured,
+                   feedback_clock=(data["stamp"], elapsed), commissioning={},
+                   motion=dict(state="held", checked=0, total=nexarm_status.STEPS,
+                               reason="lift" if detail.get("lift") else "stopped"))
+        return "check"
+    if stage == "trial":
+        # An enabled calibration belongs to exactly one run on the same connection.
+        trial = data.get("trial") or {}
+        if (arm == "online" and mem.get("nexarm_sample") and
+                trial.get("calibration_sample") == mem["nexarm_sample"] and
+                (mem.get("motion") or {}).get("state") == "reviewed"):
+            return arm
+        mem.pop("motion", None)
+        return "check"
+    if set(mem["kit"]["views"]) != set(nexarm_evidence.ROLES):
+        mem["motion"] = dict(state="held", checked=0, total=nexarm_status.STEPS, reason="views")
+        return "check"
+    mem.pop("motion", None)
+    # This can require a full local replay the first time Station sees an enabled check.
+    # Bind the result to the same live controller AFTER reading the files and analysing images.
+    stamp = data["stamp"]
+    kit = mem["kit"]
+    proof = nexarm_evidence.progress(data, detail, mem.setdefault("motion_cache", {}))
+    if proof["state"] in ("reviewed", "checking"):
+        live = local(8737, "/api/status")
+        link, last = feedback(live)
+        _, latest = nexarm_status.inspect(live)
+        if (link != connection or mem.get("motion_connection") != connection or kit != mem.get("kit")
+                or last < measured or live["stamp"] <= stamp or latest.get("stage") != stage
+                or live.get("station_check") != data.get("station_check")
+                or not nexarm_position.same(live["arm"]["pose"], data["arm"]["pose"])
+                or not nexarm_status.current_check(live["station_check"])):
+            clear_motion(mem)
+            mem["commissioning"] = {}
+            return "check"
+        mem["feedback_clock"] = (live["stamp"], time.monotonic())
+        mem["measured_at"] = last
+    mem["motion"] = proof
+    # Verified and applied are separate on this bench. Never imply approval to apply it.
+    if stage == "verified" or (arm == "online" and proof["state"] != "reviewed"):
+        return "check"
+    return arm
+
+
+def observe_instrument(station, profile, data):
+    mem = station.memory
+    mem.pop("motion", None)
+    try:
+        plan = read_json(station.home / "motion-plan.json")
+        record = data["movement"]
+        if not data.get("connection") or data["connection"] != record.get("connection"):
+            return "check"
+        proof = movement.verify_series(plan, record, setup=profile["id"], driver=profile["driver"], now=time.time())
+        mem["motion"] = proof
+        return "online" if proof["state"] == "measured" else "check"
+    except (ValueError, OSError, KeyError, TypeError, AttributeError, OverflowError, IndexError):
+        return "check"
+
+
 def reading(station, driver):
     """Keep bench keys, task text and images outside Station and the paired receiver."""
     if driver == "nexarm":
         data = local(8737, "/api/status")
-        arm, detail = nexarm_status.inspect(data)
         mem = station.memory
+        if mem["kit"].get("calibration") == "manufacturer":
+            connection, measured = feedback(data)
+            arm, detail = hiwonder.observe(station, data, connection, measured)
+            if connection != mem.get("motion_connection"):
+                forget_wrist(mem.get("commissioning") or {})
+            mem["motion_connection"] = connection
+            pos = mem.get("commissioning") or {}
+            if pos.get("offsets") and not pos.get("active") and (
+                    detail.get("stage") != "manufacturer" or any(
+                        not nexarm_position.same(v["pose"], data["arm"]["pose"]) for v in pos["offsets"].values())):
+                forget_wrist(pos)
+                mem["view_revision"] = mem.get("view_revision", 0) + 1
+            mem["nexarm"] = detail
+            return arm
+        arm, detail = nexarm_status.inspect(data)
+        pos = mem.get("commissioning") or {}
+        if pos.get("offsets") and not pos.get("active") and (
+                detail.get("stage") not in ("position", "start", "verified", "enabled")
+                or any(not nexarm_position.same(v["pose"], data["arm"]["pose"])
+                       for v in pos["offsets"].values())):
+            forget_wrist(pos)
+            mem["view_revision"] = mem.get("view_revision", 0) + 1
         if detail.get("stage") == "position" and set(mem["kit"]["views"]) == set(nexarm_position.ROLES):
             # Preview is pure. An ordinary status request must never reserve an arm or dispatch motion.
             detail["approach"] = nexarm_position.preview(data["arm"]["pose"])
+            if mem["kit"].get("movement") == "diagnostic" and detail["approach"]["state"] == "planned":
+                native = Path(os.environ.get("FULLSHIFT_BENCH_CHECKS", Path.home()/".local/share/nexarm/checks"))
+                try:
+                    optical_feed.read_profile(native.parent / "optical-profile.json", mem["kit"]["id"])
+                    detail["measurement"] = "configured"
+                except nexarm_position.Hold:
+                    detail["measurement"] = "missing"
         if detail.get("stage") == "trial":
             # A one-run profile is consumed by Go. Never qualify another trial from an earlier run.
             trial_id = (data.get("trial") or {}).get("id")
@@ -89,7 +297,10 @@ def reading(station, driver):
             mem["awaiting_start"] = True
         if detail.get("stage") in ("start", "verified", "enabled") and mem.pop("awaiting_start", False):
             mem["commissioning"] = {}
-        if detail.get("stage") in ("verified", "enabled"):
+        if mem["kit"].get("movement") == "diagnostic":
+            arm = observe_bench(station, data, detail, arm)
+        if detail.get("stage") in ("verified", "enabled") and (
+                mem["kit"].get("movement") != "diagnostic" or (mem.get("motion") or {}).get("state") == "reviewed"):
             sample = (data.get("station_check") or data.get("check"))["sample"]
             if sample != mem.get("nexarm_sample"):
                 mem["nexarm_sample"] = sample
@@ -97,6 +308,8 @@ def reading(station, driver):
                 mem["commissioning"] = {}
         mem["nexarm"] = detail
         return arm
+    profile = station.memory["kit"]
+    measured = profile.get("movement") == "instrument"
     if driver == "anvil":
         status = local(8026, "/api/v1/robot")
         if status.get("sim") is True:
@@ -106,7 +319,8 @@ def reading(station, driver):
             return "fault"
         if status.get("sim") is not False or status.get("phase") != "up":
             return "offline"
-        return "online" if status.get("homed") is True else "check"
+        if not measured or status.get("homed") is not True:
+            return "online" if status.get("homed") is True else "check"
     data = read_json(station.home / "robot-status.json") or {}
     if (data.get("driver") != driver or data.get("id") != station.memory["kit"]["id"]
             or not 0 <= time.time() - data.get("at", 0) <= 30):
@@ -117,21 +331,33 @@ def reading(station, driver):
         return "fault"
     if data.get("connected") is not True:
         return "offline"
-    return "online" if data.get("calibrated") is True and data.get("fault") is False and data.get("sim") is False else "check"
+    if data.get("calibrated") is not True or data.get("fault") is not False or data.get("sim") is not False:
+        return "check"
+    return observe_instrument(station, profile, data) if measured else "online"
 
 
 def poll(station):
     p = station.memory.get("kit")
     if not p:
         return
+    if p.get("movement") == "instrument":
+        station.memory.pop("motion", None)
     try:
         arm = reading(station, p["driver"])
-    except (ValueError, OSError, TypeError, AttributeError, OverflowError, http.client.HTTPException):
+    except (ValueError, OSError, TypeError, KeyError, AttributeError, OverflowError, http.client.HTTPException):
         arm = "offline"
     if p != station.memory.get("kit"):
         return
+    if arm in ("offline", "fault") and p.get("movement"):
+        clear_motion(station.memory)
+        station.memory["commissioning"] = {}
+    if p.get("calibration") == "manufacturer" and arm in ("offline", "fault", "sim"):
+        hiwonder.forget(station.memory)
+        station.memory.pop("motion_connection", None)
     if arm == "offline":
         station.memory.pop("nexarm", None)
+    if arm in ("offline","sim","fault") or (p["driver"] != "nexarm" and arm != "online"):
+        forget_wrist(station.memory.get("commissioning") or {})
     if arm != "online":
         station.memory.pop("confirmed", None)
     station.memory["arm_status"] = arm
@@ -149,7 +375,8 @@ def positions(station):
         station.memory.pop("confirmed", None)
         station.memory["commissioning"] = old
     if not active and now - old["at"] > LIFETIME:
-        old.update(checked={}, at=now)
+        forget_wrist(old)
+        old.update(checked={}, at=now, times={})
         station.memory.pop("confirmed", None)
     old["active"] = active
     return old
@@ -176,6 +403,8 @@ def state(station):
     missing = [r for r in p["views"] if absent or station.live.get(r) != "on" or r not in views]
     for role in missing:
         pos["checked"].pop(role, None)
+    if missing or not all(pos["checked"].get(k) for k in set(p["views"]) - WRISTS):
+        forget_wrist(pos)
     saved = reference(station)
     references = saved.get("features" if p["alignment"] == "scene" else "points", {})
     local_info = {}
@@ -183,11 +412,29 @@ def state(station):
         detail = station.memory.get("nexarm") if arm != "offline" else None
         local_info = {"bench": detail or {},
                       "jaws": pos.get("jaws") if pos["checked"].get("above") else None}
-        # Reflect a live, completed bench check without fabricating a human attestation.
-        verified = bool(detail and detail["stage"] in ("verified", "enabled", "trial") and arm == "online")
+        if p.get("calibration") == "manufacturer":
+            source = station.memory.get("maker_source") if arm == "online" else None
+            local_info["source"] = source
+            verified = source in ("controller", "installer")
+        else:
+            verified = bool(detail and detail["stage"] in ("verified", "enabled", "trial") and arm == "online")
     else:
         verified = bool(station.memory.get("confirmed")) and arm == "online"
+    if p.get("movement"):
+        proof = station.memory.get("motion") if arm not in ("offline", "fault") else None
+        local_info["motion"] = proof
+        if p["movement"] == "instrument":
+            verified = arm == "online" and (proof or {}).get("state") == "measured"
+        else:
+            verified = verified and (proof or {}).get("state") == "reviewed"
+            probe = station.memory.get("probe")
+            if probe and not missing and all(pos["checked"].get(k) for k in p["views"]) and time.monotonic()-probe["at"] < 90:
+                local_info["probe"] = probe["state"]
+    if p.get("computerOS") in ("Linux", "macOS", "Windows"):
+        local_info["localOS"] = {"linux": "Linux", "darwin": "macOS", "win32": "Windows"}.get(sys.platform, "Other")
     return {**p, **local_info, "arm": arm, "lens": {k:v["rms"] for k,v in saved.get("lens", {}).items()},
+            "wristRecovery": recovery_enabled(p), "viewRevision": station.memory.get("view_revision", 0),
+            "corrections": {k:v["correction"] for k,v in pos.get("offsets", {}).items() if pos["checked"].get(k)},
             "samples": {k:len(v["found"]) for k,v in pos.get("samples", {}).items()}, "verified": verified,
             "missing": missing, "aligned": [k for k,v in pos["checked"].items() if v and k in references],
             "moved": [k for k,v in pos["checked"].items() if not v],
@@ -201,6 +448,10 @@ def report(station):
         station.memory["confirmed"] = True
     if current:
         values = {k: current[k] for k in ("id", "arm", "verified", "missing", "aligned", "alignment")}
+        if current.get("source") and current["verified"]:
+            values["calibration"] = current["source"]
+        if current.get("motion"):
+            values["motion"] = {key:current["motion"][key] for key in ("state","checked","total")}
         if station.memory.get("cycle"):
             values["cycle"] = station.memory["cycle"]
         return values
@@ -219,7 +470,9 @@ def installation(station, body):
 def verify(station, body):
     p = installation(station, body)
     if p["driver"] == "nexarm":
-        raise Trouble("Station reads the calibration result directly from the NexArm bench.")
+        raise Trouble("Record the result from Hiwonder’s software in Hardware.")
+    if p.get("movement"):
+        raise Trouble("This setup needs a measured result from the installed controller and instrument.")
     poll(station)
     if p != station.memory.get("kit") or state(station)["arm"] != "online":
         raise Trouble("Check the robot in its own software first.")
@@ -227,6 +480,94 @@ def verify(station, body):
         raise Trouble("Confirm the manufacturer's checks first.")
     station.memory["confirmed"] = True
     station.note("Operator confirmed the manufacturer checks.", hardware=p["id"])
+
+
+@offer("hardware.hiwonder")
+def record_hiwonder(station, body):
+    """Record a technician's result for this controller session. No calibration command."""
+    p = installation(station, body)
+    if p.get("calibration") != "manufacturer" or p["driver"] != "nexarm":
+        raise Trouble("Open the assigned Hiwonder setup.")
+    note = body.get("result")
+    if not isinstance(note, str) or not 1 <= len(note.strip()) <= 240 or body.get("passed") is not True:
+        raise Trouble("Record the actual Hiwonder check and its result.")
+    poll(station)
+    mem = station.memory
+    details = mem.get("nexarm") or {}
+    if (installation(station, body) != p or mem.get("arm_status") != "check" or
+            details.get("stage") != "manufacturer" or not details.get("prompt") or
+            details["prompt"] != body.get("prompt") or details["prompt"] != mem.get("maker_prompt") or
+            mem.get("maker_adapter") or (details.get("stopped") and body.get("resolved") is not True)):
+        raise Trouble("The controller or check changed. Review the current Hiwonder result first.")
+    station.note("Installer recorded a Hiwonder check.", hardware=p["id"], result=note.strip(),
+                 reviewed_prior_stop=bool(details.get("stopped")))
+    mem["maker_record"] = details["prompt"]
+    poll(station)
+    if mem.get("maker_source") != "installer":
+        raise Trouble("The arm status changed. Check the controller before continuing.")
+
+
+@offer("hardware.probe")
+def probe(station, body):
+    """Two fresh observations bracketed by live readbacks. Never credited as a movement."""
+    p = installation(station, body)
+    mem = station.memory
+    views = set(p["views"])
+    pos = positions(station)
+    if (p.get("movement") != "diagnostic" or views != set(nexarm_evidence.ROLES)
+            or set(state(station)["aligned"]) != views):
+        raise Trouble("Check the assigned cameras first.")
+    wait = "Waiting for two fresh readings from the same stationary arm."
+    try:
+        report = local(8737, "/api/status")
+        stage = nexarm_status.inspect(report)[1].get("stage")
+        connection, measured = feedback(report)
+        if (not connection or connection != mem.get("motion_connection")
+                or stage not in ("start", "position", "verified", "enabled")):
+            raise Trouble(wait)
+        sample = report["arm"]["pose"]
+        if set(body) == {"id"}:
+            mem.pop("probe", None)
+            token = os.urandom(12).hex()
+            mem["probe_start"] = (token, connection, measured, sample, stage, pos, time.time())
+            return {"token": token}
+        first = mem.pop("probe_start", None)
+        if (not first or first[0] != body.get("token") or first[1] != connection
+                or measured <= first[2] or not nexarm_position.same(first[3], sample)
+                or first[4] != stage or first[5] is not pos or not 0 < time.time()-first[6] < 10):
+            raise Trouble(wait)
+        photos = []
+        last = first[6]*1000-5
+        sets = body["sets"]
+        if not isinstance(sets, list) or len(sets) != 2:
+            raise Trouble(wait)
+        for frames in sets:
+            if set(frames) != views:
+                raise Trouble(wait)
+            times = [v for f in frames.values() for v in f["at"]]
+            if (len(times) != 2*len(views) or not all(map(movement.valid, times)) or
+                    not last < min(times) <= max(times) <= time.time()*1000+5 or
+                    max(times)-min(times) > 500 or any(len(f["at"]) != 2 or f["at"][0] > f["at"][1]
+                                                       for f in frames.values())):
+                raise Trouble(wait)
+            last = max(times)
+            photos.append({k: v["jpeg"] for k, v in frames.items()})
+        value = nexarm_evidence.vision(photos)
+        check = local(8737, "/api/status")
+        if (feedback(check)[0] != connection or connection != mem.get("motion_connection")
+                or nexarm_status.inspect(check)[1].get("stage") != stage
+                or not nexarm_position.same(check["arm"]["pose"], sample)
+                or installation(station, body) != p or positions(station) is not pos
+                or set(state(station)["aligned"]) != views or mem.get("probe_start")):
+            raise Trouble(wait)
+        result = "steady" if nexarm_evidence.still(value) else "uncertain"
+        mem["probe"] = dict(state=result, at=time.monotonic(), pose=sample, stage=stage)
+        return {"state":result}
+    except Trouble:
+        raise
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, OSError,
+            http.client.HTTPException, subprocess.SubprocessError):
+        raise Trouble("Could not confirm a steady gripper in both camera samples.") from None
 
 
 def solve(data):
@@ -263,15 +604,33 @@ def align(station, body):
     if scene and prior is not None and body.get("save") is True:
         raise Trouble("This view already has a reference. Check it again.")
     # A failed check or a camera interruption must revoke any earlier match.
+    forget_wrist(pos, role if role in WRISTS else None)
     pos["checked"][role] = False
+    times = pos.setdefault("times", {})
+    times.pop(role, None)
     jaw = scene and p["driver"] == "nexarm" and role == "above"
     if jaw:
         pos.pop("jaws", None)
     token = object()
     attempts = pos.setdefault("attempts", {})
     attempts[role] = token
+    recover = recovery_enabled(p) and role in WRISTS and prior is not None and bool(body.get("first"))
+    fixed = set(p["views"]) - WRISTS
+    anchor_tokens = {k: attempts.get(k) for k in fixed}
+
+    def anchors():
+        return all(pos["checked"].get(k) and time.monotonic()-times.get(k, -60) < 30
+                   and attempts.get(k) is anchor_tokens[k] for k in fixed)
+
+    before = wrist_reading(station, p) if recover and anchors() else None
     found = solve({"method": p["alignment"], "jpeg": body.get("jpeg"),
-                   "first": body.get("first"), "prior": prior, "nexarm_above": jaw})
+                   "first": body.get("first"), "prior": prior, "nexarm_above": jaw,
+                   "wrist_recheck": before is not None})
+    correction = found.get("correction")
+    if correction:
+        after = wrist_reading(station, p)
+        if before is None or not (nexarm_position.same(before, after) if p["driver"] == "nexarm" else before == after):
+            raise Trouble("The arm reading changed during the camera check. Wait for a steady view.")
     with lock(station.home):
         if (installation(station, body) != p or positions(station) is not pos
                 or role in state(station)["missing"] or role not in pos["checked"]
@@ -290,7 +649,13 @@ def align(station, body):
             if not scene:
                 pos["checked"].pop(role, None)
                 return {"saved": True}
+        if correction:
+            if not recover or not anchors():
+                raise Trouble("The fixed views changed. Check the cameras together.")
+            pos.setdefault("offsets", {})[role] = {"pose": before, "correction": correction}
         pos["checked"][role] = found["ok"]
+        if found["ok"]:
+            times[role] = time.monotonic()
         if jaw and found["ok"] and found.get("jaws"):
             pos["jaws"] = found["jaws"]
         return {"saved": prior is None and found["ok"], "matched": found["ok"], "change": found["change"]}
