@@ -23,12 +23,12 @@ def packet(**changes):
     return SimpleNamespace(**{**base, **changes})
 
 
-def xarm(**changes):
+def xarm(*, age=0, **changes):
     data = dict(robot_axis=6, robot_type=6, data_size=500, state=2, mode=0, motor_enable_status=63,
                 error_code=0, warn_code=0, actual_joint_angle=[0]*7, tcp_offset=[0,-2,51,0,0,0],
                 tcp_payload=[.45,0,0,0], is_simulation_robot=False, _is_simulation_robot=0)
     return SimpleNamespace(connected=True, report_data=SimpleNamespace(**{**data, **changes}),
-                           _arm=SimpleNamespace(_report_type="rich", _last_report_time=time.monotonic()))
+                           _arm=SimpleNamespace(_report_type="rich", _last_report_time=time.monotonic()-age))
 
 
 class Installation(Bench):
@@ -117,13 +117,17 @@ class Installation(Bench):
 
     def test_xarm_and_old_reports(self):
         self.assign(driver="xarm6")
-        self.tick(xarm())
+        # On Windows two consecutive calls can share a clock tick. Model distinct sensor samples explicitly.
+        first = xarm(age=.4)
+        self.tick(first)
         self.assertTrue(self.check()["verified"])
-        self.tick(xarm(is_simulation_robot=True, _is_simulation_robot=1))
+        with self.assertRaisesRegex(ValueError, "Controller output stopped"):
+            self.tick(first)
+        self.tick(xarm(age=.2, is_simulation_robot=True, _is_simulation_robot=1))
         self.assertEqual(self.check()["arm"], "sim")
         self.tick(xarm(error_code=1))
         self.assertEqual(self.check()["arm"], "fault")
-        for arm in (xarm(data_size=245), xarm(robot_type=9), xarm(robot_axis=7), xarm(tcp_payload=[float("nan")]*4)):
+        for arm in (xarm(age=3), xarm(data_size=245), xarm(robot_type=9), xarm(robot_axis=7), xarm(tcp_payload=[float("nan")]*4)):
             with self.assertRaises(ValueError):
                 self.tick(arm)
             self.assertFalse(self.check()["verified"])
@@ -159,7 +163,7 @@ class Installation(Bench):
         for sim in (0,1):
             data[314] = sim
             report.update(bytes(data))
-            arm = xarm()
+            arm = xarm(age=.2 if not sim else 0)
             arm.report_data = report
             self.tick(arm)
             status = self.check()
