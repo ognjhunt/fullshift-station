@@ -7,6 +7,49 @@ const sources = { nexarm: "NexArm bench", anvil: "Anvil Web", i2rt: "I2RT report
 const messages = { offline: "No recent signal", check: "Check the manufacturer's software", fault: "Fault reported", sim: "Simulator", online: "Connected" };
 const isWrist = role => role === "robot" || role === "wrist2";
 
+function robotCheck(kit) {
+  if (kit.movement === "diagnostic") return null;
+  const info = kit.robotCheck, count = kit.armCount || 1;
+  const offline = {
+    nexarm: "No live NexArm reading. Check the bench connection and power.",
+    anvil: "Open Anvil Web on this computer and check the robot connection.",
+    i2rt: "No live YAM report. Check that the approved I2RT controller is running and reporting to this Station.",
+    vendor: "No live report. Check that the manufacturer's software is connected to this Station."
+  };
+  const next = {
+    passed: count > 1 ? "Both arms passed." : "Robot check passed.",
+    expired: "The controller report is too old. Restore live reporting and check again.",
+    wrong: "The report belongs to a different setup. Check the assigned controller.",
+    pending: "Waiting for the controller to answer this check.",
+    offline: offline[kit.driver], missing: offline[kit.driver],
+    changed: "The controller changed. Check again.",
+    fault: "Stop. Resolve the controller fault with the manufacturer before checking again.",
+    sim: "Simulator detected. A simulation cannot verify the installed robot.",
+    count: "Waiting for a separate result from each of the " + count + " assigned arms.",
+    home: "Anvil has not confirmed its home position. Follow the approved Anvil procedure.",
+    measurement: "Waiting for the required independent movement measurements.",
+    again: "No current result. Complete the maker’s check, then check again.",
+    manual: "Anvil reports home. Use its installation check to verify calibration.",
+    manufacturer: "Calibration unconfirmed. Follow the manufacturer’s check for this setup."
+  };
+  const reason = info?.reason;
+  return h("div.stack.tight", {},
+    !kit.active && button("Check robot", () => call("hardware.check", {id:kit.id})),
+    !kit.active && !info && h("p.small", {}, "Reads " + sources[kit.driver] + " for " + count +
+      (count === 1 ? " robot." : " arms.") + " No movement or changes to calibration."),
+    info && h("strong", {role:"status"}, next[reason] || "Waiting for the controller."),
+    info?.results?.length > 1 && h("p.small", {}, info.results.map((value,i) =>
+      "Arm " + (i+1) + (value ? " · reported calibrated" : " · check needed")).join(" / ")),
+    info && !kit.verified && kit.serviceStep && !["sim","fault"].includes(reason) &&
+      h("p.small", {}, "Setup instructions · " + kit.serviceStep),
+    info && kit.driver === "i2rt" && !kit.verified &&
+      h("a", {href:"https://doc.i2rt.com/products/yam", target:"_blank", rel:"noopener noreferrer"}, "I2RT YAM guide"),
+    info && kit.driver === "anvil" && !kit.verified &&
+      h("a", {href:"https://docs.anvil.bot/", target:"_blank", rel:"noopener noreferrer"}, "Anvil guide"),
+    reason === "manual" && !kit.active && !kit.verified && kit.arm === "online" &&
+      button("I verified the Anvil check", () => call("hardware.verify", {id:kit.id, confirmed:true})));
+}
+
 function evidence(kit) {
   if (!kit.movement) return null;
   const proof = kit.motion;
@@ -292,13 +335,11 @@ screen("hardware", {
         kit.localOS && kit.localOS !== kit.computerOS ? h("p", {}, "Check the computer. This setup calls for " + kit.computerOS + " and Station is running on " + kit.localOS + ".") : null,
         kit.packing?.length ? list : null,
         h("p.small", {}, id + " · " + sources[kit.driver] + " · " + (kit.driver === "nexarm" && arm === "check" ? "Check pending" : messages[arm])),
-        kit.driver === "i2rt" || kit.driver === "vendor" ? h("p.small", {}, "Use the robot software to write robot-status.json in this station’s folder.") : null,
         h("h2", {}, "1. Check the arm"),
+        robotCheck(kit),
         kit.calibration === "manufacturer" ? hiwonderGuide(kit, makerForm) :
-          kit.driver === "nexarm" ? armProgress(kit) : kit.movement ? null : verified ? h("p", {}, "Manufacturer checks confirmed.") :
-          h("p", {}, "Use the maker’s software to check calibration, the reference pose and any cameras it controls. Only confirm after these checks pass."),
+          kit.driver === "nexarm" ? armProgress(kit) : kit.movement ? null : verified && !kit.robotCheck ? h("p", {}, "Manufacturer checks confirmed.") : null,
         evidence(kit),
-        kit.driver !== "nexarm" && !kit.movement && !active && !verified && button("I checked the arm and its cameras", () => call("hardware.verify", {id, confirmed: true}), {disabled: arm !== "online"}),
         h("h2", {}, "2. Line up the cameras"),
         !active && grid && h("p.small", {}, "Print ", h("a", {href:"/target.svg", target:"_blank", rel:"noopener"}, "this grid"),
           ". Fix it in the same marked spot for each view. Keep the wrist in its reference pose. Save each approved view once, then check it again. Only grid positions are saved."),

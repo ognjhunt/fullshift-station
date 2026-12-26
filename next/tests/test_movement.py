@@ -184,6 +184,7 @@ class BenchFeedback(Bench):
                 patch.object(evidence,"vision",return_value=pair) as read:
             def check(reconnect=False):
                 body=self.do("hardware.probe", id=self.kit["id"])
+                time.sleep(.04)  # synthetic frames must be strictly newer than the probe
                 when=time.time()*1000
                 sets=[{k:dict(jpeg="demo",at=[when+i,when+i+.3]) for k in self.kit["views"]} for i in (0,1)]
                 self.row["feedback"]["measured"] += .05

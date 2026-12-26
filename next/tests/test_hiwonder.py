@@ -24,7 +24,8 @@ class Manufacturer(Bench):
                         station_check=dict(phase="idle",reserved=False),feedback=dict(connection="c"*32))
         def read(port,path):
             self.assertEqual((port,path),(8737,"/api/status"))
-            self.row["stamp"] = time.monotonic()
+            # A distinct sample for each reply even on older Windows clocks.
+            self.row["stamp"] = time.perf_counter()
             self.row["feedback"]["measured"] = self.row["stamp"]-.2
             return self.row
         server = patch.object(hardware,"local",side_effect=read)
@@ -122,6 +123,7 @@ class Manufacturer(Bench):
         self.assertTrue(self.publish(checked_at=old)["verified"])
         self.row["station_check"] = dict(phase="failed",sample="changed",reserved=False)
         self.assertFalse(self.publish(checked_at=old)["verified"])
+        time.sleep(.04)  # the new check must be strictly after the stop, including on coarse clocks
         self.assertTrue(self.publish()["verified"])
 
     def test_fault_disconnect_changed_assignment_or_trial_revokes_local_record(self):

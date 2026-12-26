@@ -331,18 +331,18 @@ class Hardware(Bench):
             self.assertEqual(hardware.report(self.station)["arm"], "fault")
 
     def test_vendor_reports_expire_and_cannot_cross_setups(self):
-        p = dict(self.kit,driver="i2rt")
+        p = dict(self.kit,driver="i2rt",armCount=2)
         hardware.assign(self.station,p)
         a,b = Mock(), Mock()
         a.get_joint_pos.return_value = b.get_joint_pos.return_value = [0.0]*6
-        vendor_report.i2rt(self.station.home,p,[a,b],calibrated=True,fault=False,simulated=False)
+        vendor_report.i2rt(self.station.home,p,[a,b],calibrated=[True,True],fault=False,simulated=False)
         self.assertEqual(hardware.report(self.station)["arm"], "online")
         b.get_joint_pos.assert_called_once_with()
         path = self.station.home / "robot-status.json"
         write_json(path,{**read_json(path),"at":time.time()-40})
         self.assertEqual(hardware.report(self.station)["arm"],"offline")
         b.get_joint_pos.side_effect = OSError()
-        vendor_report.i2rt(self.station.home,p,[a,b],calibrated=True,fault=False,simulated=False)
+        vendor_report.i2rt(self.station.home,p,[a,b],calibrated=[True,True],fault=False,simulated=False)
         self.assertEqual(hardware.report(self.station)["arm"],"offline")
         vendor_report.publish(self.station.home,dict(p,id="HW-000000000000"),connected=True,calibrated=True,fault=False)
         self.assertEqual(hardware.report(self.station)["arm"],"offline")
