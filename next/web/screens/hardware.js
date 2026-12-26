@@ -56,10 +56,9 @@ function robotCheck(kit) {
   };
   const reason = info?.reason;
   return h("div.stack.tight", {},
-    !kit.active && button("Check robot", () => call("hardware.check", {id:kit.id})),
-    !kit.active && !info && h("p.small", {}, "Reads " + sources[kit.driver] + " for " + count +
-      (count === 1 ? " robot." : " arms.") + " No movement or changes to calibration."),
-    info && !(kit.driver === "nexarm" && reason === "manufacturer") &&
+    !kit.active && quiet("Check robot", () => call("hardware.check", {id:kit.id})),
+    !kit.active && !info && h("p.small", { role:"status" }, "Checking " + sources[kit.driver] + "…"),
+    info && !kit.verified && !(kit.driver === "nexarm" && reason === "manufacturer") &&
       h("strong", {role:"status"}, next[reason] || "Waiting for the controller."),
     setupGuide(kit),
     makerReadings(kit.makerHealth),
@@ -133,7 +132,9 @@ function hiwonderGuide(kit, form) {
       button(stopped ? "I verified movement and resolved the stop" : "I verified the Hiwonder check", submit));
   }
   return h("div.stack.tight", {},
-    h("strong", {role:"status"}, status),
+    // A current controller error already explains what to do.
+    (!kit.robotCheck || !["offline","missing","sim","fault"].includes(kit.robotCheck.reason) || kit.verified) &&
+      h("strong", {role:"status"}, status),
     sdk?.firmware && h("p.small", {}, "Hiwonder software · Firmware " + sdk.firmware +
       " · " + sdk.servos + " servo readings. Both programs read the same controller reply."),
     stopped && !kit.verified && h("p.small", {}, "Earlier lift experiment stopped. ",
@@ -210,10 +211,12 @@ screen("hardware", {
     const feedback = h("p.small", {role:"status"});
     const view = live(), words = h("div.words"), info = h("div.stack.tight");
     put(root, h("div.stage", {}, words, view.el));
-    let last, lensOpen = false, busy = false, autoKey;
-    const reviewer = h("input", { "aria-label": "Approved by", maxlength: 80, placeholder: "Your name", autocomplete: "off" });
-    const inspector = h("input", {maxlength:80, autocomplete:"off", placeholder:"Reviewer name"});
-    const makerForm = h("details", {});
+    let last, lensOpen = false, busy = false, autoKey, starting = true;
+    const reviewer = h("input", { "aria-label": "Approved by", maxlength: 80, value: ctx.state.hardware?.reviewerHint || "", placeholder: "Your name", autocomplete: "name" });
+    const makerForm = h("details", {}), details = h("details.details");
+    const back = () => go("");
+    const editing = !!location.hash.replace(/^#\/?/, "");
+    const inspector = h("input", {maxlength:80, autocomplete:"name", placeholder:"Reviewer name"});
     async function picture(role) {
       const photo = await ctx.eyes.still(role, { wide: 1280 });
       if (!photo.ok) throw Object.assign(new Error("Check the live camera and try again."), { told: true });
@@ -244,6 +247,8 @@ screen("hardware", {
         return;
       }
       busy = true;
+      last = null;
+      update(ctx.state);
       const issues = [];
       try {
         // Fixed views anchor the wrist comparison, regardless of assignment order.
@@ -255,7 +260,7 @@ screen("hardware", {
             const save = !kit.saved.includes(role);
             const first = save || (kit.wristRecovery && isWrist(role)) ? await picture(role) : undefined;
             const jpeg = await picture(role);
-            const result = await call("hardware.align", { id: kit.id, method: "scene", role, save, first, jpeg, by: save ? by : undefined });
+            const result = await call("hardware.align", { id: kit.id, method: kit.alignment, role, save, first, jpeg, by: save ? by : undefined });
             if (!result.matched) issues.push(labels[role] + " does not match its approved view.");
           } catch (error) {
             if (isWrist(role)
@@ -278,7 +283,7 @@ screen("hardware", {
         const latest = (await ctx.refresh()).hardware;
         feedback.textContent = issues.join(" ") || (latest && kit.views.every(k => latest.aligned.includes(k))
           ? (Object.keys(latest.corrections || {}).length ? "Wrist framing recalibrated for this position. Approved views are unchanged."
-            : "All " + kit.views.length + " camera views matched.") : "Check the cameras and try again.");
+            : (kit.views.length === 1 ? "Camera view matched." : "All " + kit.views.length + " camera views matched.")) : "Check the cameras and try again.");
       }
     }
     const lens = h("details", {ontoggle: () => { lensOpen = lens.open; }});
@@ -286,39 +291,44 @@ screen("hardware", {
     function update(state) {
       const kit = state.hardware;
       if (!kit) { put(words, headline("No setup assigned"), button("Back to Station", () => go(""))); return; }
-      const key = JSON.stringify(kit);
+      // A previous tab's latest status may still be current while this
+      // window waits for permission or a first frame. Check both.
+      const absent = kit.views.filter(k => kit.missing.includes(k) || !ctx.eyes.ready(k));
+      const missing = absent.length > 0, opening = starting && missing;
+      const key = JSON.stringify([kit, absent, opening]);
       if (last === key) return;
       last = key;
       const { id, arm, verified, active } = kit;
       const grid = kit.alignment === "grid";
       const saving = kit.views.some(k => !kit.saved.includes(k));
       const wrist = kit.views.some(isWrist);
-      // A controller update, reconnection or pose change can trigger one fresh comparison.
-      // Never rewrite the reference, repeat on a timer or move the robot.
-      if ((kit.driver === "nexarm" || kit.wristRecovery) && !grid && !active && !busy && !saving) {
+      // One comparison per change, on every approved setup. A failed
+      // comparison cannot rewrite a reference or turn into an endless retry.
+      if (active || saving || missing) autoKey = undefined;
+      else if (!busy && !kit.moved.length && kit.views.some(k => !kit.aligned.includes(k))) {
         const stage = kit.bench?.stage;
-        const ready = kit.driver === "nexarm" ? ["manufacturer","start","position","verified","enabled"].includes(stage) : arm === "online";
-        const key = JSON.stringify([id, kit.views, verified, stage, kit.viewRevision]);
-        if (kit.missing.length || !ready) autoKey = undefined;
-        else if (key !== autoKey) {
-          autoKey = key;
-          if (kit.views.some(k => !kit.aligned.includes(k))) {
-            queueMicrotask(() => {
-              if (root.isConnected && ctx.state.hardware?.id === id && autoKey === key && !busy) checkViews(kit);
-            });
-          }
+        const ready = !kit.wristRecovery || (kit.driver === "nexarm"
+          ? ["manufacturer","start","position","verified","enabled"].includes(stage) : arm === "online");
+        const token = JSON.stringify([id, kit.cycle, kit.views, kit.viewRevision, stage]);
+        if (ready && autoKey !== token) {
+          autoKey = token;
+          queueMicrotask(() => {
+            if (root.isConnected && ctx.state.hardware?.id === id && autoKey === token && !busy)
+              checkViews(kit).catch(() => { feedback.textContent = "Check the connection and retry."; });
+          });
         }
       }
       const align = async role => {
-        const photo = await ctx.eyes.still(role, { wide: 1280 });
-        if (!photo.ok) return say("Check the camera and try again.");
-        const jpeg = photo.canvas.toDataURL("image/jpeg", 0.93).split(",")[1];
-        feedback.textContent = "";
-        let result;
-        try { result = await call("hardware.align", { id, role, jpeg, method: "grid", save: !kit.saved.includes(role) }); }
-        catch (error) { feedback.textContent = error.told ? error.message : "Could not check this image."; return; }
-        say(result.saved ? "Reference saved. Check again with a fresh picture." :
-          (result.matched ? "View matches" : "View changed") + " · " + result.change + "% maximum corner shift.");
+        if (busy) return;
+        busy = true;
+        try {
+          feedback.textContent = "Checking " + labels[role].toLowerCase() + "…";
+          const read = async save => call("hardware.align", { id, role, jpeg: await picture(role), method: "grid", save });
+          if (!kit.saved.includes(role)) await read(true);
+          const result = await read(false);
+          feedback.textContent = labels[role] + (result.matched ? " matches." : " moved. Check its position and the grid.");
+        } catch (error) { feedback.textContent = error.told ? error.message : "Could not check this image."; }
+        finally { busy = false; last = null; await ctx.refresh(); }
       };
       async function calibrate(role, op) {
         feedback.textContent = "";
@@ -337,12 +347,12 @@ screen("hardware", {
         h("p.small", {}, "For a new lens, show the grid at different angles, distances and edges. Capture at least ten views. Return it to the marked spot before checking alignment. Results stay local and do not change robot settings."),
         kit.views.map(role => h("div.line", {}, h("strong", {}, labels[role]),
           h("span.small", {}, (kit.samples[role] || 0) + " views" + (kit.lens[role] === undefined ? "" : " · " + kit.lens[role] + " px error")),
-          !kit.missing.includes(role) && quiet("Capture", () => calibrate(role, "capture")),
+          !absent.includes(role) && quiet("Capture", () => calibrate(role, "capture")),
           kit.samples[role] >= 10 && quiet("Calculate", () => calibrate(role, "finish")),
           !!kit.samples[role] && quiet("Restart", () => calibrate(role, "reset")))));
       lens.open = lensOpen;
       put(info, kit.views.map(role => {
-        const missing = kit.missing.includes(role), matched = kit.aligned.includes(role), saved = kit.saved.includes(role);
+        const missing = absent.includes(role), matched = kit.aligned.includes(role), saved = kit.saved.includes(role);
         const adjusted = matched && kit.corrections?.[role];
         const status = missing ? "No picture" : adjusted ? "Recalibrated" : matched ? "Aligned" : !saved ? "No reference" :
           kit.moved.includes(role) ? "Check position" : "Ready to compare";
@@ -364,40 +374,69 @@ screen("hardware", {
           ...kit.packing.map(row => h("p.small", {}, h("strong", {}, supply[row.supply] + " · " + row.group),
             " · " + row.qty + " × " + row.name)));
       }
-      put(words, headline(kit.name),
-        kit.localOS && kit.localOS !== kit.computerOS ? h("p", {}, "Check the computer. This setup calls for " + kit.computerOS + " and Station is running on " + kit.localOS + ".") : null,
-        kit.packing?.length ? list : null,
-        h("p.small", {}, id + " · " + sources[kit.driver] + " · " + (kit.driver === "nexarm" && arm === "check" ? "Check pending" : messages[arm])),
-        h("h2", {}, "1. Check the arm"),
-        robotCheck(kit),
+      const aligned = kit.views.every(role => kit.aligned.includes(role));
+      const blocked = ["fault", "sim"].includes(arm) || kit.bench?.stopped && !verified;
+      const heading = blocked ? "Check the robot." : opening ? "Opening cameras." : missing ? "Check the cameras." :
+        saving ? (grid ? "Line up the grid." : "Confirm the views.") :
+        !aligned ? (kit.moved.length && !busy ? "Check camera position." : "Checking views.") :
+        !verified ? "Check the robot." :
+        kit.workcell && kit.cell?.state !== "matched" ? (kit.cell?.state === "trial" ? "Check the trial." : "Check the job settings.") :
+        "Checks complete.";
+      const matched = kit.views.length === 1 ? "Camera view matched." : kit.aligned.length + " of " + kit.views.length + " views matched";
+      const simple = saving && !grid && !missing && kit.views.every(role => {
+        const expected = kit.models?.[role]?.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)$/i, "");
+        return expected && expected.trim().toLowerCase() === state.cameras.find(c => c.role === role)?.label?.trim().toLowerCase();
+      });
+      const armInfo = [robotCheck(kit),
         kit.calibration === "manufacturer" ? hiwonderGuide(kit, makerForm) :
-          kit.driver === "nexarm" ? armProgress(kit) : kit.movement ? null : verified && !kit.robotCheck ? h("p", {}, "Manufacturer checks confirmed.") : null,
-        evidence(kit),
-        h("h2", {}, "2. Line up the cameras"),
-        !active && grid && h("p.small", {}, "Print ", h("a", {href:"/target.svg", target:"_blank", rel:"noopener"}, "this grid"),
-          ". Fix it in the same marked spot for each view. Keep the wrist in its reference pose. Save each approved view once, then check it again. Only grid positions are saved."),
-        !active && !grid && h("p.small", {}, saving
-          ? "Check each live picture against the installation plan. Save only the views you approve. Station compares two pictures and keeps the reference details on this computer."
-          : kit.driver === "nexarm" || kit.wristRecovery ? (kit.bench?.stage === "position"
-              ? "Station will check the saved views again automatically when the arm is back in its starting range."
-              : "Station automatically compares the live cameras with their saved views.")
-          : "Station compares each live picture with its approved view. If a camera moved, put it back and check again.",
-          wrist && (saving || (!kit.wristRecovery && kit.driver !== "nexarm")) && " Keep the wrist in its reference pose."),
-        !active && !grid && !saving && kit.wristRecovery && h("p.small", {},
-          arm === "offline" ? "Waiting for robot status before checking for wrist camera shifts." :
-          "Station checks fixed views first, then compensates for a steady wrist image shift. This only changes the camera comparison."),
-        info,
-        !active && !grid && saving && h("label", {}, "Approved by", reviewer),
-        !active && !grid && button(saving ? "Save and check views" : "Check all views", () => checkViews(kit),
-          { disabled: busy || kit.missing.length > 0 }),
-        feedback, !active && grid && lens, !active && quiet("Choose cameras", () => go("cameras")),
-        h("p.small", {}, active ? "End monitoring to change this setup." :
-          kit.driver === "nexarm" && !grid ? "Camera matches alone cannot verify arm movement." :
-          (grid ? "Remove the grid before taking job examples. " : "") + "Recheck before each shift."),
-        trial(kit, inspector),
-        button("Back to Station", () => go("")));
+          kit.driver === "nexarm" ? armProgress(kit) : null,
+        evidence(kit)];
+      const robot = h("section.check-group", {},
+        h("h2", {}, verified ? (kit.armCount === 2 ? "Both arms passed." : "Robot check passed.") : "Check the arm"),
+        !verified && armInfo);
+      const choose = !active && quiet("Choose cameras", () => go("cameras"));
+      const cameras = h("section.check-group", {},
+        h("h2", {}, aligned && !missing ? matched : "Work cameras"),
+        !active && grid && !aligned && h("p.small", {}, "Print ", h("a", {href:"/target.svg", target:"_blank", rel:"noopener"}, "this grid"),
+          ". Fix it in the marked position for each view. Save each approved view once. Station checks a second picture automatically."),
+        !active && !grid && saving && !missing && h("p.small", {}, "Compare the pictures with the installation plan. Station will check them again before each shift.",
+          wrist && " Keep the wrist in its reference pose."),
+        !active && !grid && !saving && !aligned && !missing && !busy && h("p.small", {}, kit.moved.length ?
+          "Restore the original position and lighting, then check again." :
+          kit.wristRecovery && arm !== "online" ? "Waiting for the controller to check wrist framing." : "Comparing with the saved views…"),
+        !opening && (!aligned || missing) && !simple && info,
+        !active && !grid && saving && !missing && h("label.approval", {}, "Approved by", reviewer),
+        !active && !grid && !missing && !aligned && button(saving ? "Save and check views" : "Check all views", () => checkViews(kit), { disabled: busy }),
+        feedback, missing && !opening && choose);
+      put(details, h("summary", {}, "Setup details"),
+        h("div.stack.tight", {},
+          h("p.small", {}, id + " · " + sources[kit.driver] + " · " + messages[arm]),
+          verified && armInfo,
+          ((aligned && !missing) || simple) && info, !active && aligned && !missing && !grid && quiet("Check all views", () => checkViews(kit)),
+          !missing && choose, !active && grid && lens,
+          kit.wristRecovery && h("p.small", {}, "Wrist corrections affect image comparison only. The approved views stay unchanged.")));
+      const review = kit.workcell && !active && verified && aligned && !missing && kit.cell?.state !== "matched";
+      if (review && !inspector.dataset.suggested && reviewer.value.trim()) {
+        inspector.value = reviewer.value.trim();
+        inspector.dataset.suggested = "yes";
+      }
+      const work = trial(kit, inspector, !missing);
+      const input = document.activeElement;
+      const typing = words.contains(input) && input.matches("input, textarea");
+      put(words, h("p.setup-name", {}, kit.name), headline(heading),
+        kit.localOS && kit.localOS !== kit.computerOS ? h("p.trouble", { role:"alert" }, "This setup calls for " + kit.computerOS + ". Station is running on " + kit.localOS + ".") : null,
+        review && work,
+        blocked || (!verified && aligned) ? [robot, cameras] : [cameras, robot],
+        !review && work,
+        active && h("p.small", {}, "End monitoring to change this setup."),
+        editing && button("Back to Station", back),
+        details, kit.packing?.length ? list : null);
+      if (typing && input.isConnected) input.focus({preventScroll:true});
     }
+    const changed = () => { if (root.isConnected) update(ctx.state); };
+    const off = ctx.eyes.on("change", changed);
+    view.started.then(() => { starting = false; changed(); });
     update(ctx.state);
-    return { update, leave: view.leave };
+    return { update, leave() { off(); view.leave(); } };
   },
 });

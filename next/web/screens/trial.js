@@ -1,4 +1,4 @@
-import {h, button, quiet} from "../ui.js";
+import {h, button, quiet, say} from "../ui.js";
 import {call} from "../page.js";
 
 const guide = {
@@ -18,12 +18,12 @@ export function setupGuide(kit) {
     " A qualified installer checks the physical setup in the manufacturer's software. Connection alone cannot prove accuracy.");
 }
 
-export function trial(kit, input) {
+export function trial(kit, input, localViews) {
   const plan = kit.workcell;
   if (!plan) return null;
   const data = kit.cell || {state:"offline"};
   const labels = {fixture:"work area", tool:"tool", program:"program", grams:"load", tcp:"tool tip"};
-  const complete = kit.verified && !kit.missing.length && kit.views.every(v => kit.aligned.includes(v));
+  const complete = localViews && kit.verified && !kit.missing.length && kit.views.every(v => kit.aligned.includes(v));
   const action = {
     offline: "No fresh report. Ask the integrator to connect the job software to this installation.",
     simulation: "Simulator connected. A real trial is still needed.",
@@ -36,14 +36,17 @@ export function trial(kit, input) {
       data.phase === "running" ? "The job program is running. Wait for the result." :
       "Have the qualified operator run one supervised example in the approved job software. Station only observes."
   };
-  const review = (passed) => call("hardware.reviewTrial", {
-    id:kit.id, session:data.session, attempt:data.attempt, by:input.value.trim(), passed
-  });
+  const review = async passed => {
+    await call("hardware.reviewTrial", {
+      id:kit.id, session:data.session, attempt:data.attempt, by:input.value.trim(), passed
+    });
+    if (passed && !location.hash.replace(/^#\/?/, "")) say("Physical trial reviewed. No work was billed.");
+  };
   return h("div.stack.tight", {},
-    h("h2", {}, "3. Check the job at this site"),
+    h("h2", {}, "Check the job at this site"),
     h("p", {}, h("strong", {}, plan.program), " · " + plan.fixture),
-    h("p.small", {}, plan.tool + " · " + plan.grams + " g · Tip X, Y, Z in mm · " + plan.tcp.join(", ")),
-    h("p.small", {}, "Compare the actual tool, mounting, orientation, pickup and drop locations to the installation plan. The computer compares reported settings only."),
+    complete && data.state !== "matched" && h("p.small", {}, plan.tool + " · " + plan.grams + " g · Tip X, Y, Z in mm · " + plan.tcp.join(", ")),
+    complete && data.state !== "matched" && h("p.small", {}, "Compare the tool, mounting, orientation, pickup and drop locations with the plan. Station only compares reported settings."),
     h("strong", {role:"status"}, action[data.state]),
     !kit.active && complete && data.attempt && h("div.stack.tight", {},
       h("label", {}, "Who inspected trial " + data.attempt + "?", input),

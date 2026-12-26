@@ -11,7 +11,7 @@
 const mode = (width, height) => ({ width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: 30 }, resizeMode: { ideal: "none" } });
 const WANT = mode(1280, 720), LESS = mode(800, 600);
 const PATCH = 96;                       // three unscaled windows are compared; scaling would average the sensor's noise away
-const PERSONAL = /facetime|built-?in|integrated|iphone|ipad|desk ?view|continuity|laptop|surface camera|virtual|obs|snap ?camera|mmhmm|ndi|epoccam|camo/i;
+const PERSONAL = /facetime|built[ -]?in|internal camera|integrated|iphone|ipad|android|phone camera|pixel [0-9]|desk ?view|continuity|laptop|surface camera|virtual|obs|snap ?camera|mmhmm|ndi|epoccam|camo/i;
 
 /** Chrome adds the maker's numbers to a camera's name. A person never sees them, and one name must be the same name everywhere. */
 const plain = label => String(label || "").replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)$/i, "");
@@ -48,6 +48,7 @@ const starting = new Set();             // a live stream can still be waiting fo
 const turnedOff = () => Object.assign(new Error("The cameras were turned off meanwhile."), { told: true, code: "off", again: true });
 const cams = new Map();                  // role, or the device id while it has no role yet → camera
 const own = new Map(), opening = new Set();   // role → {device, label}: the cameras of this station, also the ones that are not on
+let assignedOnly = false;
 let turning = null, era = 0, made = 0;        // the station's cameras are being turned on; how often everything was turned off; how many streams there were
 const listeners = { state: new Set(), change: new Set() };
 const tell = (what, ...rest) => { for (const fn of [...listeners[what]]) try { fn(...rest); } catch (error) { console.error(error); } };
@@ -102,8 +103,12 @@ function set(cam, state) {
 
 /** The plugged-in camera that this one is: by its id, or by its name as long as no other camera of the station could be meant by it.
  *  Of two alike, a missing one must never be replaced by its twin. */
-function meant(list, { device, label }, role) {
+function meant(list, { device, label }, role, strict = false) {
+  if (strict) list = list.filter(one => !one.personal && !one.nameless);
   const here = list.find(one => one.id === device); if (here) return here;
+  // A replacement camera can share the old model name. It needs its own
+  // installation reference. Never silently inherit approvals from that name.
+  if (strict) throw Object.assign(new Error("Check the assigned work camera. Choose it again if it changed."), { told: true, code: "gone" });
   const others = [...own].filter(([other]) => other !== role).map(([, one]) => one);
   const free = list.filter(one => one.label === plain(label) && !others.some(other => other.device === one.id));
   const alike = others.some(other => plain(other.label) === plain(label) && !list.some(one => one.id === other.device));
@@ -138,7 +143,12 @@ async function openDevice(id) {
     try {
       const stream = await answer(navigator.mediaDevices.getUserMedia({ audio: false, video: { ...want, ...(id ? { deviceId: { exact: id } } : {}) } }));
       if (since !== era) { stream.getTracks().forEach(track => track.stop()); throw turnedOff(); }
-      const cam = await begin(stream, { device: stream.getVideoTracks()[0].getSettings().deviceId, tried });
+      const track = stream.getVideoTracks()[0], device = track.getSettings().deviceId;
+      if (id && device && device !== id) {
+        stream.getTracks().forEach(one => one.stop());
+        throw Object.assign(new Error("The camera changed. Choose it again."), { told: true, code: "gone" });
+      }
+      const cam = await begin(stream, { device, tried });
       if (since !== era) { stop(cam); throw turnedOff(); }
       return cam;
     } catch (error) { last = explain(error); if (!["refused", "slow", "busy"].includes(last.code)) break; }
@@ -250,7 +260,7 @@ export const eyes = {
   async list() {
     if (!navigator.mediaDevices) return [];
     const all = (await within(navigator.mediaDevices.enumerateDevices(), 5000)).filter(one => one.kind === "videoinput" && one.deviceId);
-    return all.map(one => ({ id: one.deviceId, label: plain(one.label) || "Camera", nameless: !one.label, twins: all.filter(other => other.label === one.label).length, personal: PERSONAL.test(one.label) }));
+    return all.map(one => ({ id: one.deviceId, label: plain(one.label) || "Camera", model: one.label, nameless: !one.label, twins: all.filter(other => other.label === one.label).length, personal: PERSONAL.test(one.label) }));
   },
 
   /** First use, from a click. The browser asks once. Leaves open only cameras that belong to a station, unless there is nothing else. */
@@ -279,6 +289,7 @@ export const eyes = {
   openStation(parts, strict = false) { return turning = turning || this.each(parts, strict).finally(() => { turning = null; }); },
   async each(parts, strict = false) {
     const since = era, out = {}, wanted = Object.entries(parts).filter(([name, part]) => name.startsWith("camera:") && !part.gone && part.source && part.source.kind === "browser").map(([name, part]) => [name.slice(7), part]);
+    assignedOnly = strict;
     own.clear(); for (const [role, part] of wanted) own.set(role, this.has(role) ? cams.get(role) : { device: part.source.device, label: part.label });
     const before = new Set(cams.keys()), hidden = () => list.every(one => one.nameless); let list = await this.list(), asked = false;
     for (const [role, part] of wanted) {
@@ -286,21 +297,30 @@ export const eyes = {
       if (this.has(role)) { out[role] = cams.get(role); continue; }
       // Browsers hide their cameras until they have the person's yes, and Safari forgets the yes with every load of the page. So ask for
       // this station's own camera by the id it had, and no other one lights up. Only when that id is gone, ask for any.
+      if (strict && (!part.source.device || PERSONAL.test(part.label || ""))) {
+        out[role] = Object.assign(new Error("Choose a dedicated work camera."), { told: true, code: "gone" });
+        continue;
+      }
       if (hidden() && !asked) {
         let no = null; asked = true;
         try { out[role] = await this.open(role, { device: part.source.device, role }); } catch (error) { no = error; }
         if (!strict && no && no.code === "gone") { try { await this.ask(); no = null; } catch (error) { no = error; } }
         list = await this.list();
+        if (strict && !no && (out[role]?.device !== part.source.device || PERSONAL.test(out[role]?.label || ""))) {
+          this.close(role);
+          no = Object.assign(new Error("Check the assigned work camera."), { told: true, code: "gone" });
+          delete out[role];
+        }
         if (no && hidden()) { for (const [other] of wanted) out[other] = out[other] || no; break; }                    // the answer was no, and that goes for all of them
         if (no) out[role] = no;
         if (out[role]) continue;
       }
       try {
-        const { id } = meant(strict ? list.filter(one => !one.personal) : list, own.get(role), role);
+        const { id } = meant(list, own.get(role), role, strict);
         if (cams.has(id) && !before.has(id)) { this.name([[id, role]]); out[role] = cams.get(role); } else out[role] = await this.open(role, { device: id, role });
       } catch (error) { out[role] = error; }
     }
-    for (const [role, one] of Object.entries(out)) if (one.code === "silent" && since === era) try { out[role] = await this.open(role, { device: meant(list, own.get(role), role).id, role }); } catch (error) { out[role] = error; }      // the others are on: once more
+    for (const [role, one] of Object.entries(out)) if (one.code === "silent" && since === era) try { out[role] = await this.open(role, { device: meant(list, own.get(role), role, strict).id, role }); } catch (error) { out[role] = error; }      // the others are on: once more
     for (const [key, cam] of [...cams]) if (!cam.role && !before.has(key)) { stop(cam); cams.delete(key); }                // opened by the browser's question only
     for (const [role, one] of Object.entries(out)) if (one.code === "off") delete out[role];
     tell("change");
@@ -313,7 +333,7 @@ export const eyes = {
     const cam = cams.get(key), mine = cam || own.get(key); if (!mine || opening.has(key)) return cam;
     opening.add(key);
     try {
-      const { id } = meant(await this.list(), mine, key);
+      const { id } = meant(await this.list(), mine, key, assignedOnly);
       if (cam && cam.track.readyState === "live") { cam.track.stop(); await wait(400); }                    // one that hangs starts afresh only when nobody holds it any more
       const fresh = await openDevice(id); if (cam) stop(cam); keep(key, Object.assign(fresh, { role: cam ? cam.role : key }));
       tell("state", key, "on", fresh);
@@ -322,7 +342,8 @@ export const eyes = {
   },
 
   /** Give open cameras their roles, [[key, role], …], all at once because two of them may swap places. With its device id for a role it has none again. */
-  name(pairs) {
+  name(pairs, strict = assignedOnly) {
+    assignedOnly = strict;
     const found = pairs.map(([key, role]) => [cams.get(key), role]).filter(([cam]) => cam);
     for (const [cam] of found) { cams.delete(cam.key); own.delete(cam.key); }
     for (const [cam, role] of found) { const old = cams.get(role); if (old) stop(old); cam.role = role === cam.device ? undefined : role; keep(role, cam); }
@@ -330,7 +351,7 @@ export const eyes = {
 
   close(key) { own.delete(key); const cam = cams.get(key); if (cam) { stop(cam); cams.delete(key); tell("change"); } },
   async closeAll() {
-    era++; own.clear();
+    era++; assignedOnly = false; own.clear();
     for (const cancel of starting) cancel();
     starting.clear();
     for (const cam of cams.values()) stop(cam);
@@ -339,6 +360,10 @@ export const eyes = {
 
   get: key => cams.get(key),
   has: key => cams.has(key) && cams.get(key).state !== "lost",
+  ready(key) {
+    const cam = cams.get(key);
+    return !!cam && !cam.stopped && cam.state === "on" && cam.track.readyState === "live" && cam.video.videoWidth > 0;
+  },
   keys: () => [...cams.keys()],
   roles: () => [...cams.values()].filter(cam => cam.role).map(cam => cam.role),
   on(what, fn) { listeners[what].add(fn); return () => listeners[what].delete(fn); },

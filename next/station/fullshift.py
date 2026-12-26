@@ -90,6 +90,10 @@ def connect(station, body):
         if getattr(problem, "status", None) != 401:
             raise Trouble("Fullshift does not answer. Check the internet connection, then try again.") from None
         status, answer = 401, {}
+    return accept(station, managed, status, answer)
+
+
+def accept(station, managed, status, answer):
     if status != 200 or not re.fullmatch(r"[0-9a-f]{64}\.[A-Za-z0-9_-]{43}", str(answer.get("token"))):
         raise Trouble("This code does not work any more. Ask Fullshift for a new one.")
     options = {}
@@ -302,7 +306,8 @@ def state(station):
     status = {"scheduled": private, "monitoring": private and station.memory.get("shift_end", 0) > time.time(),
               "offline": bool(station.memory.get("unreachable"))} if private else {}
     if os.environ.get("FULLSHIFT_MANAGED_JOB"):
-        status.update(managed=True, onsite=target.scheme == "https", retention=station.facts.get("v2_retention"))
+        from .enrollment import waiting
+        status.update(installing=waiting(station), managed=True, onsite=target.scheme == "https", retention=station.facts.get("v2_retention"))
     return {**status, "connected": bool(there), "unsent": len(unsent(station)), "away": away if there and station.memory.get("tries", 0) > 1 else None,
             "page": f"{target.scheme}://{target.netloc}/" + (f"jobs#/jobs/{there['job']}/station" if private else f"?cell={there['id']}" if there else ""),
             "setup": {"number": sent.get("number"), "ready": sent.get("ready"), "because": sent.get("because", ""), "longest_pause_s": (here["practice"] or {}).get("longest_pause_s", 0),

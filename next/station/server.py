@@ -1,5 +1,6 @@
 """The page's own small web server. It answers this computer only, and only the browser Station opened."""
 import hmac
+from html import escape
 import json
 import os
 import secrets
@@ -90,6 +91,9 @@ class App:
                 times.append("-")
         # The receiver starts and ends monitoring without touching a file. Wake a long poll at expiry, too.
         times.append(str((station.memory.get("shift_end", 0) > time.time(), bool(station.memory.get("unreachable")))))
+        if os.environ.get("FULLSHIFT_INSTALL_ID"):
+            from .enrollment import waiting
+            times.append(str(waiting(station)))
         times.append(str((station.memory.get("away"), station.memory.get("tries", 0) > 1, self.full())))
         return f"{self.turn}-{abs(hash((str(station.home), *times))):x}"
 
@@ -291,7 +295,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(401, "<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width'>"
                                   "<title>Fullshift Station</title><link rel=stylesheet href=/app.css><main class=stranger><h1>Open Station from its icon.</h1>"
                                   "<p>This page only answers the browser window that Station opened.</p></main></html>", TYPES[".html"])
-        self.send(200, f"<!doctype html><html lang=en><meta charset=utf-8><title>Fullshift Station</title><meta name=station content={self.word('page', self.app.run)} data-files={self.word('files', self.app.run)}>"
+        from .enrollment import start
+        activate = escape(start(self.app.station, self.server.server_address[1]) or "", quote=True)
+        self.send(200, f"<!doctype html><html lang=en><meta charset=utf-8><title>Fullshift Station</title><meta name=station data-visit=\"{activate}\" content={self.word('page', self.app.run)} data-files={self.word('files', self.app.run)}>"
                        "<script src=/open.js></script></html>", TYPES[".html"])
 
     def page(self, path):
@@ -431,7 +437,7 @@ def show(url):
         return False
 
 
-def launch():
+def launch(script=None, *, installed=None):
     """Open the page and come back at once. The program that serves it runs on its own, and leaves when nobody needs it.
 
     On a Mac this also matters for the icon: an app that is still "running" is only brought to the front by a second click,
@@ -439,10 +445,25 @@ def launch():
     """
     there = running()
     if not there:
-        command = [sys.executable] + ([] if getattr(sys, "frozen", False) else [str(place.ROOT / "desktop.py")]) + ["--serve"]
+        # For a just-installed Mac app, start the long-lived server and its
+        # camera workers from Applications. Downloads can be moved at once.
+        frozen = getattr(sys, "frozen", False)
+        command = [str(installed) if frozen and installed else sys.executable]
+        if not frozen:
+            # The managed script supplies its own import path. The standalone
+            # desktop entry relies on Python including its script directory.
+            command.extend(["-I", "-B", str(script)] if script else [str(place.ROOT / "desktop.py")])
+        command.append("--serve")
         env = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}
         how = {"creationflags": 0x00000008 | 0x00000200 | 0x08000000} if sys.platform == "win32" else {"start_new_session": True}
-        program = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, **how)
+        options = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, **how)
+        try:
+            program = subprocess.Popen(command, **options)
+        except OSError:
+            if not (installed and frozen):
+                raise
+            # A managed Mac can allow the download but restrict Applications.
+            program = subprocess.Popen([sys.executable, "--serve"], **options)
         until, ended = time.monotonic() + 30, False
         while not there and not ended and time.monotonic() < until:
             time.sleep(0.1)

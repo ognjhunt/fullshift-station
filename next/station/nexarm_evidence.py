@@ -11,10 +11,10 @@ from pathlib import Path
 import re
 import stat
 import subprocess
-import sys
 from datetime import datetime, timezone
 from statistics import median
 
+from . import workers
 from .movement import Unconfirmed, require, valid
 from .nexarm_status import STEPS, START, current_check
 from .nexarm_position import same, pose_ok, at_start
@@ -27,9 +27,7 @@ LEGS = (("z", 220), ("y", 20), ("y", -20), ("x", 220), ("x", 180),
 
 
 def vision(photos):
-    python = os.environ.get("FULLSHIFT_HARDWARE_PYTHON") or sys.executable
-    worker = str(Path(__file__).with_name("nexarm_vision.py"))
-    proc = subprocess.run([python, "-I", "-B", worker], input=json.dumps(photos).encode(),
+    proc = subprocess.run(workers.command("nexarm_vision"), input=json.dumps(photos).encode(),
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=8, check=True)
     value = json.loads(proc.stdout)
     require(isinstance(value, dict) and "pixels" in value, "view")

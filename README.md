@@ -10,6 +10,10 @@ It runs on the computer next to your robot, with **any robot, any robot software
 - **Checks the work.** Each unit is delivered, not delivered, or cannot tell, with the pictures beside it.
 - **Reports by itself.** Counts, times and trouble go to your [Fleet](FLEET.md) page when you say so. Pictures, names and order numbers never do.
 
+## Already have an assigned job?
+
+Open **Station** from your job or use the install button on your technician visit page. The [managed trial](next/README.md) gets the job and equipment from the assignment. It has its own photo sharing and review rules. The instructions below are for a standalone station.
+
 ## Get started with your agent
 
 Paste this into your AI agent, on the computer next to your robot:

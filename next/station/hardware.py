@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 from . import workcell, api, anvil_status, robot_check, hiwonder, movement, nexarm_evidence, nexarm_position, nexarm_status, optical_feed
+from . import workers
 from .api import offer, part_of_state
 from .files import Trouble, lock, now, read_json, write_json
 
@@ -152,6 +153,8 @@ def assign(station, value):
 
 
 def local(port, path):
+    if os.environ.get("FULLSHIFT_LOCAL_STATUS_DISABLED") == "1":
+        raise OSError("Local controller reporting is off.")
     client = http.client.HTTPConnection("127.0.0.1", port, timeout=1.5)
     try:
         client.request("GET", path)
@@ -466,6 +469,8 @@ def state(station):
         local_info["source"] = "controller"
     if p.get("workcell"):
         local_info["cell"] = workcell.status(station, p)
+    if station.memory.get("reviewer_hint") and not references:
+        local_info["reviewerHint"] = station.memory["reviewer_hint"]
     check = robot_check.summary(station.memory, p, arm, verified)
     if check:
         local_info["robotCheck"] = check
@@ -473,7 +478,7 @@ def state(station):
         local_info["makerHealth"] = station.memory["maker_health"]
     if p.get("computerOS") in ("Linux", "macOS", "Windows"):
         local_info["localOS"] = {"linux": "Linux", "darwin": "macOS", "win32": "Windows"}.get(sys.platform, "Other")
-    return {**p, **local_info, "arm": arm, "lens": {k:v["rms"] for k,v in saved.get("lens", {}).items()},
+    return {**p, **local_info, "cycle": station.memory.get("cycle", 0), "arm": arm, "lens": {k:v["rms"] for k,v in saved.get("lens", {}).items()},
             "wristRecovery": recovery_enabled(p), "viewRevision": station.memory.get("view_revision", 0),
             "corrections": {k:v["correction"] for k,v in pos.get("offsets", {}).items() if pos["checked"].get(k)},
             "samples": {k:len(v["found"]) for k,v in pos.get("samples", {}).items()}, "verified": verified,
@@ -507,6 +512,17 @@ def report(station):
 def check_reply(station):
     """Pick up local replies promptly between normal check-ins, without opening hardware."""
     mem = station.memory
+    profile = mem.get("kit")
+    if not profile:
+        return
+    # One read-only request per installation and off-shift cycle. A fault, a
+    # rejected result or a timeout stays visible until a person chooses Retry.
+    # Do this even when the browser is still choosing the work cameras.
+    if (not robot_check.current(mem) and profile.get("movement") != "diagnostic"
+            and api.running and api.running.station is station and api.running.watched()
+            and not positions(station)["active"]):
+        check_robot(station, {"id": profile["id"]})
+        return
     run = mem.get("robot_check")
     if (not run or not robot_check.current(mem) or run["driver"] not in ("i2rt", "vendor", *workcell.NETWORK)
             or mem["kit"].get("movement")
@@ -667,9 +683,8 @@ def probe(station, body):
 
 
 def solve(data):
-    python = os.environ.get("FULLSHIFT_HARDWARE_PYTHON") or sys.executable
     try:
-        proc = subprocess.run([python, "-I", "-B", str(Path(__file__).with_name("alignment.py"))],
+        proc = subprocess.run(workers.command("alignment"),
                               input=json.dumps(data).encode(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                               timeout=15, check=True)
         output = json.loads(proc.stdout)
