@@ -59,7 +59,7 @@ function begin(key, state) {
       const mine = ++turn, ended = new Date(watching.quiet).toISOString(), after = await take();
       if (mine !== turn || !run) return;                                   // it went on before the photos were there: still the same job
       const one = run, during = watching.during; run = null;
-      watching.again(after); seen = Date.now(); tell({ phase: "waiting" });                   // these photos are what the next one begins with, and a look too
+      watching.again(after); seen = Date.now(); tell({ phase: "waiting", captured: false });                   // these photos are what the next one begins with, and a look too
       try {
         one.add("during", during); one.add("after", after).catch(() => {}); await look(after).catch(report);
         await one.finish({ ended, unseen: rolesOf(page.state).filter(role => !eyes.has(role) || eyes.get(role).state !== "on" || shift.hidden[role]) });          // every camera the page complains about
@@ -67,15 +67,20 @@ function begin(key, state) {
       } catch (error) { lose(one, said(error)); }
     },
     onagain() { turn += 1; },
-    onlost() { const one = run; run = null; turn += 1; tell({ phase: "waiting" }); if (one) lose(one, "The computer was asleep in the middle of it."); },
-    ontick({ phase, blind }) {
+    onlost() { const one = run; run = null; turn += 1; tell({ phase: "waiting", captured: false }); if (one) lose(one, "The computer was asleep in the middle of it."); },
+    ontick({ phase, blind, before }) {
+      if (phase === "waiting") {
+        const captured = !blind && before.length > 0 && rolesOf(page.state).every(role =>
+          eyes.get(role)?.state === "on" && before.some(photo => photo.camera === role));
+        if (captured !== shift.captured) tell({ captured });
+      }
       const t = Date.now(); if (blind !== shift.blind) tell({ blind });
       if (blind) blindSince = blindSince || new Date(t).toISOString();
       else if (blindSince || t - told > 10000) { told = t; here().then(mine => { if (!mine) check(); }, () => {}); }
       // Also in the middle of a movement that no camera sees any more, or nobody would notice its end.
       if ((phase === "waiting" || blind) && !busy && t - seen > (Object.keys({ ...shift.hidden, ...unsure }).length ? 4000 : 20000)) { seen = t; busy = true; take().then(look).catch(report).finally(() => { busy = false; }); }
     } });
-  tell({ phase: "waiting", hidden: {}, why: "", blind: false });
+  tell({ phase: "waiting", captured: false, hidden: {}, why: "", blind: false });
 
   /** This job is not sent. The program remembers since when, and the next job tells it. */
   async function lose(one, why) { const { kept } = await one.drop().catch(() => ({})); if (!kept) tell({ unsaved: why }); }

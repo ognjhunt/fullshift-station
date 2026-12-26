@@ -104,3 +104,57 @@ Camera framing, arm setup and a successful job have separate results. The intern
 For a manufacturer that measures movement independently, select **Verify movement with an independent instrument** on the job. Configure the local manufacturer's program to send a connection ID and a measurement series via `vendor_report.publish` or `vendor_report.i2rt`. Renew status at the usual interval. Anvil additionally checks its live homing, fault and simulation status. Keep the approved sequence in `motion-plan.json` in the private station folder. The local contract is in [movement.py](station/movement.py) and [the tested two-axis example](tests/test_movement.py). The plan sets the controller, independent instrument, hardware ID, revision, axes, per-axis tolerances, starting position and ordered targets. All times are Unix seconds. Each step supplies readings from before and after settling, plus an independent travel vector. Use the same physical units on both instruments. Partial, expired, simulated or conflicting results keep verification pending. A reconnection needs fresh measurements.
 
 [The optional stereo reader](station/stereo.py) accepts independently surveyed tool and base geometry and two fixed camera calibrations. A manufacturer's tracker can supply corresponding image points to `Stereo.pose`. The JPEG reader uses two existing, measured ArUco 4×4 markers. Neither path is required for ordinary scene matching. A calibration for the top face of a cube cannot supply the pose of a raised gripper.
+
+## Workcell checks for a managed installation
+
+The Hardware page can compare the installed tool, tool load, tool tip, fixture and job program against one approved setup. The job software stays in control. Station sends no trajectories, creates no new control session, changes no limits and grants no physical safety clearance. The measured movement option is separate. The grid option still applies only to the assigned camera layout.
+
+### Before travel
+
+Open the downloaded package and read **Start here.txt**. For a job with a program check, run **Check software.py** using the same Python as Station. It checks imports and displays local versions without opening a device. The SDK may be in the separate job program's environment. Check that environment as well. Obtain the manufacturer's software separately. Bring the exact control equipment and the approved installation drawing. Do not attach a second process to a robot bus.
+
+1. In the maker's software, a qualified person verifies the actual arm, tool, configured load, tool tip and orientation, mounting, workspace references and site safeguards. Follow the manufacturer's service procedure when needed. The camera alignment check cannot establish these.
+2. Open **Hardware → Check robot**. Address any manufacturer issue first. Match the real camera views. Never treat a service flag as evidence of physical performance.
+3. Under **Check the job at this site**, compare the displayed program version and fixture with the actual installation. Have the qualified operator run one supervised trial with the approved job software. Keep its completed result available until inspection. Record the observed result and reviewer. A failed trial needs a new attempt. A lost connection or stale report cannot qualify work.
+4. Submit examples of the starting state, a reject or unfinished result and a correct finish for independent review. No trial creates a paid attempt. Only start observation after site acceptance. Reissue the setup after changing the tool, fixture, camera layout, software or servicing that invalidates the trial.
+
+### Connect the existing external program once
+
+The following Python API runs in the trusted local integration, outside Station's web server. Install the released Station package on the approved computer. Use the extracted package as an import root. Start Station for this job first. Use one Runner per controller session. Its folder is discovered using the assigned job and hardware IDs. Create a new instance after reconnecting. A second local copy needs an explicit folder.
+
+```python
+from station.workcell import Runner, subscribe_ur
+
+observer = Runner.from_package()
+# For a same-computer assignment without job.json, use Runner(job_id, setup_id).
+# UR only, once on a dedicated, already connected official RTDE output client:
+# subscribe_ur(output_client)
+
+# Call from a non-real-time status loop. read_live_job is supplied by the
+# external software. It reads the current state without changing the robot.
+observer.tick(read_live_job, client=output_client)
+# On loss of the source or shutdown:
+observer.disconnect()
+```
+
+Call on every phase transition and regularly while connected. Keep status current within 12 seconds. The read callback supplies a fresh dictionary. It must never echo the desired settings as observations.
+
+| Key | Trusted source |
+| --- | --- |
+| at | Actual Unix time of the current observation, at most three seconds old |
+| asset | Stable local equipment identifier, including both arms in an ordered pair |
+| simulated | Explicit boolean from the installation. Refuse unknown mode. URSim must supply true. |
+| tool, fixture, program | Current tool ID, workspace revision and loaded program version from the job system |
+| phase, attempt | ready, running, completed or failed. Supply the same unique attempt ID while running and completed. Keep reporting completed until inspected. |
+| checked | UR and xArm only. Current result from the approved manufacturer or service process, false if unverified. Neither protocol supplies this general proof by itself. |
+| model | UR only. Actual PolyScope 5 Dashboard model result, e.g. UR5 or UR10. Check e-Series identity and software version separately. |
+| kg, tcp | YAM and NexArm only. Configured mass in kilograms and three tool translations in millimetres from the external program. For two arms use a single approved matched tool setup. Verify each arm separately. |
+
+Use short alphanumeric identifiers with spaces, dot, plus, underscore or hyphen, up to 80 characters. No URLs, passwords, personal details or commands. Translation comparison rounds the report to 0.001 mm and mass to a whole gram for representation. These are comparisons of settings, never claims of measured precision. This version assumes a constant configured mass and one active tool. Changing payload programs need a separate qualified setup. Orientation, fixture geometry and physical accuracy remain site checks.
+
+- **Universal Robots UR5e and UR10e** use the [manufacturer RTDE Python library](https://github.com/UniversalRobots/RTDE_Python_Client_Library/tree/28db033e2cde98f782431452eb810fb76ebad17c) 2.8.4. Use PolyScope 5.6 or later in the 5.x family with the required [outputs](https://docs.universal-robots.com/tutorials/communication-protocol-tutorials/rtde-guide.html). The subscription starts output synchronization only. Read the actual [Dashboard model](https://www.universal-robots.com/manuals/EN/HTML/SW5_26/Content/prod-dashboard/Dashboard_table.htm) in the existing integration. Use a dedicated output client with receive access. The adapter checks controller time, power, mode, safety status, runtime state, joint values, mass and tool offset. Use one arm per assignment.
+- **UFACTORY xArm 6** uses the existing [Python SDK](https://github.com/xArm-Developer/xArm-Python-SDK) 1.18.18 XArmAPI object as client. Requires a type 6 arm with six axes and recent rich reports of at least 417 bytes. Do not substitute the Lite series. The version-specific checks include the report timestamp, simulation bit, motor status, error and warning codes, configured mass and offset.
+- **I2RT YAM, Anvil OpenYAM and the internal NexArm** retain their own arm checks. Pass no client to Runner.tick. The separate program stream cannot replace their service results. An I2RT installation still needs the existing Controller.tick connection. NexArm remains an internal test.
+- For a setup using an independent instrument, keep the assigned measurement plan and provide the existing movement record in the UR or xArm callback under movement. The installed observer's connection identifies that session. Other controllers retain their original movement integration.
+
+The installer review, device tag and trial ID remain local. The additional field in the remote heartbeat is only an overall status. The local integration is a trust boundary. Only allow the trusted operator and job software to write these files. The software cannot authenticate a manufacturer's service record or distinguish a dishonest report from the genuine installation. No controller, sensor or inference package is bundled.

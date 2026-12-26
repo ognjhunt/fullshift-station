@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m unittest tests.test_station tests.test_safe tests.test_managed tests.test_hardware tests.test_position tests.test_hiwonder tests.test_movement tests.test_stereo tests.test_robot_check      # nothing is installed first: Station needs only Python
+      - run: python -m unittest tests.test_station tests.test_safe tests.test_managed tests.test_hardware tests.test_position tests.test_hiwonder tests.test_movement tests.test_stereo tests.test_robot_check tests.test_workcell      # nothing is installed first: Station needs only Python
       - run: python desktop.py --check-build
       - name: Check camera references with synthetic images
         if: runner.os == 'Linux' && matrix.python == '3.11'

@@ -1,9 +1,10 @@
 import { h, put, headline, button, quiet, say } from "../ui.js";
 import { screen, call, go } from "../page.js";
+import { trial, setupGuide, names } from "./trial.js";
 import { live } from "../views.js";
 
 const labels = { above: "Overhead", side: "Side", robot: "Wrist", opposite: "Second side", front: "Front", wrist2: "Second wrist", main: "Station webcam" };
-const sources = { nexarm: "NexArm bench", anvil: "Anvil Web", i2rt: "I2RT report", vendor: "Manufacturer report" };
+const sources = { ...names, nexarm: "NexArm bench", anvil: "Anvil Web", i2rt: "I2RT report", vendor: "Manufacturer report" };
 const messages = { offline: "No recent signal", check: "Check the manufacturer's software", fault: "Fault reported", sim: "Simulator", online: "Connected" };
 const isWrist = role => role === "robot" || role === "wrist2";
 
@@ -26,6 +27,7 @@ function robotCheck(kit) {
   if (kit.movement === "diagnostic") return null;
   const info = kit.robotCheck, count = kit.armCount || 1;
   const offline = {
+    ...Object.fromEntries(Object.keys(names).map(key => [key, "No live report. Open the assigned job software with its Station reader and check the controller model."])),
     nexarm: "No live NexArm reading. Check the bench connection and power.",
     anvil: "Open Anvil Web on this computer and check the robot connection.",
     i2rt: "No live YAM report. Check that the approved I2RT controller is running and reporting to this Station.",
@@ -59,6 +61,7 @@ function robotCheck(kit) {
       (count === 1 ? " robot." : " arms.") + " No movement or changes to calibration."),
     info && !(kit.driver === "nexarm" && reason === "manufacturer") &&
       h("strong", {role:"status"}, next[reason] || "Waiting for the controller."),
+    setupGuide(kit),
     makerReadings(kit.makerHealth),
     info?.results?.length > 1 && h("p.small", {}, info.results.map((value,i) =>
       "Arm " + (i+1) + (value ? " · reported calibrated" : " · check needed")).join(" / ")),
@@ -209,6 +212,7 @@ screen("hardware", {
     put(root, h("div.stage", {}, words, view.el));
     let last, lensOpen = false, busy = false, autoKey;
     const reviewer = h("input", { "aria-label": "Approved by", maxlength: 80, placeholder: "Your name", autocomplete: "off" });
+    const inspector = h("input", {maxlength:80, autocomplete:"off", placeholder:"Reviewer name"});
     const makerForm = h("details", {});
     async function picture(role) {
       const photo = await ctx.eyes.still(role, { wide: 1280 });
@@ -390,6 +394,7 @@ screen("hardware", {
         h("p.small", {}, active ? "End monitoring to change this setup." :
           kit.driver === "nexarm" && !grid ? "Camera matches alone cannot verify arm movement." :
           (grid ? "Remove the grid before taking job examples. " : "") + "Recheck before each shift."),
+        trial(kit, inspector),
         button("Back to Station", () => go("")));
     }
     update(ctx.state);
