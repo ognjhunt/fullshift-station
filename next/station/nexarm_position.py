@@ -37,11 +37,13 @@ def plan(pose):
     """A fixed, single lifted approach only. No downward or sideways recovery, roll or grasp."""
     if not pose_ok(pose):
         raise Hold("pose")
+    if not -50 <= pose["claw"] <= -46:
+        raise Hold("range")
     if at_start(pose):
         return {}
     if (abs(pose["x"]-200) > NEAR_MM or not 200-NEAR_MM <= pose["z"] <= 200
             or abs(pose["pitch"]) > NEAR_DEG or abs(pose["y"]) > START["y"][1]
-            or abs(pose["roll"]) > START["roll"][1] or not -50 <= pose["claw"] <= -46):
+            or abs(pose["roll"]) > START["roll"][1]):
         raise Hold("range")
     # Do not ask this shoulder to make a tiny lift. Leave an in-range height alone.
     goal = {k: pose[k] for k in START}
@@ -162,6 +164,7 @@ class Approach:
 
     def command(self, before, goal):
         if self.stage != "prepared":
+            self.stage = "held"
             raise Hold("no pending approach")
         self.stage = "held"
         if (self.stop.is_set() or self.clock() >= self.deadline or not same(before, self.before)
@@ -172,6 +175,7 @@ class Approach:
 
     def observe(self, row):
         if self.stage != "sent":
+            self.stage = "held"
             raise Hold("unexpected observation")
         self.stage = "held"
         if (self.stop.is_set() or row.get("sent") is not True or row.get("outcome") != "reached"

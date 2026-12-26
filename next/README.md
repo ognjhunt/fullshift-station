@@ -1,6 +1,6 @@
 # The next Fullshift Station
 
-This one is a trial. So far it has only watched drawn cameras, never a real camera or a real robot. It also needs a part of Fullshift that is not public yet, so nobody outside Fullshift can finish the setup. For real work use the Station on this repository's [front page](../README.md).
+This one is a trial. The private NexArm trial reads three real cameras and live controller status. Automatic positioning has only been tested with simulated movement. It also needs a part of Fullshift that is not public yet, so nobody outside Fullshift can finish the setup. For real work use the Station on this repository's [front page](../README.md).
 
 Station watches one work cell through its cameras. It does two things, whatever runs the robot:
 
@@ -46,7 +46,7 @@ An assigned profile adds **Hardware** beside Setup. It names the required camera
 
 ### Status sources
 
-- NexArm reads only `GET http://127.0.0.1:8737/api/status` from the already running bench. Station shows the starting range, progress and current result. An out-of-range pose holds setup. There is no automatic positioning command on this connection. Do not substitute a manual reset or checkbox. A completed raised-lift check is valid for up to 15 minutes and the enabled correction covers one run. The optional overhead jaw gap is a local estimate in pixels. It cannot prove actual travel or tabletop accuracy.
+- NexArm reads only `GET http://127.0.0.1:8737/api/status` from the already running bench. Station shows the starting range, progress and current result. An out-of-range pose holds setup. For the three-camera setup, Station calculates a single raised approach locally. The web page can only show the plan and the unmatched views. It cannot send it. The controller-side adapter requires independent travel measurements from the installation. Do not substitute a manual reset or checkbox. A completed raised-lift check is valid for up to 15 minutes and the enabled correction covers one run. The optional overhead jaw gap is a local estimate in pixels. It cannot prove actual travel or tabletop accuracy.
 - Anvil reads only `GET http://127.0.0.1:8026/api/v1/robot` from Anvil Web. Never send a controller key to Station. Neither connection runs a calibration procedure.
 - For another controller, have the already running vendor program write `robot-status.json` in the station folder about every 10 seconds. The profile ID must match and a timestamp older than 30 seconds is offline. See [vendor_report.py](station/vendor_report.py). For the I2RT driver, call `i2rt(folder, profile, arms, calibrated=..., fault=..., simulated=...)` from the existing program with its own arm objects. Use the manufacturer's actual calibration and fault results. Only `get_joint_pos()` is read. Do not open a second controller connection. For a generic driver, use `publish` or write the file atomically with this shape, replacing the example time with current Unix seconds.
 
