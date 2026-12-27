@@ -315,28 +315,26 @@ class Station(unittest.TestCase):
     def both_views(self):
         return [{"view": view, "path": str(self.shots / f"start-{short}.jpg")} for view, short in (("overhead", "top"), ("side", "side"))]
 
-    def test_ready_for_work_takes_the_setup_the_arm_check_a_delivered_rehearsal_and_a_caught_bad_case(self):
+    def test_ready_after_setup_arm_check_and_normal_rehearsal(self):
         self.setup(ready=True, missing=[], next="Check the arm.", pictures=self.both_views())
-        self.assertIn("Set up for Stack all cubes", self.page())             # the cameras see and the robot answers: one step of four
+        self.assertIn("Set up for Stack all cubes", self.page())             # the cameras see and the robot answers: one step of three
         self.assertNotIn("Ready for work", self.page())
         self.setup(ready=True, missing=[], next="Rehearse the job.", pictures=self.both_views(),
                    arm_check={"passed": True, "note": "All moves agreed."})
         self.run_it("record", said=self.finding(attempt="run-0", kind="rehearsal"))
-        self.assertNotIn("Ready for work", self.page())                      # nobody has shown yet that a miss gets caught
-        self.run_it("record", said=self.finding(attempt="run-0", kind="test", verdict="not delivered"))
         self.assertIn("Ready for work", self.page())
         self.run_it("summary")
         station = json.loads((self.home / "summary.json").read_text(encoding="utf-8"))["station"]
         self.assertTrue(station["ready_for_work"])
-        self.assertEqual(station["steps"], {"set up": "done", "arm check": "done", "rehearsal": "done", "bad case": "done"})
+        self.assertEqual(station["steps"], {"set up": "done", "arm check": "done", "rehearsal": "done"})
 
-    def test_the_page_says_which_of_the_four_steps_are_still_to_do(self):
+    def test_page_shows_remaining_steps(self):
         self.setup(ready=True, missing=[], next="Check the arm.", pictures=self.both_views())
         self.run_it("summary")
         station = json.loads((self.home / "summary.json").read_text(encoding="utf-8"))["station"]
         self.assertFalse(station["ready_for_work"])
-        self.assertEqual(station["steps"], {"set up": "done", "arm check": "not yet", "rehearsal": "not yet", "bad case": "not yet"})
-        for words in ("Set up", "Arm check", "Rehearsal", "Bad case"):
+        self.assertEqual(station["steps"], {"set up": "done", "arm check": "not yet", "rehearsal": "not yet"})
+        for words in ("Set up", "Arm check", "Rehearsal"):
             self.assertIn(words, self.page())
 
     def test_a_failed_arm_check_or_a_bad_case_that_passed_is_not_ready_for_work(self):
@@ -347,7 +345,7 @@ class Station(unittest.TestCase):
         self.run_it("summary")
         station = json.loads((self.home / "summary.json").read_text(encoding="utf-8"))["station"]
         self.assertFalse(station["ready_for_work"])
-        self.assertEqual((station["steps"]["arm check"], station["steps"]["bad case"]), ("did not pass", "was not caught"))
+        self.assertEqual(station["steps"]["arm check"],"did not pass")
         self.assertNotIn("Ready for work", self.page())
         self.assertIn("Not ready yet for Stack all cubes", self.page())     # a step that failed is not the same as a step still to do
 

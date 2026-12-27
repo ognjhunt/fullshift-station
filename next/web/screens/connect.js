@@ -21,14 +21,14 @@ screen("connect", {
           !state.fullshift.onsite && h("a", { href: page, target: "_blank", rel: "noopener" }, "Open Fullshift"),
           h("form.stack", { onsubmit: event => { event.preventDefault(); event.target.querySelector(".button").click(); } }, box, h("div.line", {}, button("Connect", async () => { await call("fullshift.connect", { code: box.input.value }); await ctx.refresh(); go(""); })))));
       }
-      const failed = setup.ready === false, photos = [...(setup.practice || []).filter(one => one.when === "after").map(one => ({ ...one, when: "finished" })), ...(setup.mistake || []).filter(one => one.when === "after").map(one => ({ ...one, when: "mistake" }))];
+      const failed = setup.ready === false, photos = setup.practice || [];
       put(root, h("div.stage", {}, h("div.words", {},
         failed ? [headline("These photos do not show it."), h("p.lead", {}, setup.because), button("Take the photos again", () => call("setup.again")),
           h("div.line", {}, !state.fullshift.managed && quiet("Change the words", () => go("job/edit")), quiet("Change the cameras", () => go("cameras")))]
           : state.fullshift.scheduled ? [headline("Review the examples in Fullshift."), h("p.lead", {}, away ? "Station will retry when Fullshift is available." : "Monitoring waits for Fullshift to accept these photos."),
             !state.fullshift.onsite && h("a", { href: page, target: "_blank", rel: "noopener" }, "Open job")]
-          : [headline("Fullshift is trying your photos."), h("p.lead", {}, "It looks at them a few times without knowing which one is finished. Only when it is right every time does it count jobs here."),
-            h("p.muted", {}, away ? "Fullshift does not answer. Station keeps trying." : setup.because || "This takes about a minute.")]), h("div.pictures", {}, beside(photos, ["finished", "mistake"]))));
+          : [headline("Fullshift is trying your photos."), h("p.lead", {}, "Fullshift checks the starting and finished views."),
+            h("p.muted", {}, away ? "Fullshift does not answer. Station keeps trying." : setup.because || "This takes about a minute.")]), h("div.pictures", {}, beside(photos))));
     };
     update(ctx.state);
     return { update };

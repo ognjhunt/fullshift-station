@@ -31,7 +31,7 @@ const place = () => {
     const assigned = cameras.length === kit.views.length && kit.views.every(k => cameras.some(c => c.role === k));
     if (!assigned) return { name: "cameras", rest: "" };
     if (!kit.verified || kit.missing.length || kit.views.some(k => !kit.aligned.includes(k) || !eyes.ready(k))
-        || (kit.workcell && kit.cell?.state !== "matched")) {
+        || (kit.workcell && !["matched","commissioning"].includes(kit.cell?.state))) {
       return { name: "hardware", rest: "" };
     }
   }

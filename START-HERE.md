@@ -54,7 +54,7 @@ That is all you have to know. From here the agent tells you what it found and wh
 
 ## What to expect
 
-- **Your robot's own software makes every move.** The agent only asks it to, and only after you say yes in the chat while you stand at the robot with its stop button or power switch in reach. On the first day that is a few small moves to check the arm, one full attempt as a rehearsal, and the bad case if it needs a run. If the agent asks to move the robot when you are not standing at it, say no.
+- **Your robot's own software makes every move.** The agent only asks it to, and only after you say yes in the chat while you stand at the robot with its stop button or power switch in reach. On the first day that is a few small moves to check the arm, and one full attempt as a rehearsal. If the agent asks to move the robot when you are not standing at it, say no.
 - **It may ask before it runs a command.** Fetching the folder, taking pictures through your cameras and saving files are what to expect. Say yes to those.
 - **It asks what only you know:** which job you are doing, where your robot's own software is, where your work area ends. Answer in your own words.
 - **It tells you when something is missing,** such as a cable, a camera that shows nothing, or Python, a free program this folder needs. It says what to do.

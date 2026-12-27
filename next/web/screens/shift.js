@@ -15,6 +15,8 @@ function trouble(state) {
   if (!off.length && !hidden.length) return !state.full || shift.unsaved ? null : { say: "The disk is almost full.", because: "Make some room on this computer, or the next jobs cannot be saved." };
   const say = [...off.map(one => `${one.name} ${STOPPED[one.state]}.`), ...hidden.map(one => `${one.name} ${HIDES[shift.hidden[one.role]]}.`)].join(" ");
   const until = shift.blind || shift.phase === "off" ? "nobody sees the jobs." : "Fullshift marks each job “can't tell”.";
+  if (!off.length && !state.fullshift.setup.practice)
+    return {say, because:"Check the assigned view and alignment. Contact Fullshift if the view does not match."};
   return { say, do: off.length ? ["Get it back", async () => { const { eyes } = await import("../eyes.js"); for (const one of off) await eyes.reopen(one.role); }] : ["Take the photos again", () => examples(state.fullshift.setup)],
     because: (off.length ? "Until it is back, " : "Put it back the way it was, or take new example photos. Until then ") + until };
 }
@@ -39,18 +41,18 @@ screen("shift", {
       controls.update(state.execution);
       const test = state.fullshift.setupTest;
       const offline = state.fullshift.offline;
-      once(testBox, [test, offline, step, state.fullshift.monitoring], () => test ? [
+      once(testBox, [test, offline, step, !!state.execution?.local, state.fullshift.monitoring], () => test ? [
         h("p", {}, test.text),
-        test.key && !offline && !state.fullshift.monitoring && step === "watch" &&
+        test.key && !state.execution?.local && !offline && !state.fullshift.monitoring && step === "watch" &&
           button("Start unpaid test", () => call("setup.startTest", {key:test.key}))
       ] : []);
-      once(now, [step, test?.state, state.fullshift.monitoring, !!state.timing, shift.phase, shift.since, shift.why, shift.blind, shift.captured, long], () => step !== "watch" ? [h("h2", {}, "Nobody is watching"), h("p.muted", {}, "The setup is not complete."), button("Go on with the setup", () => go(""))]
+      once(now, [step, test?.state, !!state.execution?.local, state.fullshift.monitoring, !!state.timing, shift.phase, shift.since, shift.why, shift.blind, shift.captured, long], () => step !== "watch" ? [h("h2", {}, "Nobody is watching"), h("p.muted", {}, "The setup is not complete."), button("Go on with the setup", () => go(""))]
         : test && test.state !== "passed" && !state.fullshift.monitoring ?
           [h("h2", {}, test.state === "checking" ? "Checking the test" : "Setup · billing on hold"),
-           h("p.muted", {}, "Leave Station open while Fullshift checks setup.")]
-        : state.fullshift.scheduled && !state.fullshift.monitoring ? [h("h2", {}, "Off shift"), h("p.muted", {}, "Start monitoring from the job in Fullshift. No work is being recorded.")]
+           h("p.muted", {}, state.execution?.local?.ready && test.key ? "Press Start here when the work area is ready." : "Leave Station open while Fullshift checks setup.")]
+        : state.fullshift.scheduled && !state.fullshift.monitoring ? [h("h2", {}, "Off shift"), h("p.muted", {}, state.execution?.local ? "Start here when the work area is ready." : "Start monitoring from the job in Fullshift. No work is being recorded.")]
         : shift.blind ? [h("h2", {}, "Nobody is watching"), h("p.muted", {}, "No camera shows the work.")]
-        : shift.phase === "working" ? [h("h2", {}, "A job is going on"), h("p.muted", {}, `Since ${clock(new Date(shift.since))}.${long ? " That is much longer than the practice run. Check the job program and work area." : ""}`)]
+        : shift.phase === "working" ? [h("h2", {}, "A job is going on"), h("p.muted", {}, `Since ${clock(new Date(shift.since))}.${long ? " Check the job program and work area." : ""}`)]
         : shift.phase === "waiting" ? [h("h2", {}, "Waiting for the next job"), h("p.muted", {}, shift.captured ? "Starting views captured. Keep this page open." : "Waiting for starting pictures from every camera. Keep the work area still.")]
         : shift.phase === "elsewhere" ? [h("h2", {}, "Another window is watching"), h("p.muted", {}, "This one only shows the numbers.")]
         : [h("h2", {}, "Nobody is watching"), h("p.muted", {}, shift.why || "The cameras are not on.")]);

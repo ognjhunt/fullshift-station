@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 import common
 
 CAUSES = ("grip", "placement", "vision", "material", "equipment", "other", "unknown")
-CHECKS = ("set up", "arm check", "rehearsal", "bad case")
+CHECKS = ("set up", "arm check", "rehearsal")
 
 
 def timestamp(value):

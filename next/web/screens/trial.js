@@ -29,6 +29,7 @@ export function trial(kit, input, localViews) {
     simulation: "Simulator connected. A real trial is still needed.",
     fault: "Job software reported a problem. Have the operator check it before continuing.",
     mismatch: "Different settings · " + (data.fields || []).map(k => labels[k]).join(", ") + ". Check the assigned version with the integrator.",
+    commissioning: "Program matches. Check the first box in the unpaid test.",
     matched: "Settings match. Physical trial reviewed. Fullshift reviews the example photos separately.",
     trial: !complete ? "Finish the robot and camera checks first." : data.rejected ?
       "The last trial failed. Resolve the issue and have the operator run a new attempt." : data.attempt ?
@@ -52,5 +53,5 @@ export function trial(kit, input, localViews) {
       h("label", {}, "Who inspected trial " + data.attempt + "?", input),
       button("I verified the finished part and placement", () => review(true)),
       quiet("The trial failed", () => review(false))),
-    h("p.small", {}, "Show Fullshift the start, an unfinished example and a good finish before monitoring. Trials do not count as paid work."));
+    h("p.small", {}, "The setup test is unpaid. Only verified finishes count toward the target."));
 }

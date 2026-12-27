@@ -27,7 +27,7 @@ def turn(root, now, io, memory, attempts, listed, chosen, on, answered=()):
     """One look at what has begun, what has ended and what can be asked. Slow things run beside the watch.
 
     `answered` are the attempts that already have an answer, whoever gave it. Nothing is checked before the station has shown
-    that a rehearsal is delivered and that a bad case is caught: until then nobody knows what these pictures are worth.
+    that a rehearsal is delivered: until then nobody knows what these pictures are worth.
     Returns a sentence when units follow one another too closely to be checked like this.
     """
     kept = memory.setdefault("judging", {"open": {}, "done": []})

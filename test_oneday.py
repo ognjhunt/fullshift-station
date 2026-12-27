@@ -122,8 +122,6 @@ class Cell(unittest.TestCase):
                 self.look(arm=True)
             elif name == "first":
                 self.unit()
-            elif name == "bad":
-                self.unit("test", "not delivered")
             else:
                 oneday.tick_off(self.root, self.now, name, WHO, NOTES.get(name, ""), True)
         self.watch()
@@ -151,8 +149,8 @@ class Table(unittest.TestCase):
                 seen.add(step["id"])
 
     def test_what_can_never_be_dropped(self):
-        self.assertEqual({step["id"] for step in oneday.STEPS if step["never"]}, {"permission", "review", "call", "arm", "walk", "bad"})
-        for name in ("permission", "review", "arm", "walk", "bad"):
+        self.assertEqual({step["id"] for step in oneday.STEPS if step["never"]}, {"permission", "review", "call", "arm", "walk"})
+        for name in ("permission", "review", "arm", "walk"):
             self.assertIn(name, oneday.NEEDS["work"])
         self.assertIn("call", oneday.NEEDS["handover"])
 
@@ -209,7 +207,7 @@ class People(Cell):
     def test_what_files_show_nobody_can_say(self):
         self.station(settled_by=["scale"])
         self.begin()
-        for name in ("job", "eyes", "versions", "cameras", "arm", "first", "bad", "trials", "work", "watch", "call"):
+        for name in ("job", "eyes", "versions", "cameras", "arm", "first", "trials", "work", "watch", "call"):
             with self.subTest(name), self.assertRaises(ValueError):
                 oneday.tick_off(self.root, self.now, name, WHO, "20 of 20, it is all right")
 
@@ -401,7 +399,7 @@ class Tries(Cell):
         self.station(settled_by=["scale"])
         self.begin()
         self.watch()
-        self.until("bad")
+        self.until("first")
         for one in came:
             self.unit("rehearsal", "delivered" if one else "not delivered", minutes=1)
         self.watch()
@@ -426,7 +424,7 @@ class Tries(Cell):
         self.assertFalse(self.plan()["ready"])
         self.later(1)
         setups.change(self.root, self.now, {"tool": "new pads"}, WHO)
-        self.assertEqual([one["id"] for one in self.plan()["steps"] if one["again"]], ["review", "arm", "walk", "first", "bad", "trials"])
+        self.assertEqual([one["id"] for one in self.plan()["steps"] if one["again"]], ["review", "arm", "walk", "first", "trials"])
 
     def test_a_slow_job_needs_time_and_not_twenty(self):
         self.tried()
@@ -436,14 +434,13 @@ class Tries(Cell):
 
     def test_what_waits_for_a_person_is_said(self):
         self.tried()
-        self.unit(came="cannot tell")
+        self.unit(came="cannot tell", minutes=1)
         self.assertIn("1 more wait for a person's answer", self.step("trials")["how"])
 
-    def test_a_bad_case_called_delivered_stops_everything(self):
+    def test_no_staged_failure_between_the_first_box_and_real_trials(self):
         self.tried(*[1] * 20)
-        self.unit("test", "delivered", minutes=1)
-        self.assertEqual((self.plan()["now"]["id"], self.plan()["ready"]), ("bad", False))
-        self.assertIn("Nothing counts until you know why", oneday.says(self.plan()))
+        self.assertNotIn("bad", [step["id"] for step in self.plan()["steps"]])
+        self.assertTrue(self.step("trials")["done"])
 
     def test_units_of_another_job_show_nothing(self):
         self.tried()
@@ -474,7 +471,7 @@ class Undone(Cell):
         self.later(5)
         setups.change(self.root, self.now, {"tool": "another gripper"}, WHO)
         self.watch()
-        self.assertEqual([one["id"] for one in self.plan()["steps"] if one["again"]], ["review", "arm", "walk", "first", "bad", "trials"])
+        self.assertEqual([one["id"] for one in self.plan()["steps"] if one["again"]], ["review", "arm", "walk", "first", "trials"])
         self.assertIn("Ask whoever signed it whether it still holds", self.step("review")["how"])
         self.later(5)
         oneday.tick_off(self.root, self.now, "walk", WHO, NOTES["walk"], True)
@@ -483,7 +480,7 @@ class Undone(Cell):
         plan = self.plan()
         self.assertEqual((plan["now"]["id"], plan["now"]["again"], plan["ready"]), ("arm", True, False))
         self.assertIn("gripper -> another gripper", plan["now"]["how"])
-        self.assertEqual([one["id"] for one in plan["steps"] if one["again"]], ["arm", "first", "bad", "trials"])
+        self.assertEqual([one["id"] for one in plan["steps"] if one["again"]], ["arm", "first", "trials"])
         self.do("arm")
         self.assertEqual(self.plan()["now"]["id"], "first")
 
@@ -511,7 +508,7 @@ class Undone(Cell):
         setups.change(self.root, self.now, {"policy": "v4"}, WHO)
         plan = self.plan()
         self.assertEqual((plan["stage"], plan["ready"]), ("running", False))
-        self.assertEqual([one["id"] for one in plan["steps"] if one["again"]], ["arm", "first", "bad"])
+        self.assertEqual([one["id"] for one in plan["steps"] if one["again"]], ["arm", "first"])
 
     def test_files_that_cannot_be_read_are_never_done(self):
         self.station(("overhead", "fixed"))
@@ -559,14 +556,14 @@ class Late(Cell):
         self.assertEqual(plan["late_s"], 0)
 
     def test_when_only_the_handover_does_not_fit(self):
-        self.station(settled_by=["scale"], stop_by=self.local(5 + 40 / 60))
+        self.station(settled_by=["scale"], stop_by=self.local(5 + 30 / 60))
         self.begin()
         plan = self.plan()
         self.assertIn("everything up to: The first real work.", oneday.says(plan))
         self.assertEqual(plan["cut"][-1], "the handover: it waits until tomorrow")
 
     def test_the_time_for_repairs_goes_first(self):
-        self.station(settled_by=["scale"], stop_by=self.local(6.75))
+        self.station(settled_by=["scale"], stop_by=self.local(6.75 - 10 / 60))
         self.begin()
         self.assertIn("go straight from the tries to the real work", oneday.says(self.plan()))
 
@@ -655,9 +652,9 @@ class OnlyHere(Cell):
         self.assertEqual((self.plan()["now"]["id"], self.plan()["ready"]), ("arm", False))
         self.do("arm")
         self.assertIn("before the arm check here does not count", self.step("first")["how"])
-        self.assertEqual([self.step(name)["done"] for name in ("first", "bad", "trials")], [False] * 3)
+        self.assertEqual([self.step(name)["done"] for name in ("first", "trials")], [False] * 2)
         self.do("first")
-        self.assertEqual([self.step(name)["done"] for name in ("first", "bad", "trials")], [True, False, False])
+        self.assertEqual([self.step(name)["done"] for name in ("first", "trials")], [True, False])
 
     def test_an_arm_check_after_power_counts_without_a_stop_demonstration(self):
         self.station(settled_by=["scale"])
@@ -678,21 +675,12 @@ class OnlyHere(Cell):
 
 
 class TheCheckItself(Cell):
-    def bad(self, came):
+    def test_archived_negative_examples_never_make_an_unfinished_rehearsal_pass(self):
         self.station(settled_by=["scale"])
         self.begin()
-        self.until("first")
-        self.unit("test", came, minutes=1, decision={"decision": "not delivered", "by": WHO, "why": "the answer was wrong"})
-        return self.step("bad")
-
-    def test_a_person_who_corrects_the_answer_does_not_pass_the_bad_case(self):
-        found = self.bad("delivered")
-        self.assertEqual((found["done"], found["wrong"]), (False, True))
-
-    def test_a_check_that_could_not_tell_did_not_catch_it(self):
-        found = self.bad("cannot tell")
-        self.assertFalse(found["done"])
-        self.assertIn("could not tell. Give it a better picture or another record", found["how"])
+        self.until("walk")
+        self.unit("test", "not delivered", minutes=1)
+        self.assertFalse(self.step("first")["done"])
 
 
 class Written(Cell):
@@ -709,10 +697,10 @@ class Written(Cell):
         return [one["id"] for one in self.plan()["steps"] if one["again"]]
 
     def test_the_bench_was_moved(self):
-        self.assertEqual(self.after_the_tries(bench="moved 30 cm to the left"), ["arm", "walk", "first", "bad", "trials"])
+        self.assertEqual(self.after_the_tries(bench="moved 30 cm to the left"), ["arm", "walk", "first", "trials"])
 
     def test_the_controller_was_swapped(self):
-        self.assertEqual(self.after_the_tries(controller="swapped for the spare"), ["arm", "first", "bad", "trials"])
+        self.assertEqual(self.after_the_tries(controller="swapped for the spare"), ["arm", "first", "trials"])
 
     def test_a_new_tool_after_the_review_is_shown_to_whoever_signed_it(self):
         self.station(settled_by=["scale"])
@@ -724,7 +712,7 @@ class Written(Cell):
         self.assertTrue(self.step("review")["done"])
 
     def test_a_lamp_was_replaced(self):
-        self.assertEqual(self.after_the_tries(light="ceiling light replaced"), ["first", "bad", "trials"])
+        self.assertEqual(self.after_the_tries(light="ceiling light replaced"), ["first", "trials"])
 
     def test_the_first_approval_of_a_view_is_no_change(self):
         self.assertEqual(self.after_the_tries(camera_side="view approved 2026-12-24T12:00"), [])
@@ -740,13 +728,13 @@ class Written(Cell):
     def test_after_five_misses_and_one_change_the_count_begins_again(self):
         self.station(settled_by=["scale"])
         self.begin()
-        self.until("bad")
+        self.until("first")
         for n in range(11):
             self.unit(came="delivered" if n % 2 else "not delivered", minutes=1)
         self.assertTrue(self.step("trials")["wrong"])
         self.later(1)
         setups.change(self.root, self.now, {"settings": "speed 30%"}, WHO)
-        for name in ("arm", "first", "bad", "trials"):
+        for name in ("arm", "first", "trials"):
             self.do(name)
         self.assertIs(self.step("trials")["done"], True)
 
@@ -838,7 +826,7 @@ class Work(Cell):
         self.begin()
         self.watch()
         self.until("power")
-        self.assertIn("Real work may not begin yet. Still to do: the arm check, the safety walk, the first unit, the bad case, twenty tries here.",
+        self.assertIn("Real work may not begin yet. Still to do: the arm check, the safety walk, the first unit, twenty tries here.",
                       oneday.says(self.plan()))
 
 
@@ -965,21 +953,16 @@ class Words(Cell):
                 self.assertRegex(word, r"\bif\b|\bany\b|Where there are|from its pictures or from what else", step["id"])
             self.do(step["id"])
 
-    def test_the_bad_case_is_judged_the_way_units_are_settled_here(self):
+    def test_a_site_that_uses_people_also_skips_staging_bad_examples(self):
         self.station(settled_by=["person"])
         self.begin()
         self.until("first")
-        said = oneday.says(self.plan())
-        self.assertIn("judged the way a unit is settled here: by a person who checks", said)
-        self.assertIn("somebody who did not set it up", said)
-        self.assertEqual(said.count("not delivered."), 2)    # in the step and in what makes it done
-        self.write("jobs/boxes.json", {"title": "Boxes", "test": "Leave one box beside the bin. The answer must be not delivered."})
-        self.assertNotIn("The answer has to be: not delivered", oneday.says(self.plan()))
+        self.assertNotIn("bad case", oneday.says(self.plan()).lower())
 
     def test_a_break_does_not_make_a_quick_job_a_slow_one(self):
         self.station(settled_by=["scale"])
         self.begin()
-        self.until("bad")
+        self.until("first")
         for minutes in (1, 1, 1, 1, 1, 45):
             self.unit(minutes=minutes)
         self.assertIn("6 of 6 came out right. 14 more to go", self.step("trials")["how"])
@@ -1134,7 +1117,7 @@ class NextPlace(Cell):
         self.later(15 * 60)
         self.write("watch/site.json", {"hours": "always", "settled_by": ["scale"], "standing": True})
         oneday.start(self.root, self.now, WHO)
-        self.assertEqual([self.step(name)["done"] for name in ("arm", "walk", "first", "bad", "trials")], [False] * 5)
+        self.assertEqual([self.step(name)["done"] for name in ("arm", "walk", "first", "trials")], [False] * 4)
 
     def test_what_is_done_at_home_for_the_next_place_is_written_down(self):
         self.handed_over()
@@ -1189,7 +1172,7 @@ class NextPlace(Cell):
 
 class Standing(Cell):
     """The robot already stands where it will work."""
-    LEFT = ["cameras", "arm", "walk", "first", "bad", "trials", "work", "drills", "handover"]
+    LEFT = ["cameras", "arm", "walk", "first", "trials", "work", "drills", "handover"]
 
     def here(self, *listed, **site):
         self.write("jobs/boxes.json", {"title": "Boxes into the bin", "test": "leave one box beside the bin"})

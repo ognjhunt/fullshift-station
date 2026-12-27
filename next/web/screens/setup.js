@@ -15,7 +15,7 @@ screen("setup", {
       const { setup, connected } = state.fullshift;
       const list = [["Job", state.job ? state.job.title : "Not said yet", () => go(state.job ? "job/edit" : "job")],
         ["Cameras", capital(listed(rolesOf(state).map(role => nameOf(role).toLowerCase()))) || "None", () => go("cameras")],
-        ["Example photos", setup.ready ? "Fullshift can tell them apart" : setup.ready === false ? "They do not show it" : setup.practice && setup.mistake ? "Not tried yet" : "Not taken yet", () => setup.practice ? examples(setup) : go("")],
+        ["Example photos", setup.ready ? "Views checked" : setup.ready === false ? "They do not show it" : setup.practice ? "Not tried yet" : "Not taken yet", () => setup.practice ? examples(setup) : go("")],
         ["Fullshift", connected ? "Connected" : "Not connected", () => go("connect/again")]];
       const next = JSON.stringify([list.map(one => one.slice(0, 2)), state.station.name, state.history.length]); if (next === key) return; key = next;
       put(words, headline(state.station.name.replace(/\.?$/, ".")),

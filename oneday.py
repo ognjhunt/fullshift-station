@@ -213,12 +213,6 @@ STEPS = [
           "table height, the item, the start pose, the speed.",
           late=20, needs=("arm", "walk"),
           meanwhile="check it, from its pictures or from what else settles it, and save it as a rehearsal"),
-    _step("bad", "The bad case", "day", "you", 10,
-          "With the cell stopped, set up the deliberately bad case and have it checked. The answer has to be: not delivered.",
-          "the bad case was called not delivered",
-          "If it is called delivered, nothing counts until you know why.",
-          late=10, needs=("first",), never=True,
-          meanwhile="check it like any other unit and save it as a test"),
     _step("trials", "Twenty tries here", "day", "you", 45,
           "Five tries first, spread over the whole work area: the corners, each item, each way round. With no more than one miss, "
           "go on to twenty. Stop the robot its usual way before you reach in.",
@@ -232,7 +226,7 @@ STEPS = [
           "Start real work and stay beside it. Keep a place open where the same work can be done by hand.",
           "there were about two hours of real work with somebody beside it",
           "Under half the agreed pace after an hour: take only the easiest items, leave the rest to hands, and tell the site.",
-          late=30, needs=("job", "walk", "bad", "trials", "watch"),
+          late=30, needs=("job", "walk", "trials", "watch"),
           meanwhile="check every unit, and see that the watch notices and tells"),
     _step("drills", "Check alerts and review recovery", "day", "site", 25,
           "Check the alerts for lost internet and, if fitted, a blocked camera using the site's approved test method. "
@@ -263,7 +257,7 @@ STILL = {name for step in STEPS if step["stage"] == "day" for name in NEEDS[step
 STANDS = ("spot", "samples", "tries", "restart", "bag", "meet", "unload", "fix", "power")
 # What the files show counts only from the moment these were shown here. Before that the robot had no power, or had not moved, at this place.
 # The cameras are not among them: the arm check itself asks for a better approval.
-AFTER = {"arm": ("power",), "first": ("arm",), "bad": ("arm",)}
+AFTER = {"arm": ("power",), "first": ("arm",)}
 SHOWN = {"power": "the robot was switched on here", "arm": "the arm check here"}
 
 BEGIN = 'start-day by="FIRST LAST"'
@@ -711,19 +705,9 @@ def _first(see, step):
     return _state(False, f"{len(units)} tried since the last change, and none has come out right.{more}", wrong=len(units) - waiting >= 3)
 
 
-def _bad(see, step):
-    tests, again = _here(see, "bad", "test")
-    if not tests:
-        return see.nothing(again)
-    at, _, called = tests[-1]
-    if called is None:
-        return _state(False, "The check could not tell. Give it a better picture or another record, and try the bad case again.")
-    return _state(False, "It was called delivered. Nothing counts until you know why.", wrong=True) if called else _state(True, "It was caught.", at)
-
-
 def _work(see, step):
-    shown = [see.states[name]["at"] for name in ("bad", "trials") if see.states[name]["done"] is True]
-    units = [one for one in see.units if one[1] == "work" and len(shown) == 2 and one[0] > max(shown)]
+    shown = [see.states[name]["at"] for name in ("trials",) if see.states[name]["done"] is True]
+    units = [one for one in see.units if one[1] == "work" and len(shown) == 1 and one[0] > max(shown)]
     if not units:
         return see.nothing()
     worked = sum(min((b[0] - a[0]).total_seconds(), PAUSE) for a, b in zip(units, units[1:]))
@@ -741,7 +725,7 @@ def _work(see, step):
 
 
 KNOWN = {"job": _job, "eyes": _eyes, "people": _people, "tries": _tries, "versions": _versions, "robot": _robot, "cameras": _cameras, "arm": _arm,
-         "watch": _watch, "call": lambda see, step: _answered(see, see.since, today=True), "first": _first, "bad": _bad,
+         "watch": _watch, "call": lambda see, step: _answered(see, see.since, today=True), "first": _first,
          "trials": _trials, "work": _work}
 
 
@@ -756,7 +740,7 @@ def _known(see, step):
         return _state("not needed", "The day has begun without it.")
     try:
         if see.finished and see.job == see.handed:           # the months of units since then need not be read, only what a change asks for
-            if step["id"] in ("trials", "work") or step["id"] in ("first", "bad") and not see.changed(ANY, see.finished):
+            if step["id"] in ("trials", "work") or step["id"] == "first" and not see.changed(ANY, see.finished):
                 return _state(True, "It was shown on the day itself.", see.finished)
         state = KNOWN.get(step["id"], _said)(see, step)
         change = see.changed(step["undone_by"], state["at"]) if state["done"] is True and state["at"] else None
@@ -911,14 +895,6 @@ def _advice(see, step):
                "size and exposure. Nothing is updated after this.")
     elif name == "walk" and see.standing:                    # nobody has set it down and pushed it today
         say += " Push the robot's base by hand as well: it must not move."
-    elif name == "bad":
-        ways, case = see.site.get("settled_by") or [], words(see.card.get("test") or "", 200).rstrip(".")
-        if not see.relied and ways:
-            say = say.replace("have it checked", f"have it judged the way a unit is settled here: by {_instead(see)}")
-        if case:                                             # what the job itself says of the answer is not said twice
-            say = (say.partition(" The answer has to be")[0] if "not delivered" in case.lower() else say) + f" Here: {case}."
-        if "person" in ways:
-            say += " If a person judges it, then somebody who did not set it up."
     return say, more
 
 

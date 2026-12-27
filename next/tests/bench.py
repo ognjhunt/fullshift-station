@@ -72,7 +72,7 @@ class Bench(unittest.TestCase):
     def examples(self):
         self.cameras()
         self.job()
-        return self.run_once("practice"), self.run_once("mistake", when=("after",))
+        return self.run_once("practice")
 
     def send(self):
         """What the program does by itself every two seconds, now."""
@@ -148,7 +148,7 @@ class Fullshift:
         if number not in table:
             return 404, {"error": "Not here."}
         if kind == "setups":
-            return 200, {"setup": number, "ready": self.ready, "because": "" if self.ready else "It took the one with the mistake for a finished one."}
+            return 200, {"setup": number, "ready": self.ready, "because": "" if self.ready else "The finish is unclear."}
         kept = [hashlib.sha256(base64.b64decode(one["jpeg"])).hexdigest() for one in table[number]["photos"]]
         return 200, {"job": number, "answer": self.answer(table[number]) if callable(self.answer) else self.answer, "because": "It shows a tower.", "kept": kept[self.forget:]}
 

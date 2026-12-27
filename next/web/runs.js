@@ -20,7 +20,7 @@ export class Recording {
   drop() { const work = this.kind === "work"; return this.queue = this.queue.catch(() => {}).then(() => this.id || work ? call("run.drop", { run: this.id, began: work ? this.began : null }) : {}); }
 }
 
-const WHEN = { before: "Before", after: "After", finished: "Finished", mistake: "With a mistake" };
+const WHEN = { before: "Before", after: "After" };
 
 /** Two moments side by side, each from every camera. */
 export function beside(pictures, moments = ["before", "after"]) {
@@ -33,9 +33,8 @@ export function beside(pictures, moments = ["before", "after"]) {
 }
 
 /** The example photos, and the one thing to do with them. */
-export const examples = ({ practice, mistake }) => ask({ title: "The example photos", roomy: true,
-  body: [h("p.lead", {}, "Every job is compared with these. Nothing is watched until the new ones are done."),
-    beside([...(practice || []).filter(one => one.when === "after").map(one => ({ ...one, when: "finished" })), ...(mistake || []).filter(one => one.when === "after").map(one => ({ ...one, when: "mistake" }))], ["finished", "mistake"])],
+export const examples = ({ practice }) => ask({ title: "The example photos", roomy: true,
+  body: [h("p.lead", {}, "The start and finish of one run."), beside(practice || [])],
   actions: [["Take them again", async () => { await call("setup.again"); go(""); return true; }]] });
 
 export const saidOf = run => ({ waiting: "Waiting for Fullshift", refused: "Fullshift did not take this one" })[run.answer] || capital(run.answer);

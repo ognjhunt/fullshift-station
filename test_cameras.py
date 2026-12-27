@@ -695,13 +695,10 @@ class LayoutTest(unittest.TestCase):
         self.assertIn("looks back at the finished work", told["try_first"][0])
         self.assertIn("no camera has to be added", told["try_first"][-1])
         shots = [{"view": "wrist"}]
-        caught = [{"kind": "rehearsal", "verdict": "delivered", "pictures": shots},
-                  {"kind": "test", "verdict": "not delivered", "pictures": shots}]
-        told = cameras.recommend(["count", "place"], [self.wrist], caught)
+        normal = [{"kind": "rehearsal", "verdict": "delivered", "pictures": shots}]
+        told = cameras.recommend(["count", "place"], [self.wrist], normal)
         self.assertEqual((told["proven"], told["add_first"]), (True, None))
-        self.assertFalse(cameras.recommend(["count"], [self.wrist, self.side], caught)["proven"])     # not with exactly these views
-        missed = dict(caught[1], verdict="delivered", recorded_utc="2026-12-24")
-        self.assertFalse(cameras.recommend(["count"], [self.wrist], caught + [missed])["proven"])
+        self.assertFalse(cameras.recommend(["count"], [self.wrist, self.side], normal)["proven"])
 
     def test_what_the_watch_can_notice(self):
         told = {one["camera"]: one for one in cameras.watchable([

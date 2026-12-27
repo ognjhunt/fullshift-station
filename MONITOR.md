@@ -1,6 +1,6 @@
 # Run Station without a terminal
 
-For one workstation, job and daily shift per signed-in desktop account. A robot that already works and saves compatible records is required. Monitoring never commands hardware. Have a qualified person commission the equipment, verify safety and test one good and one deliberately bad unit before production.
+For one workstation, job and daily shift per signed-in desktop account. A robot that already works and saves compatible records is required. Monitoring never commands hardware. Have a qualified person commission the equipment, verify safety and verify an ordinary completed unit before production.
 
 The Linux desktop archive targets x86-64 with glibc 2.39 or newer, starting with v0.4.1. On older systems use the source with your system Python and Tk. The v0.4.0 Linux archive needs glibc 2.42.
 

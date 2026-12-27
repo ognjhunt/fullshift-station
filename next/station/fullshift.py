@@ -128,6 +128,12 @@ def setup(station, facts=None):
     facts, there = facts or station.facts, link(station)
     out = {kind: runs.example(station, kind, facts) for kind in ("practice", "mistake")}
     made_of = [facts.get("job"), station.views(facts), *(out[kind] and out[kind]["run"] for kind in out), there and there["id"]]
+    approved = station.memory.get("one_test")
+    if (there and approved and approved["link"] == there["id"] and
+            approved["hardware"] == (station.memory.get("kit") or {}).get("id")):
+        return {**out, "made_of": made_of, "profile": True, "next": approved["setup"]+1,
+                "sent": {"number":approved["setup"], "made_of":made_of, "there":True,
+                         "ready":True, "because":"Approved setup. Verify the work in the unpaid test."}}
     sent = facts.get("setups") or []
     return {**out, "made_of": made_of, "sent": next((one for one in sent if one["made_of"] == made_of), None),
             "next": max([one["number"] for one in sent if one["made_of"][-1] == made_of[-1]], default=0) + 1}
@@ -169,7 +175,9 @@ def _photos(station, one, when=None):
 def _send_setup(station, key):
     """The setup as it is now, under a number of its own. True once Fullshift has passed it."""
     here, job = setup(station), station.job()
-    if not (here["practice"] and here["mistake"]):
+    if here.get("profile"):
+        return True
+    if not here["practice"]:
         return False
     sent = here["sent"] or {"number": here["next"], "made_of": here["made_of"], "there": False, "ready": None, "because": ""}
     if sent["ready"] is not None:
@@ -181,8 +189,8 @@ def _send_setup(station, key):
     else:
         status, answer = ask("PUT", f"/setups/{sent['number']}", key, {
             "job": {"title": job["title"], "finished": job["proof"], **({"not_counted": job["reject"]} if job.get("reject") else {})},
-            "before": _photos(station, here["practice"], "before") or _photos(station, here["mistake"], "after"),
-            "finished": _photos(station, here["practice"], "after"), "unfinished": [_photos(station, here["mistake"], "after")]})
+            "before": _photos(station, here["practice"], "before"),
+            "finished": _photos(station, here["practice"], "after"), "unfinished": []})
     if status == 401:
         _disconnected(station)
     elif status == 409 and answer.get("next"):
@@ -337,5 +345,7 @@ def step(station):
     """What comes next, in one word: the page shows that screen."""
     facts, here = station.facts, setup(station)
     ready = (here["sent"] or {}).get("ready")
-    return "cameras" if not station.cameras(facts) else "job" if not facts.get("job") else "practice" if not here["practice"] else "mistake" if not here["mistake"] \
+    if here.get("profile") and station.cameras(facts) and facts.get("job"):
+        return "watch"
+    return "cameras" if not station.cameras(facts) else "job" if not facts.get("job") else "practice" if not here["practice"] \
         else "connect" if not link(station) else "watch" if ready else "failed" if ready is False else "testing"

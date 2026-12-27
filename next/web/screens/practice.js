@@ -29,7 +29,7 @@ screen("practice", {
 
     const wait = why => {
       run = null; watching.again();
-      show(headline("Do the job once."), h("p.lead", {}, why || kept && "That one is kept as the example of a mistake. Now do one that ends well." || "Start the robot the way you always do. Station sees it begin, so there is nothing to press here."));
+      show(headline("Do the job once."), h("p.lead", {}, why || kept && "That run was incomplete. Try again when ready." || "Start the robot the way you always do. Station sees it begin, so there is nothing to press here."));
     };
     const follow = () => {
       const hint = h("p");
@@ -51,21 +51,5 @@ screen("practice", {
     };
     wait();
     return { leave() { watching.stop(); view.leave(); awake(); if (run) run.drop().catch(() => {}); } };
-  },
-});
-
-/** The other half of the test: one that must not be counted. */
-screen("mistake", {
-  title: "One with a mistake",
-  show(root, ctx) {
-    const view = live();
-    put(root, h("div.stage", {}, h("div.words", {}, headline("Now make a mistake."), h("p.lead", {}, "Leave the work the way it looks when it goes wrong. " + ctx.state.job.reject + " One is enough."),
-      button("Take the photo", async () => {
-        const pictures = await everyCamera(ctx.state), run = new Recording("mistake");
-        run.start(); run.add("after", pictures); await run.finish(); await ctx.refresh(); go("");
-      }),
-      h("p.small", {}, "Fullshift has to tell this one from the finished one, or nothing is counted."),
-      quiet("Do the finished one again", () => call("setup.again"))), view.el));
-    return { leave: view.leave };
   },
 });

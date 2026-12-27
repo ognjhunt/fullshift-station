@@ -52,7 +52,7 @@ class FirstDay(Browser):
         self.reads("Is this one finished?")
         self.tap("No", exact=True)                                                                       # it went wrong: that is the example of a mistake
         self.reads("Do the job once")
-        self.assertIn("kept as the example of a mistake", page.locator("main").inner_text())
+        self.assertIn("That run was incomplete", page.locator("main").inner_text())
         self.bench("bench.scene = 'start';")
         page.wait_for_timeout(1500)
         self.work()
@@ -125,7 +125,7 @@ class FirstDay(Browser):
                 const first = refresh(); refresh(); await first; return page.state.station.name; }""")
         self.assertEqual(name, "Cell 2")
 
-    def test_a_mistake_made_on_purpose(self):
+    def test_one_good_run_goes_directly_to_connection(self):
         self.do("camera.use", cameras=[{"role": "above", "device": "dev-a", "label": "Work Camera"}, {"role": "side", "device": "dev-b", "label": "Work Camera"}])
         self.job()
         self.open()
@@ -134,17 +134,13 @@ class FirstDay(Browser):
         self.work()
         self.reads("Is this one finished?")
         self.tap("Yes, it is finished")
-        self.reads("Now make a mistake")
-        self.bench("bench.scene = 'one left';")
-        self.page.wait_for_timeout(500)
-        self.shot("10-mistake")
-        self.tap("Take the photo")
+        self.assertNotIn("make a mistake", self.page.locator("main").inner_text())
         self.reads("Connect it to Fullshift")
         self.fullshift.ready = False                                                                      # and Fullshift cannot tell them apart
         self.page.get_by_label("The code").fill(self.fullshift.code)
         self.page.keyboard.press("Enter")
         self.reads("These photos do not show it")
-        self.assertIn("mistake for a finished one", self.page.locator("main").inner_text())
+        self.assertIn("The finish is unclear", self.page.locator("main").inner_text())
         self.shot("11-failed")
         self.tap("Take the photos again")
         self.reads("Do the job once")
@@ -174,7 +170,7 @@ class FirstDay(Browser):
         self.bench("bench.moving = false;")
         self.reads("Is this one finished?")
         self.tap("Yes, it is finished")
-        self.reads("Now make a mistake")
+        self.reads("Connect it to Fullshift")
         pause = self.look("fullshift")["setup"]["longest_pause_s"]
         self.assertGreater(pause, 3.9, "the robot's own stop counts, also a long one")
         self.assertLess(pause, 7.9, "the time until somebody came to look does not")
@@ -213,7 +209,7 @@ class FirstDay(Browser):
         self.work()
         self.reads("Is this one finished?")
         self.tap("Yes, it is finished")
-        self.reads("Now make a mistake")
+        self.reads("Connect it to Fullshift")
 
     def test_a_camera_that_needs_a_moment(self):
         """It is on and gives no picture for a while. The page tries again by itself, and nobody has to press twice."""
@@ -226,7 +222,7 @@ class FirstDay(Browser):
         self.reads("Is this one finished?")
         self.bench("bench.frozen.add('dev-b'); setTimeout(() => bench.frozen.delete('dev-b'), 7000);")
         self.tap("Yes, it is finished")
-        self.reads("Now make a mistake", seconds=30)
+        self.reads("Connect it to Fullshift", seconds=30)
 
     def test_the_browser_says_no(self):
         page = self.open(new=True, allowed=False)
@@ -268,7 +264,7 @@ class FirstDay(Browser):
         self.work()
         self.reads("Is this one finished?")
         press("Yes, it is finished")
-        self.reads("Now make a mistake")
+        self.reads("Connect it to Fullshift")
         self.assertLess(presses, 20)
 
 
@@ -284,6 +280,48 @@ class Shift(Browser):
         self.until(lambda: page.evaluate(runs), say="a camera never came")      # one whose first video stands still takes a few seconds more
         page.wait_for_timeout(2500)
         return page
+
+    def test_single_local_start_and_end(self):
+        """Exercise the real tab and camera loop with a simulated office and controller."""
+        state = {"start": 0, "active": False}
+        history = []
+        original = api.PIECES["fullshift"]
+
+        def office(station):
+            return dict(original(station), scheduled=True, monitoring=bool(state["start"]),
+                        setupTest={"key": "1-1-0", "state": "ready", "text": "Unpaid setup test"})
+
+        def control(station):
+            return dict(allowed=bool(state["start"]), active=state["active"], cycles=0,
+                        camera="above", crop=[0, 0, 1, 1], phase="ready", fingerprint="a" * 64,
+                        local={"start": state["start"], "cycle": 0, "ready": True})
+
+        def window(station, body):
+            history.append(body["op"])
+            state["start"] = 101 if body["op"] == "start" else 0
+            return {"start": state["start"]}
+
+        def command(station, body):
+            history.append("robot")
+            state["active"] = True
+            return {"token": "local"}
+
+        def withdraw(station, body):
+            history.append("withdraw")
+            state["active"] = False
+
+        with mock.patch.dict(api.PIECES, {"fullshift": office, "execution": control}), mock.patch.dict(api.CALLS, {
+            "shift.local": (window, True), "production.start": (command, True),
+            "production.pulse": (lambda *_: {}, True), "production.stop": (withdraw, True),
+        }):
+            page = self.open()
+            page.set_default_timeout(18000)
+            self.tap("Start", exact=True)
+            self.until(lambda: state["active"], say="no local robot request")
+            self.assertEqual(page.get_by_role("button", name="Start unpaid test").count(), 0)
+            self.tap("End", exact=True)
+            self.until(lambda: not state["start"], say="shift was not ended")
+            self.assertEqual(history, ["start", "robot", "withdraw", "end"])
 
     def answers(self):
         return [one["answer"] for one in reversed(self.look("recent"))]

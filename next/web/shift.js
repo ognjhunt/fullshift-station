@@ -49,15 +49,27 @@ async function check() {
 onState(check); eyes.on("change", check);
 
 function begin(key, state) {
-  const { longest_pause_s, practice, mistake } = state.fullshift.setup, awake = stayAwake();
+  const { longest_pause_s, practice } = state.fullshift.setup, awake = stayAwake();
+  // An approved setup has no separate practice recording. Keep the first
+  // ordinary pair in memory for the same camera drift check during this shift.
+  const reference = new Map();
+  let initial = [];
   let run = null, turn = 0, told = Date.now(), seen = 0, busy = false, unsure = {};          // {role: how many looks in a row were not sure that it still shows this place}
 
   // Waiting too short shows one job as two, and everybody sees that. Waiting too long melts two jobs into one, and nobody sees that. So rather a little too short.
   const watching = watch({ roles: seeing, timing: () => page.state?.timing, still: Math.min(90, Math.max(4, longest_pause_s * 1.6)),
-    onstart(before, buffered) { run = new Recording("work"); run.start(before, buffered?.at).catch(() => {}); tell({ phase: "working", since: watching.signal?.start ?? buffered?.at ?? Date.now() }); },            // what went wrong here comes out at the end
+    onstart(before, buffered) { initial = before; run = new Recording("work"); run.start(before, buffered?.at).catch(() => {}); tell({ phase: "working", since: watching.signal?.start ?? buffered?.at ?? Date.now() }); },            // what went wrong here comes out at the end
     async onstill() {
       const mine = ++turn, signal = watching.signal?.id, ended = new Date(watching.quiet).toISOString(), after = await watching.after();
       if (mine !== turn || !run) return;                                   // it went on before the photos were there: still the same job
+      if (!practice) {
+        for (const photo of after) {
+          const first = initial.find(p => p.camera === photo.camera);
+          if (first?.canvas && photo.canvas && !reference.has(photo.camera)) {
+            reference.set(photo.camera, [first.canvas, photo.canvas]);
+          }
+        }
+      }
       const one = run, during = watching.during; run = null;
       watching.again(after); seen = Date.now(); tell({ phase: "waiting", captured: false });                   // these photos are what the next one begins with, and a look too
       try {
@@ -90,10 +102,12 @@ function begin(key, state) {
     if (!pictures.length) return;                                          // none came, so this was no look
     const hidden = {}, again = {};
     for (const one of pictures) {
-      const of = (list, when) => list.filter(photo => photo.when === when && photo.camera === one.camera).pop();
-      const start = of(practice, "before") || of(mistake, "after"), end = of(practice, "after");
-      if (!start || !end || !fixedRoles(page.state).includes(one.camera)) continue;
-      let why = hides(await known(start.path), await known(end.path), one.canvas);
+      const of = (list, when) => (list || []).filter(photo => photo.when === when && photo.camera === one.camera).pop();
+      if (!fixedRoles(page.state).includes(one.camera)) continue;
+      const start = of(practice, "before"), end = of(practice, "after");
+      const pair = start && end ? [await known(start.path), await known(end.path)] : reference.get(one.camera);
+      if (!pair) continue;
+      let why = hides(pair[0], pair[1], one.canvas);
       if (why === "unsure") { again[one.camera] = (unsure[one.camera] || 0) + 1; why = again[one.camera] > 2 ? "other" : shift.hidden[one.camera]; }
       if (why) hidden[one.camera] = why;
     }

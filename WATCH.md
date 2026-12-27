@@ -122,7 +122,7 @@ The rules above need no AI. An agent adds judgement: it reads the pictures when 
 
 - **The agent you talk to** can use all of this as tools. `./fullshift connect-agent` shows how for Claude, Codex, Gemini, Cursor, VS Code and others. Any agent that can run commands can type them instead.
 - **The agent on call** is started by the watch itself. Choose one with `./fullshift settings agent`. It can read what it is given and answer, and nothing else. It cannot close trouble, approve a view or say that work counts: only a person can.
-- **Checking every unit:** with `checks_units` on, the watch takes a picture when each unit begins and ends and asks that agent. It starts once a rehearsal was delivered and a bad case was caught. Pictures go to the agent's maker, and each answer uses your plan with them.
+- **Checking every unit:** with `checks_units` on, the watch takes a picture when each unit begins and ends and asks that agent. It starts once a rehearsal was delivered. Pictures go to the agent's maker, and each answer uses your plan with them.
 
 ## The first day
 

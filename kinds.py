@@ -28,7 +28,6 @@ CHECKS = {
     "next unit good": "one unit finished after the fix came out right",
     "arm check": "the arm goes where it is told, with the operator watching",
     "rehearsal": "one unit done for real and checked",
-    "bad case": "the deliberately bad case, tried again and caught",
     "source reads": "the file or feed can be read again",
     "cause written down": "why it happened, and how that is known",
     "area checked": "a person at the cell looked and says nobody and nothing is where it should not be",
@@ -151,8 +150,8 @@ KINDS = {
         alike=("the service is down for everybody", "somebody else uses the same line", "the computer is too hot or too busy")),
     "changed": _kind(
         "Something about the station was changed", "today", "operator", (0, 1), "nobody",
-        ("versions written down", "rehearsal", "bad case"),
-        "Write down what changed, from what to what, and why. Then rehearse once and try the bad case again before counting on it.",
+        ("versions written down", "rehearsal"),
+        "Write down what changed, from what to what, and why. Then rehearse once before counting on it.",
         hold=True, release="person", remote=True,
         alike=("an automatic update nobody asked for", "a repair", "somebody trying something")),
 
@@ -189,8 +188,8 @@ KINDS = {
         "Something was spilled", "now", "floor", (0, 1), "clear", ("area checked", "fresh picture"),
         "Stop the cell the usual way. Keep people off the wet floor and clean it by the site's rules.", STOPPED, hold=True, release="person"),
     "tool_worn": _kind(
-        "The gripper or tool is worn or loose", "today", "operator", (0, 1), "repair", ("versions written down", "arm check", "rehearsal", "bad case"),
-        "Stop the cell the usual way and change the worn part. A different tool is a change: rehearse and try the bad case again.", hold=False, release="person",
+        "The gripper or tool is worn or loose", "today", "operator", (0, 1), "repair", ("versions written down", "arm check", "rehearsal"),
+        "Stop the cell the usual way and change the worn part. A different tool is a change: verify the repair with a rehearsal.", hold=False, release="person",
         alike=("a new kind of item", "low air pressure", "a dirty suction cup")),
     "wrong_items": _kind(
         "The goods are not what the job says", "now", "orders", (0, 1), "look", ("stock is there", "rehearsal"),
@@ -268,8 +267,8 @@ KINDS = {
         "The robot's AI costs far more than usual", "today", "operator", (3600, 2), "nobody", ("cause written down",),
         "Is it retrying without end, or has the price or the model changed?", remote=True),
     "agent_wrong": _kind(
-        "The agent's picture answers were wrong", "today", "operator", (0, 1), "nobody", ("cause written down", "bad case", "records agree"),
-        "Go through its answers since the last one a person agreed with. Then try the bad case again.", hold=True, remote=True, release="person",
+        "The agent's picture answers were wrong", "today", "operator", (0, 1), "nobody", ("cause written down", "records agree"),
+        "Go through its answers since the last one a person agreed with. Check the corrected decisions against real records.", hold=True, remote=True, release="person",
         alike=("the camera moved", "the goods changed", "the pictures were taken too early")),
     "private_data": _kind(
         "Something private was caught or sent", "today", "operator", (0, 1), "nobody", ("cause written down", "looked after"),

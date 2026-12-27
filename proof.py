@@ -153,8 +153,6 @@ def _person(incident, seen, fixed, now):
 PROOFS = {
     "fresh picture": _fresh_picture, "same view": _same_view, "robot answers": _robot_answers, "running again": _running,
     "next unit good": _unit("work", "delivered", "not delivered"), "rehearsal": _unit("rehearsal", "delivered", "not delivered"),
-    # The deliberately bad case is right when it is caught.
-    "bad case": _unit("test", "not delivered", "delivered"),
     "cause written down": _cause, "source reads": _gone("It can be read again."), "back online": _gone("The internet is back."),
     "review clear": _gone("The camera review has nothing open."),
     "versions written down": _versions, "agent answers": _agent, "person answered": _person,

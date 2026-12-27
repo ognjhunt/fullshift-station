@@ -1,5 +1,5 @@
 import { eyes } from "./eyes.js";
-import { call, tab } from "./page.js";
+import { call, tab, refresh } from "./page.js";
 import { shift } from "./shift.js";
 import { h, put, button, words } from "./ui.js";
 
@@ -41,6 +41,58 @@ export function control(box) {
       message = "Stop unconfirmed. Check the machine at the controller.";
     }
     render();
+  }
+  let pending = null;
+  async function endBoth(started) {
+    pending = null;
+    await release();
+    if (!started) return;
+    try {
+      await call("shift.local", { op:"end",start:started });
+      await refresh();
+    } catch (error) {
+      message = "Check the machine locally. Monitoring end unconfirmed. Retry End.";
+      render();
+    }
+  }
+  async function begin() {
+    const local = current?.local;
+    if (!local?.ready || busy || pending || closed || document.hidden) return;
+    const attempt = pending = { until:performance.now()+18000, fingerprint:current.fingerprint };
+    message = "Checking the cameras and controller…";
+    render();
+    try {
+      const ans = await call("shift.local", { op:"start",cycle:local.cycle,confirm:true });
+      if (attempt !== pending || closed || document.hidden || performance.now() >= attempt.until) {
+        if (ans.start) await endBoth(ans.start);
+        return;
+      }
+      attempt.started = ans.start;
+      await refresh();
+    } catch (error) {
+      pending = null;
+      message = words(error);
+      render();
+    }
+  }
+  async function continueStart() {
+    if (!pending || busy) return;
+    if (closed || document.hidden || performance.now() >= pending.until ||
+        current?.fingerprint !== pending.fingerprint || shift.unsaved || shift.blind) {
+      const id = pending.started;
+      pending=null;
+      if(id) await endBoth(id);
+      message = "Start interrupted. Check the robot and cameras. Start again locally.";
+      render();
+      return;
+    }
+    if (pending.started && pending.started===current?.local?.start && current.allowed &&
+        current.phase==="ready" && shift.phase==="waiting" && shift.captured && !Object.keys(shift.hidden).length) {
+      const id=pending.started;
+      pending=null;
+      await start();
+      if(!token) await endBoth(id);
+    }
   }
   async function start() {
     if (busy || token || !current?.allowed || document.hidden) return;
@@ -87,7 +139,7 @@ export function control(box) {
   }
   function render() {
     const e = current;
-    const key = JSON.stringify([e, !!token, message, shift.phase, shift.captured]);
+    const key = JSON.stringify([e, !!pending, !!token, message, shift.phase, shift.captured]);
     if (closed || old === key) return;
     old = key;
     if (!e && !message && !token) {
@@ -111,19 +163,22 @@ export function control(box) {
           "details",
           {},
           h("summary", {}, "Program fingerprint"),
-          h("p.small", { style: "overflow-wrap:anywhere" }, e.fingerprint),
+          h("p.small.fingerprint", {}, e.fingerprint),
         ),
-      token || e?.active
-        ? button("End robot run", () => release())
+      e?.local && !e.local.start ? button("Start",begin,{disabled:!e.local.ready || !!pending || e.phase!=="ready"})
+        : pending || token || e?.active
+        ? button(e?.local?"End":"End robot run", () => endBoth(e?.local?.start))
         : e?.allowed &&
-            button("Start robot run", start, {
+            button(e.local?"Resume robot":"Start robot run", start, {
               disabled: shift.phase !== "waiting" || !shift.captured || e.phase !== "ready",
             }),
+      e?.local?.start && !token && !pending && !e.active && button("End",()=>endBoth(e.local.start)),
       h("p.small", {}, "Stay at the workcell. Use the physical controls for emergencies."),
     );
   }
-  const interval = setInterval(pulse, 400);
+  const interval = setInterval(()=> pending ? continueStart() : pulse(), 400);
   const hidden = () => {
+    if (document.hidden && pending) void continueStart();
     if (token && document.hidden) void release();
   };
   document.addEventListener("visibilitychange", hidden);
@@ -134,6 +189,7 @@ export function control(box) {
     },
     leave() {
       closed = true;
+      if(pending) void continueStart();
       clearInterval(interval);
       document.removeEventListener("visibilitychange", hidden);
       if (token) void release();

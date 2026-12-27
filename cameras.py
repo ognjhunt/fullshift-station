@@ -1186,16 +1186,16 @@ def recommend(needs, have=(), records=()):
     """The smallest set of views for a job, chosen by the failure each can show.
 
     `have` are this station's cameras. `records` are its saved answers for this job: a layout is proven once a rehearsal was
-    delivered and the deliberately bad case was caught with exactly these views, and is a suggestion until then.
+    delivered with exactly these views, and is a suggestion until then.
     Returns {"views": [{"view","needed","why","have"}], "add_first", "try_first": [sentences], "otherwise": [sentences], "proven", "says"}.
     """
     here, needs = shows(have, needs), _known(needs)
     if _caught(have, records):
-        return {"views": [{"view": one["view"], "needed": True, "why": "Part of the layout that caught the bad case.", "have": one["id"]}
+        return {"views": [{"view": one["view"], "needed": True, "why": "Part of the setup used in rehearsal.", "have": one["id"]}
                           for one in have if one.get("needed", True)],
                 "add_first": None, "try_first": [], "proven": True,
                 "otherwise": [one["otherwise"] for one in here if not one["cameras"] and not one["partly"]],
-                "says": "Proven here: with these views a rehearsal was delivered and the bad case was caught. Keep them as they are."}
+                "says": "Proven here: with these views a rehearsal was delivered. Keep them as they are."}
     seen = [need for need in needs if need != "weight"]
     owned = {}
     for one in have:
@@ -1222,19 +1222,19 @@ def recommend(needs, have=(), records=()):
     tries = [f"The {part['camera']} camera shows {NEEDS[one['need']][0]} if {part['if']}."
              for one in here if not one["cameras"] for part in one["partly"]]
     if tries:
-        tries.append("Arrange it so and try the bad case. If it is caught, no camera has to be added.")
+        tries.append("If the rehearsal shows the whole job clearly, no camera has to be added.")
     return {"views": views, "add_first": first, "try_first": tries, "proven": False,
             "otherwise": [one["otherwise"] for one in here if one["need"] == "weight" or not (one["cameras"] or have)],
-            "says": "A suggestion. It is proven when a rehearsal is delivered and the deliberately bad case is caught with exactly these views."}
+            "says": "A suggestion. It is proven when a rehearsal is delivered with these views."}
 
 
 def _caught(have, records):
-    """Did the newest rehearsal and the newest bad case both come out right, seen with exactly the cameras this job relies on?"""
+    """Did the newest rehearsal come out right, seen with exactly the cameras this job relies on?"""
     mine = {frozenset(str(one[key]).lower() for one in have if one.get("needed", True)) for key in ("id", "view")}
     newest = {}
     for one in sorted(records, key=lambda one: str(one.get("recorded_utc") or "")):
         newest[one.get("kind")] = one
-    good = {"rehearsal": "delivered", "test": "not delivered"}
+    good = {"rehearsal": "delivered"}
     return bool(have) and all(
         kind in newest and newest[kind].get("verdict") == verdict
         and frozenset(str(shot.get("view")).lower() for shot in newest[kind].get("pictures") or []) in mine for kind, verdict in good.items())

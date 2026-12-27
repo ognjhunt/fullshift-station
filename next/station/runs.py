@@ -170,7 +170,7 @@ def photo(station, body):
 def finish(station, body):
     """It is over. Work goes to Fullshift. The other two become this station's examples.
 
-    `kind`: a practice run that did not end well is as good an example of a mistake as one made on purpose.
+    `kind`: a practice run that did not finish may be stored separately.
     `unseen`: the cameras that did not show the whole job any more.
     """
     value, kind = read(station, body.get("run", "")), body.get("kind")

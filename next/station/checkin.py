@@ -25,6 +25,39 @@ def remember_test(station, there, result):
     station.memory["setup_test"] = (there["id"], test)
 
 
+@offer("shift.local")
+def local_shift(station, body):
+    """A local gesture can request a window. It never supplies a motion permit."""
+    from . import production
+    mem = station.memory
+    there = fullshift.link(station)
+    current = mem.get("local_shift") or {}
+    if not there or not there.get("shifts") or current.get("link") != there["id"]:
+        raise Trouble("Check the Station connection.")
+    if body.get("op") == "end":
+        if not current.get("start") or current["start"] != body.get("start"):
+            raise Trouble("Check the current shift.")
+        production.cancel(station, "Run permission removed.")
+        fields = {"op":"end", "start":current["start"]}
+    else:
+        if (body.get("op") != "start" or body.get("confirm") is not True or
+            current.get("start") or not current.get("ready") or current.get("cycle") != body.get("cycle") or
+            mem.get("unreachable") or mem.get("shift_end",0) > time.time()):
+            raise Trouble("Check the current setup before starting.")
+        fields = {"op":"start","cycle":current["cycle"],"setup":current["setup"]}
+        test = setup_test(station, there)
+        if test and test.get("key"):
+            fields["check"] = test["key"]
+    try:
+        code, reply = fullshift.ask("POST","/local-shift",there["key"],fields,timeout=6)
+    except fullshift.Away:
+        raise Trouble("Connection lost. Check the current shift before trying again.") from None
+    if code != 200 or not reply.get("ok") or fullshift.link(station) != there:
+        raise Trouble("Shift change not confirmed. Check Station and the office.")
+    check_in(station)
+    return reply
+
+
 @offer("setup.startTest")
 def start_test(station, body):
     """Request an unpaid observation window. Only the office can authorize it."""
@@ -77,11 +110,13 @@ def report_changes(station):
     approval = (mem.get("kit") or {}).get("unattended")
     run = mem.get("auto_check") or {}
     marker = (approval, mem.get("cycle", 0), run.get("state"), run.get("native")) if approval else None
+    if mem.get("local_shift"):
+        marker = (marker, bool(mem.get("production")), bool((mem.get("watch") or {}).get("hidden")))
     now = time.monotonic()
     previous, due = mem.setdefault("heartbeat", (None, now + 9))
     if marker == previous and now < due:
         return
-    mem["heartbeat"] = (marker, now + 10)
+    mem["heartbeat"] = (marker, now + (3 if mem.get("local_shift") else 10))
     check_in(station)
 
 
@@ -104,6 +139,12 @@ def check_in(station):
               "hidden": watch.get("hidden", []) if watching else [],
               "fault": bool(watch.get("fault")) if watching else False,
               "queued": len(fullshift.unsent(station)), "last": fullshift._number(station, there) - 1}
+    local = station.memory.get("local_shift") or {}
+    if local.get("start") and local.get("link") == there["id"]:
+        s = station.memory.get("production") or {}
+        status["control"] = {"start":local["start"],"running":bool(s and watching and time.monotonic()-s.get("seen",0)<1.8)}
+        if station.memory.get("lost_control"):
+            status["control"]["lost"] = station.memory["lost_control"]
     report = hardware.report(station)
     from . import production
     if report:
@@ -114,6 +155,8 @@ def check_in(station):
     try:
         code, reply = fullshift.ask("POST", "/live", there["key"], status, timeout=5)
     except fullshift.Away:
+        if station.memory.get("production"):
+            production.cancel(station, "Office connection lost. Check the robot locally.")
         station.memory.pop("execution", None)
         # An outage never discards a pending job or extends the authorized shift.
         station.memory["unreachable"] = station.memory.get("unreachable") or time.time()
@@ -136,6 +179,21 @@ def check_in(station):
     station.memory["send_timing"] = there["id"] if reply.get("jobTiming") is True else None
     remember_test(station, there, reply.get("setupTest"))
     hardware.receive(station, reply)
+    mem = station.memory
+    if status.get("control",{}).get("lost")==mem.get("lost_control"):
+        mem.pop("lost_control",None)
+    plan=reply.get("oneTest")
+    if (isinstance(plan,dict) and plan.get("hardware")== (mem.get("kit") or {}).get("id")
+        and isinstance(plan.get("recipe"),str) and len(plan["recipe"])==64 and plan.get("asset")
+        and type(plan.get("setup")) is int and plan["setup"]>0):
+        mem["one_test"]=dict(plan,link=there["id"])
+    else:
+        mem.pop("one_test",None)
+    access=reply.get("localShift")
+    if isinstance(access,dict) and type(access.get("cycle")) is int and type(access.get("start")) is int:
+        mem["local_shift"]=dict(access,link=there["id"])
+    else:
+        mem.pop("local_shift",None)
     production.receive(station, there, reply)
     apply_answers(station, there, reply.get("changes"))
     if number and reply.get("renew") is True and fullshift.setup(station)["sent"] == sent:

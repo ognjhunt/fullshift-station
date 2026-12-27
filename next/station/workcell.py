@@ -222,6 +222,17 @@ def status(station, p, data=None):
         return result
     # Bind a local review to the actual device, approved setup and assigned camera layout.
     key = [station.facts["name"], p["id"], p["driver"], data["asset"], p["workcell"], station.views()]
+    grant=station.memory.get("one_test")
+    if grant and grant.get("hardware")==p["id"]:
+        from . import production, fullshift
+        profile=(read_json(station.home / production.REPORT) or {}).get("profile") or {}
+        if (grant.get("asset") != data["asset"] or grant.get("link") != (fullshift.link(station) or {}).get("id")
+            or profile.get("asset")!=data["asset"] or profile.get("hardware")!=p["id"]
+            or profile.get("job")!=station.facts["name"] or grant.get("recipe")!=production.recipe(profile)):
+            return {"state":"mismatch","fields":["program"]}
+        # This indicates a program match only. The first actual output is
+        # recorded and scored as part of the unpaid test.
+        return dict(result,state="commissioning")
     reviewed = read_json(station.home / "site-trial.json")
     if isinstance(reviewed, dict) and reviewed.get("key") == key and reviewed.get("passed") is True:
         result["state"] = "matched"

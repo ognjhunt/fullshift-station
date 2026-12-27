@@ -102,7 +102,7 @@ def older(root):
 
 
 def ready(root):
-    """The job in words, once this station is ready for work: set up, arm check, rehearsal, and a bad case that was caught."""
+    """The job in words, once this station is ready for work: set up, arm check and rehearsal."""
     station = older(root)
     look = station.latest_station()
     job = (look or {}).get("job")

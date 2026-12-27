@@ -146,12 +146,11 @@ class Browser(Bench):
         """A station that has done everything that comes before a shift, with real pictures of the drawn bench."""
         self.do("camera.use", cameras=[{"role": role, "device": device, "label": "Work Camera"} for role, device in cameras])
         self.job()
-        for kind, scenes in (("practice", {"before": "start", "after": "done"}), ("mistake", {"after": "one left"})):
-            run = self.do("run.start", kind=kind)["run"]
-            for when, scene in scenes.items():
-                for role, device in cameras:
-                    self.do("run.photo", run=run, when=when, camera=role, data=self.picture(device, scene))
-            self.do("run.finish", run=run)
+        run = self.do("run.start", kind="practice")["run"]
+        for when, scene in (("before", "start"), ("after", "done")):
+            for role, device in cameras:
+                self.do("run.photo", run=run, when=when, camera=role, data=self.picture(device, scene))
+        self.do("run.finish", run=run)
         self.do("fullshift.connect", code=self.fullshift.code)
         self.send()
         self.assertEqual(self.look("step"), "watch")

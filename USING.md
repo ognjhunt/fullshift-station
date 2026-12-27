@@ -70,7 +70,7 @@ Say "Who gets called when something goes wrong?" to set up the people, and "Send
 
 ## A different job, robot or computer
 
-- **Another job:** tell your agent what the job is. It writes the job down in plain words and reads it back to you. A new job needs its own rehearsal and bad case.
+- **Another job:** tell your agent what the job is. It writes the job down in plain words and reads it back to you. A new job needs its own rehearsal.
 - **Another robot or computer:** say "Set up my station." It works out what is attached and writes it down.
 
 ## If something gets in the way

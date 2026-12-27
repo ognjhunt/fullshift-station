@@ -739,14 +739,14 @@ def latest_station():
     return max(looks, key=lambda one: (one.get("recorded_utc", ""), one.get("id", ""))) if looks else None
 
 
-STEPS = (("set up", "Set up"), ("arm check", "Arm check"), ("rehearsal", "Rehearsal"), ("bad case", "Bad case"))
+STEPS = (("set up", "Set up"), ("arm check", "Arm check"), ("rehearsal", "Rehearsal"))
 
 
 def steps(look, camera=True, found=None):
     """The four things a station does once before real work. Each is "done", "not yet", or what went wrong.
 
     Set up: the latest look says an attempt could start and be checked. Arm check: the latest one passed.
-    Rehearsal: the newest rehearsal of this job was delivered. Bad case: the newest deliberately bad case was caught.
+    Rehearsal: the newest rehearsal of this job was delivered.
     """
     job = ((look or {}).get("job") or {}).get("id")
     saved, counted = found or everything()
@@ -772,8 +772,7 @@ def steps(look, camera=True, found=None):
             setup = "camera monitoring unavailable"
     return {"set up": setup,
             "arm check": "not yet" if arm is None else "done" if arm else "did not pass",
-            "rehearsal": {None: "not yet", "delivered": "done", "not delivered": "did not deliver"}.get(newest("rehearsal"), "waiting for a person"),
-            "bad case": {None: "not yet", "not delivered": "done", "delivered": "was not caught"}.get(newest("test"), "waiting for a person")}
+            "rehearsal": {None: "not yet", "delivered": "done", "not delivered": "did not deliver"}.get(newest("rehearsal"), "waiting for a person")}
 
 
 def equipment():

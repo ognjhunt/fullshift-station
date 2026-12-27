@@ -32,12 +32,11 @@ Any agent that can run commands on that computer and look at pictures should wor
 
 ## What happens next
 
-Your agent takes you through four steps and says what it needs from you at each one.
+Your agent takes you through three steps and says what it needs from you at each one.
 
 1. **Set up.** It finds your cameras and your robot's software, takes a picture from each camera, and asks who to call when something goes wrong.
 2. **Arm check.** With you at the robot, it asks for a few small moves and compares them with the pictures.
 3. **Rehearsal.** Your robot makes one full attempt at the job. The agent checks it from the pictures.
-4. **A bad case.** One attempt that is wrong on purpose, to show that a miss gets caught.
 
 You are done when the station page says **Ready for work**.
 

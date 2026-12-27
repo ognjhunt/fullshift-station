@@ -23,23 +23,27 @@ class Controlled(fixtures.Installation):
             attempt=attempt,
         )
 
-    def prepare(self):
+    def prepare(self, single=False):
+        if single:
+            with self.s.edit() as facts:
+                facts["job"] = {"title": "Stack cubes", "finished": "One tower"}
         self.cameras("main")
         self.s.live["main"] = "on"
         pos = hardware.positions(self.s)
         pos["checked"]["main"] = True
         write_json(self.home / "alignment.json", dict(key=pos["key"], features={"main": {}}))
-        self.publish("running", "trial")
-        self.publish("completed", "trial")
-        self.check()
-        self.do(
-            "hardware.reviewTrial",
-            passed=True,
-            id=self.p["id"],
-            by="Lab",
-            attempt="trial",
-            session=self.runner.connection,
-        )
+        if not single:
+            self.publish("running", "trial")
+            self.publish("completed", "trial")
+            self.check()
+            self.do(
+                "hardware.reviewTrial",
+                passed=True,
+                id=self.p["id"],
+                by="Lab",
+                attempt="trial",
+                session=self.runner.connection,
+            )
         self.publish()
         self.check()
         self.permitted = True
@@ -65,7 +69,24 @@ class Controlled(fixtures.Installation):
             stop=capture,
         )
         self.engine.tick()
-        self.assertEqual(engine.report(self.s)["state"], "ready")
+        if single:
+            self.assertIsNone(engine.report(self.s))
+            self.assertFalse((self.home / "site-trial.json").exists())
+            grant = dict(link="local", hardware=self.p["id"], setup=2, asset="Workcell-A",
+                         recipe=engine.recipe(self.engine.profile))
+            self.s.memory["one_test"] = grant
+            with patch.object(engine.fullshift, "link", return_value={"id": "local"}):
+                self.assertEqual(engine.report(self.s)["state"], "ready")
+                self.assertEqual(engine.fullshift.step(self.s), "watch")
+                self.assertFalse(self.calls)
+                grant["asset"] = "Other"
+                self.assertIsNone(engine.report(self.s))
+                grant["asset"] = "Workcell-A"
+                grant["recipe"] = "0" * 64
+                self.assertIsNone(engine.report(self.s))
+                grant["recipe"] = engine.recipe(self.engine.profile)
+        else:
+            self.assertEqual(engine.report(self.s)["state"], "ready")
         self.s.memory["watch"] = dict(tab="main", last=time.time())
         now = int(time.time() * 1000)
         self.s.memory["shift_end"] = (now + 120000) / 1000
@@ -95,6 +116,13 @@ class Controlled(fixtures.Installation):
         self.do(
             "production.pulse", tab="main", token=self.token, ready=True, pixels=list(color) * 256
         )
+
+    def test_one_test_without_staged_examples(self):
+        self.prepare(single=True)
+        self.assertFalse(self.calls)
+        self.token = self.do("production.start", tab="main", confirm=True)["token"]
+        self.pulse()
+        self.assertFalse((self.home / "site-trial.json").exists())
 
     def test_cycle(self):
         self.start()

@@ -20,8 +20,7 @@ class Setup(Bench):
         self.job()
         self.assertEqual(self.look("step"), "practice")
         self.run_once("practice", pauses=[1.2, 6.4])
-        self.assertEqual(self.look("step"), "mistake")
-        self.run_once("mistake", when=("after",))
+        self.assertIsNone(self.look("fullshift")["setup"]["mistake"])
         self.assertEqual(self.look("step"), "connect")
         with self.assertRaisesRegex(Trouble, "does not work any more"):
             self.do("fullshift.connect", code="FFFF FFFF FFFF FFFF")
@@ -34,7 +33,8 @@ class Setup(Bench):
         self.assertEqual(sent["job"]["title"], "Stack all the cubes into one tower")
         self.assertIn("one tower", sent["job"]["finished"])
         self.assertIn("left over", sent["job"]["not_counted"])
-        self.assertEqual([[one["camera"] for one in photos] for photos in (sent["before"], sent["finished"], *sent["unfinished"])], [["above", "side"]] * 3)
+        self.assertEqual([[one["camera"] for one in photos] for photos in (sent["before"], sent["finished"], *sent["unfinished"])], [["above", "side"]] * 2)
+        self.assertEqual(sent["unfinished"],[])
 
     def test_a_practice_run_that_failed_is_the_mistake(self):
         self.cameras()
@@ -63,14 +63,13 @@ class Setup(Bench):
         self.do("fullshift.connect", code=away.code)
         self.send()
         self.assertEqual(self.look("step"), "failed")
-        self.assertIn("mistake", self.look("fullshift")["setup"]["because"])
+        self.assertIn("unclear", self.look("fullshift")["setup"]["because"])
         with self.assertRaisesRegex(Trouble, "try the example photos first"):
             self.do("run.start", kind="work")
         away.ready = True
         self.do("setup.again")
         self.assertEqual(self.look("step"), "practice")
         self.run_once("practice")
-        self.run_once("mistake", when=("after",))
         self.send()
         self.assertEqual((self.look("step"), sorted(away.setups)), ("watch", [1, 2]))
 

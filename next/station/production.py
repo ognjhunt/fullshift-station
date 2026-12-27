@@ -28,6 +28,11 @@ def fingerprint(profile):
     return digest("production-1", profile)
 
 
+def recipe(profile):
+    """Digest supplied by the integrator before the physical serial is known."""
+    return digest("approved-recipe-1", {k:v for k,v in profile.items() if k not in ("asset","job","hardware")})
+
+
 def decision(profile, pixels):
     """Classify an aligned 16x16 RGB crop against calibrated exemplars or colour clusters."""
     if (
@@ -252,7 +257,7 @@ def read(station):
     row = read_json(station.home / path)
     if (
         not live(row, profile, r["connection"])
-        or workcell.status(station, p, row)["state"] != "matched"
+        or workcell.status(station, p, row)["state"] not in ("matched","commissioning")
     ):
         return
     return dict(r, phase=row["phase"])
@@ -261,7 +266,10 @@ def read(station):
 def report(station):
     r = read(station)
     if r:
-        return {k: r[k] for k in ("key", "state", "cycles")}
+        info = {k: r[k] for k in ("key", "state", "cycles")}
+        if station.memory.get("one_test"):
+            info.update(recipe=recipe(r["profile"]),asset=r["profile"]["asset"])
+        return info
 
 
 def check(station, r):
@@ -307,6 +315,7 @@ def cancel(station, reason):
     with LOCK:
         s = station.memory.pop("production", None)
         if s:
+            station.memory.setdefault("lost_control",int(time.time()*1000))
             station.memory["control_note"] = reason
             write_json(station.home / COMMAND, {}, private=True)
 
@@ -315,10 +324,11 @@ def cancel(station, reason):
 def state(station):
     r = read(station)
     s = station.memory.get("production")
-    if not r and not s and not station.memory.get("control_note"):
+    if not r and not s and not station.memory.get("control_note") and not station.memory.get("local_shift"):
         return None
     allowed = check(station, r)
     return dict(
+        local=station.memory.get("local_shift"),
         allowed=allowed,
         active=bool(s),
         cycles=r["cycles"] if r else 0,

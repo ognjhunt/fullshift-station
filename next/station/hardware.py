@@ -526,7 +526,7 @@ def state(station):
     if station.memory.get("reviewer_hint") and not references:
         local_info["reviewerHint"] = station.memory["reviewer_hint"]
     complete = (not missing and all(pos["checked"].get(role) and role in references for role in p["views"])
-                and (not p.get("workcell") or local_info["cell"]["state"] == "matched"))
+                and (not p.get("workcell") or local_info["cell"]["state"] in ("matched","commissioning")))
     auto = unattended.summary(station.memory, verified, complete)
     if auto:
         local_info["autoCalibration"] = auto

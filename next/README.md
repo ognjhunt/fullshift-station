@@ -2,13 +2,13 @@
 
 ## Start from the job
 
-When the office has assigned this computer, use **Open Station** in Jobs. The first open starts Station and connects it to that job. On a separate site computer, open the technician visit link there, select **Install and connect Station** and open the download with the same browser within ten minutes. If the visit is on a phone, choose **Get Station link** and open the one-use installer link on the camera computer. Keep the Station window open. The office must accept the installation before Station can send work. The job and required camera views come from the assignment.
+When the office has assigned this computer, use **Open Station** in Jobs. The first open starts Station and connects it to that job. On a separate site computer, open the technician visit link there, select **Install and connect Station** and open the download with the same browser within ten minutes. If the visit is on a phone, choose **Get Station link** and open the one-use installer link on the camera computer. Keep the Station window open. For preapproved setups the office accepts a matching installation report automatically. Other installations await office review. The job and required camera views come from the assignment.
 
 On an assigned Apple silicon Mac the bundled download opens as **Fullshift Station** and can keep a copy in Applications. On x64 Windows or Linux, extract the whole folder and open **Open Station.cmd** or **Open Station.sh**. On later visits, find **Fullshift Station** in the Start or applications menu. If your computer does not allow this, keep the extracted folder and open it there. These packages include the camera checks. A source-only package has separate prerequisites below.
 
 Allow the work cameras for the local Station page. Station uses the saved devices and can match a complete set of unique camera names. If two cameras are identical, choose the requested picture. If the setup is incomplete, use **Choose the cameras**. Do not select personal cameras. Check the actual views against the approved plan before saving their first reference.
 
-The page advances to the next step as checks complete. It asks for practice examples when needed. Only the site or office can start monitoring. Monitoring alone never starts a robot. See Station control for commissioned installations. A pairing code remains available for a different browser or an expired visit handoff.
+The page follows the remaining equipment checks. For a preapproved installation with local control, a person presses **Start** at Station for both monitoring and the robot. Monitoring-only setups use a normal example and a separate start in the existing job software. A pairing code remains available for a different browser or an expired visit handoff.
 
 ## Installation details
 
@@ -22,7 +22,7 @@ This one is a trial. The private NexArm trial reads three real cameras and live 
 
 Station watches one work cell through its cameras. It does two things, whatever runs the robot:
 
-1. **Setup.** The assigned job supplies the goal. A standalone trial asks for it. Show a finished example and an unfinished example. Fullshift checks that the pictures distinguish them before work can count.
+1. **Setup.** The assigned job supplies the goal. A standalone trial asks for it. Use ordinary work. Fullshift checks the start and finish against the agreed result.
 2. **The shift.** Station sees by itself when a job begins and ends, takes photos before, during and after, and sends them to Fullshift. When nobody watched, or a job could not be saved, the shift shows that time.
 
 Fullshift marks every job from the photos: finished, not finished, can't tell, or not a job. The local control loop has no authority to mark its own results.
@@ -184,8 +184,8 @@ For a job with a program check, the bundled Station verifies its camera library 
 
 1. In the maker's software, a qualified person verifies the actual arm, tool, configured load, tool tip and orientation, mounting, workspace references and site safeguards. Follow the manufacturer's service procedure when needed. The camera alignment check cannot establish these.
 2. Station checks the controller automatically. Address any manufacturer issue first and use **Check robot** to retry. Match the real camera views. Never treat a service flag as evidence of physical performance.
-3. Under **Check the job at this site**, compare the displayed program version and fixture with the actual installation. Have the qualified operator run one supervised trial with the approved job software. Keep its completed result available until inspection. Record the observed result and reviewer. A failed trial needs a new attempt. A lost connection or stale report cannot qualify work.
-4. Submit examples of the starting state, a reject or unfinished result and a correct finish for independent review. No trial creates a paid attempt. Only start observation after site acceptance. Reissue the setup after changing the tool, fixture, camera layout, software or servicing that invalidates the trial.
+3. Under **Check the job at this site**, compare the displayed program version and fixture with the actual installation. A mismatch, lost connection or stale report blocks the test. Contact Fullshift if the program does not match.
+4. For a preapproved installation use the first ordinary cycle of the unpaid test. For a monitoring-only job with a program check, inspect the supervised result and record the reviewer. Recheck the setup after changes to the tool, fixture, cameras or software. The paid period begins only when the agreed test passes.
 
 ### Connect the existing external program once
 
@@ -236,7 +236,9 @@ One verified miss gets no credit and requires no routine ticket. Three consecuti
 
 ## Station control
 
-On the paired computer, open Shift. Once the office enables control for this exact hardware and camera setup, start an unpaid test or scheduled shift. With all views recording, the trained operator chooses **Start robot run** locally. Keep this tab visible. **End robot run** withdraws run permission. Use machine controls and site procedures for hazards. A remote pause, browser control or expired command cannot guarantee a physical stop. A new test or shift needs a fresh local start.
+On the paired computer open Shift. With approved local control, the trained operator chooses **Start** for both the unpaid test or shift and the robot. Keep this tab visible. **End** withdraws run permission and requests the end of monitoring. Confirm the machine state locally. Use the machine controls and site procedures for hazards. If the connection fails, confirm that the office received the end. A new test or shift requires a fresh local start. A stopped run needs local action to resume.
+
+For an approved installation, supply Fullshift with the reviewed program’s SHA-256 fingerprint from `station.production.recipe(profile)` before the visit. Station compares the live asset, job, hardware, camera layout and program. The first normal job belongs to the unpaid test. Only verified finishes count. A mismatch holds control until corrected. Monitoring-only jobs continue to use the assigned job software.
 
 ### Connect an approved workcell
 

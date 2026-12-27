@@ -193,7 +193,7 @@ def dashboard(db):
     <th>Downtime</th><th>Faults</th><th>Interventions</th><th>Latest setup at sync</th></tr></thead><tbody>""" + (
         "".join(rows) or '<tr><td colspan="8">No stations enrolled yet.</td></tr>') + """
     </tbody></table></section><p>Counts reflect recorded attempts. Pending attempts need review.
-    Setup includes the arm check, rehearsal and bad case. Check dates before relying on results.
+    Setup includes the arm check, rehearsal. Check dates before relying on results.
     Reports do not establish current robot health or calibration.</p></html>"""
 
 

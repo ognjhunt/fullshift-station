@@ -208,3 +208,5 @@ span.where { cursor: default; overflow-wrap: anywhere; max-width: min(44vw, 38re
 @media (max-width: 40rem) {
   .twin-cameras { grid-template-columns: 1fr; }
 }
+
+.fingerprint { overflow-wrap: anywhere; }

@@ -349,8 +349,7 @@ class Proof(unittest.TestCase):
     def test_the_first_unit_after_the_fix_decides(self):
         self.assertEqual(self.look("next unit good", self.seen(1, result="not delivered")), [False])
         self.assertEqual(self.look("next unit good", self.seen(1, result="cannot tell")), [])
-        missed = [{"kind": "test", "result": "delivered", "started": at(1), "ended": at(2)}]
-        self.assertEqual(self.look("bad case", dict(self.seen(1), units=missed)), [False])
+        self.assertNotIn("bad case", CHECKS)
         half = [{"kind": "work", "result": "delivered", "started": at(-1), "ended": at(1)}]
         self.assertEqual(self.look("next unit good", dict(self.seen(1), units=half)), [])       # begun before it was put right
 
