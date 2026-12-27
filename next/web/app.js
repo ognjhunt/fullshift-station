@@ -16,7 +16,14 @@ const NEXT = { testing: "connect", failed: "connect", watch: "shift" };
 const place = () => {
   if (page.state.trouble) return { name: "closed", rest: "" };                     // the station cannot be read, whatever the address says
   const [name, ...rest] = decodeURIComponent(location.hash.replace(/^#\/?/, "")).split("/"), next = page.state.step;
-  if (name && screens[name]) return { name, rest: rest.join("/") };
+  // A saved Shift link follows an outstanding installation check back
+  // to Shift. Never interrupt an active session or an explicit inspection.
+  const follow = name === "shift" && page.state.fullshift?.managed &&
+    !page.state.fullshift.monitoring && !page.state.hardware?.active;
+  // All setup screens use the unpinned address to distinguish guided
+  // setup from a technician deliberately reopening an individual check.
+  if (follow) history.replaceState(history.state, "", "#/");
+  if (name && screens[name] && !follow) return { name, rest: rest.join("/") };
   // The unpinned route follows the actual work. Never interrupt an active
   // recording to navigate to setup or take a new reference.
   const { hardware: kit, cameras, fullshift } = page.state;

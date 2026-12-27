@@ -247,6 +247,7 @@ screen("hardware", {
     const reviewer = h("input", { "aria-label": "Approved by", maxlength: 80, value: ctx.state.hardware?.reviewerHint || "", placeholder: "Your name", autocomplete: "name" });
     const makerForm = h("details", {}), details = h("details.details");
     const back = () => go("");
+    let wasIncomplete = false, reviewingFault = false;
     const editing = !!location.hash.replace(/^#\/?/, "");
     const inspector = h("input", {maxlength:80, autocomplete:"name", placeholder:"Reviewer name"});
     async function picture(role) {
@@ -328,6 +329,17 @@ screen("hardware", {
       const robotTiming = !!state.timing;
       const absent = kit.views.filter(k => kit.missing.includes(k) || !ctx.eyes.ready(k));
       const missing = absent.length > 0, opening = starting && missing;
+      const complete = kit.verified && !kit.missing.length && kit.views.every(k => kit.aligned.includes(k)) &&
+        (!kit.workcell || kit.cell?.state === "matched");
+      if (kit.autoCalibration?.state === "held") reviewingFault = true;
+      if (!complete) wasIncomplete = true;
+      // A technician rechecking a fault needs the result here.
+      if (editing && !reviewingFault && wasIncomplete && complete && !missing && !opening && state.fullshift.managed &&
+          !kit.active && !state.fullshift.monitoring && !words.querySelector("input:focus,textarea:focus")) {
+        wasIncomplete = false;
+        // Return only after a correction. Viewing a healthy setup stays put.
+        return back();
+      }
       const key = JSON.stringify([kit, absent, opening, robotTiming]);
       if (last === key) return;
       last = key;

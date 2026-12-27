@@ -12,6 +12,10 @@ The page advances to the next step as checks complete. It asks for practice exam
 
 ## Installation details
 
+A managed Station opened on Shift follows unfinished setup checks. For a single view with several differently named work cameras, choose the camera by name or compare the live pictures. Station leaves the spare cameras out once you assign the required views. A saved camera or a specific required model still takes priority.
+
+When you finish a routine hardware correction, Station can return to the next step. If you recheck a calibration hold, the result stays on screen. Opening the next page never starts a shift or moves a robot.
+
 Managed installations can include a **Computer, software and accessories** list under Hardware. Check the quantities and any items marked Bring or Confirm before the visit. This list is for preparation only. Editing the list alone preserves camera references and commissioning checks. Station never installs software from it. If the computer runs a different operating system from the one assigned, Hardware shows a reminder. This advisory check runs locally and does not confirm that drivers or devices work.
 
 This one is a trial. The private NexArm trial reads three real cameras and live controller status. Automatic positioning has only been tested with simulated movement. It also needs a part of Fullshift that is not public yet, so nobody outside Fullshift can finish the setup. For real work use the Station on this repository's [front page](../README.md).

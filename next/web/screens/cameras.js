@@ -54,6 +54,30 @@ screen("cameras", {
             button("Use " + one.label, () => { chosen[one.id] = required[0]; return start(work, true); })));
           return;
         }
+        // Let the installer select one named work camera without opening
+        // every other stream. Identical names still need a visual choice.
+        if (required?.length === 1 && work.length > 1 && !saved[required[0]] &&
+            !expected(required[0]) && work.every(one => one.id && one.label) &&
+            new Set(work.map(one => one.label.trim().toLowerCase())).size === work.length) {
+          waiting = true;
+          const select = async one => {
+            if (!waiting || gone) return;
+            waiting = false;
+            try {
+              const current = (await eyes.list()).find(d => d.id === one.id && d.label === one.label && !d.personal && !d.nameless);
+              if (gone) return;
+              if (!current) { waiting = true; return discover(); }
+              chosen[one.id] = required[0];
+              return start([current], true);
+            } catch (error) { if (!gone) failed(error); }
+          };
+          put(root, h("div.words", {}, headline("Choose the work camera."),
+            h("p.lead", {}, description + ". Job photos go to Fullshift."),
+            work.map(one => button("Use " + one.label, () => select(one))),
+            quiet("Choose the cameras", () => start()),
+            h("p.small", {}, "Compare live views if the camera names are unfamiliar.")));
+          return;
+        }
         if (visible && !required) return await start();
         const permissionStep = /Firefox/i.test(navigator.userAgent)
           ? "In Firefox, allow camera access for this page in site permissions."
@@ -133,6 +157,10 @@ screen("cameras", {
       // One camera and one place left: that is where it is.
       const open = list.filter(other => shown(other) && !chosen[other.id]), left = places.slice(0, -1).map(([key]) => key).filter(key => !Object.values(chosen).includes(key));
       if (open.length === 1 && left.length === 1) chosen[open[0].id] = left[0];
+      // Spare cameras never need a separate exclusion click.
+      if (managed && required && role !== "out" && required.every(k => Object.values(chosen).includes(k))) {
+        for (const spare of list) if (!chosen[spare.id]) chosen[spare.id] = "out";
+      }
       draw();
     };
 
