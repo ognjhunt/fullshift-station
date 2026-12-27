@@ -81,6 +81,7 @@ def check_in(station):
             except fullshift.Away:
                 pass
         return
+    station.memory["send_timing"] = there["id"] if reply.get("jobTiming") is True else None
     hardware.receive(station, reply)
     apply_answers(station, there, reply.get("changes"))
     if number and reply.get("renew") is True and fullshift.setup(station)["sent"] == sent:

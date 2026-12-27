@@ -1,5 +1,5 @@
 /* The watching. It goes on behind every screen once Fullshift has passed the example photos: something moves, it stops, the photos are taken
- * and sent, and the next job may begin. Nobody is asked anything, and nothing has to come from the robot. */
+ * and sent. Use a matching signal pair when available, otherwise follow visible movement. */
 import { eyes } from "./eyes.js";
 import { call, last, onState, page, report, tab } from "./page.js";
 import { Recording } from "./runs.js";
@@ -35,7 +35,7 @@ async function here() {
 async function check() {
   const state = page.state, other = state && state.watch && state.watch.tab !== tab;
   const able = state && state.station && state.step === "watch" && (!state.fullshift.scheduled || state.fullshift.monitoring) && !other && fixedRoles(state).some(role => eyes.has(role));
-  const key = able ? JSON.stringify([state.home, state.fullshift.setup.number, rolesOf(state)]) : "";
+  const key = able ? JSON.stringify([state.home, state.hardware?.id, state.hardware?.cycle, state.fullshift.setup.number, rolesOf(state)]) : "";
   if (going && going.key !== key) { going.stop(); going = null; if (!able) blindSince = blindSince || new Date().toISOString(); }
   if (!able) {
     if (state && state.step === "watch" && (!state.fullshift.scheduled || state.fullshift.monitoring) && !other && Date.now() - tried > 15000) { tried = Date.now(); turnOnQuietly(); }
@@ -53,21 +53,21 @@ function begin(key, state) {
   let run = null, turn = 0, told = Date.now(), seen = 0, busy = false, unsure = {};          // {role: how many looks in a row were not sure that it still shows this place}
 
   // Waiting too short shows one job as two, and everybody sees that. Waiting too long melts two jobs into one, and nobody sees that. So rather a little too short.
-  const watching = watch({ roles: seeing, still: Math.min(90, Math.max(4, longest_pause_s * 1.6)),
-    onstart(before) { run = new Recording("work"); run.start(before).catch(() => {}); tell({ phase: "working", since: Date.now() }); },            // what went wrong here comes out at the end
+  const watching = watch({ roles: seeing, timing: () => page.state?.timing, still: Math.min(90, Math.max(4, longest_pause_s * 1.6)),
+    onstart(before, buffered) { run = new Recording("work"); run.start(before, buffered?.at).catch(() => {}); tell({ phase: "working", since: watching.signal?.start ?? buffered?.at ?? Date.now() }); },            // what went wrong here comes out at the end
     async onstill() {
-      const mine = ++turn, ended = new Date(watching.quiet).toISOString(), after = await take();
+      const mine = ++turn, signal = watching.signal?.id, ended = new Date(watching.quiet).toISOString(), after = await watching.after();
       if (mine !== turn || !run) return;                                   // it went on before the photos were there: still the same job
       const one = run, during = watching.during; run = null;
       watching.again(after); seen = Date.now(); tell({ phase: "waiting", captured: false });                   // these photos are what the next one begins with, and a look too
       try {
         one.add("during", during); one.add("after", after).catch(() => {}); await look(after).catch(report);
-        await one.finish({ ended, unseen: rolesOf(page.state).filter(role => !eyes.has(role) || eyes.get(role).state !== "on" || shift.hidden[role]) });          // every camera the page complains about
+        await one.finish({ ended, signal, unseen: rolesOf(page.state).filter(role => !eyes.has(role) || eyes.get(role).state !== "on" || shift.hidden[role]) });          // every camera the page complains about
         tell({ unsaved: "" });
       } catch (error) { lose(one, said(error)); }
     },
     onagain() { turn += 1; },
-    onlost() { const one = run; run = null; turn += 1; tell({ phase: "waiting", captured: false }); if (one) lose(one, "The computer was asleep in the middle of it."); },
+    onlost(reason) { const one = run; run = null; turn += 1; tell({ phase: "waiting", captured: false }); if (one) lose(one, reason || "The computer was asleep in the middle of it."); },
     ontick({ phase, blind, before }) {
       if (phase === "waiting") {
         const captured = !blind && before.length > 0 && rolesOf(page.state).every(role =>

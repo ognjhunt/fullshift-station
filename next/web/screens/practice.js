@@ -20,10 +20,10 @@ screen("practice", {
   show(root, ctx) {
     const view = live(), words = h("div.words"), awake = stayAwake(); let run = null, kept = false;
     put(root, h("div.stage", {}, words, view.el));
-    const watching = watch({ roles: () => fixedRoles(ctx.state), still: 4,
+    const watching = watch({ roles: () => fixedRoles(ctx.state), timing: () => ctx.state.timing, still: 4,
       onstart: before => { run = new Recording("practice"); run.start(before).catch(error => say(wordsOf(error))); follow(); },
       onstill: () => question(), onagain: () => follow(),                    // it had only paused: the question goes away again
-      onlost: () => { const one = run; wait("The computer was asleep for a while, so that one does not count."); if (one) one.drop().catch(() => {}); },
+      onlost: reason => { const one = run; wait(reason || "The computer was asleep for a while, so that one does not count."); if (one) one.drop().catch(() => {}); },
       ontick: ({ seconds }) => { const el = words.querySelector(".clock"); if (el) el.textContent = lasting(seconds); } });
     const show = (...children) => { put(words, ...children); words.querySelector("h1").focus({ preventScroll: true }); };
 

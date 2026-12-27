@@ -5,12 +5,12 @@ import time
 
 from .files import Trouble, read_json, write_json
 from .manufacturer import Controller
+from .timing import Clock, TTL
 from .robot_check import publish_status, take_request
 
 NETWORK = ("ur5e", "ur10e", "xarm6")
 SUPPORTED = NETWORK + ("anvil", "i2rt", "nexarm")
 LABELS = ("tool", "fixture", "program")
-TTL = 12
 UR_OUTPUTS = {"timestamp": "DOUBLE", "actual_q": "VECTOR6D", "tcp_offset": "VECTOR6D",
               "payload": "DOUBLE", "robot_mode": "INT32", "safety_status": "INT32",
               "robot_status_bits": "UINT32", "runtime_state": "UINT32"}
@@ -86,6 +86,7 @@ class Runner(Controller):
         self.plan = read_json(self.folder / "station.json")["equipment"].get("workcell")
         if not self.plan or self.profile["driver"] not in SUPPORTED:
             raise ValueError("Assign a job program check first.")
+        self._clock = Clock()
         self._previous = None
         self._running = self._finished = None
         self.path = self.folder / ("robot-status.json" if self.profile["driver"] in NETWORK else "work-status.json")
@@ -144,6 +145,7 @@ class Runner(Controller):
             if phase in ("running", "completed") and not label(attempt):
                 raise ValueError("Identify the current attempt.")
             # Only a continuous observed transition, never a replay of 'done' at startup.
+            active = self._running
             key = (live["asset"], attempt)
             if (row["sim"] or row["fault"] or row["actual"] != self.plan or row.get("calibrated") is False
                     or start - getattr(self, "_seen", start) > TTL):
@@ -157,6 +159,20 @@ class Runner(Controller):
             self._seen = start
             if self._finished:
                 row["completed"] = attempt
+            # Keep transitions in the same atomic status as the checked installation.
+            # Timing is optional. It must never establish calibration or hide a fault.
+            row["timing"] = None  # Older readers omit this field, even on good observations.
+            if phase == "failed" and not attempt and active and active[0] == live["asset"]:
+                attempt = active[1]  # A program failure interrupts that session's open job.
+            if (not row["sim"] and (not row["fault"] or phase == "failed") and row["actual"] == self.plan
+                    and row.get("calibrated") is not False and (phase == "ready" or label(attempt))):
+                source = self.job, self.setup, driver, self.connection, live["asset"]
+                try:
+                    row["timing"] = self._clock.sample(source, phase, attempt, live["at"])
+                except ValueError:
+                    self._clock = Clock()
+            else:
+                self._clock = Clock()
             if driver in NETWORK:
                 publish_status(self.folder, row)
             else:
@@ -167,6 +183,7 @@ class Runner(Controller):
             raise
 
     def disconnect(self):
+        self._clock = Clock()
         self._running = self._finished = None
         current = read_json(self.path)
         if isinstance(current, dict) and current.get("connection") == self.connection:

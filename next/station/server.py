@@ -89,6 +89,11 @@ class App:
                 times.append(str(api.PIECES[name](station)) if name in api.PIECES else "")
             except Exception:                      # view() says what is wrong with it
                 times.append("-")
+        # Wake on job edges and loss of the feed, never for every high-rate
+        # heartbeat. Refresh the browser's independent expiry while it is live.
+        timing = api.PIECES["timing"](station)
+        if timing:
+            times.append(str((timing["stream"], timing["spans"], timing["until"] // 3000)))
         # The receiver starts and ends monitoring without touching a file. Wake a long poll at expiry, too.
         times.append(str((station.memory.get("shift_end", 0) > time.time(), bool(station.memory.get("unreachable")))))
         if os.environ.get("FULLSHIFT_INSTALL_ID"):

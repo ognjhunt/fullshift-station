@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from . import workcell, api, anvil_status, robot_check, hiwonder, movement, nexarm_evidence, nexarm_position, nexarm_status, optical_feed
-from . import workers, unattended
+from . import workers, unattended, timing
 from .api import offer, part_of_state
 from .files import Trouble, lock, now, read_json, write_json
 
@@ -152,7 +152,8 @@ def assign(station, value):
         hiwonder.forget(station.memory)
         station.memory.pop("maker_adapter", None)
         station.memory.pop("maker_after", None)
-        for key in ("nexarm", "nexarm_trial", "nexarm_sample", "awaiting_start"):
+        for key in ("nexarm", "nexarm_trial", "nexarm_sample", "awaiting_start",
+                    "bench_clock", "bench_sample", "phase_clock", "phase_stream", "phase_attempt", "program_clock", "timing_receipt"):
             station.memory.pop(key, None)
         station.memory.update(kit=profile, arm_status="offline", commissioning={})
         unattended.restore(station)
@@ -301,10 +302,18 @@ def observe_instrument(station, profile, data):
         return "check"
 
 
+def observe_timing(station, data):
+    try:
+        timing.bench(station, data, *feedback(data))
+    except (TypeError, ValueError, KeyError, AttributeError, OverflowError):
+        station.memory.pop("bench_clock", None)
+
+
 def reading(station, driver, sample=None):
     """Keep bench keys, task text and images outside Station and the paired receiver."""
     if driver == "nexarm":
         data = local(8737, "/api/status")
+        observe_timing(station, data)
         mem = station.memory
         if mem["kit"].get("calibration") == "manufacturer":
             connection, measured = feedback(data)
@@ -585,6 +594,17 @@ def check_reply(station):
             and api.running and api.running.station is station and api.running.watched()
             and not positions(station)["active"]):
         check_robot(station, {"id": profile["id"]})
+        return
+    if (profile["driver"] == "nexarm" and not profile.get("workcell") and api.running
+            and api.running.station is station and api.running.watched()
+            and (mem.get("shift_end", 0) > time.time() or (profile.get("movement") != "diagnostic"
+                 and mem.get("arm_status") == "online" and station.cameras()))):
+        # The ordinary ten-second health check can miss short jobs. Reuse the
+        # fixed read-only status endpoint without starting a new controller.
+        try:
+            observe_timing(station, local(8737, "/api/status"))
+        except (OSError, ValueError, http.client.HTTPException):
+            mem.pop("bench_clock", None)
         return
     run = mem.get("robot_check")
     if (not run or not robot_check.current(mem) or run["driver"] not in ("i2rt", "vendor", *workcell.NETWORK)
