@@ -223,3 +223,9 @@ Use short alphanumeric identifiers with spaces, dot, plus, underscore or hyphen,
 - For a setup using an independent instrument, keep the assigned measurement plan and provide the existing movement record in the UR or xArm callback under movement. The installed observer's connection identifies that session. Other controllers retain their original movement integration.
 
 The installer review, device tag and trial ID remain local. The additional field in the remote heartbeat is only an overall status. The local integration is a trust boundary. Only allow the trusted operator and job software to write these files. The software cannot authenticate a manufacturer's service record or distinguish a dishonest report from the genuine installation. No controller, sensor or inference package is bundled.
+
+## Shift handover
+
+The site defines its material flow. Fullshift supplies the job and verification rules. The installer checks the actual equipment, assigned views and safeguards, then shows the site lead the controls, monitoring status and fault reporting. Keep Station open and awake during work and uploads. The site link starts and ends monitoring for the planned shift. Machine controls stay separate.
+
+One verified miss gets no credit and requires no routine ticket. Three consecutive misses surface a quality note. A note never changes motion, opens a repair or clears a fault. Handle physical hazards under the site's emergency procedure. Check the message logic with `node tests/quality.mjs` from this directory.

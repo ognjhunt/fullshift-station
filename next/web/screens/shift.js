@@ -1,3 +1,4 @@
+import { quality } from "../quality.js";
 import { h, put, button, clock, count, fact, facts } from "../ui.js";
 import { screen, go } from "../page.js";
 import { live } from "../views.js";
@@ -41,7 +42,10 @@ screen("shift", {
         : shift.phase === "elsewhere" ? [h("h2", {}, "Another window is watching"), h("p.muted", {}, "This one only shows the numbers.")]
         : [h("h2", {}, "Nobody is watching"), h("p.muted", {}, shift.why || "The cameras are not on.")]);
       once(film, recent.map(one => [one.run, one.answer]), () => recent.length > 0 && strip(recent));
-      once(rest, [today, away, unsent, page, state.fullshift.offline, !!state.timing], () => [
+      const note = step === "watch" && state.fullshift.monitoring && !bad && !shift.blind && !shift.unsaved && !state.fullshift.offline && !away ? quality(recent) : "";
+      once(rest, [today, away, unsent, page, state.fullshift.offline, !!state.timing, note], () => [
+        note && h("p.muted", {role: "status"}, note),
+        state.fullshift.scheduled && h("p.small", {}, "Station watches and counts. Use the machine controls for motion and the site procedure for hazards."),
         h("p.small", {}, state.timing ? "Job timing · Robot signals" : "Job timing · Camera movement"),
         facts([["Not finished", "not finished"], ["Can't tell", "can't tell"], ["Not a job", "not a job"], ["Waiting for an answer", "waiting"], ["Not taken by Fullshift", "refused"]].filter(([, key]) => today[key]).map(([label, key]) => fact(label, String(today[key])))),
         state.fullshift.offline && !away && h("p.muted", {}, "Fullshift is offline. Photos wait here until it reconnects."),
