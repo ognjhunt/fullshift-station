@@ -51,3 +51,11 @@ You are done when the station page says **Ready for work**.
 - [What your agent reads](SKILL.md).
 - [What has been tried, and what has not](TRIED.md). This is early: one real bench, recordings of other real robots and simulated stations, with agents from two makers.
 - [The next Station](next/README.md), a smaller one we are trying out. It does not work with the public website yet.
+
+## Unpaid setup test for managed Fullshift V2 jobs
+
+For a new site installation, the technician completes the installation report and the office opens setup. Pair the installed Station, finish the assigned calibration checks and supply the setup photos. The office must have permission and a working scoring service for those views.
+
+Station shows the target from the order. Select **Start unpaid test** once, from Station or the job page. This starts an observation window. Equipment motion stays with the approved job software and operator. Leave Station open through the final upload. Fullshift checks the complete window, setup identity, monitoring coverage and scored attempts. An incomplete or failed test leaves billing on hold. Fix the issue and start a new test.
+
+Only the paired office can confirm the pass. It starts the paid term at that point and leaves normal shifts off until requested. This process does not change private bench jobs or previously active contracts.

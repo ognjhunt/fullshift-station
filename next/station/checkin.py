@@ -2,7 +2,48 @@
 import time
 
 from . import fullshift, runs, hardware
-from .api import every
+from .api import every, offer
+from .files import Trouble
+
+
+def setup_test(station, there):
+    entry = station.memory.get("setup_test")
+    if entry and there and entry[0] == there["id"]:
+        return entry[1]
+
+
+def remember_test(station, there, result):
+    station.memory.pop("setup_test", None)
+    if not isinstance(result, dict) or result.get("state") not in ("ready", "testing", "checking", "failed", "passed"):
+        return
+    if not isinstance(result.get("text"), str) or len(result["text"]) > 600:
+        return
+    test = {"state": result["state"], "text": result["text"]}
+    key = result.get("key")
+    if isinstance(key, str) and len(key) <= 64 and result["state"] in ("ready", "failed"):
+        test["key"] = key
+    station.memory["setup_test"] = (there["id"], test)
+
+
+@offer("setup.startTest")
+def start_test(station, body):
+    """Request an unpaid observation window. Only the office can authorize it."""
+    there = fullshift.link(station)
+    test = setup_test(station, there)
+    key = test and test.get("key")
+    if (not key or key != body.get("key") or not there.get("shifts") or
+            station.memory.get("unreachable") or station.memory.get("shift_end", 0) > time.time()):
+        raise Trouble("Wait for a current setup check in Fullshift.")
+    try:
+        code, reply = fullshift.ask("POST", "/setup-test", there["key"], {"check": key}, timeout=8)
+    except fullshift.Away:
+        raise Trouble("Check the connection. Wait for the current test status before retrying.") from None
+    if code != 200 or reply.get("ok") is not True or fullshift.link(station) != there:
+        raise Trouble("Fullshift could not start this test. Check the current setup and try again.")
+    station.memory.pop("setup_test", None)
+    check_in(station)
+    return {"ok": True}
+
 
 
 def apply_answers(station, there, changes):
@@ -50,6 +91,11 @@ def check_in(station):
         return
     watch = station.memory.get("watch") or {}
     watching = bool(runs.watched(station))
+    # The browser's watch lease can linger after the office timer expires.
+    # A completed test needs a final idle heartbeat with the drained upload count.
+    test = setup_test(station, there)
+    if test and test["state"] in ("testing", "checking") and station.memory.get("shift_end", 0) <= time.time():
+        watching = False
     sent = fullshift.setup(station)["sent"] or {}
     number = sent.get("number") if sent.get("ready") else None
     position = station.facts.get("decisions") or {}
@@ -82,6 +128,7 @@ def check_in(station):
                 pass
         return
     station.memory["send_timing"] = there["id"] if reply.get("jobTiming") is True else None
+    remember_test(station, there, reply.get("setupTest"))
     hardware.receive(station, reply)
     apply_answers(station, there, reply.get("changes"))
     if number and reply.get("renew") is True and fullshift.setup(station)["sent"] == sent:

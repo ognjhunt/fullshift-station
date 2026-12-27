@@ -317,6 +317,11 @@ def state(station):
     private = bool(there and there.get("shifts"))
     status = {"scheduled": private, "monitoring": private and station.memory.get("shift_end", 0) > time.time(),
               "offline": bool(station.memory.get("unreachable"))} if private else {}
+    if private:
+        from .checkin import setup_test
+        test = setup_test(station, there)
+        if test:
+            status["setupTest"] = test
     if os.environ.get("FULLSHIFT_MANAGED_JOB"):
         from .enrollment import waiting
         status.update(installing=waiting(station), managed=True, onsite=target.scheme == "https", retention=station.facts.get("v2_retention"))
