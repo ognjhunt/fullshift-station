@@ -32,7 +32,7 @@ export function watch({ roles, timing = () => null, still = 4, start = 0.004, on
   let last = {}, level = 0, phase = "waiting", hot = 0, quietSince = performance.now(), began = 0, before = [], beforeAt = -1e9, taking = false;
   let pauses = [], during = [], duringAt = 0, noise = {}, over = false, looked = Date.now(), calm = {}, stops = [];
   let sinceOpen = looked, signal = null, lastPictures = null, movedDuring = false, previous = [], generation = 0;
-  let pending = null;
+  let pending = null, missing = null;
   const used = new Set();
   const clock = new Worker("/clock.js"), since = t => (performance.now() - t) / 1000;
 
@@ -78,16 +78,16 @@ export function watch({ roles, timing = () => null, still = 4, start = 0.004, on
     const sample = timing();
     const spans = sample && sample.until > looked ? sample.spans : [];
     const next = spans.find(s => s.start >= sinceOpen && !used.has(s.id));
-    if (signal) {
-      const current = spans.find(s => s.id === signal.id && s.start === signal.start);
-      if (current) signal = current;
-      else {
-        const unconfirmed = !!signal.closing;
-        signal = null;
-        lastPictures = null;
-        // A missing end can fall back to the original movement detector on
-        // this same run. A changed attempt or no visible work leaves a gap.
-        if (unconfirmed || next || !movedDuring) { again(); onlost("A job signal ended without a matching finish."); }
+    const expected = signal || (phase === "moving" && missing);
+    if (expected) {
+      // A temporary read failure can clear while the cameras are still
+      // following this job. Resume only the very same session and start.
+      const current = spans.find(s => s.id === expected.id && s.start === expected.start);
+      if (current) { signal = current; missing = null; }
+      else if (expected.closing || next) {
+        again(); onlost("A job signal ended without a matching finish.");
+      } else {
+        missing = expected; signal = null;
       }
     }
     if (!signal && next && phase !== "still") {
@@ -151,6 +151,10 @@ export function watch({ roles, timing = () => null, still = 4, start = 0.004, on
       quietSince = t;
       if (t - duringAt > (during.length ? 2000 + during.length * 1500 : 600)) keepDuring();
     } else if (!signal && phase === "moving" && t - quietSince > still * 1000) {
+      if (missing && !movedDuring) {
+        again(); onlost("The job signal dropped and the cameras saw no work.");
+        return;
+      }
       // It looks as it did at an earlier stop: whoever moved since then changed nothing, like a person who came to look. The time until they came was no pause of the robot's.
       const as = stops.find(one => roles().every(role => one.looks[role] && last[role] && moved(one.looks[role], last[role], 11) - Math.min(noise[role] * 1.6, 0.012) <= start));
       if (as) { pauses.length = as.pauses; quietSince = as.since; } else stops.push({ looks: { ...last }, pauses: pauses.length, since: quietSince });
@@ -164,7 +168,7 @@ export function watch({ roles, timing = () => null, still = 4, start = 0.004, on
     // A delayed status update for a job already closed by the cameras must
     // never create a second run. A new start at the exact last end is valid.
     if (phase === "still") sinceOpen = Math.max(sinceOpen, signal?.end ?? Date.now() - (performance.now() - quietSince));
-    generation++; pending = null; signal = null; lastPictures = null; previous = []; phase = "waiting"; hot = 0; quietSince = performance.now();
+    generation++; pending = null; missing = null; signal = null; lastPictures = null; previous = []; phase = "waiting"; hot = 0; quietSince = performance.now();
     before = pictures; beforeAt = pictures.length ? performance.now() : -1e9;
     calm = pictures.length ? { ...last } : {}; during = []; began = 0;
   }

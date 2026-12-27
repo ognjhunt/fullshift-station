@@ -332,7 +332,12 @@ class Shift(Browser):
         page.get_by_text("Job timing · Robot signals").wait_for()
         self.reads("A job is going on", "h2")
         self.work("one left")
+        # The status becomes unreadable, then recovers with the original
+        # start still present. Re-attach that pair before a long pause.
+        files.write_json(source.path, {}, private=True)
+        page.get_by_text("Job timing · Camera movement").wait_for()
         signal("running", "one")
+        page.get_by_text("Job timing · Robot signals").wait_for()
         page.wait_for_timeout(5250)  # longer than a camera-only job end
         self.assertEqual(self.look("recent"), [])
         self.shot("timing-robot")
