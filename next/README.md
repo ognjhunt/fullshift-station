@@ -257,3 +257,30 @@ Call `executor.tick()` immediately after each fresh `runner.tick(...)` at least 
 - Echo the attempt ID through Runner during running and completed, then return to ready for a new item. Timing comes from Runner. The office checks work from separate pictures. Changing the classifier, procedure, hardware, job or views requires reapproval. The controller can never record a pass or start billing.
 
 The included test uses synthetic camera samples and controller telemetry. It qualifies no physical installation.
+
+### Rented robot inference
+
+The optional `station.dream_control.DreamRun` adapter uses an approved Dream Labs model in the controller environment. Install `dreamlabs-client==1.1.33` there. Fullshift must authorize the provider, billing limit, checkpoint, and camera and state sharing for this installation. The site must agree to the views. No key or model ships in a download. Use a scoped key from the controller's secret store. Keep the SDK pointed at the approved provider. The adapter disables the SDK's additional recording option. Inference still sends the agreed frames and state to the service. Review the provider’s data terms first.
+
+This path supports one commissioned six-joint right arm with a gripper, with a registered checkpoint trained for that exact body, camera layout and units. It accepts `state.right_arm`, `state.right_gripper`, the named video inputs and the corresponding two action parts. The local visual check identifies the part and selects an approved instruction. Dream supplies the movement predictions. A site posting cannot supply instructions, limits, keys or code. Use the normal paired setup and local start. A new model or limit changes the approval fingerprint.
+
+```python
+from station.dream_control import DreamRun
+
+run = DreamRun(
+    runner, guard=commissioned_controller, key=provider_key,
+    consent=approved_provider_and_site, checkpoint=approved_model_id,
+    prompts=approved_instruction_by_class, views=model_role_to_station_view,
+    limits=measured_joint_and_grip_bounds, step=allowed_change_per_sample,
+    hz=model_sample_rate, horizon=approved_rows_per_buffer,
+    max_age=approved_observation_age_seconds, calls=maximum_provider_calls,
+    asset=equipment_serial, revision=controller_revision, camera=approved_role,
+    crop=approved_roi, classes=approved_classes, tolerance=validated_distance,
+    margin=validated_margin, max_seconds=maximum_cycle_time,
+)
+```
+
+- Use this adapter in place of the bare Executor. Run `run.tick()` after each fresh Runner sample, fast enough for the approved buffer and observation age, at least four times per second. Call `run.close()` on exit. The integrator supplies the controller interface described above. Its `start` only arms one empty buffer under the expiring permit. It must never run a second program alongside the predictions.
+- `needs_chunk(attempt)` returns a boolean. `observe(attempt)` returns a monotonic capture timestamp, seven measured values in model order and a dictionary from approved Station view to resized JPEG bytes. Supply synchronized, fresh inputs. Each `limits` pair gives a lower and upper bound in the controller’s verified model units. Include the gripper last. Use the same order for `step`.
+- `submit(attempt, sequence, captured_at, hz, rows)` must atomically recheck the permit, sequence starting at zero, capture age, current pose and all local restrictions before acknowledging with True. It receives at most half a second of setpoints. The controller enforces its own limits, holds on an empty buffer and purges outstanding motion on cancellation. Withhold further requests as the task finishes, and report the cycle through Runner. Results arriving after a stop cannot restart it.
+- `calls` limits inference requests over this adapter's lifetime. Configure billing limits with the provider too. On expired input, unexpected output, missing acknowledgment, request failure or exhausted allowance, the adapter withdraws permission. Investigate before a fresh start. It never resends an uncertain command. No physical setup or live cloud call was used to validate this release.
