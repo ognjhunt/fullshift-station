@@ -161,16 +161,24 @@ function nextFrame(cam, after, deadline, use) {
   const v = cam.video, began = now();
   return new Promise(done => {
     let over = false, handle = 0, timer = 0, seen = counted(cam), quiet = began, before = began, picture = null;
-    const finish = found => { if (over) return; over = true; clearTimeout(timer); if (handle) v.cancelVideoFrameCallback(handle); if (found) use(); done(found); };
+    const detach = () => { over = true; clearTimeout(timer); if (handle) v.cancelVideoFrameCallback(handle); };
+    const finish = found => { detach(); if (found) use(); done(found); };
+    const current = () => {
+      if (over) return false;
+      if (cam.stopped || cam.track.readyState !== "live" || now() >= deadline) { finish(null); return false; }
+      if (v === cam.video) return true;
+      // The same live camera now has a new video. Wait for a fresh frame on that one, keeping the original deadline.
+      detach(); done(nextFrame(cam, after, deadline, use)); return false;
+    };
     const onFrame = (t, info) => {
-      if (over) return;
+      if (!current()) return;
       const exact = typeof info.captureTime === "number" && info.captureTime > 0;
       const lo = exact ? info.captureTime : before, hi = exact ? info.captureTime : now(); before = now();
       if (lo >= after && goes(cam)) finish({ lo, hi }); else handle = v.requestVideoFrameCallback(onFrame);
     };
     if (v.requestVideoFrameCallback) handle = v.requestVideoFrameCallback(onFrame);
     (function look() {
-      if (over) return;
+      if (!current()) return;
       const t = now(), n = counted(cam);
       // The callbacks do the work while they come. A page behind another one gets none or few, and a sleeping display can silence
       // them too, so after a moment without one look for a new picture directly.
@@ -183,7 +191,6 @@ function nextFrame(cam, after, deadline, use) {
         if (changed && quiet >= after && goes(cam)) return finish({ lo: quiet, hi: t });
         if (!picture || changed || quiet < after) { picture = print; quiet = t; }
       }
-      if (t >= deadline) return finish(null);
       timer = setTimeout(look, 40);
     })();
   });
@@ -215,14 +222,17 @@ function watch() {
     const print = n && n === was.n ? null : windows(cam.video);
     if (!print || empty(print)) {
       const quiet = t - was.t, tried = t - cam.renewed;
-      // It may be the video that stands still and not the camera: WebKit now and then leaves one on its first picture for good. So read the camera through
-      // a new one before anybody is told to unplug it, and again every ten seconds. The new one always gets a moment, also when the page had no time to look for a while.
-      if (!document.hidden && quiet > 3000 && !(tried < 10000)) { cam.renewed = t; cam.stuck = n; read(cam).catch(() => {}); }
+      // WebKit can leave even a replacement video on its first frame. Try once more after three looks so a waiting
+      // practice photo can still arrive. Then leave ten seconds between tries. Always reuse the same stream.
+      const retry = cam.repairs === 1 ? 5500 : 10000;
+      if (!document.hidden && quiet > 3000 && !(tried < retry)) {
+        cam.renewed = t; cam.repairs = (cam.repairs || 0) + 1; cam.stuck = n; read(cam).catch(() => {});
+      }
       else if (quiet > (document.hidden ? 15000 : 5000) && !(tried < 1500)) { if (cam.state !== "frozen") cam.stuck = n; set(cam, "frozen"); }
       continue;
     }
     if (!goes(cam)) { cam.seen = { ...was, n }; continue; }
-    cam.stuck = 0;
+    cam.stuck = 0; cam.repairs = 0;
     cam.fps = n > was.n && t > was.t ? (n - was.n) / (t - was.t) * 1000 : null;
     let lo = 255, hi = 0;
     for (let i = 1; i < print.length; i += 4) { if (print[i] < lo) lo = print[i]; if (print[i] > hi) hi = print[i]; }

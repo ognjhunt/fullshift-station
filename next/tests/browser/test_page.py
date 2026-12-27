@@ -818,6 +818,26 @@ class Cameras(Browser):
         }""")
         self.assertEqual(said, "false,true,true,true,on,true")
 
+    def test_recover_when_the_first_replacement_video_also_freezes(self):
+        """A picture already requested can still come from the same camera, without opening the device again."""
+        page = self.open()
+        page.locator(".views video").nth(1).wait_for()
+        result = page.evaluate("""async () => {
+          const { eyes } = await import("/eyes.js"), cam = eyes.get("side"), wait = ms => new Promise(done => setTimeout(done, ms));
+          const live = await eyes.still("side", { limit: 15000 }), first = cam.video, asked = bench.asked;
+          bench.frozen.add("dev-b");
+          for (let i = 0; i < 150 && cam.video === first; i++) await wait(100);
+          const second = cam.video, blank = document.createElement("canvas");
+          blank.width = 1280; blank.height = 720; blank.getContext("2d").fillRect(0, 0, 1280, 720);
+          second.srcObject = blank.captureStream(15); second.play().catch(() => {});
+          await wait(300);
+          bench.frozen.delete("dev-b");                           // camera works again, but this video still has only its first picture
+          const [short, shot] = await Promise.all([1200, 9000].map(limit => eyes.still("side", { settle: 0, limit })));
+          return [live.ok, second !== first, !short.ok, cam.video !== second, cam.video.srcObject === cam.stream,
+            shot.ok && new Set(eyes.grey("side")).size > 5, bench.asked === asked];
+        }""")
+        self.assertEqual(result, [True] * 7)
+
     def test_a_page_that_had_no_time_to_look(self):
         """A busy computer can keep the page from looking for longer than a camera may stand still. It still reads the camera anew before it tells anybody to unplug it."""
         page = self.open()
