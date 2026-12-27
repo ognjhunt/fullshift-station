@@ -115,7 +115,10 @@ class JobTiming(Bench):
                 runner = workcell.Runner(JOB, self.kit["id"], folder=self.home)
                 for i, phase in enumerate(("ready", "running", "running", "completed", "running", "failed")):
                     stamp = i + 10
-                    client = xarm() if driver == "xarm6" else SimpleNamespace(receive=lambda: packet(timestamp=stamp))
+                    # Some Windows clocks repeat within a tick. Model six
+                    # distinct recent packets even when the test runs faster.
+                    client = (xarm(age=(6-i)/10) if driver == "xarm6" else
+                              SimpleNamespace(receive=lambda: packet(timestamp=stamp)))
                     attempt = "match" if i < 4 else "stopped"
                     def read():
                         return dict(PLAN, phase=phase, attempt=attempt, asset="cell", simulated=False,
@@ -171,6 +174,16 @@ class JobTiming(Bench):
         self.assertFalse(ended["failed"])
         self.assertIsNone(observe("running", 5, station_work=True))
         self.assertIsNone(observe("running", 6, simulated=True))
+
+    def test_reject_nested_simulation_setup_measurements_and_an_unrelated_trial(self):
+        self.assign(driver="nexarm")
+        for extra in ({"arm": {"connected": True, "sim": True}},
+                      {"trial": {"id": "one", "phase": "running", "simulated": True}},
+                      {"measuring": True}, {}):
+            self.station.memory["private_trial"] = "one" if extra else "other"
+            data = {"arm": {"connected": True}, "trial": {"phase": "running", "id": "one"}, **extra}
+            timing.bench(self.station, data, "a"*32, 1)
+            self.assertIsNone(self.look("timing"))
 
     def test_disconnect_during_last_photo_keeps_only_a_confirmed_short_lived_receipt(self):
         self.sample("running")

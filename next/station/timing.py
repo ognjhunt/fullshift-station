@@ -103,7 +103,9 @@ def bench(station, data, connection, measured):
     arm = data.get("arm") or {}
     trial = data.get("trial") or {}
     if (not connection or arm.get("connected") is not True or arm.get("motion_fault")
-            or data.get("sim") or data.get("simulated") or data.get("station_work")):
+            or any(row.get("sim") or row.get("simulated") for row in (data, arm, trial))
+            or data.get("station_work") or data.get("measuring")
+            or (trial and mem.get("private_trial") and trial.get("id") != mem["private_trial"])):
         mem.pop("bench_clock", None)
         return
     if mem.get("bench_sample") == (connection, measured):
