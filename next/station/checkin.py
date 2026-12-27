@@ -105,11 +105,16 @@ def check_in(station):
               "fault": bool(watch.get("fault")) if watching else False,
               "queued": len(fullshift.unsent(station)), "last": fullshift._number(station, there) - 1}
     report = hardware.report(station)
+    from . import production
     if report:
+        executor = production.report(station)
+        if executor:
+            report["executor"] = executor
         status["hardware"] = report
     try:
         code, reply = fullshift.ask("POST", "/live", there["key"], status, timeout=5)
     except fullshift.Away:
+        station.memory.pop("execution", None)
         # An outage never discards a pending job or extends the authorized shift.
         station.memory["unreachable"] = station.memory.get("unreachable") or time.time()
         station.memory.pop("calibration_allowed", None)
@@ -119,6 +124,7 @@ def check_in(station):
         return
     station.memory.pop("unreachable", None)
     if code != 200:
+        station.memory.pop("execution", None)
         station.memory.pop("calibration_allowed", None)
         if code == 401:
             station.memory.pop("shift_end", None)
@@ -130,6 +136,7 @@ def check_in(station):
     station.memory["send_timing"] = there["id"] if reply.get("jobTiming") is True else None
     remember_test(station, there, reply.get("setupTest"))
     hardware.receive(station, reply)
+    production.receive(station, there, reply)
     apply_answers(station, there, reply.get("changes"))
     if number and reply.get("renew") is True and fullshift.setup(station)["sent"] == sent:
         fullshift._remember(station, {**sent, "ready": False, "because": "The setup changed. Take fresh examples for Fullshift."})

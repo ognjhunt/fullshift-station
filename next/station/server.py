@@ -95,6 +95,8 @@ class App:
         if timing:
             times.append(str((timing["stream"], timing["spans"], timing["until"] // 3000)))
         times.append(str(station.memory.get("setup_test")))
+        if (station.memory.get("kit") or {}).get("workcell"):
+            times.append(str(api.PIECES["execution"](station)))
         # The receiver starts and ends monitoring without touching a file. Wake a long poll at expiry, too.
         times.append(str((station.memory.get("shift_end", 0) > time.time(), bool(station.memory.get("unreachable")))))
         if os.environ.get("FULLSHIFT_INSTALL_ID"):

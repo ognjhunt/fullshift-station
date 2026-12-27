@@ -8,7 +8,7 @@ On an assigned Apple silicon Mac the bundled download opens as **Fullshift Stati
 
 Allow the work cameras for the local Station page. Station uses the saved devices and can match a complete set of unique camera names. If two cameras are identical, choose the requested picture. If the setup is incomplete, use **Choose the cameras**. Do not select personal cameras. Check the actual views against the approved plan before saving their first reference.
 
-The page advances to the next step as checks complete. It asks for practice examples when needed. Only the site or office can start monitoring. Station does not control the robot. A pairing code remains available for a different browser or an expired visit handoff.
+The page advances to the next step as checks complete. It asks for practice examples when needed. Only the site or office can start monitoring. Monitoring alone never starts a robot. See Station control for commissioned installations. A pairing code remains available for a different browser or an expired visit handoff.
 
 ## Installation details
 
@@ -21,7 +21,7 @@ Station watches one work cell through its cameras. It does two things, whatever 
 1. **Setup.** The assigned job supplies the goal. A standalone trial asks for it. Show a finished example and an unfinished example. Fullshift checks that the pictures distinguish them before work can count.
 2. **The shift.** Station sees by itself when a job begins and ends, takes photos before, during and after, and sends them to Fullshift. When nobody watched, or a job could not be saved, the shift shows that time.
 
-Fullshift marks every job from the photos: finished, not finished, can't tell, or not a job. Station never marks anything, never asks what runs the robot, and never moves it.
+Fullshift marks every job from the photos: finished, not finished, can't tell, or not a job. The local control loop has no authority to mark its own results.
 
 ## Good to know
 
@@ -229,3 +229,31 @@ The installer review, device tag and trial ID remain local. The additional field
 The site defines its material flow. Fullshift supplies the job and verification rules. The installer checks the actual equipment, assigned views and safeguards, then shows the site lead the controls, monitoring status and fault reporting. Keep Station open and awake during work and uploads. The site link starts and ends monitoring for the planned shift. Machine controls stay separate.
 
 One verified miss gets no credit and requires no routine ticket. Three consecutive misses surface a quality note. A note never changes motion, opens a repair or clears a fault. Handle physical hazards under the site's emergency procedure. Check the message logic with `node tests/quality.mjs` from this directory.
+
+## Station control
+
+On the paired computer, open Shift. Once the office enables control for this exact hardware and camera setup, start an unpaid test or scheduled shift. With all views recording, the trained operator chooses **Start robot run** locally. Keep this tab visible. **End robot run** withdraws run permission. Use machine controls and site procedures for hazards. A remote pause, browser control or expired command cannot guarantee a physical stop. A new test or shift needs a fresh local start.
+
+### Connect an approved workcell
+
+A controller integrator attaches `station.production.Executor` to the same `station.workcell.Runner` that already reads the actual installation. Use the installation's guarded, commissioned routines. Never load executable code or model instructions from a job listing. The SDK is in Station tools.zip on Mac or Support on Windows and Linux. Calibration, a reviewed physical trial and a matching assigned program are required. Compare the local program fingerprint to Hardware details in Jobs before approving.
+
+```python
+from station.production import Executor
+
+executor = Executor(
+    runner, asset=equipment_serial, revision=approved_controller_revision,
+    camera=approved_role, crop=approved_roi, classes=approved_classes,
+    tolerance=validated_distance, margin=validated_margin,
+    max_seconds=maximum_cycle_time, protected=guard.current,
+    start=guard.begin_routine, renew=guard.renew_permit, stop=guard.inhibit,
+)
+```
+
+Call `executor.tick()` immediately after each fresh `runner.tick(...)` at least four times per second. Always call `executor.close()` on exit. The guard is the actual installation's independent controller interface. It must enforce travel, speed, access protection, a non-restarting timeout and a latched fault response. Keep this loop outside the real-time control loop. Leave control off where this integration has not been validated.
+
+- The model runs locally. Align the input fixture and supply a normalized crop [left, top, width, height]. For each allowlisted routine provide either a calibrated RGB centre or a 16 × 16 RGB centroid flattened in row order. Use one format throughout. Include the empty scene as the reserved class **idle**. Fit centroids from labelled images of this installation. Set maximum error and minimum separation using held-out examples. Distances are Euclidean RGB error averaged as root mean square over pixels. Ambiguous or idle frames issue no request. Two consecutive confident readings must agree. After a cycle, Station must observe the empty fixture before starting another. This model requires a fixed presentation and separable classes. Validate changed lighting, obstructions, wrong items and empty inputs in the actual cell.
+- The local guard checks real readiness immediately before any motion. Only start for a fresh item. Accept one named routine and unique attempt ID, enforce the supplied permit duration independently and return True only on actual acknowledgement. Reject duplicate attempts. Renew only that attempt. Inhibit on cancellation or loss of protection. If acknowledgement is uncertain, inspect the equipment. Never replay a command.
+- Echo the attempt ID through Runner during running and completed, then return to ready for a new item. Timing comes from Runner. The office checks work from separate pictures. Changing the classifier, procedure, hardware, job or views requires reapproval. The controller can never record a pass or start billing.
+
+The included test uses synthetic camera samples and controller telemetry. It qualifies no physical installation.

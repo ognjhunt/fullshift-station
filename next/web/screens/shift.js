@@ -1,3 +1,4 @@
+import { control } from "../production.js";
 import { quality } from "../quality.js";
 import { h, put, button, clock, count, fact, facts } from "../ui.js";
 import { screen, go, call } from "../page.js";
@@ -23,7 +24,8 @@ screen("shift", {
   title: "Shift",
   show(root, ctx) {
     const view = live(), number = h("dd"), now = h("div.words.now"), wrong = h("div"), testBox = h("div.stack.test", {role:"status"}), rest = h("div.stack"), film = h("div.film"); let drawn = {};
-    put(root, h("div.stage.words-first", {}, h("div.words", {}, h("dl.fact.huge", {}, h("dt", {}, "Finished today"), number), wrong, testBox, now, film, rest), view.el));
+    const controlBox=h("div.stack"), controls=control(controlBox);
+    put(root, h("div.stage.words-first", {}, h("div.words", {}, h("dl.fact.huge", {}, h("dt", {}, "Finished today"), number), wrong, testBox, controlBox, now, film, rest), view.el));
     const once = (el, key, make) => { key = JSON.stringify(key); if (drawn[el.className] !== key) { drawn[el.className] = key; put(el, make()); } };
 
     const draw = () => {
@@ -34,6 +36,7 @@ screen("shift", {
       wrong.className = "wrong stack"; now.className = "words now";
       once(wrong, [bad && bad.say, bad && bad.because, shift.unsaved], () => [bad && h("div.words", { role: "alert" }, h("h2", {}, bad.say), h("p.muted", {}, bad.because), bad.do && button(...bad.do, { kind: "plain" })),
         shift.unsaved && h("div.words", { role: "alert" }, h("h2", {}, "The last job could not be saved."), h("p.muted", {}, shift.unsaved))]);
+      controls.update(state.execution);
       const test = state.fullshift.setupTest;
       const offline = state.fullshift.offline;
       once(testBox, [test, offline, step, state.fullshift.monitoring], () => test ? [
@@ -44,7 +47,7 @@ screen("shift", {
       once(now, [step, test?.state, state.fullshift.monitoring, !!state.timing, shift.phase, shift.since, shift.why, shift.blind, shift.captured, long], () => step !== "watch" ? [h("h2", {}, "Nobody is watching"), h("p.muted", {}, "The setup is not complete."), button("Go on with the setup", () => go(""))]
         : test && test.state !== "passed" && !state.fullshift.monitoring ?
           [h("h2", {}, test.state === "checking" ? "Checking the test" : "Setup · billing on hold"),
-           h("p.muted", {}, "Leave Station open. Use the machine controls separately.")]
+           h("p.muted", {}, "Leave Station open while Fullshift checks setup.")]
         : state.fullshift.scheduled && !state.fullshift.monitoring ? [h("h2", {}, "Off shift"), h("p.muted", {}, "Start monitoring from the job in Fullshift. No work is being recorded.")]
         : shift.blind ? [h("h2", {}, "Nobody is watching"), h("p.muted", {}, "No camera shows the work.")]
         : shift.phase === "working" ? [h("h2", {}, "A job is going on"), h("p.muted", {}, `Since ${clock(new Date(shift.since))}.${long ? " That is much longer than the practice run. Check the job program and work area." : ""}`)]
@@ -55,7 +58,7 @@ screen("shift", {
       const note = step === "watch" && state.fullshift.monitoring && !bad && !shift.blind && !shift.unsaved && !state.fullshift.offline && !away ? quality(recent) : "";
       once(rest, [today, away, unsent, page, state.fullshift.offline, !!state.timing, note], () => [
         note && h("p.muted", {role: "status"}, note),
-        state.fullshift.scheduled && h("p.small", {}, "Station watches and counts. Use the machine controls for motion and the site procedure for hazards."),
+        state.fullshift.scheduled && !state.execution && h("p.small", {}, "Station watches and counts. Use the machine controls for motion and the site procedure for hazards."),
         h("p.small", {}, state.timing ? "Job timing · Robot signals" : "Job timing · Camera movement"),
         facts([["Not finished", "not finished"], ["Can't tell", "can't tell"], ["Not a job", "not a job"], ["Waiting for an answer", "waiting"], ["Not taken by Fullshift", "refused"]].filter(([, key]) => today[key]).map(([label, key]) => fact(label, String(today[key])))),
         state.fullshift.offline && !away && h("p.muted", {}, "Fullshift is offline. Photos wait here until it reconnects."),
@@ -64,6 +67,6 @@ screen("shift", {
     };
     draw();
     const off = onShift(draw);
-    return { update: draw, leave() { off(); view.leave(); } };
+    return { update: draw, leave() { controls.leave(); off(); view.leave(); } };
   },
 });
