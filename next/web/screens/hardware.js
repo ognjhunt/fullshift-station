@@ -325,9 +325,10 @@ screen("hardware", {
       if (!kit) { put(words, headline("No setup assigned"), button("Back to Station", () => go(""))); return; }
       // A previous tab's latest status may still be current while this
       // window waits for permission or a first frame. Check both.
+      const robotTiming = !!state.timing;
       const absent = kit.views.filter(k => kit.missing.includes(k) || !ctx.eyes.ready(k));
       const missing = absent.length > 0, opening = starting && missing;
-      const key = JSON.stringify([kit, absent, opening]);
+      const key = JSON.stringify([kit, absent, opening, robotTiming]);
       if (last === key) return;
       last = key;
       const { id, arm, verified, active } = kit;
@@ -448,6 +449,8 @@ screen("hardware", {
         h("div.stack.tight", {},
           h("p.small", {}, id + " · " + sources[kit.driver] + " · " + messages[arm]),
           verified && armInfo,
+          h("p.small", {}, robotTiming ? "Job timing · Robot signals. Cameras take over if the signal stops." :
+            "Job timing · Camera movement. Station switches automatically when a job signal arrives."),
           ((aligned && !missing) || simple) && info, !kit.unattended && !active && aligned && !missing && !grid && quiet("Check all views", () => checkViews(kit)),
           !missing && choose, !kit.unattended && !active && grid && lens,
           kit.wristRecovery && h("p.small", {}, "Wrist corrections affect image comparison only. The approved views stay unchanged.")));

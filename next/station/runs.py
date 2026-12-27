@@ -9,7 +9,7 @@ import shutil
 import time
 from datetime import datetime, timezone
 
-from . import api, retention
+from . import api, retention, timing
 from .api import every, offer, part_of_state
 from .files import Trouble, fresh, inside, is_picture, lock, now, read_json, when, write_bytes, write_json
 
@@ -125,6 +125,11 @@ def start(station, body):
     if not facts.get("job"):
         raise Trouble("Say what the job is first.")
     value = {**retention.policy(facts), "kind": kind, "state": "running", "started": now(), "job": facts["job"], "views": station.views(facts), "tab": body.get("tab"), "photos": []}
+    # The camera detector can see movement while the last idle report
+    # expires. Only allow its short local buffer, never a robot timestamp.
+    movement = body.get("movement")
+    if type(movement) is int and 0 <= time.time()*1000 - movement <= (timing.TTL + 1)*1000:
+        value["started"] = timing.iso(movement)
     if kind == "work":
         if value["tab"]:
             look(station, {"tab": value["tab"]})     # this window saw it begin
@@ -179,8 +184,22 @@ def finish(station, body):
             raise Trouble("The page was away for a while in the middle of it.")
         ended = body.get("ended") if when(body.get("ended")) else now()
         one.update(state="finished", kind=kind or one["kind"], ended=max(ended, one["started"], key=moment), finished_at=datetime.now().astimezone().isoformat())
+        if body.get("signal"):
+            following = timing.finish(station, one, body["signal"])
+            # Never reuse an image of the next job to finish this one. Keep
+            # the record, but make a gap explicit if the camera was too slow.
+            invalid = {shot["camera"] for shot in one["photos"] if
+                       (shot["when"] == "before" and moment(shot["at"]) > moment(one["started"])) or
+                       (shot["when"] == "after" and (moment(shot["at"]) < moment(one["ended"]) or
+                        (following is not None and moment(shot["at"]) >= following/1000)))}
+            if invalid:
+                one["unseen"] = sorted(invalid)
+            if one["kind"] == "practice" and (invalid or one["timing"]["source"] == "stopped"):
+                raise Trouble("This example stopped or missed a camera view. Try the practice run again.")
+        else:
+            one["timing"] = {"source": "camera"}
         if body.get("unseen"):
-            one["unseen"] = [camera for camera in one["views"] if camera in body["unseen"]]
+            one["unseen"] = [camera for camera in one["views"] if camera in body["unseen"] or camera in one.get("unseen", [])]
         if one["kind"] == "practice":              # how long this robot stands still in the middle of a job
             one["longest_pause_s"] = round(max([float(pause) for pause in body.get("pauses") or []], default=0.0), 1)
         if one["kind"] == "work":
@@ -405,7 +424,7 @@ def answer(one):
 @part_of_state("recent")
 def recent(station, most=SHOWN):
     """The newest jobs, newest first, with their photos and what Fullshift said."""
-    return [{"run": one["run"], "started": one["started"], "answer": answer(one), "because": one.get("refused") or one.get("because") or "",
+    return [{"run": one["run"], "started": one["started"], "timing": one.get("timing", {}).get("source"), "answer": answer(one), "because": one.get("refused") or one.get("because") or "",
              "photos": pictures(one)} for one in reversed(work(station)[-most:])]
 
 

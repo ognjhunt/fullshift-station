@@ -6,8 +6,8 @@ import { nameOf, inOrder } from "./views.js";
 /** A run while it happens. Its pictures go to the program one after the other, and `finish` waits for all of them. */
 export class Recording {
   constructor(kind) { this.kind = kind; this.queue = Promise.resolve(); this.began = new Date().toISOString(); }
-  start(before = []) {
-    this.queue = this.queue.then(async () => { this.id = (await call("run.start", { kind: this.kind, tab })).run; });
+  start(before = [], movement) {
+    this.queue = this.queue.then(async () => { this.id = (await call("run.start", { kind: this.kind, tab, movement })).run; });
     return this.add("before", before);
   }
   add(when, pictures) {

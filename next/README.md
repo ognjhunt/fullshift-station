@@ -25,9 +25,32 @@ Fullshift marks every job from the photos: finished, not finished, can't tell, o
 
 ## Good to know
 
-- **Everything that moves is photographed.** Somebody who walks through the picture begins a job too, and those photos also go to Fullshift, which should mark them "not a job".
+- **Job timing is automatic.** The shift and Hardware details show **Robot signals** when Station sees a live job start from the assigned program. Otherwise they show **Camera movement**. Keep the cameras on either way. A finish tells Station when to take the last pictures. The pictures show whether the work succeeded.
+- **With camera timing, any movement can start a recording.** A person walking through the picture may count as movement. Those photos also go to Fullshift, which should mark them "not a job".
 - **In standalone mode, photos stay on this computer.** Station deletes only those of a practice run that you throw away, and of a job that it gives up while its page is open, for example because the computer slept. If the page is closed in the middle of a job, the photos taken so far stay here and are never sent. They are ordinary files: other accounts on the computer cannot open them, but programs in your own account can.
-- **A job is over when nothing has moved for a while:** 1.6 times the longest pause in the practice run, at least 4 and at most 90 seconds. Leave the finished work in the picture until the page says "Waiting for the next job". Whatever moves sooner, a hand or the next job, counts as the same job. And a robot that stands still for longer in the middle of its work, for example because an AI agent thinks between two moves, shows one job as two.
+- **With camera timing, a pause can look like the end.** Station waits 1.6 times the longest pause in practice, at least 4 and at most 90 seconds. Leave the finished work in the picture until the page says "Waiting for the next job". Whatever moves sooner, a hand or the next job, counts as the same job. And a robot that stands still for longer in the middle of its work, for example because an AI agent thinks between two moves, shows one job as two.
+
+## How Station knows when to take pictures
+
+There is nothing to turn on. The approved workcell reader already reports job phases. A connected NexArm bench can report its trial phases. Station looks for the start and finish of the same job. A motor stopping or a program staying open tells us too little. A fault or a failed job cannot confirm a successful result.
+
+If the program is missing, disconnected or silent for 12 seconds, Station uses movement in the fixed cameras. It keeps observing those cameras during each job, so a lost finish can still be estimated from visible movement. A new live start restores signal timing. Leave the finished work visible until Station has its last pictures. A job that ends too quickly for the cameras may lack the evidence to count.
+
+### For the person connecting a site program
+
+Use the existing [workcell reader](#connect-the-existing-external-program-once) when the installation includes a program check. For other assigned setups with a separate job program, the program can send its own phases using the supplied tools. Only use an existing trusted status source. Station never opens a new robot connection for timing.
+
+```python
+from station.timing import Program
+
+observer = Program.from_package()  # Or Program(job_id, setup_id) on the same computer.
+# On every change and about once a second in the existing status loop
+observer.tick(phase, attempt_id, at=observed_unix_time, simulated=is_simulation)
+# On loss of the source or shutdown
+observer.disconnect()
+```
+
+Use a new observer after reconnection. Send `ready` while waiting, `running` with a new local attempt ID when a job starts, then `completed` or `failed` with that same ID. Use the actual observation time in Unix seconds. A repeated status must reflect a fresh observation. Simulation, stale reports and unmatched finishes cannot establish a pair. Without these reports, the cameras work on their own.
 
 ## Managed jobs
 
@@ -187,7 +210,7 @@ Call on every phase transition and regularly while connected. Keep status curren
 | asset | Stable local equipment identifier, including both arms in an ordered pair |
 | simulated | Explicit boolean from the installation. Refuse unknown mode. URSim must supply true. |
 | tool, fixture, program | Current tool ID, workspace revision and loaded program version from the job system |
-| phase, attempt | ready, running, completed or failed. Supply the same unique attempt ID while running and completed. Keep reporting completed until inspected. |
+| phase, attempt | ready, running, completed or failed. Use one unique attempt ID from running through completed or failed. For an installation trial keep reporting completed until inspected. |
 | checked | UR and xArm only. Current result from the approved manufacturer or service process, false if unverified. Neither protocol supplies this general proof by itself. |
 | model | UR only. Actual PolyScope 5 Dashboard model result, e.g. UR5 or UR10. Check e-Series identity and software version separately. |
 | kg, tcp | YAM and NexArm only. Configured mass in kilograms and three tool translations in millimetres from the external program. For two arms use a single approved matched tool setup. Verify each arm separately. |

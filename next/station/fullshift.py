@@ -219,7 +219,19 @@ def _send_job(station, there, one):
         sent = {"to": there["id"], "number": _number(station, there), "setup": with_["number"]}
         runs.edit(station, one["run"], lambda value: value.update(sent=sent))
     photos = _photos(station, one)
+    # Freeze the extension on first upload. A retry must be byte-for-byte
+    # compatible even if the office has upgraded or restarted since then.
+    if one.get("timing") and "with_timing" not in one and one.get("v2_job"):
+        share = station.memory.get("send_timing") == there["id"]
+        one = runs.edit(station, one["run"], lambda value: value.update(with_timing=share))
+    if (one.get("timing") or {}).get("source") == "stopped" and not one.get("with_timing"):
+        # Older receivers have no interrupted outcome. Never send a failed
+        # job to one as a candidate success.
+        runs.untell(station, one)
+        runs.edit(station, one["run"], lambda value: value.update(refused="The program stopped this job."))
+        return
     status, answer = ask("PUT", f"/jobs/{sent['number']}", there["key"], {
+        **({"timing": one["timing"]} if one.get("with_timing") else {}),
         "setup": sent["setup"], "started": one["started"], "ended": one["ended"], "photos": photos,
         **{key: one[key] for key in ("unwatched", "unseen") if one.get(key)}})
     if status == 401:

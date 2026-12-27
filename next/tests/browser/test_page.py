@@ -312,6 +312,76 @@ class Shift(Browser):
         self.assertEqual(page.locator("dialog button").count(), 1, "nobody at the site can change the answer")
         self.assertEqual([len(one.get("unwatched", [])) for one in self.fullshift.jobs.values()], [1] + [0] * (len(self.fullshift.jobs) - 1), "only what was before the shift")
 
+    def test_robot_timing_pauses_close_jobs_and_camera_fallback(self):
+        # Use the real page, local receiver, signal writer and drawn work cameras.
+        from station.timing import Program
+        with self.station.edit() as facts:
+            facts["name"] = "FS-0123456789AB"
+            facts["equipment"] = dict(name="Test", id="HW-0123456789AB", driver="vendor",
+                                      alignment="scene", views=["above", "side"])
+        self.serve(self.station.home)
+        self.station.memory.update(kit=self.station.facts["equipment"], shift_end=time.time()+300)
+        source = Program(self.station.facts["name"], self.station.facts["equipment"]["id"], folder=self.station.home)
+        page = self.start()
+        page.get_by_text("Starting views captured.", exact=False).wait_for()
+        page.get_by_text("Job timing · Camera movement").wait_for()
+        self.shot("timing-camera")
+        def signal(phase, key):
+            source.tick(phase, key, at=time.time(), simulated=False)
+        signal("running", "one")
+        page.get_by_text("Job timing · Robot signals").wait_for()
+        self.reads("A job is going on", "h2")
+        self.work("one left")
+        # The status becomes unreadable, then recovers with the original
+        # start still present. Re-attach that pair before a long pause.
+        files.write_json(source.path, {}, private=True)
+        page.get_by_text("Job timing · Camera movement").wait_for()
+        signal("running", "one")
+        page.get_by_text("Job timing · Robot signals").wait_for()
+        page.wait_for_timeout(5250)  # longer than a camera-only job end
+        self.assertEqual(self.look("recent"), [])
+        self.shot("timing-robot")
+        self.bench("bench.scene = 'done';")
+        page.wait_for_timeout(400)
+        signal("completed", "one")
+        self.reads("Waiting for the next job", "h2")
+        self.bench("bench.scene = 'start';")
+        page.wait_for_timeout(500)
+        signal("running", "two")
+        self.reads("A job is going on", "h2")
+        page.wait_for_timeout(600)
+        signal("completed", "two")
+        self.until(lambda: len(self.look("recent")) == 2)
+        self.assertEqual([one["timing"] for one in self.look("recent")], ["robot", "robot"])
+        self.assertEqual(len(runs.work(self.station)), 2)
+        self.assertLess(runs.moment(runs.work(self.station)[0]["ended"]),
+                        runs.moment(runs.work(self.station)[1]["started"]))
+        signal("running", "three")
+        self.reads("A job is going on", "h2")
+        self.work("one left")
+        source.disconnect()
+        page.get_by_text("Job timing · Camera movement").wait_for()
+        self.until(lambda: len(self.look("recent")) == 3)
+        self.assertEqual(self.look("recent")[0]["timing"], "camera")
+        self.assertEqual(len(runs.work(self.station)), 3)
+        # Signals come back. A subsequent silent failure (no disconnect)
+        # must not swallow a short camera job during the heartbeat timeout.
+        signal("running", "four")
+        self.reads("A job is going on", "h2")
+        self.work("done")
+        signal("completed", "four")
+        self.until(lambda: len(runs.work(self.station)) == 4)
+        self.assertEqual(self.look("recent")[0]["timing"], "robot")
+        signal("ready", None)
+        self.work("start")
+        stopped = time.time()
+        page.get_by_text("Job timing · Camera movement").wait_for()
+        self.until(lambda: len(runs.work(self.station)) == 5)
+        last = runs.work(self.station)[-1]
+        self.assertEqual(last["timing"]["source"], "camera")
+        self.assertLess(runs.moment(last["started"]), stopped)
+        self.assertTrue(any(photo["when"] == "during" for photo in last["photos"]))
+
     def test_a_short_stop_does_not_end_the_job(self):
         self.start()
         self.work("one left")
