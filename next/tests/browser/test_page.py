@@ -560,6 +560,30 @@ class Shift(Browser):
         }""")
         self.assertTrue(fallback)
 
+    def test_retired_jobs_release_their_buttons_and_only_current_jobs_can_open(self):
+        page = self.open()
+        page.locator(".screen.shift").wait_for()
+        state = page.evaluate("""async () => {
+          const { strip } = await import("/runs.js");
+          const jobs = [], line = strip(jobs), retired = [];
+          document.body.append(line);
+          for (let i = 0; i < 120; i++) {
+            jobs.unshift({ run: String(i), answer: "finished", started: new Date().toISOString(),
+                           because: "Job " + i, photos: [] });
+            if (jobs.length > 40) { jobs.pop(); retired.push(line.lastElementChild); }
+            strip(jobs, line);
+          }
+          const state = { visible: line.children.length,
+                          retained: retired.filter(el => el.onclick !== null).length };
+          retired[0].click();
+          state.stale = !!document.querySelector("dialog[open]");
+          if (!state.stale) line.firstElementChild.click();
+          return state;
+        }""")
+        self.assertEqual(state, {"visible": 40, "retained": 0, "stale": False})
+        page.locator("dialog[open]", has_text="Job 119").wait_for()
+        page.keyboard.press("Escape")
+
     def test_thumbnail_survives_correction_but_not_expiry(self):
         page = self.start()
         self.work()
