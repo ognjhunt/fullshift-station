@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 from collections import Counter, defaultdict
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import psutil
@@ -16,7 +17,7 @@ from playwright.sync_api import TimeoutError as BrowserTimeout, sync_playwright
 
 from receiver import JOB, KIT, roles
 from run import HERE, MIB, ROOT, SEED, defer_interrupt, exited, room, stats
-from telemetry import Meter
+from telemetry import MacWebKit, Meter
 
 clock = time.monotonic
 
@@ -211,6 +212,18 @@ def exercise(args, src, home, report, save):
                 if args.limit_inspector:
                     options["args"] = ["--use-fake-device-for-media-stream",
                                        "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"]
+                if sys.platform == "darwin" and args.browser == "webkit" and args.workload not in ("launch", "setup"):
+                    # A private copy identifies the app's detached XPC services even
+                    # when another desktop application uses WebKit at the same time.
+                    launcher = Path(engine.executable_path).resolve(strict=True)
+                    if launcher.name != "pw_run.sh" or not (launcher.parent/"Playwright.app").is_dir():
+                        raise ValueError("Expected the Playwright macOS WebKit distribution")
+                    folder = home/"benchmark-webkit"
+                    room(home, (args.attempts*2 + 512)*MIB)
+                    subprocess.run(["/bin/cp", "-cR", str(launcher.parent), str(folder)], check=True, timeout=120)
+                    options["executable_path"] = str(folder/launcher.name)
+                    driver_pid = MacWebKit(driver_pid, folder)
+                    report["browser_survey"] = "private WebKit XPC services"
                 browser = engine.launch(**options)
                 report["engine"] = browser.version
                 row = report["measurements"][args.workload] = {}

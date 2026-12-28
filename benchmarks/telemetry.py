@@ -1,10 +1,11 @@
-"""Sample only our children. Never treat shared RSS as private bytes or missing counts as zeros."""
+"""Sample only test processes. Never treat shared RSS as private bytes or missing counts as zeros."""
 import ctypes
 import statistics
 import sys
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import psutil
 
@@ -57,9 +58,47 @@ def read(process):
         return row
 
 
+class MacWebKit:
+    """The browser is our child. macOS starts its render, network and GPU services separately."""
+    def __init__(self, pid, folder):
+        self.driver = psutil.Process(pid)
+        self.folder = folder.resolve()
+
+    @staticmethod
+    def service_pids():
+        # Read short process names only. Asking psutil for every process's full
+        # name also fetches command lines on some versions of macOS.
+        name = ctypes.create_string_buffer(256)
+        for pid in psutil.pids():
+            if lib.proc_name(pid, name, len(name)) > 0 and name.value.startswith(b"com.apple.WebKit"):
+                yield pid
+
+    def children(self, recursive=True):
+        direct = self.driver.children(recursive=recursive)
+        kinds = set()
+        extra = []
+        # The executable has to be in this run's private engine directory.
+        # Never attribute another browser or an unrelated WebKit view to Station.
+        for pid in self.service_pids():
+            try:
+                proc = psutil.Process(pid)
+                relative = Path(proc.exe()).relative_to(self.folder)
+                if proc.status() == psutil.STATUS_ZOMBIE:
+                    continue
+            except (ValueError, psutil.Error, OSError):
+                continue
+            kinds.add(relative.parts[0])
+            if proc not in direct:
+                extra.append(proc)
+        required = {"com.apple.WebKit." + name + ".xpc" for name in ("WebContent", "Networking", "GPU")}
+        if not required.issubset(kinds):
+            raise psutil.AccessDenied(self.driver.pid, msg="Incomplete WebKit service survey")
+        return direct + extra
+
+
 class Meter:
     def __init__(self, *, regions=False, **roots):
-        self.roots = {k: psutil.Process(pid) for k, pid in roots.items() if pid}
+        self.roots = {k: pid if isinstance(pid, MacWebKit) else psutil.Process(pid) for k, pid in roots.items() if pid}
         self.rows = []
         self.last = {}
         self.errors = self.retried = 0

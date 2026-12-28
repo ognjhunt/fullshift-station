@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
-from compare import describe
+from compare import describe, missing_helpers
 
 MIB = 1 << 20
 
@@ -75,6 +75,9 @@ def evaluate(result):
 
     def resources(data, idle=False, cli=0):
         app = data.get("totals", {}).get("app", {})
+        if missing_helpers(result):
+            measured["browser_survey"] = "Incomplete WebKit service coverage"
+            app = {}
         measured["process_tree"] = app
         if idle or kind in ("shift", "tk-shift"):
             value = app.get("cores")
@@ -94,6 +97,8 @@ def evaluate(result):
             mem = app.get("private", {})
             measured["memory_basis"] = "process USS"
             partial = bool(data.get("errors")) or mem.get("n", 0) < len(data.get("samples", ()))
+        if missing_helpers(result):
+            partial = True
         measured["private_bytes"] = mem
         measured["missed_process_samples"] = data.get("missed", {})
         # Keep short-lived startup peaks visible. Physical footprint and RSS are never substitutes for private bytes.

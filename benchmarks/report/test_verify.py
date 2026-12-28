@@ -12,6 +12,18 @@ def record(name, **data):
 
 
 class Targets(unittest.TestCase):
+    def test_legacy_mac_webkit_results_cannot_certify_cpu_or_memory(self):
+        resources = dict(seconds=301, totals={"app": {"cores": 0.02}},
+                         macos=dict(errors=0, private_plus_swap=dict(n=4, worst=50*MIB)))
+        trial = record("idle", resources=resources)
+        trial["settings"]["browser"] = "webkit"
+        trial["host"] = {"os": "macOS-26"}
+        for marker, expected in [(None, "unknown"), ("private WebKit XPC services", "within")]:
+            trial["browser_survey"] = marker
+            checks = evaluate(trial)["checks"]
+            for key in ("cpu_logical_cores", "private_bytes.worst"):
+                self.assertEqual(checks[key]["status"], expected)
+
     def test_half_hours_include_the_browser_but_never_the_local_receiver(self):
         resources = dict(seconds=3605, totals={}, samples=[
             dict(at_s=4, station=dict(handles=1000), browser=dict(handles=500)),

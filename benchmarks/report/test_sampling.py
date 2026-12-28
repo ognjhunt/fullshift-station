@@ -12,6 +12,27 @@ sys.path.insert(0, str(BENCH))
 
 @unittest.skipUnless(find_spec("psutil"), "requires the resource measurement extra")
 class MeterTests(unittest.TestCase):
+    def test_mac_webkit_counts_only_its_own_detached_helpers_and_rejects_partial_surveys(self):
+        import psutil
+        from pathlib import Path
+        from unittest.mock import Mock
+        from telemetry import MacWebKit
+        root = Path.cwd()/"probe"
+        driver = Mock()
+        web, gpu, network, unrelated = [Mock() for _ in range(4)]
+        for proc, base, service in [(web, root, "WebContent"), (gpu, root, "GPU"),
+                                    (network, root, "Networking"), (unrelated, root.parent, "GPU")]:
+            proc.exe.return_value = str(base/("com.apple.WebKit."+service+".xpc")/"Contents"/"MacOS"/"worker")
+        driver.children.return_value = [web]
+        processes = [driver, web, gpu, network, unrelated]
+        with patch.object(psutil, "Process", side_effect=lambda pid: processes[pid]):
+            group = MacWebKit(0, root)
+            with patch.object(group, "service_pids", return_value=[1, 2, 3, 4]):
+                self.assertEqual(group.children(), [web, gpu, network])
+            with patch.object(group, "service_pids", return_value=[1, 3, 4]):
+                with self.assertRaises(psutil.AccessDenied):
+                    group.children()
+
     def setUp(self):
         from telemetry import Meter
         # Inspect only this synthetic workload.

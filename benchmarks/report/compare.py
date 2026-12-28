@@ -36,6 +36,14 @@ def effect(before, after, stat, *, valid=True):
     return dict(pairs=pairs, paired_percent=changes, direction=label)
 
 
+def missing_helpers(result):
+    """Older Mac WebKit runs lacked the out-of-process browser services."""
+    settings = result.get("settings", {})
+    return (settings.get("browser") == "webkit" and not settings.get("workload", "").startswith("tk")
+            and result.get("host", {}).get("os", "").startswith("macOS-")
+            and result.get("browser_survey") != "private WebKit XPC services")
+
+
 def samples(result, path, issues):
     out = defaultdict(list)
     def add(label, seq):
@@ -50,6 +58,8 @@ def samples(result, path, issues):
                     for unit in ("wall_ms", "cpu_ms", "child_cpu_ms"):
                         add(key+"."+unit, value.get(unit) or [])
                 elif name == "resources":
+                    if missing_helpers(result):
+                        continue
                     for group, metrics in value["totals"].items():
                         for counter, number in metrics.items():
                             if isinstance(number, dict):
