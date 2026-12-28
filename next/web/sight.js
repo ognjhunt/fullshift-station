@@ -448,6 +448,12 @@ function measured(found, before, now) {
  *  new       boxes that look different, in shares of the trusted picture, and `differs`, the share of the picture they are; `came`: only where something came
  *  motion    the eight numbers put() takes, for drawing one picture over the other; `guess`: the same, when too little is found again to be sure of it */
 export function compare(before, now, { from, table = true } = {}) {
+  return assessment(before, now, { from, table, report: true });
+}
+
+// Watching needs the view and the transform. Keep the blur check for an
+// unrecognised view, even when nobody has requested a comparison report.
+function assessment(before, now, { from, table, report } = {}) {
   before = prepare(before); now = prepare(now);
   const { w, h } = before, found = motion(before, now, from), px = far(found.T, w, h), out = { view: "unsure", sure: 0, size: now.size, was: before.size, grain: round(now.grain), white: round(now.white, 3), bright: now.bright };
   out.votes = [round(found.votes, 1), round(found.of, 1)];
@@ -462,7 +468,9 @@ export function compare(before, now, { from, table = true } = {}) {
   out.sure = round(clamp(0.55 + found.votes / 80 + found.votes / found.of / 2, 0, 1)); out.motion = found.T.map(v => +v.toPrecision(7));
   out.by = measured(found, before, now);
   out.view = found.mirrored ? "mirrored" : px <= Math.max(0.3, 4 * found.give) ? "same" : Math.abs(out.by.turn) > 135 ? "upside down" : "moved";
-  const { sharp, soft } = sharpness(before, found); out.sharp = round(sharp); if (soft) out.smudge = soft;
+  if (report) {
+    const { sharp, soft } = sharpness(before, found); out.sharp = round(sharp); if (soft) out.smudge = soft;
+  }
   if (table && px < W / 3) { const map = news(before, found.now, found.T, px); out.light = round(map.light); out.new = boxes(map); out.came = boxes({ ...map, over: map.came }).map(one => one.box); out.differs = round(map.differs, 3); }
   return out;
 }
@@ -490,9 +498,9 @@ export function hides(start, end, now) {
   start = prepare(start); end = prepare(end); now = prepare(now);
   end.work = end.work || (compare(start, end).new || []).map(one => one.box);
   const left = (T, before) => kept(T, end.work, before, now);
-  let from = end, seen = compare(end, now, { table: false }), some = seen.guess && left(seen.guess, end);
+  let from = end, seen = assessment(end, now), some = seen.guess && left(seen.guess, end);
   if (!seen.motion) {                                                     // an unfinished one can look more like before
-    const other = compare(start, now, { table: false }); some = some || other.guess && left(other.guess, start);
+    const other = assessment(start, now); some = some || other.guess && left(other.guess, start);
     if (other.motion || other.view === "unsure") { from = start; seen = other; }
   }
   if (!seen.motion) return seen.view !== "unsure" ? seen.view : some ? "" : "unsure";

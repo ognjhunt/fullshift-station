@@ -1571,6 +1571,25 @@ class Cameras(Browser):
     def on(self):
         return self.bench("return ['dev-a', 'dev-b', 'dev-c', 'dev-f'].map(bench.live).join();")
 
+    def test_monitoring_and_the_full_camera_report_share_the_same_view(self):
+        page = self.waiting()
+        result = page.evaluate("""async () => {
+          const { prepare, hides, compare } = await import("/sight.js");
+          async function photo(scene) {
+            const image = new Image();
+            image.src = "data:image/jpeg;base64," + bench.photo("dev-a", scene);
+            await image.decode(); return prepare(image);
+          }
+          const start = await photo("start"), end = await photo("done"), now = await photo("done");
+          const visible = hides(start, end, now), measured = !!now.fine;
+          const detail = compare(end, now, { table: false });
+          bench.dark.add("dev-a");
+          const dark = await photo("done");
+          return [visible, measured, detail.view, Number.isFinite(detail.sharp), hides(start, end, dark),
+                  compare(end, dark).view, hides(start, end, now)];
+        }""")
+        self.assertEqual(result, ["", False, "same", True, "dark", "dark", ""])
+
     def test_camera_comparison_worker_and_fallback_agree(self):
         page = self.waiting()
         result = page.evaluate("""async () => {
