@@ -713,6 +713,81 @@ class Station(unittest.TestCase):
             self.assertIn(b"20260101-missing/record.json", archive.read("index.html"))
             self.assertIn("20260101-missing/record.json", json.loads(archive.read("summary.json"))["could_not_be_read"])
 
+    def test_shared_pages_keep_the_camera_hold_without_reporting_a_damaged_summary(self):
+        import camera_watch
+        import common
+        import zipfile
+
+        self.setup(ready=True, missing=[], pictures=self.both_views(),
+                   arm_check={"passed": True, "note": "Simulated agreement."})
+        self.assertEqual(self.run_it("record", said=self.finding(attempt="run-0", kind="rehearsal")).returncode, 0)
+        self.assertIn("Ready for work", self.page())
+        (self.home / "camera-feed").mkdir()
+        station = common.reader(self.home)
+        with mock.patch.object(camera_watch, "scan", return_value={"incident": True}), contextlib.redirect_stdout(io.StringIO()):
+            station.pack()
+        with zipfile.ZipFile(self.home / "pack.zip") as archive:
+            summary = json.loads(archive.read("summary.json"))
+            self.assertFalse(summary["station"]["ready_for_work"])
+            self.assertEqual(summary["station"]["steps"]["set up"], "camera review required")
+            self.assertFalse(summary["could_not_be_read"])
+            exported = archive.read("index.html").decode()
+        with mock.patch.dict(os.environ, FULLSHIFT_SHARED="1"), contextlib.redirect_stdout(io.StringIO()):
+            common.reader(self.home).page()
+        for page in (exported, (self.home / "index.html").read_text(encoding="utf-8")):
+            self.assertIn("camera review required", page)
+            self.assertNotIn("Ready for work", page)
+            self.assertNotIn("summary.json", page)
+
+    def test_pack_uses_its_own_summary_when_another_export_replaces_the_local_one(self):
+        import common
+        import zipfile
+
+        self.setup()
+        self.assertEqual(self.run_it("record", said=self.finding()).returncode, 0)
+        station = common.reader(self.home)
+
+        def competing_export(*args, **kwargs):
+            report = station.summary(*args, **kwargs)
+            (self.home / "summary.json").write_text('{"other":"another export"}', encoding="utf-8")
+            return report
+
+        with mock.patch.dict(station.pack.__globals__, summary=competing_export), contextlib.redirect_stdout(io.StringIO()):
+            station.pack()
+        with zipfile.ZipFile(self.home / "pack.zip") as archive:
+            report = json.loads(archive.read("summary.json"))
+            self.assertNotIn("other", report)
+            self.assertEqual([line["attempt"] for line in report["attempts"]], ["run-7"])
+            self.assertNotIn(b"summary.json", archive.read("index.html"))
+        self.assertEqual(json.loads((self.home / "summary.json").read_bytes()), {"other": "another export"})
+
+    def test_pack_counts_the_decision_in_the_copy_even_when_it_changes_during_export(self):
+        import common
+        import zipfile
+
+        self.assertEqual(self.run_it("record", said=self.finding()).returncode, 0)
+        station = common.reader(self.home)
+        answer, = self.saved()
+
+        @contextlib.contextmanager
+        def correction():
+            with station.packing() as archive:
+                changed = self.run_it("decide", answer["id"], "not delivered", "Fixture reviewer", "A loose cube.")
+                self.assertEqual(changed.returncode, 0, changed.stderr)
+                yield archive
+
+        with mock.patch.dict(station.pack.__globals__, packing=correction), contextlib.redirect_stdout(io.StringIO()):
+            station.pack()
+        with zipfile.ZipFile(self.home / "pack.zip") as archive:
+            summary = json.loads(archive.read("summary.json"))
+            record = json.loads(archive.read(f'records/{answer["id"]}/record.json'))
+            self.assertEqual(record["decision"]["decision"], "not delivered")
+            self.assertEqual(summary["attempts"][0]["outcome"], "not delivered")
+            self.assertTrue(summary["attempts"][0]["decided_by_a_person"])
+            self.assertEqual(summary["count"][0]["delivered"], 0)
+            self.assertEqual(summary["count"][0]["not delivered"], 1)
+            self.assertIn(b"A person decided: not delivered", archive.read("index.html"))
+
     def test_the_pack_for_the_site_has_the_page_the_answers_and_their_pictures(self):
         self.setup()
         self.run_it("record", said=self.finding(attempt="run-1"))

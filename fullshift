@@ -995,7 +995,7 @@ def steps(look, camera=True, found=None, looks=None):
     arm = checks[-1]["arm_check"].get("passed") if checks else None
     setup = "done" if (look or {}).get("ready") else "not yet"
     if SHARED:
-        saved_summary = read(HOME / "summary.json") or {}
+        saved_summary = common.read(HOME / "summary.json", {})
         setup = saved_summary.get("station", {}).get("steps", {}).get("set up", setup)
     elif camera and job and ((HOME / ".camera-watch.sqlite").exists() or (HOME / "camera-feed").exists()):
         import camera_watch
@@ -1053,11 +1053,19 @@ def summary_text(report):
     return "{\n" + ",\n".join(fields) + "\n}\n"
 
 
-def summary():
+def summary(*, export=None):
     """What the operator may choose to send to the site: answers, reasons and the count. No pictures, no paths."""
     details = OrderedDict()
-    saved, counted, state = standing(details)
-    looks = all_stations()
+    if export is None:
+        saved, counted, state = standing(details)
+        looks, load, missing = all_stations(), whole, UNREADABLE
+    else:
+        # Count and draw the same filtered records. Only the station has
+        # the incident history, site list and current camera review state.
+        saved, counted = export.everything()
+        state = states(saved, counted)
+        looks, load = export.all_stations(), export.whole
+        missing = export.UNREADABLE + [line for line in UNREADABLE if line.startswith(SITE_LIST)]
     look = latest_station(looks) or {}
     progress = steps(look, found=(saved, counted), looks=looks)
     out = {"made_utc": now().isoformat(timespec="seconds"),
@@ -1067,7 +1075,7 @@ def summary():
                        "missing": look.get("missing") or [], "next": look.get("next"), "ask": asks(look.get("ask")),
                        "looked_at_utc": look.get("recorded_utc"),
                        "picture_sha256": [p["sha256"] for p in look.get("pictures") or []]},
-           "count": tally(found=(saved, counted, state)), "could_not_be_read": sorted(UNREADABLE),
+           "count": tally(found=(saved, counted, state)), "could_not_be_read": sorted(missing),
            "attempts": [{"attempt": one.get("attempt"), "kind": kind_of(one), "job": (one.get("job") or {}).get("id"),
                          "outcome": state[one["id"]][0], "waiting": state[one["id"]][1], "agent_said": one.get("verdict"),
                          "decided_by_a_person": bool(one.get("decision")), "source": one.get("source"),
@@ -1075,9 +1083,14 @@ def summary():
                          "checked_utc": one.get("recorded_utc"),
                          "because": one.get("because") or [], "ask": asks(one.get("ask")), "notes": one.get("notes") or [],
                          "picture_sha256": [p["sha256"] for p in one.get("pictures") or []]}
-                        for one in (whole(each, details) for each in saved if each["id"] in counted)]}
-    put(HOME / "summary.json", summary_text(out))
+                        for one in (load(each, details) for each in saved if each["id"] in counted)]}
+    text = summary_text(out)
+    put(HOME / "summary.json", text)
     print(f"Wrote {HOME / 'summary.json'}: {len(out['attempts'])} attempts, no pictures and no file paths.")
+    if export is not None:
+        top = export.station_card((saved, counted), looks=looks, checks=progress)
+        export.page(found=(saved, counted, state), top=top)
+    return text
 
 
 # ---------------------------------------------------------------------------------------------- the page
@@ -1125,15 +1138,16 @@ def shots(folder, pictures, dated=True, up=""):
     return "".join(parts) + "</div>"
 
 
-def station_card(found):
-    looks = all_stations()
+def station_card(found, *, looks=None, checks=None):
+    if looks is None:
+        looks = all_stations()
     look = latest_station(looks)
     if not look:
         return '<section class="card"><h2>Station</h2><p class="quiet">Not looked at yet.</p></section>'
     job = look.get("job") or {}
     state, tone, progress = "", "", None
     if job and look.get("ready") is not None:
-        progress = steps(look, found=found, looks=looks)
+        progress = checks if checks is not None else steps(look, found=found, looks=looks)
         failed = any(value not in ("done", "not yet", "waiting for a person") for value in progress.values())
         if all(value == "done" for value in progress.values()):
             state, tone = f'Ready for work: {job.get("title")}', " delivered"
@@ -1317,13 +1331,14 @@ def filled(up, top, summary, table, cards, ask, grouped=False):
     return re.sub(r"\{\{([A-Z]+)\}\}", lambda match: slots[match[1]], body)
 
 
-def page(details=None):
+def page(details=None, *, found=None, top=None):
     """index.html: the station, the count of every day, and the newest day's answers. Each earlier day gets a page of
     its own under days/, so that months of work stay quick to open. A question nobody has answered stays in front."""
     if details is None:
         details = OrderedDict()
-    saved, counted, state = found = standing(details)
-    top = station_card((saved, counted))
+    saved, counted, state = found = found or standing(details)
+    if top is None:
+        top = station_card((saved, counted))
     days = tally(found=found)
     by_day = {}
     for one in saved:
@@ -1480,7 +1495,6 @@ def include(out, path, name):
 def pack():
     """One file to hand to the site. Render its pages from the sanitized records already in the archive."""
     import tempfile
-    summary()
     with tempfile.TemporaryDirectory() as folder, packing() as out:
         copy = Path(folder)
         for path in sorted(RECORDS.glob("*/*")):
@@ -1503,8 +1517,8 @@ def pack():
             shutil.copytree(HOME / "assets", copy / "assets", ignore=links)
         if (HOME / "jobs").is_dir():
             shutil.copytree(HOME / "jobs", copy / "jobs", ignore=links)
-        shutil.copy(HOME / "summary.json", copy / "summary.json")
-        common.reader(copy, archive=out).page()
+        text = summary(export=common.reader(copy, archive=out))
+        out.writestr("summary.json", text.replace("\n", os.linesep))
         for path in sorted(copy.rglob("*")):
             if path.is_file():
                 out.write(path, path.relative_to(copy).as_posix())
