@@ -38,7 +38,13 @@ def sample(browser, path, scripts, verify_last):
                 if (event.target.id !== "check") return;
                 requestAnimationFrame(() => {
                     if (!document.getElementById("say").getClientRects().length) return;
-                    requestAnimationFrame(() => { window.promptPaint = performance.now() - event.timeStamp; });
+                    requestAnimationFrame(() => {
+                        window.promptPaint = performance.now() - event.timeStamp;
+                        // A long daily table can leave an expanded prompt entirely below the viewport.
+                        const box = document.getElementById("words").getBoundingClientRect();
+                        window.promptVisible = box.width > 0 && box.height > 0 &&
+                            box.bottom > 0 && box.right > 0 && box.top < innerHeight && box.left < innerWidth;
+                    });
                 });
             }, true);""")
         # Same opening milestone as the original standalone workload.
@@ -55,7 +61,7 @@ def sample(browser, path, scripts, verify_last):
             page.locator("#say").wait_for(state="visible")
             result["check_ms"] = (time.perf_counter()-ready)*1000
             page.wait_for_function("() => typeof window.promptPaint === 'number'", polling=10)
-            result["input_to_paint_ms"] = page.evaluate("window.promptPaint")
+            result["input_to_paint_ms"], result["prompt_visible"] = page.evaluate("[window.promptPaint, window.promptVisible]")
             assert result["input_to_paint_ms"] >= 0
         # Compare the entire static document on the first and last pair, then count every time.
         if verify_last:
@@ -97,7 +103,7 @@ def main():
     rows = []
     report = dict(trials={"page": rows}, settings={k: v for k, v in vars(args).items() if k != "output"},
                   seed=run.SEED, host=run.describe(), driver=revision("HEAD"), complete=False,
-                  started=datetime.now(timezone.utc).isoformat(), failures=[])
+                  started=datetime.now(timezone.utc).isoformat(), failures=[], offscreen_prompts=[])
     args.output.parent.mkdir(exist_ok=True, parents=True)
 
     def save():
@@ -124,6 +130,8 @@ def main():
                             run.room(temp, 48*run.MIB)
                             rows.append(dict(n=n, first=side))
                         result, count = sample(browser, paths[side], not args.no_script, n in (1, args.samples))
+                        if not args.no_script and not result.pop("prompt_visible"):
+                            report["offscreen_prompts"].append({"n": n, "side": side})
                         assert count == report.setdefault("articles", count)
                         if "articles_sha256" in result:
                             digest = result.pop("articles_sha256")
