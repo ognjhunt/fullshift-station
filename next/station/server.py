@@ -84,8 +84,11 @@ class App:
         station = self.station
         if station is None:
             return f"{self.turn}-none"
-        times = []
-        for name in ("station.json", "journal.jsonl", "jobs", ".fullshift.json"):
+        try:
+            times = [station.version()]
+        except Trouble:
+            times = [None]
+        for name in ("journal.jsonl", "jobs", ".fullshift.json"):
             try:
                 times.append(str((station.home / name).stat().st_mtime_ns))
             except OSError:

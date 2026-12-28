@@ -5,7 +5,7 @@ import stat
 import threading
 from typing import NamedTuple, Optional
 
-from .files import Revision, load, snapshot
+from .files import Revision, changed_bytes, load, metadata
 
 
 class Record(NamedTuple):
@@ -40,14 +40,10 @@ def catalog(station):
                     continue
                 if not stat.S_ISREG(info.st_mode):
                     continue
-                mark = info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size
                 previous = old.get(name)
-                if previous and previous.signature.stamp == mark and previous.signature.settled:
-                    current[name] = previous
-                    continue
-                signature, data = snapshot(path, mark)
-                if previous and previous.signature.stamp == mark and previous.signature.digest == signature.digest:
-                    current[name] = previous._replace(signature=signature)
+                signature, data = changed_bytes(path, previous and previous.signature, stamp=metadata(info))
+                if data is None:
+                    current[name] = previous if signature is previous.signature else previous._replace(signature=signature)
                     continue
                 try:
                     one = load(data.decode("utf-8-sig"))

@@ -10,13 +10,12 @@ import time
 from bisect import bisect_left, bisect_right, insort
 from collections import Counter, defaultdict
 
-from .files import load, snapshot
+from .files import load, metadata, snapshot
 
 
 def stamp(path):
     try:
-        stat = os.stat(path)
-        return stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size
+        return metadata(os.stat(path))
     except (FileNotFoundError, NotADirectoryError):
         return None
 

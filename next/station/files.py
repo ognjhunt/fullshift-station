@@ -110,6 +110,20 @@ class Revision(NamedTuple):
     settled: bool
 
 
+def metadata(info):
+    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size
+
+
+def changed_bytes(path, previous=None, *, stamp=None):
+    """Return a new revision and the bytes to decode, or None for unchanged contents."""
+    if stamp is None:
+        stamp = metadata(os.stat(path))
+    if previous and previous.settled and previous.stamp == stamp:
+        return previous, None
+    revision, data = snapshot(path, stamp)
+    return revision, None if previous and previous.digest == revision.digest else data
+
+
 def snapshot(path, stamp):
     """Remember whether the clock had already moved on *before* reading these bytes."""
     _, file_id, _, changed_ns, _ = stamp

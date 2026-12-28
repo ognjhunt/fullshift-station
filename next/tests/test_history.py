@@ -64,6 +64,38 @@ class History(Bench):
             self.assertEqual(after["fullshift"]["unsent"], 179)
         self.check_reopen()
 
+    def test_external_same_size_station_edit_wakes_the_window_even_with_preserved_time(self):
+        path = self.station.path
+        self.assertEqual(self.station.facts["name"], "Bench")
+        info = path.stat()
+        before = api.running.mark()
+        data = path.read_bytes()
+        path.write_bytes(data.replace(b'"Bench"', b'"Other"'))
+        os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+        self.assertEqual(self.station.facts["name"], "Other")
+        self.assertNotEqual(api.running.mark(), before)
+        self.assertEqual(api.running.state()["station"]["name"], "Other")
+        with self.station.edit() as facts:
+            facts["name"] = "Third"
+        self.assertEqual(self.station.facts["name"], "Third")
+
+    def test_a_damaged_station_does_not_hide_a_revised_backup_or_a_repair(self):
+        path = self.station.path
+        backup = path.with_suffix(".json.before")
+        original = path.read_bytes()
+        backup.write_bytes(original)
+        path.write_bytes(b"broken")
+        self.assertEqual(self.station.facts["name"], "Bench")
+        before = api.running.mark()
+        backup.write_bytes(original.replace(b'"Bench"', b'"Other"'))
+        self.assertNotEqual(api.running.mark(), before)
+        self.assertEqual(self.station.facts["name"], "Other")
+        path.write_bytes(original)
+        self.assertEqual(self.station.facts["name"], "Bench")
+        first = self.station.facts
+        first["parts"]["private"] = {"name": "this copy only"}
+        self.assertNotIn("private", self.station.facts["parts"])
+
     def test_a_named_write_is_visible_even_with_coarse_directory_timestamps(self):
         first = self.add(1)
         runs.news(self.station)

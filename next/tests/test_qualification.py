@@ -1,6 +1,7 @@
 """No real device, web service, operator or motion. The SDK is replaced with timestamped fixture packets."""
 
 import base64
+import os
 from importlib.util import find_spec
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
@@ -67,6 +68,22 @@ class Qualification(fixtures.Installation):
             hardware.verify(self.station, {"id": self.p["id"], "confirmed": True})
         with self.assertRaises(Trouble):
             hardware.review_trial(self.station, {"id": self.p["id"]})
+
+    def test_a_reference_edit_with_the_same_size_and_time_cannot_keep_the_old_layout(self):
+        path = self.home / qualification.VIEWS
+        write_json(path, {"features": {"main": {"a": 123}}})
+        self.program()
+        original = path.stat()
+        received = hardware.reference(self.station)
+        self.assertEqual(received["features"]["main"]["a"], 123)
+        received["features"]["main"]["a"] = 456
+        self.assertEqual(hardware.reference(self.station)["features"]["main"]["a"], 123)
+        path.write_bytes(path.read_bytes().replace(b"123", b"321"))
+        os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
+        self.assertEqual(hardware.reference(self.station), {})
+        self.assertFalse(hardware.state(self.station)["saved"])
+        self.assertFalse(hardware.state(self.station)["aligned"])
+        self.assertFalse(production.setup_current(self.station))
 
     def test_mismatch_is_reported_without_authorization_or_camera_self_approval(self):
         write_json(self.home / qualification.VIEWS, {"features": {"main": {"a": 123}}})
