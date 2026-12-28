@@ -184,14 +184,46 @@ class Fleet(unittest.TestCase):
         station.latest_station.return_value = {"job": {"id": self.args[0]}}
         station.jobs.return_value = [self.args[0]]
         station.now.return_value = datetime(2020, 1, 2, 3).astimezone()
+        saved = self.home / ".fleet.json"
+        saved.write_text('{"token": "previous"}')
         before = set(self.home.iterdir())
-        with patch.object(fleet, "pair", return_value="local-test"), patch("fleet.getpass.getpass", return_value="synthetic"), \
-                patch("builtins.input", return_value="22:00-06:00"), patch("fleet.run") as run, \
-                patch.object(os, "replace", side_effect=PermissionError("locked")):
+        for operation in ("replace", "utime"):
+            station.stop.reset_mock()
+            with self.subTest(operation=operation), patch.object(fleet, "pair", return_value="local-test"), \
+                    patch("fleet.getpass.getpass", return_value="synthetic"), patch("fleet.run") as run, \
+                    patch("builtins.input", side_effect=["22:00-06:00", "y", "n"]), \
+                    patch.object(os, operation, side_effect=PermissionError("locked")):
+                fleet.connect(station)
+                station.stop.assert_called_once()
+                run.assert_not_called()
+                self.assertEqual(set(self.home.iterdir()), before)
+                self.assertEqual(saved.read_text(), '{"token": "previous"}')
+
+    def test_a_new_connection_uses_the_code_submission_time_even_if_the_answer_is_slow(self):
+        from datetime import datetime
+        from unittest.mock import Mock
+        station = Mock(HOME=self.home)
+        station.latest_station.return_value = {"job": {"id": self.args[0]}}
+        station.jobs.return_value = [self.args[0]]
+        station.now.return_value = datetime(2020, 1, 2, 3).astimezone()
+        approved = 1_760_000_000
+        path = self.home / ".fleet.json"
+
+        def answer(code):
+            self.assertEqual(code, "synthetic")
+            # A later Stop must not be undone just because the network was slow.
+            clock.time_ns.return_value = (approved + 20) * 10**9
+            return "local-test"
+
+        with patch.dict(os.environ), patch.object(fleet, "time") as clock, patch("fleet.run") as run, \
+                patch("fleet.pair", side_effect=answer), patch("fleet.getpass.getpass", return_value="synthetic"), \
+                patch("builtins.input", return_value="22:00-06:00"):
+            clock.time_ns.return_value = approved * 10**9
             fleet.connect(station)
-        station.stop.assert_called_once()
-        run.assert_not_called()
-        self.assertEqual(set(self.home.iterdir()), before)
+            self.assertEqual(path.stat().st_mtime, approved)
+            fleet.connect(station, resume=True)
+            self.assertEqual(path.stat().st_mtime, approved)
+            self.assertEqual(run.call_count, 2)
 
     def test_connect_and_resume_without_cloud_keys_in_exports(self):
         from datetime import datetime

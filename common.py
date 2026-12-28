@@ -180,12 +180,14 @@ def write(path, data, indent=1):
     replace_text(path, text)
 
 
-def replace_text(path, text, prefix="tmp"):
+def replace_text(path, text, prefix="tmp", *, modified_ns=None):
     """One private, same-directory file. Clean it up even if flushing or closing failed."""
     tmp = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=prefix, delete=False)
     try:
         with tmp:
             tmp.write(text)
+        if modified_ns is not None:
+            os.utime(tmp.name, ns=(modified_ns, modified_ns))
         os.replace(tmp.name, path)
     except BaseException:
         with contextlib.suppress(OSError):

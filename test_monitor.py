@@ -1240,17 +1240,21 @@ class Monitoring(unittest.TestCase):
                 patch.object(desktop.Monitor,"dashboard",lambda self:None):
             monitor.write(desktop.PREFS,{**SETTINGS,"root":str(self.home),"fleet":{"token":"x","watch":True}})
             window=tk.Tk()
+            self.addCleanup(window.destroy)
             window.withdraw()
             app=desktop.Monitor(window)
             self.assertEqual(app.pairing()["token"],"x")
-            app.connect("fleet")
+            stopped = 1_760_000_000
+            with patch("desktop.time.time", return_value=stopped):
+                app.connect("fleet")
             self.assertEqual(app.pairing(),{})
             with patch("fleet.send") as send:
                 self.assertFalse(share.send_watch(self.home,datetime.now(timezone.utc),app.pairing()))
             send.assert_not_called()
-            os.utime(other)                                              # and connected there again since
+            os.utime(other, (stopped, stopped))  # a tie cannot authorize sharing
+            self.assertEqual(app.pairing(), {})
+            os.utime(other, (stopped + 2, stopped + 2))  # connected there again since
             self.assertIsNone(app.pairing())
-            window.destroy()
 
     @unittest.skipUnless(os.environ.get("DISPLAY") and os.name=="posix","needs a desktop")
     def test_desktop_settings_reach_the_watch_and_never_stop_it(self):

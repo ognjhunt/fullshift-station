@@ -248,9 +248,14 @@ def connect(station, resume=False):
             print("- whether each camera is fine, how many of the last round's checks passed, and where each shift's time and help went")
             print("Never sent: pictures, names, phone numbers, order IDs, robot logs, and anything a person or an agent wrote.")
             share = input("Include trouble, camera state and check results? [y/N] ").strip().lower() == "y"
-            token = pair(getpass.getpass("Fleet pairing code: "))
+            code = getpass.getpass("Fleet pairing code: ")
+            # Desktop compares this file's time to Stop. Use the operator's
+            # submission time, independent of network delay and the kernel's write tick.
+            submitted = time.time_ns()
+            token = pair(code)
+            del code
             config = dict(cameraAlerts=share, watch=share, token=token, job=default, since=str(day), hours=f"{start:%H:%M}-{end:%H:%M}")
-            common.replace_text(path, json.dumps(config), prefix=".fleet-")
+            common.replace_text(path, json.dumps(config), prefix=".fleet-", modified_ns=submitted)
         os.environ.update(FLEET_URL=HOSTED, FLEET_TOKEN=config["token"])
         print("Starting reports. Keep this open. Restart with ./fullshift sync.", flush=True)
         run(station, ["live", config["job"], config["since"], config["hours"]], camera_alerts=config.get("cameraAlerts", False),
