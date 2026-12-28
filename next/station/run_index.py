@@ -4,6 +4,7 @@ Station writers name a changed run. A .changed notice from another writer
 invalidates the file signatures. Directory metadata detects added and removed
 folders. A rolling check catches writes inside old folders without a notice.
 """
+import errno
 import os
 import threading
 import time
@@ -188,21 +189,45 @@ class Index:
         with self.guard:
             if self.rebuild or not self.order:
                 return {}
-            paths = self.names
+            paths, folder = self.names, self.directory
             if check == "all":
                 entries = self.entries.copy()
             else:
                 entries = {name: self.entries[name] for name in self._slice()[0] if name in self.entries}
+        # Opening a directory for just a few lookups costs more than it saves.
+        if len(entries) >= 128 and folder and folder[1] and os.stat in os.supports_dir_fd and hasattr(os, "O_DIRECTORY"):
+            try:
+                fd = os.open(self.top, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    if metadata(os.fstat(fd)) != folder:
+                        return {}
+                    unchanged = self._unchanged(entries, paths, fd)
+                    return unchanged if stamp(self.top) == folder else {}
+                finally:
+                    os.close(fd)
+            except OSError as error:
+                if error.errno not in (errno.ENOENT, errno.ENOTDIR, errno.EMFILE, errno.ENFILE):
+                    raise
+                # A folder can move, or the extra handle may leave none for an unsettled file.
+        return self._unchanged(entries, paths)
+
+    @staticmethod
+    def _unchanged(entries, paths, directory=None):
         unchanged = {}
         for name, entry in entries.items():
             signature, row = entry
             path = paths.get(name)
             if row is None or not path:
                 continue
-            if signature.settled:
+            if not signature.settled:
+                same = signature == read_record(path)[0]
+            elif directory is None:
                 same = signature.stamp == stamp(path)
             else:
-                same = signature == read_record(path)[0]
+                try:
+                    same = signature.stamp == metadata(os.stat(name + "/run.json", dir_fd=directory))
+                except (FileNotFoundError, NotADirectoryError):
+                    continue  # Recheck the absolute path under the lock.
             if same:
                 unchanged[name] = entry
         return unchanged

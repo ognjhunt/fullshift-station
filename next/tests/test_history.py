@@ -1,9 +1,11 @@
 """The index is disposable. A station opened again must always tell the same story."""
+import errno
 import json
 import os
 import shutil
 import time
 from datetime import datetime, timedelta
+from unittest import skipUnless
 from unittest.mock import patch
 
 from .bench import Bench, JPEG
@@ -312,6 +314,69 @@ class History(Bench):
             # Waiting before the next check cannot make the original snapshot safe.
             with patch.object(time, "time_ns", return_value=tick + 10_000_000_000):
                 self.assertEqual(fullshift._number(self.station, {"id": "here"}), 10)
+
+    @skipUnless(os.stat in os.supports_dir_fd and hasattr(os, "O_DIRECTORY"), "directory handles unavailable")
+    def test_a_scan_cannot_use_the_old_folders_numbers_after_replacement(self):
+        name = self.add(128, sent={"to": "here", "number": 3, "setup": 1})
+        here = {"id": "here"}
+        self.assertEqual(fullshift._number(self.station, here), 4)
+        # Exercise the settled fast path even on a low precision test volume.
+        index = self.station.runs
+        for key, (info, row) in index.entries.items():
+            index.entries[key] = info._replace(settled=True), row
+        other = self.top.with_name("incoming")
+        (other / name).mkdir(parents=True)
+        changed = self.path(name).read_bytes().replace(b'"number": 3', b'"number": 47')
+        (other / name / "run.json").write_bytes(changed)
+        handles, original = [], os.stat
+
+        def swap(path, *args, **kw):
+            result = original(path, *args, **kw)
+            if kw.get("dir_fd") is not None and str(path).endswith("/run.json"):
+                if not handles:
+                    self.top.rename(self.top.with_name("previous"))
+                    other.rename(self.top)
+                handles.append(kw["dir_fd"])
+            return result
+
+        with patch.object(os, "stat", swap), patch.object(os, "supports_dir_fd", os.supports_dir_fd | {swap}):
+            self.assertEqual(fullshift._number(self.station, here), 48)
+        self.assertEqual(len(set(handles)), 1)
+        self.assertEqual(len(index.entries), 1)
+        self.check_reopen()
+
+    @skipUnless(os.stat in os.supports_dir_fd and hasattr(os, "O_DIRECTORY"), "directory handles unavailable")
+    def test_using_the_last_handle_for_a_folder_must_not_prevent_a_file_check(self):
+        name = self.add(128, sent={"to": "here", "number": 3, "setup": 1})
+        here = {"id": "here"}
+        self.assertEqual(fullshift._number(self.station, here), 4)
+        index = self.station.runs
+        info, row = index.entries[name]
+        index.entries[name] = info._replace(settled=False), row
+        path = self.path(name)
+        path.write_bytes(path.read_bytes().replace(b'"number": 3', b'"number": 51'))
+        opened, original, read = [], os.open, run_index.read_record
+
+        def directory(path, flags, *args, **kw):
+            handle = original(path, flags, *args, **kw)
+            if path == self.top and flags & os.O_DIRECTORY:
+                opened.append(handle)
+            return handle
+
+        def limited(path):
+            if opened:
+                try:
+                    os.fstat(opened[0])
+                except OSError:
+                    pass
+                else:
+                    raise OSError(errno.EMFILE, "no spare handle")
+            return read(path)
+
+        with patch.object(os, "open", directory), patch.object(run_index, "read_record", limited):
+            self.assertEqual(fullshift._number(self.station, here), 52)
+        self.assertEqual(len(opened), 1)
+        self.check_reopen()
 
     def test_slow_inventory_checks_leave_the_screen_free_and_keep_concurrent_writes(self):
         latest = self.add(90, sent={"to": "here", "number": 3, "setup": 1})
