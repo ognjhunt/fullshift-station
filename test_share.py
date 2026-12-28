@@ -156,6 +156,16 @@ class RightNow(Told):
             body = self.packet()
             self.assertEqual((body[key], [one["id"] for one in body["incidents"]]), (says, [fire]), state)
 
+    def test_one_read_preserves_a_hold_inherited_from_another_incident(self):
+        parent = self.trouble("jam", NOW - timedelta(minutes=5))
+        child = self.trouble("camera_moved", NOW - timedelta(minutes=3))
+        incidents.join(self.root, child, parent, NOW)
+        with patch.object(incidents, "_all", wraps=incidents._all) as reads:
+            row, = share._troubles(self.root, NOW)
+            self.assertEqual(reads.call_count, 1)
+        self.assertTrue(row["held"])
+        self.assertEqual(row["kind"], "jam")
+
     def test_an_incident_with_a_damaged_line_is_still_trouble(self):
         line = {"at": stamp(NOW), "event": "opened", "who": "agent", "by": "PRIVATE", "kind": "smoke_or_fire", "seen": "PRIVATE"}
         self.trouble("disk_low", NOW - timedelta(minutes=9))

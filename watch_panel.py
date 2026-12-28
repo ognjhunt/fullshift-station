@@ -132,7 +132,7 @@ class Panel:
         try:
             seen = common.read(self.root / "watch" / "now.json") or {}
             line, bad = _headline(seen, now)
-            every = incidents.every(self.root)
+            every = incidents.every(self.root, require_all=True)
         except (OSError, ValueError) as problem:
             error = str(problem)
             line, bad, every = error, True, []

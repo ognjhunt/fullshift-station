@@ -108,7 +108,7 @@ def _due(root, now):
 @action("How things stand", "The robot, the cameras, open trouble, the shift so far and what is due, as the watch last saw them.", reads=True)
 def now_(root, now):
     seen = common.read(root / "watch" / "now.json")
-    return current_text(now, seen, incidents.every(root, still_open=True))
+    return current_text(now, seen, incidents.every(root, still_open=True, require_all=True))
 
 
 def current_text(now, seen, open_):
@@ -145,7 +145,7 @@ def trouble(root, now, incident=None):
     if incident:
         one = _incident(root, incident)
     else:
-        every = incidents.every(root)
+        every = incidents.every(root, require_all=True)
         open_ = [one for one in every if not one["closed"]]
         if len(open_) != 1:
             over = [one for one in every if one["closed"]][:3]
@@ -172,7 +172,7 @@ def _incident(root, name=None):
         one = incidents.load(root, name)
         if one:
             return one
-    open_ = incidents.every(root, still_open=True)
+    open_ = incidents.every(root, still_open=True, require_all=True)
     if name:
         raise ValueError(f"No incident is called {words(name, 60)}. Open now: {', '.join(each['id'] for each in open_) or 'none'}.")
     if len(open_) != 1:

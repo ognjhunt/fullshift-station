@@ -198,6 +198,24 @@ class NothingStopsIt(Night):
         self.assertEqual(order[0], "someone_hurt")
         self.assertIn("camera", order)
 
+    def test_unreadable_hold_still_allows_a_different_danger_to_be_reported(self):
+        self.begin()
+        self.turn(2)
+        unreadable = self.root / "incidents" / self.report("camera_moved") / "events.jsonl"
+        self.report("someone_hurt")
+        called, inspect = [], os.stat
+        tell = self.world.io(self.now).tell
+
+        def broken(item, *args, **kwargs):
+            if not isinstance(item, int) and Path(item) == unreadable:
+                raise PermissionError("unreadable history")
+            return inspect(item, *args, **kwargs)
+
+        with mock.patch.object(os, "stat", side_effect=broken):
+            self.turn(1, tell=lambda root, one, *rest: called.append(one["kind"]) or tell(root, one, *rest))
+        self.assertIn("someone_hurt", called)
+        self.assertTrue(any("unreadable history" in line for line in self.said), self.said)
+
     def test_real_cameras_are_looked_at_side_by_side(self):
         together = threading.Barrier(3, timeout=20)          # opens only when all three are being looked at at once
 

@@ -353,11 +353,16 @@ def _ends_whole(path):
 
 def lines(path):
     """Every readable line of such a record. A line that a power cut left unfinished is skipped."""
-    out = []
     try:
         raw = Path(path).read_bytes()
     except FileNotFoundError:
-        return out
+        return []
+    return line_records(raw)
+
+
+def line_records(raw):
+    """Decode a snapshot of the same bytes used to check a log for changes."""
+    out = []
     for line in raw.split(b"\n"):
         try:
             value = parse(line)
