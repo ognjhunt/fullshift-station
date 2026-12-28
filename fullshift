@@ -1496,9 +1496,16 @@ def include(out, path, name):
         info = zipfile.ZipInfo(name, time.localtime()[:6])
         before = os.fstat(file.fileno())
         info.file_size = before.st_size
-        head = file.read(16384)
+        head = file.read(min(before.st_size, 1024 * 1024))
         compressed = (head.startswith((b"\xff\xd8", b"\x89PNG\r\n\x1a\n")) or head[4:8] == b"ftyp" or head[8:12] == b"WEBP")
-        if not (compressed and len(head) == 16384 and len(zlib.compress(head, 1)) >= len(head) * .98):
+        # A bright region can hide a compressible dark area elsewhere in
+        # the same JPEG. Check separate blocks beyond the camera header.
+        if head.startswith(b"\xff\xd8") and len(head) >= 16384:
+            middle = len(head) // 2
+            samples = (head[1024:5120], head[middle:middle+4096], head[-4096:])
+        else:
+            samples = (head[:16384],)
+        if not compressed or len(head) < 16384 or any(len(zlib.compress(part, 1)) < len(part) * .98 for part in samples):
             info.compress_type = zipfile.ZIP_DEFLATED
         with out.open(info, "w") as target:
             target.write(head)

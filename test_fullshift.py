@@ -627,6 +627,10 @@ class Station(unittest.TestCase):
         compact = b"\xff\xd8" + b"z" * 80000
         (folder / "sample.jpg").write_bytes(varied)
         (folder / "plain.jpg").write_bytes(compact)
+        tail = varied + b"z" * 20000
+        middle = varied + b"z" * 20000 + varied
+        (folder / "tail.jpg").write_bytes(tail)
+        (folder / "middle.jpg").write_bytes(middle)
         (folder / "unfinished.part").write_bytes(b"partial")
         self.assertEqual(self.run_it("pack").returncode, 0)
         target = self.home / "pack.zip"
@@ -638,6 +642,9 @@ class Station(unittest.TestCase):
             self.assertEqual(packed.read(prefix+"plain.jpg"), compact)
             self.assertEqual(packed.getinfo(prefix+"sample.jpg").compress_type, zipfile.ZIP_STORED)
             self.assertEqual(packed.getinfo(prefix+"plain.jpg").compress_type, zipfile.ZIP_DEFLATED)
+            for name, expected in (("tail.jpg", tail), ("middle.jpg", middle)):
+                self.assertEqual(packed.read(prefix + name), expected)
+                self.assertEqual(packed.getinfo(prefix + name).compress_type, zipfile.ZIP_DEFLATED)
             self.assertNotIn(prefix+"unfinished.part", packed.namelist())
         station = common.reader(self.home)
         with mock.patch("shutil.copyfileobj", side_effect=OSError(errno.ENOSPC, "test full disk")):
