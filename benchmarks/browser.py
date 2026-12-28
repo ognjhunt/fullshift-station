@@ -127,6 +127,7 @@ def open_page(browser, base, args, row, failures, start, ticket=None, metric="sc
         except BaseException:
             page.close()
             raise
+    entering = clock()
     context = browser.new_context(viewport={"width": 1280, "height": 800}, service_workers="block")
     try:
         def restrict(route):
@@ -140,10 +141,31 @@ def open_page(browser, base, args, row, failures, start, ticket=None, metric="sc
         page = context.new_page()
         page.on("pageerror", lambda exc: failures.append(str(exc)[:250]))
         page.on("response", lambda r: failures.append(f"HTTP {r.status}") if r.status >= 400 else None)
-        page.goto(ticket() if ticket else server.address(base))
+        created = clock()
+        address = ticket() if ticket else server.address(base)
+        navigating = clock()
+        page.goto(address)
+        loaded = clock()
         page.locator("main h1, main h2").first.wait_for()
         page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
-        row.setdefault(metric, []).append((clock()-start)*1000)
+        ready = clock()
+        row.setdefault(metric, []).append((ready-start)*1000)
+        if args.workload == "launch":
+            # Retain the full end-to-end result. Measure the isolated test
+            # context and browser navigation separately, without recording URLs.
+            timeline = page.evaluate("""() => {
+                const entries = performance.getEntriesByType('resource');
+                const scripts = entries.filter(r => new URL(r.name).pathname.endsWith('.js'));
+                const state = entries.find(r => new URL(r.name).pathname === '/api/state');
+                return { scripts: scripts.length,
+                         scriptBytes: scripts.reduce((sum, r) => sum + r.transferSize, 0),
+                         scriptEnd: Math.max(0, ...scripts.map(r => r.responseEnd)),
+                         firstState: state?.startTime, stateReceived: state?.responseEnd };
+            }""")
+            row.setdefault("documents", []).append(dict(
+                stage=metric, launch_ms=((entering-start)+(navigating-created))*1000,
+                context_ms=(created-entering)*1000, navigation_ms=(loaded-navigating)*1000,
+                feedback_ms=(ready-loaded)*1000, page=timeline))
         return page
     except BaseException:
         context.close()
@@ -365,7 +387,7 @@ def monitor(args, home, page, bench, report, row, save, roots):
                 tick()
             if clock()-meter.t0-meter.rows[-1]["at_s"] >= 5:
                 room(home, 16*MIB)
-                meter.sample()
+                meter.request()
             if outage_end and clock() >= outage_end and (home / "away").exists():
                 (home / "away").unlink()
                 row["reconnected"] = time.time()

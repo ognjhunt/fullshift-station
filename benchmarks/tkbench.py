@@ -220,8 +220,8 @@ def standalone_shift(process, meter, output, root, env, src, event, args, save):
                 raise RuntimeError("Monitor closed during shift")
             if time.monotonic()-meter.t0-meter.rows[-1]["at_s"] >= 5:
                 room(root, 16*MIB)
-                meter.sample()
-                inspect()
+                if meter.request():
+                    inspect()
             time.sleep(min(.5, max(0, until-clock())))
     for i in range(1, args.attempts+1):
         due = begin+(i-1)*args.period

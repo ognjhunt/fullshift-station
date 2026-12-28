@@ -4,6 +4,7 @@ import statistics
 import sys
 import time
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 
 import psutil
 
@@ -64,11 +65,23 @@ class Meter:
         self.errors = self.retried = 0
         self.missed = defaultdict(int)
         self.residency = None
+        self.worker = self.pending = None
         if regions and sys.platform == 'darwin':
             from residency import Sampler
             self.residency = Sampler(self.roots)
         self.t0 = time.monotonic()
         self.sample()
+
+    def request(self):
+        """Keep at most one process survey in flight, away from the test controller's heartbeat."""
+        if self.pending is not None:
+            if not self.pending.done():
+                return False
+            self.pending.result()
+        if self.worker is None:
+            self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="station-benchmark-meter")
+        self.pending = self.worker.submit(self.sample)
+        return True
 
     def sample(self):
         moment = time.monotonic()
@@ -117,11 +130,15 @@ class Meter:
         for child in self.last.keys() - active:
             if not child.is_running():
                 del self.last[child]
-        self.rows.append(dict(at_s=round(moment-self.t0, 3), **groups))
+        self.rows.append(dict(at_s=round(moment-self.t0, 3),
+                              survey_ms=round((time.monotonic()-moment)*1000, 3), **groups))
         if self.residency:
             self.residency.sample(moment-self.t0)
 
     def finish(self):
+        if self.worker is not None:
+            self.worker.shutdown()
+            self.pending.result()
         self.sample()
         elapsed = self.rows[-1]["at_s"]
         result = dict(seconds=elapsed, errors=self.errors, retried=self.retried, missed=dict(self.missed), samples=self.rows, totals={})
