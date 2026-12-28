@@ -396,7 +396,8 @@ def _stands(path, name, settled, *, require_all=False):
         return _timeline(path, name, version, None)
     raw = None
     if os.name != "posix" or not info.st_ino or info.st_ctime_ns >= settled or not info.st_ctime_ns % 1_000_000:
-        raw = Path(path).read_bytes()
+        with open(path, "rb", buffering=0) as source:
+            raw = source.read()
         if len(raw) != info.st_size:
             return _timeline(path, name, version, raw)
     read = _short if info.st_size <= 2048 else _long
@@ -450,9 +451,11 @@ def _all(root, *, require_all=False):
     with _guard:
         names |= {path.parent.name for path in _unwritten if path.parent.parent == base}
     settled, items = time.time_ns() - 1_000_000_000, []
+    # Only plain incident names can appear between these fixed path components.
+    prefix, suffix = str(base) + os.sep, os.sep + "events.jsonl"
     for name in names:
         try:
-            one = _stands(os.path.join(base, name, "events.jsonl"), name, settled, require_all=require_all)
+            one = _stands(prefix + name + suffix, name, settled, require_all=require_all)
         except OSError:
             # The alert loop still needs to see every readable danger. A count
             # cannot safely leave out a possible hold, even on a temporary error.
