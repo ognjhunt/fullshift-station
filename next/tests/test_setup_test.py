@@ -48,8 +48,7 @@ class SetupTest(unittest.TestCase):
                 patch.object(checkin.fullshift, "ask", return_value=(200, {})) as ask, \
                 patch.object(checkin.runs, "watched", return_value=True), \
                 patch.object(checkin.fullshift, "setup", return_value={"sent": {"ready": True, "number": 3}}), \
-                patch.object(checkin.fullshift, "unsent", return_value=[1]), \
-                patch.object(checkin.fullshift, "_number", return_value=5), \
+                patch.object(checkin.fullshift, "progress", return_value={"queued": 1, "last": 4}), \
                 patch.object(checkin.hardware, "receive"), patch.object(checkin.hardware, "report", return_value=None):
             checkin.check_in(self.station)
             status = ask.call_args.args[3]

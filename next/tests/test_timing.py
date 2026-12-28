@@ -3,11 +3,11 @@ import json
 import os
 import time
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from .bench import Bench, api
+from .bench import Bench, JPEG, api
 from .test_workcell import JOB, PLAN, packet, xarm
-from station import fullshift, hardware, runs, timing, workcell
+from station import fullshift, hardware, runs, server, timing, workcell
 from station.files import Trouble, read_json, write_json
 
 
@@ -29,6 +29,40 @@ class JobTiming(Bench):
     def sample(self, phase, attempt="order-17"):
         self.program.tick(phase, attempt, at=time.time(), simulated=False)
         return self.look("timing")
+
+    def test_one_fresh_view_request_per_return_to_ready(self):
+        self.assertIsNone(self.sample("ready"))
+        self.sample("running")
+        self.assertNotIn("ready", self.sample("completed"))
+        seen = self.sample("ready")
+        self.assertGreaterEqual(seen["ready"], seen["spans"][-1]["end"])
+        self.assertEqual(self.sample("ready")["ready"], seen["ready"])
+        started = self.sample("running", "second")
+        self.assertNotIn("ready", started)
+        self.assertEqual(started["spans"][-1]["ready"], seen["ready"])
+        self.assertEqual(self.sample("completed", "second")["spans"][-1]["ready"], seen["ready"])
+        # On disk spans still parse with readers that strictly match keys.
+        self.assertNotIn("ready", read_json(self.program.path)["timing"]["spans"][-1])
+        self.program.disconnect()
+        self.assertIsNone(self.look("timing"))
+
+    def test_a_coalesced_reset_cannot_use_the_previous_tray(self):
+        self.ready()
+        at = time.time()
+        self.sample("running")
+        self.sample("completed")
+        with patch.object(time, "time", return_value=at + 1):
+            self.sample("ready")
+            self.sample("running", "second")
+            end = self.sample("completed", "second")["spans"][-1]
+            number = self.do("run.start", kind="work", tab="one")["run"]
+            for role in self.station.cameras():
+                for moment in ("before", "after"):
+                    # Only the side view was taken before the tray reset.
+                    stamp = end["ready"]-100 if (role, moment) == ("side", "before") else end["start"]
+                    self.do("run.photo", run=number, when=moment, camera=role, data=JPEG, at=timing.iso(stamp))
+            self.do("run.finish", run=number, signal=end["id"])
+        self.assertEqual(runs.read(self.station, number)["unseen"], ["side"])
 
     def test_camera_default_until_a_new_start_and_no_customer_ids_or_replay(self):
         self.assertIsNone(self.look("timing"))
@@ -77,6 +111,61 @@ class JobTiming(Bench):
         self.assertEqual(saved["timing"], dict(source="robot", id=first["id"]))
         self.assertTrue(saved["unseen"])
         self.assertNotIn("answer", saved)
+
+    def test_a_return_to_ready_ends_the_photo_window_even_before_the_next_start(self):
+        from station import retention
+        self.ready()
+        with self.station.edit() as facts:
+            facts.update(v2_retention=1)
+        now = time.time()
+        with patch.object(time, "time", return_value=now-2):
+            first = self.sample("running")["spans"][0]
+        with patch.object(time, "time", return_value=now-1):
+            end = self.sample("completed")["spans"][0]["end"]
+        with patch.dict(os.environ, FULLSHIFT_MANAGED_JOB=JOB):
+            reset = self.sample("ready")["ready"]
+            for stage in ("ready", "running", "disconnected"):
+                with self.subTest(stage=stage):
+                    if stage == "running":
+                        self.sample("running", "second")
+                    if stage == "disconnected":
+                        self.program.disconnect()
+                    name = self.do("run.start", kind="work", tab="one")["run"]
+                    for role in self.station.cameras():
+                        # The two cameras straddle the tray change by one millisecond.
+                        for label, stamp in (("before", first["start"]-5), ("during", end-10),
+                                             ("after", reset-1 if role == "above" else reset)):
+                            self.do("run.photo", run=name, when=label, camera=role,
+                                    data=JPEG+(role+label).encode(), at=timing.iso(stamp))
+                    self.do("run.finish", run=name, signal=first["id"])
+                    row = runs.read(self.station, name)
+                    self.assertEqual(row.get("unseen"), ["side"])
+                    saved, blocked = row["photos"], row["withheld"]
+                    self.assertEqual(len(saved), 5)
+                    self.assertEqual([shot["file"] for shot in blocked], ["after-side.jpg"])
+                    self.assertEqual(len(runs.pictures(row)), 5)
+                    sent, hashes = fullshift._photos(self.station, row)
+                    self.assertEqual(len(sent), 5)
+                    self.assertNotIn(blocked[0]["sha256"], hashes)
+                    here = runs.folder(self.station, name)
+                    self.assertEqual((here / blocked[0]["file"]).read_bytes(), JPEG+b"sideafter")
+                    runs.edit(self.station, name, lambda v: v.update(v2_until=1))
+                    retention.expire(self.station)
+                    self.assertFalse(list(here.glob("*.jpg")))
+                    self.assertEqual(runs.read(self.station, name)["withheld"], blocked)
+
+    def test_late_in_motion_image_is_never_evidence(self):
+        self.ready()
+        first = self.sample("running")["spans"][0]
+        end = self.sample("completed")["spans"][0]
+        name = self.do("run.start", kind="work", tab="one")["run"]
+        for label, stamp in (("before", first["start"]-10), ("during", end["end"]+1),
+                             ("after", end["end"]+5)):
+            self.do("run.photo", run=name, when=label, camera="above", data=JPEG, at=timing.iso(stamp))
+        self.do("run.finish", run=name, signal=first["id"])
+        row = runs.read(self.station, name)
+        self.assertIn("above", row.get("unseen", []))
+        self.assertEqual([p["when"] for p in row["photos"]], ["before", "after"])
 
     def test_invalid_stale_future_reconfigured_and_simulated(self):
         self.sample("running")
@@ -252,6 +341,134 @@ class JobTiming(Bench):
             fullshift._send_job(self.station, there, failed)
             self.assertIn("refused", runs.read(self.station, failed["run"]))
             self.assertEqual(ask.call_count, 3)
+
+    def test_fast_hint_only_during_a_managed_watch_and_never_a_signal_by_itself(self):
+        app = api.running
+        self.station.memory["shift_end"] = time.time()+60
+        self.assertIsNone(timing.change_hint(self.station))
+        self.do("watch.look", tab="one")
+        initial = timing.change_hint(self.station)
+        self.assertIsNotNone(initial)
+        write_json(self.program.path, {"unexpected": "unrelated"})
+        self.assertNotEqual(initial, timing.change_hint(self.station))
+        self.assertIsNone(self.look("timing"))
+        self.station.memory["shift_end"] = time.time()-1
+        self.assertIsNone(timing.change_hint(app.station))
+
+    def test_unchanged_hint_skips_the_expensive_check_but_an_edge_wakes_it(self):
+        app = api.running
+        self.station.memory["shift_end"] = time.time()+60
+        self.do("watch.look", tab="one")
+        prior = app.mark()
+        waits = []
+        def wait(seconds):
+            waits.append(seconds)
+            if len(waits) == 2:
+                self.sample("running")
+            elif len(waits) > 2:
+                self.fail("missed the start")
+        with patch.object(app.changed, "wait", wait), patch.object(app, "mark", wraps=app.mark) as calls:
+            changed = app.wait(prior, 25)
+        self.assertNotEqual(changed, prior)
+        self.assertEqual(calls.call_count, 2)
+        self.assertEqual(waits, [.1, .1])
+        self.assertEqual(app.state(changed)["timing"]["spans"], self.look("timing")["spans"])
+
+    def test_directory_wakeups_are_bounded_and_never_a_signal(self):
+        app = api.running
+        self.station.memory["shift_end"] = time.time()+60
+        self.do("watch.look", tab="one")
+        turn = app.turn
+        events = Mock()
+        events.control.return_value = [SimpleNamespace(flags=0)]
+        ops = SimpleNamespace(kqueue=lambda: events, kevent=Mock(), KQ_FILTER_VNODE=1, KQ_EV_ADD=2,
+                              KQ_EV_CLEAR=4, KQ_NOTE_WRITE=8, KQ_EV_EOF=16, KQ_EV_ERROR=32)
+        files = SimpleNamespace(open=Mock(return_value=17), close=Mock(), O_DIRECTORY=2, O_RDONLY=1)
+        with patch.object(server, "os", files), patch.object(server, "select", ops), \
+                patch.object(app.done, "wait", return_value=False) as wait, \
+                patch.object(app.changed, "notify_all") as notice:
+            server._watch_pause(app, 5)
+            wait.assert_called_once()
+            self.assertGreater(wait.call_args[0][0], 0)
+            self.assertEqual(notice.call_count, 250)
+            events.close.assert_called_once()
+            files.close.assert_called_once_with(17)
+        self.assertEqual(app.turn, turn)
+        self.assertIsNone(self.look("timing"))
+
+    def test_no_listener_when_idle_or_when_notifications_fail(self):
+        app = api.running
+        self.station.memory["shift_end"] = time.time()+60
+        queue = Mock()
+        queue.control.side_effect = OSError("unavailable")
+        ops = SimpleNamespace(kqueue=Mock(return_value=queue), kevent=Mock(), KQ_FILTER_VNODE=1,
+                              KQ_EV_ADD=2, KQ_EV_CLEAR=4, KQ_NOTE_WRITE=8)
+        files = SimpleNamespace(open=Mock(return_value=17), close=Mock(), O_DIRECTORY=2, O_RDONLY=1)
+        with patch.object(server, "os", files), patch.object(server, "select", ops), \
+                patch.object(app.done, "wait", return_value=False) as wait:
+            server._watch_pause(app, 5)
+            ops.kqueue.assert_not_called()
+            self.do("watch.look", tab="one")
+            app.pages.clear()
+            server._watch_pause(app, 5)
+            ops.kqueue.assert_not_called()
+            app.pages["one"] = time.monotonic()
+            server._watch_pause(app, 5)
+            queue.control.assert_called_once()
+            queue.close.assert_called_once()
+            files.close.assert_called_once_with(17)
+            self.assertEqual(wait.call_count, 3)
+            self.assertTrue(all(0 < call[0][0] <= 5 for call in wait.call_args_list))
+
+    def test_a_folder_notice_can_prompt_an_earlier_check_of_the_real_program_file(self):
+        if not hasattr(server.select, "kqueue") or not hasattr(os, "O_DIRECTORY"):
+            self.skipTest("no directory notifications")
+        app = api.running
+        self.station.memory["shift_end"] = time.time()+60
+        self.do("watch.look", tab="one")
+        before = app.mark()
+        queue = server.select.kqueue()
+        self.addCleanup(queue.close)
+
+        def register_or_listen(changes, count, timeout):
+            result = queue.control(changes, count, timeout)
+            if changes:
+                self.program.tick("running", "one", at=time.time(), simulated=False)
+            return result
+
+        listener = SimpleNamespace(control=register_or_listen, close=queue.close)
+        with patch.object(server.select, "kqueue", return_value=listener), \
+                patch.object(app.changed, "notify_all", side_effect=app.done.set) as notice:
+            self.assertTrue(server._watch_pause(app, 2))
+            notice.assert_called_once()
+        self.assertTrue(queue.closed)
+        self.assertNotEqual(before, app.mark())
+        self.assertEqual(len(self.look("timing")["spans"]), 1)
+
+    def test_the_page_hears_idle_confirmation_after_a_tray_change(self):
+        # A ready tray and its next heartbeat can land in the same
+        # three-second window. Both must reach a page following motion.
+        app = api.running
+        for offset in (0.4, 2.3):
+            moment = int(time.time() // 3) * 3 + offset
+            self.program.disconnect()
+            with patch("time.time", return_value=moment):
+                self.sample("running")
+                self.sample("completed")
+                reset = self.sample("ready")
+                before = app.mark()
+            changes = []
+            for step in range(1, 41):
+                with patch("time.time", return_value=moment + step / 10):
+                    current = self.sample("ready")
+                    self.assertEqual(current["ready"], reset["ready"])
+                    after = app.mark()
+                    if before != after:
+                        changes.append(step)
+                    before = after
+            self.assertEqual(len(changes), 2)
+            self.assertIn(changes[0], range(5, 11))
+            self.assertEqual(changes[1] - changes[0], 30)
 
     def test_mark_changes_on_both_edges_and_feed_loss(self):
         app = api.running

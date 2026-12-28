@@ -6,12 +6,51 @@ import time
 import unittest
 from unittest import mock
 
-from station import api, files, runs, server
+from station import api, files, fullshift, runs, server
 from station.files import Trouble
 from tests.bench import Bench, Fullshift
 
 
 class Setup(Bench):
+    def test_persistent_local_replies_do_not_wait_for_a_second_small_write(self):
+        from http.client import HTTPConnection
+        import socket
+
+        options = []
+
+        class Handler(server.Handler):
+            def setup(self):
+                super().setup()
+                options.append(self.connection.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY))
+
+        web = server.Server(("127.0.0.1", 0), Handler)
+        self.addCleanup(web.server_close)
+        web.app = api.running
+        worker = threading.Thread(target=web.serve_forever, kwargs={"poll_interval": .02}, daemon=True)
+        worker.start()
+        self.addCleanup(worker.join, 5)
+        self.addCleanup(web.shutdown)
+        port = web.server_address[1]
+        line = HTTPConnection("127.0.0.1", port, timeout=5)
+        self.addCleanup(line.close)
+        headers = {"X-Station": server.word(web.app.key, "page", web.app.run, port)}
+
+        def read(method, path):
+            line.request(method, path, headers=headers)
+            response = line.getresponse()
+            self.assertEqual(response.status, 200)
+            value = response.read()
+            self.assertEqual(len(value), 0 if method == "HEAD" else int(response.getheader("Content-Length")))
+            return value
+
+        self.assertIn("it", json.loads(read("GET", "/alive")))
+        self.assertIn("n", json.loads(read("GET", "/api/state")))
+        read("HEAD", "/eyes.js")
+        self.assertEqual(read("GET", "/eyes.js"), (server.place.ROOT / "web" / "eyes.js").read_bytes())
+        self.assertIn("it", json.loads(read("GET", "/alive")))
+        self.assertEqual(len(options), 1)
+        self.assertTrue(options[0])
+
     def test_one_step_after_the_other(self):
         away = Fullshift(self)
         self.assertEqual(self.look("step"), "cameras")
@@ -92,6 +131,51 @@ class Setup(Bench):
         self.do("camera.use", cameras=[{"role": "above", "device": "dev-above", "label": "Work camera"}, {"role": "side", "device": "new", "label": "Another one"}])
         self.assertEqual(self.look("step"), "practice")
 
+    def test_a_replacement_does_not_inherit_a_stream_or_an_old_windows_recording(self):
+        self.ready()
+        before = self.station.views()
+        checked = {"side": True, "above": True}
+        self.station.memory["commissioning"] = {"checked": checked}
+        self.do("camera.state", role="side", state="on", rev=before["side"])
+        self.assertEqual(self.station.live["side"], "on")
+        self.do("camera.use", cameras=[dict(role="above", device="dev-above", label="Work camera"),
+                                        dict(role="side", device="new-side", label="Work camera")])
+        current = self.station.views()
+        self.assertNotEqual(before["side"], current["side"])
+        self.assertEqual(checked, {"above": True})
+        self.do("camera.state", role="side", state="on", device="dev-side")
+        self.assertNotIn("side", self.station.live)
+        self.do("camera.state", role="side", state="on", rev=before["side"])
+        self.assertNotIn("side", self.station.live)
+        with self.assertRaisesRegex(Trouble, "camera"):
+            self.do("run.start", kind="practice", views=before)
+        self.do("camera.state", role="side", state="on", rev=current["side"])
+        self.assertEqual(self.station.live["side"], "on")
+        result = self.do("run.start", kind="practice", views=current)
+        self.assertEqual(runs.read(self.station, result["run"])["views"], current)
+
+    def test_an_assignment_changed_during_setup_validation_cannot_start_work(self):
+        self.ready()
+        from station import fullshift
+        passed = fullshift.passed
+
+        def switch(station):
+            result = passed(station)
+            self.do("camera.use", cameras=[dict(role="above", device="dev-above", label="Work camera")])
+            return result
+
+        before = list((self.station.home / "runs").iterdir())
+        with mock.patch.object(fullshift, "passed", switch), self.assertRaisesRegex(Trouble, "camera"):
+            self.do("run.start", kind="work", views=self.station.views())
+        self.assertCountEqual(before, (self.station.home / "runs").iterdir())
+
+    def test_an_old_window_cannot_bring_back_a_removed_camera(self):
+        self.ready()
+        self.do("camera.state", role="side", state="on")
+        self.do("camera.use", cameras=[dict(role="above", device="dev-above", label="Work camera")])
+        self.do("camera.state", role="side", state="on")
+        self.assertNotIn("side", self.station.live)
+
     def test_the_same_camera_under_a_new_name_from_the_browser_is_the_same(self):
         self.ready()
         self.do("camera.use", cameras=[{"role": role, "device": "new-" + role, "label": "Work camera", "same": True} for role in ("above", "side")])
@@ -109,6 +193,54 @@ class Shift(Bench):
 
     def job_done(self, **more):
         return self.run_once("work", **more)
+
+    def test_finished_work_wakes_the_single_sender_even_during_a_slow_receipt(self):
+        app = api.running
+        started, release, received = threading.Event(), threading.Event(), threading.Event()
+        original = fullshift._send_job
+
+        def send(station, link, one, batch):
+            if not started.is_set():
+                started.set()
+                if not release.wait(10):
+                    raise AssertionError("The second run could not finish during an upload")
+            original(station, link, one, batch)
+            if len(self.fullshift.jobs) == 2:
+                received.set()
+
+        with mock.patch.object(fullshift, "_send_job", send):
+            worker = threading.Thread(target=server._again, args=(app, 600, fullshift.outbox), daemon=True)
+            worker.start()
+            try:
+                self.job_done()
+                self.assertTrue(started.wait(3), "The saved job is still waiting for the polling timer")
+                self.job_done()
+                release.set()
+                self.assertTrue(received.wait(3))
+            finally:
+                release.set()
+                app.close()
+                worker.join(3)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(self.look("today")["finished"], 2)
+        self.assertEqual([path for method, path in self.fullshift.calls if method == "PUT" and "/jobs/" in path],
+                         ["/api/fleet/jobs/1", "/api/fleet/jobs/2"])
+
+    def test_work_does_not_cut_short_the_retry_wait_or_wake_before_commit(self):
+        app = api.running
+        self.assertFalse(app.upload.is_set())  # practice and setup are not finished work
+        run = self.do("run.start", kind="work", tab="one")["run"]
+        with mock.patch.object(runs, "write_json", side_effect=OSError("interrupted")):
+            with self.assertRaises(OSError):
+                self.do("run.finish", run=run)
+        self.assertFalse(app.upload.is_set())
+        self.station.memory["later"] = time.monotonic() + 60
+        self.do("run.finish", run=run)
+        self.assertFalse(app.upload.is_set())
+        fullshift.outbox(self.station)
+        self.assertEqual(self.fullshift.jobs, {})
+        self.send()
+        self.assertEqual(self.look("today")["finished"], 1)
 
     def test_a_job_goes_with_its_photos_and_comes_back_with_an_answer(self):
         self.job_done(when=("before", "during", "after"))
@@ -266,6 +398,62 @@ class Shift(Bench):
         self.send()
         self.assertEqual(len(self.fullshift.calls) - before, 3)
 
+    def _managed_outage(self):
+        from station import checkin, fullshift
+        for _ in range(4):
+            self.job_done()
+        files.write_json(fullshift._file(self.station), dict(key=self.fullshift.token, shifts=True, job="FS-123456789ABC"), private=True)
+        self.fullshift.refuse = (503, {})
+        checkin.check_in(self.station)
+        self.assertTrue(self.station.memory["unreachable"])
+
+    def _tried(self):
+        before = len(self.fullshift.calls)
+        self.send()
+        return [int(path.rsplit("/", 1)[-1]) for method, path in self.fullshift.calls[before:] if method == "PUT"]
+
+    def test_limit_repeated_photos_only_while_both_services_are_down(self):
+        from station import checkin
+        self._managed_outage()
+        self.assertEqual(self._tried(), [1, 2, 3])
+        self.assertEqual(self._tried(), [1])
+        self.assertEqual(self._tried(), [1, 2, 3], "periodically retry the full batch even without a heartbeat")
+        self.assertEqual(self.look("fullshift")["unsent"], 4)
+        self.fullshift.refuse = lambda method, path: (200, {}) if path.endswith("/live") else (503, {}) if path.endswith("/jobs/1") else None
+        checkin.check_in(self.station)
+        self.assertEqual(self._tried(), [1, 2, 3, 4])
+        self.assertEqual(sorted(self.fullshift.jobs), [2, 3, 4])
+        self.fullshift.refuse = None
+        self.assertEqual(self._tried(), [1])
+        self.assertEqual(self.look("today")["finished"], 4)
+
+    def test_near_expiry_records_keep_every_opportunity_to_send(self):
+        from station import fullshift
+        self._managed_outage()
+        self.assertEqual(self._tried(), [1, 2, 3])
+        second = fullshift.unsent(self.station)[1]["run"]
+        runs.edit(self.station, second, lambda one: one.update(v2_until=int(time.time())+45))
+        self.fullshift.refuse = lambda method, path: (503, {}) if path.endswith("/jobs/1") else None
+        self.assertEqual(self._tried(), [1, 2, 3, 4])
+        self.assertEqual(sorted(self.fullshift.jobs), [2, 3, 4])
+
+    def test_connection_can_recover_before_the_next_check_in(self):
+        self._managed_outage()
+        self.assertEqual(self._tried(), [1, 2, 3])
+        self.fullshift.refuse = None
+        self.assertEqual(self._tried(), [1, 2, 3, 4])
+        self.assertEqual(self.look("fullshift")["unsent"], 0)
+
+    def test_unrelated_or_mixed_failures_still_try_the_other_photos(self):
+        self._managed_outage()
+        self.fullshift.refuse = lambda method, path: (429 if path.endswith("/jobs/2") else 503, {})
+        self.assertEqual(self._tried(), [1, 2, 3])
+        self.assertEqual(self._tried(), [1, 2, 3])
+        self.fullshift.refuse = (504, {})
+        self.assertEqual(self._tried(), [1, 2, 3])
+        self.fullshift.refuse = lambda method, path: (200, {}) if path.endswith("/live") else (429, {}) if path.endswith("/jobs/1") else None
+        self.assertEqual(self._tried(), [1, 2, 3, 4])
+
     def test_a_wrong_code_and_no_answer_are_two_things(self):
         for reply, words in (((503, b"")), "does not answer"), (None, "does not work any more"):
             with mock.patch.object(self.fullshift, "take", (lambda *call: reply) if reply else self.fullshift.take), self.assertRaisesRegex(Trouble, words):
@@ -315,6 +503,46 @@ class Watched(Bench):
         self.run_once("work", tab=tab)
         self.send()
         return [tuple(round(runs.moment(one[end]) - self.clock.began) for end in ("from", "to")) for one in self.fullshift.jobs[max(self.fullshift.jobs)].get("unwatched", [])]
+
+    def test_waking_and_the_camera_reporting_the_same_gap_saves_it_once(self):
+        start = runs.stamp(self.clock.began)
+        self.clock.at += 3810
+        self.watch(0)
+        with mock.patch.object(runs, "write_json", wraps=runs.write_json) as write:
+            self.assertTrue(self.do("watch.look", tab="one", since=start,
+                                    delayed={"count": 1, "worst": 3810000})["mine"])
+        self.assertEqual(self.told(), [(0, 3810)])
+        self.assertFalse(any(call.args[0].name == ".unwatched.json" for call in write.call_args_list))
+        self.assertEqual(self.told(), [])
+
+    def test_an_unreadable_gap_list_is_not_replaced_with_only_the_latest_interval(self):
+        first = {"from": runs.stamp(self.clock.began+1), "to": runs.stamp(self.clock.began+15)}
+        other = dict(first, to=runs.stamp(self.clock.began+17))
+        runs.tell(self.station, first)
+        with mock.patch("builtins.open", side_effect=OSError(errno.EIO, "temporary read problem")):
+            with self.assertRaises(OSError):
+                runs.tell(self.station, other)
+        self.assertEqual(runs.untold(self.station), [first])
+
+    def test_distinct_unwatched_intervals_survive_duplicate_notifications(self):
+        first = {"from": runs.stamp(self.clock.began+1), "to": runs.stamp(self.clock.began+15)}
+        other = dict(first, to=runs.stamp(self.clock.began+17))
+        runs.tell(self.station, first)
+        runs.tell(self.station, first, other)
+        self.assertEqual(self.told(), [(1, 15), (1, 17)])
+
+    def test_only_the_watching_tab_reports_delayed_samples(self):
+        def delays():
+            return [r["intervals"] for r in self.station.history() if r.get("what") == "Camera sampling was delayed."]
+
+        for invalid in (True, -1, "3", 3.5):
+            self.do("watch.look", tab="one", delayed={"worst": 880, "count": invalid})
+        self.do("watch.look", tab="two", delayed={"worst": 980, "count": 7})
+        self.do("watch.look", tab="one", delayed={"worst": 880, "count": 2})
+        self.assertEqual(delays(), [2])
+        self.assertEqual(self.told(), [])
+        self.do("page.bye", tab="one", delayed={"worst": 720, "count": 1})
+        self.assertEqual(delays(), [2, 1])
 
     def test_nothing_is_said_when_somebody_always_watched(self):
         self.watch(100)
@@ -495,6 +723,22 @@ class Watched(Bench):
         self.do("page.bye", tab="one")
         self.assertTrue(self.do("watch.look", tab="two")["mine"])
         self.assertEqual((self.look("watch"), self.told("two")), ({"tab": "two"}, []))
+
+    def test_reload_without_goodbye_reports_from_the_last_confirmed_look(self):
+        """A browser can discard both the old long poll and its final pagehide request."""
+        self.watch(10)                                      # last confirmed look at 20
+        self.clock.at += 7
+        api.running.pages.pop("one")
+        self.watch(0, "two")                                # takeover before the 40 s watch timeout
+        self.assertEqual(self.told("two"), [(20, 27)])
+        self.do("page.bye", tab="one")                       # the late close cannot affect the new owner
+        self.assertEqual(self.look("watch"), {"tab": "two"})
+        self.assertEqual(self.told("two"), [])
+
+    def test_replacing_a_dead_tab_within_the_same_second_adds_no_empty_gap(self):
+        api.running.pages.pop("one")
+        self.watch(0, "two")
+        self.assertEqual(self.told("two"), [])
 
     def test_a_window_that_said_goodbye_does_not_come_back(self):
         """Its last question is still open when it closes. The answer to that must not count as a sign of life."""

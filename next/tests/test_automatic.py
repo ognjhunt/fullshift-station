@@ -48,6 +48,38 @@ class AutomaticChecks(Bench):
         self.assertNotEqual(first["token"], read_json(request)["token"])
         self.assertEqual(1, hardware.state(self.station)["cycle"])
 
+    def test_a_fault_in_the_same_clock_tick_invalidates_the_result(self):
+        hardware.check_reply(self.station)
+        self.answer([True, True])
+        self.assertTrue(hardware.state(self.station)["verified"])
+        path = self.station.home / "robot-status.json"
+        stamp = path.stat().st_mtime_ns
+        before = path.read_bytes()
+        after = before.replace(b'"fault": false', b'"fault": true ')
+        self.assertNotEqual(before, after)
+        self.assertEqual(len(before), len(after))
+        path.write_bytes(after)
+        os.utime(path, ns=(stamp, stamp))
+        hardware.check_reply(self.station)
+        result = hardware.state(self.station)
+        self.assertFalse(result["verified"])
+        self.assertEqual(result["arm"], "fault")
+        self.answer([True, True])
+        self.assertFalse(hardware.state(self.station)["verified"])
+
+    def test_reading_a_file_again_cannot_renew_the_controller_observation(self):
+        hardware.check_reply(self.station)
+        self.answer([True, True])
+        self.assertTrue(hardware.state(self.station)["verified"])
+        reported = read_json(self.station.home / "robot-status.json")["at"]
+        with patch.object(time, "time", return_value=reported + robot_check.TTL - 1):
+            hardware.check_reply(self.station)
+            self.assertTrue(hardware.state(self.station)["verified"])
+        with patch.object(time, "time", return_value=reported + robot_check.TTL + 1):
+            self.assertFalse(hardware.state(self.station)["verified"])
+            hardware.check_reply(self.station)
+            self.assertFalse(hardware.state(self.station)["verified"])
+
     def test_no_background_or_diagnostic_request(self):
         api.running.pages.clear()
         hardware.check_reply(self.station)

@@ -1,13 +1,13 @@
 /* Runs: keeping a new one, and showing one with its pictures. */
 import { h, ask, photo, file, markFor, clock, capital } from "./ui.js";
-import { call, go, sendFile, tab } from "./page.js";
-import { nameOf, inOrder } from "./views.js";
+import { call, go, page, sendFile, tab } from "./page.js";
+import { nameOf, inOrder, revisions } from "./views.js";
 
 /** A run while it happens. Its pictures go to the program one after the other, and `finish` waits for all of them. */
 export class Recording {
-  constructor(kind) { this.kind = kind; this.queue = Promise.resolve(); this.began = new Date().toISOString(); }
+  constructor(kind) { this.kind = kind; this.views = revisions(page.state); this.queue = Promise.resolve(); this.began = new Date().toISOString(); }
   start(before = [], movement) {
-    this.queue = this.queue.then(async () => { this.id = (await call("run.start", { kind: this.kind, tab, movement })).run; });
+    this.queue = this.queue.then(async () => { this.id = (await call("run.start", { kind: this.kind, views: this.views, tab, movement })).run; });
     return this.add("before", before);
   }
   add(when, pictures) {
@@ -41,17 +41,65 @@ export const saidOf = run => ({ waiting: "Waiting for Fullshift", refused: "Full
 
 /** One job opened up. What it was marked is said, not asked: the people who run the robot do not mark it. */
 export function openRun(run) {
-  const during = run.photos.filter(one => one.when === "during");
+  const formats = {}, during = run.photos.filter(one => one.when === "during");
   return ask({ title: saidOf(run), roomy: true, body: [
-    h("p.lead", {}, [run.because, `${clock(run.started)}.`].filter(Boolean).join(" ")), beside(run.photos),
-    during.length > 0 && h("div.film", {}, h("div.strip", {}, during.map(one => h("div", {}, h("img", { src: file(one.path), alt: `On the way, ${clock(one.at)}` })))))] });
+    h("p.lead", {}, [run.because, `${clock(run.started, formats)}.`].filter(Boolean).join(" ")), beside(run.photos),
+    during.length > 0 && h("div.film", {}, h("div.strip", {}, during.map(one => h("div", {}, h("img", { src: file(one.path), alt: `On the way, ${clock(one.at, formats)}` })))))] });
+}
+
+// A browser can fetch almost the entire strip even with loading="lazy".
+// Keep all buttons in the tab order. Fetch nearby images and any focused one.
+function newStrip() {
+  const el = h("div.strip", { role: "list", "aria-label": "The last jobs" });
+  if (window.IntersectionObserver) {
+    function show(img) {
+      if (!img?.dataset.path || !el.isConnected || !el.contains(img)) return;
+      el.nearby.unobserve(img);
+      img.src = file(img.dataset.path);
+      delete img.dataset.path;
+    }
+    el.nearby = new IntersectionObserver(entries => {
+      for (const entry of entries) if (entry.isIntersecting) show(entry.target);
+    }, { root: el, rootMargin: "0px 160px" });
+    el.addEventListener("focusin", event => show(event.target.firstElementChild));
+  }
+  return el;
 }
 
 /** One small picture for each job, newest first. Tap one to see it. */
-export function strip(list) {
-  return h("div.strip", { role: "list", "aria-label": "The last jobs" }, list.map(run => {
-    const last = run.photos.filter(one => one.when === "after").sort((a, b) => a.camera === "side" ? -1 : b.camera === "side" ? 1 : 0)[0];
-    return h("button", { type: "button", role: "listitem", "aria-label": `${saidOf(run)}, ${clock(run.started)}`, onclick: () => openRun(run) },
-      last ? h("img", { src: file(last.path), alt: "", loading: "lazy" }) : h("div.no-picture"), h("span", {}, markFor(run.answer)));
-  }));
+export function strip(list, el = newStrip()) {
+  // Keep unchanged thumbnails in the document. Photos are private and are served with no-store.
+  const saved = new Map(Array.from(el.children, button => [button.dataset.run, button]));
+  const formats = {}, focused = el.contains(document.activeElement);
+  list.forEach((run, index) => {
+    const button = saved.get(run.run) || h("button", { type: "button", role: "listitem", data: { run: run.run } });
+    saved.delete(run.run);
+    let last;
+    for (const photo of run.photos) if (photo.when === "after" && (!last || photo.camera === "side")) last = photo;
+    const key = last ? JSON.stringify([last.path, last.at]) : "";
+    if (button.dataset.photo !== key) {
+      button.dataset.photo = key;
+      if (button.firstElementChild) el.nearby?.unobserve(button.firstElementChild);
+      const preview = last ? h("img", { alt: "", loading: "lazy" }) : h("div.no-picture");
+      button.replaceChildren(preview, h("span"));
+      if (last && el.nearby && index >= 3) {
+        preview.dataset.path = last.path;
+        el.nearby.observe(preview);
+      } else if (last) preview.src = file(last.path);
+      delete button.dataset.answer;
+    }
+    if (button.dataset.answer !== run.answer || button.dataset.started !== run.started) {
+      button.dataset.answer = run.answer; button.dataset.started = run.started;
+      button.setAttribute("aria-label", `${saidOf(run)}, ${clock(run.started, formats)}`);
+      button.lastChild.replaceChildren(markFor(run.answer));
+    }
+    button.onclick = () => openRun(run);        // A later correction can change only the explanation.
+    if (el.children[index] !== button) el.insertBefore(button, el.children[index] || null);
+  });
+  for (const button of saved.values()) {
+    el.nearby?.unobserve(button.firstElementChild);
+    button.remove();
+  }
+  if (focused && !el.contains(document.activeElement)) el.firstElementChild?.focus({ preventScroll: true });
+  return el;
 }

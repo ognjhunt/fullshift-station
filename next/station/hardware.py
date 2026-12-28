@@ -27,7 +27,7 @@ WRISTS = {"robot", "wrist2"}
 _reader = threading.RLock()
 
 
-def _serial_read(function):
+def serial_read(function):
     # The page, fast reply reader and scheduled check-in share one installation.
     # Never change the active request while another thread is evaluating a reply.
     @wraps(function)
@@ -85,7 +85,7 @@ def configuration(profile):
     return {k: v for k, v in profile.items() if k not in ("packing", "computerOS", "unattended")} if profile else None
 
 
-@_serial_read
+@serial_read
 def assign(station, value):
     if not os.environ.get("FULLSHIFT_MANAGED_JOB"):
         return
@@ -163,7 +163,7 @@ def assign(station, value):
         station.memory.pop("shift_end", None)
 
 
-@_serial_read
+@serial_read
 def receive(station, reply):
     """Only a current paired check-in can authorize a cycle. Cached job files cannot."""
     assign(station, reply.get("hardware"))
@@ -408,7 +408,7 @@ def reading(station, driver, sample=None):
     return observe_instrument(station, profile, data) if measured else "online"
 
 
-@_serial_read
+@serial_read
 def poll(station, retry=False):
     p = station.memory.get("kit")
     if not p:
@@ -440,6 +440,9 @@ def poll(station, retry=False):
     if station.memory.get("robot_file"):
         station.memory.pop("confirmed", None)
     robot_check.finish(station.memory, p, arm)
+    # A new read is not a new observation. Remember the timestamp that
+    # inspect_report checked so even a delayed background task cannot renew it.
+    station.memory["arm_sample_at"] = sample.get("at") if arm == "online" and station.memory.get("robot_file") else None
     station.memory["arm_status"] = arm
     station.memory["arm_at"] = time.monotonic()
     if p.get("unattended") or "protection" in sample:
@@ -488,6 +491,9 @@ def state(station):
         return None
     pos = positions(station)
     arm = station.memory.get("arm_status", "offline") if time.monotonic()-station.memory.get("arm_at", -100) < 35 else "offline"
+    observed = station.memory.get("arm_sample_at")
+    if observed is not None and not 0 <= time.time() - observed <= robot_check.TTL:
+        arm = "offline"
     absent = ((api.running and api.running.station is station and not api.running.watched())
               or (station.memory.get("auto_check") or {}).get("native"))
     views = station.views()
@@ -556,7 +562,7 @@ def state(station):
             "saved": list(references), "active": pos["active"]}
 
 
-@_serial_read
+@serial_read
 def report(station):
     poll(station)
     current = state(station)
@@ -583,7 +589,7 @@ def report(station):
 
 
 @api.every(1)
-@_serial_read
+@serial_read
 def check_reply(station):
     """Pick up local replies promptly between normal check-ins, without opening hardware."""
     mem = station.memory
@@ -619,13 +625,10 @@ def check_reply(station):
             or mem["kit"].get("movement")
             or run.get("interrupted") or time.monotonic()-run["started"] > robot_check.TTL):
         return
-    try:
-        stamp = (station.home / "robot-status.json").stat().st_mtime_ns
-    except FileNotFoundError:
-        stamp = None
-    if stamp != run.get("file_at"):
-        run["file_at"] = stamp
-        poll(station)
+    # These drivers only read a local status file. During the bounded reply
+    # window, check its contents once per tick. Even a same-size fault report
+    # can share the preceding timestamp. An unreadable report must fail closed.
+    poll(station)
 
 
 def installation(station, body):
@@ -638,7 +641,7 @@ def installation(station, body):
 
 
 @offer("hardware.check")
-@_serial_read
+@serial_read
 def check_robot(station, body):
     """Select the assigned local status source. This handler cannot initiate robot motion."""
     profile = installation(station, body)
@@ -661,7 +664,7 @@ def check_robot(station, body):
 
 
 @offer("hardware.reviewTrial")
-@_serial_read
+@serial_read
 def review_trial(station, body):
     p = installation(station, body)
     if qualification.managed(station):
@@ -835,12 +838,12 @@ def align(station, body):
         raise
 
 
-@_serial_read
-def camera_lost(station, role):
+@serial_read
+def camera_lost(station, role, reason="camera"):
     station.memory.get("commissioning", {}).get("checked", {}).pop(role, None)
     run = station.memory.get("auto_check") or {}
     if not run.get("native") and run.get("state") in ("checking", "passed"):
-        unattended.hold(station, "camera")
+        unattended.hold(station, reason)
 
 
 def _camera_round(station, body):
@@ -854,7 +857,7 @@ def _camera_round(station, body):
 
 
 @offer("hardware.calibrationViews")
-@_serial_read
+@serial_read
 def calibration_views(station, body):
     """Only one window can supply a round of images. It cannot report a pass."""
     p = installation(station, body)

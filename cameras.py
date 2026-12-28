@@ -6,8 +6,10 @@ It never aims, sets or restarts a camera, and it says "cannot tell" for whatever
 A camera that rides on the robot sees the room go by, so its picture is not compared as a whole. Station uses the parts of
 the gripper or the bracket that stay put in the picture, or compares only at one named pose, or says that it cannot tell.
 """
+import errno
 import fnmatch
 import hashlib
+import heapq
 import http.client
 import math
 import os
@@ -21,7 +23,9 @@ import time
 import urllib.error
 import urllib.request
 import zlib
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from itertools import combinations
 from pathlib import Path, PurePath
 from statistics import median
@@ -289,7 +293,12 @@ def _file(path):
         before = os.fstat(file.fileno())
         if before.st_size > LARGE:
             raise Unseen(f"{path.name} is {before.st_size >> 20} MB, too large for one picture. Have it saved as JPEG.")
-        data = file.read(LARGE + 1)
+        # A fixed 32 MiB read reserves that much even for a tiny frame. Detect growth with one extra byte.
+        data = file.read(before.st_size + 1)
+        if len(data) > before.st_size:
+            data += file.read(LARGE + 1 - len(data))
+            if len(data) > LARGE:
+                raise Unseen(f"{path.name} grew beyond {LARGE >> 20} MB, too large for one picture.")
         after = os.fstat(file.fileno())
     return data, after.st_mtime, (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns) and _ends(data)
 
@@ -324,19 +333,60 @@ def _newest(place, match):
                      "Check the drive or network it is on.") from None
 
 
+@contextmanager
+def _listing(place):
+    """Check each frame relative to the same open folder where the OS supports it."""
+    if os.scandir in os.supports_fd and hasattr(os, "O_DIRECTORY"):
+        directory = os.open(place, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            try:
+                stream = os.scandir(directory)
+            except OSError as error:
+                # Scanning a handle can require a second one. Fall back to
+                # the ordinary one-handle scan only when no spare is available.
+                if error.errno not in (errno.EMFILE, errno.ENFILE):
+                    raise
+            else:
+                with stream:
+                    # entry.path is just a basename when scanning a handle.
+                    yield stream, os.path.join(place, "")
+                if not os.path.samestat(os.fstat(directory), os.stat(place)):
+                    raise Unseen("The picture folder changed while Station was checking it. Try again.")
+                return
+        finally:
+            os.close(directory)
+
+    with os.scandir(place) as entries:
+        yield entries, ""
+
+
+@lru_cache(maxsize=64)
+def _matcher(pattern):
+    """Cache the compiled wildcard, never the folder listing."""
+    match = re.compile(fnmatch.translate(os.path.normcase(pattern))).match
+    if os.name == "posix":
+        return match
+    return lambda name: match(os.path.normcase(name))
+
+
 def _latest(places, name, wanted):
+    matches = _matcher(name)
     found = []
     for place in places:
-        with os.scandir(place) as entries:
+        with _listing(place) as (entries, prefix):
             for entry in entries:
-                if fnmatch.fnmatch(entry.name, name) and not entry.name.startswith("."):
-                    try:
-                        if wanted(entry):
-                            found.append((entry.stat().st_mtime, entry.path))
-                    except FileNotFoundError:                # cleared away while the list was read
-                        continue
-        found = sorted(found, reverse=True)[:3]
-    return [Path(path) for _, path in found]
+                if entry.name.startswith(".") or not matches(entry.name):
+                    continue
+                try:
+                    if wanted(entry):
+                        choice = (entry.stat().st_mtime, prefix + entry.path)
+                        if len(found) < 3:
+                            heapq.heappush(found, choice)
+                        elif choice > found[0]:
+                            heapq.heapreplace(found, choice)
+                except FileNotFoundError:                    # cleared away while the list was read
+                    continue
+    return [Path(path) for _, path in sorted(found, reverse=True)]
 
 
 def keep(name, host):
@@ -360,6 +410,14 @@ def _login(root, way):
     return held.split(":", 1)
 
 
+class _CloseChallenge(urllib.request.BaseHandler):
+    # Authentication needs the headers only. Release the first socket before urllib retries with a login.
+    handler_order = 100
+
+    def http_error_401(self, request, answer, code, says, headers):
+        answer.close()
+
+
 class _SameHost(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, request, answer, code, says, headers, address):
         old, new = urlsplit(request.full_url), urlsplit(address)
@@ -381,27 +439,32 @@ def _fetch(root, address, login, opener=None, timer=time.monotonic):
         if login:
             keys = urllib.request.HTTPPasswordMgrWithDefaultRealm()
             keys.add_password(None, address, *login)
-            handlers += [urllib.request.HTTPDigestAuthHandler(keys), urllib.request.HTTPBasicAuthHandler(keys)]
+            handlers += [_CloseChallenge(), urllib.request.HTTPDigestAuthHandler(keys), urllib.request.HTTPBasicAuthHandler(keys)]
         opener = urllib.request.build_opener(*handlers).open
     end = timer() + QUICK
     try:
         asked = urllib.request.Request(address, headers={"User-Agent": "Station", "Accept": "image/*, multipart/*"})
         with opener(asked, timeout=5) as answer:
             kind, data = answer.headers.get_content_type(), bytearray()
+            multipart, first = kind.startswith("multipart/"), -1
             while len(data) <= LARGE and timer() < end:
                 piece = answer.read1(1 << 16)
-                if not piece and kind.startswith("multipart/"):
+                if not piece and multipart:
                     break
                 if not piece:
                     if kind.startswith("text/") or data.lstrip()[:1] == b"<":
                         raise Unseen(f"{host} answers with a page and not with a picture. Find the camera's snapshot address in its manual.")
                     return bytes(data)
+                previous = len(data)
                 data += piece
-                if kind.startswith("multipart/"):
-                    first = data.find(b"\xff\xd8\xff")
-                    last = data.find(b"\xff\xd9", first) if first >= 0 else -1
-                    if last > 0:
-                        return bytes(data[first:last + 2])
+                if multipart:
+                    # A marker may straddle two reads. Search only the new bytes and its possible prefix.
+                    if first < 0:
+                        first = data.find(b"\xff\xd8\xff", max(0, previous-2))
+                    if first >= 0:
+                        last = data.find(b"\xff\xd9", max(first, previous-1))
+                        if last > 0:
+                            return bytes(memoryview(data)[first:last + 2])
     except urllib.error.HTTPError as problem:
         problem.close()
         if problem.code in (401, 403):
@@ -456,7 +519,9 @@ SAYS = (
 )
 
 
-OVER_TCP = b"option rtsp_transport tcp\n"                    # over UDP a busy network loses parts of a picture
+# Prefer TCP so a busy network does not lose parts of a picture. One still
+# needs a complete key frame, but no estimate of the stream's frame rate.
+RTSP_OPTIONS = b"option rtsp_transport tcp\noption fpsprobesize 0\n"
 
 
 def _ffmpeg(arguments, feed, run):
@@ -473,8 +538,8 @@ def _ffmpeg(arguments, feed, run):
                      f"{STOP}check its power and cable.") from None
     except OSError:
         raise Unseen("ffmpeg is on this computer but does not start. Install it again.") from None
-    if feed and OVER_TCP in feed and b"unknown keyword" in done.stderr:      # older than 5.0. Without that line it tries UDP, then TCP
-        return _ffmpeg(arguments, feed.replace(OVER_TCP, b""), run)
+    if feed and RTSP_OPTIONS in feed and b"unknown keyword" in done.stderr:      # FFmpeg before 5.0 tries UDP, then TCP
+        return _ffmpeg(arguments, feed.replace(RTSP_OPTIONS, b""), run)
     if done.returncode or not done.stdout:
         said = re.sub(r"\S+://\S+", "", done.stderr.decode(errors="replace").lower())
         says = SAYS[:-1] if feed else SAYS                   # only a camera plugged in here can be held by another program
@@ -488,9 +553,11 @@ def _rtsp(address, login, run):
     could read the password. Only whole pictures are read, so a look never lands in a half-built one."""
     if login:
         address = address.replace("://", "://" + ":".join(quote(part, safe="") for part in login) + "@", 1)
-    feed = f"ffconcat version 1.0\nfile '{address}'\n".encode() + OVER_TCP
-    return _ffmpeg(["-protocol_whitelist", "pipe,rtsp,rtp,tcp,udp", "-safe", "0", "-skip_frame", "nokey", "-f", "concat", "-i", "pipe:0"],
-                   feed, run)
+    feed = f"ffconcat version 1.0\nfile '{address}'\n".encode() + RTSP_OPTIONS
+    # Decode slices of this picture in parallel without queuing later frames
+    # for other decoder threads. Leave the JPEG encoder and quality unchanged.
+    return _ffmpeg(["-protocol_whitelist", "pipe,rtsp,rtp,tcp,udp", "-safe", "0", "-thread_type:v", "slice",
+                    "-skip_frame", "nokey", "-f", "concat", "-i", "pipe:0"], feed, run)
 
 
 def _device(name, run, system):

@@ -13,12 +13,10 @@ import io
 import json
 import os
 import re
-import runpy
 import sys
 import threading
 from datetime import timedelta, timezone
 from pathlib import Path
-from types import SimpleNamespace
 
 import cameras
 import channels
@@ -64,7 +62,7 @@ def action(title, description, reads=False, decides=False, **fields):
 
 def station(root):
     """The older half of Station: jobs, setups, answers and the count."""
-    return SimpleNamespace(**runpy.run_path(str(HERE / "fullshift"), init_globals={"STATION_DATA_ROOT": Path(root)}))
+    return common.reader(root)
 
 
 BY = text("The name of the person who says or does this. Never your own name when you are an agent.", True)
@@ -110,7 +108,11 @@ def _due(root, now):
 @action("How things stand", "The robot, the cameras, open trouble, the shift so far and what is due, as the watch last saw them.", reads=True)
 def now_(root, now):
     seen = common.read(root / "watch" / "now.json")
-    open_ = incidents.every(root, still_open=True)
+    return current_text(now, seen, incidents.every(root, still_open=True, require_all=True))
+
+
+def current_text(now, seen, open_):
+    """Describe one watch reading, including the same open incidents as the list beside it."""
     if not seen:
         return "The watch has never run here. Start it with: ./fullshift watch" + ("\n" + "\n".join(incidents.line(one, now) for one in open_) if open_ else "")
     age = since(seen["at"], now)
@@ -140,15 +142,24 @@ def now_(root, now):
 @action("Open trouble, or one incident in full", "Without an id: everything that is open. With one: what was seen, who has it, what to do, what must be shown "
         "before work counts again, and the pictures.", reads=True, incident=INCIDENT)
 def trouble(root, now, incident=None):
-    open_ = incidents.every(root, still_open=True)
-    if not incident and len(open_) != 1:
-        over = [one for one in incidents.every(root) if one["closed"]][:3]
-        return "\n".join([f"[{one['id']}] {incidents.line(one, now)}" for one in open_] or ["Nothing is open."]) + (
-            "\n\nLately over:\n" + "\n".join(f"[{one['id']}] {incidents.line(one, now)}" for one in over) if over else "")
-    one = _incident(root, incident)
-    site, book = common.read(root / "watch" / "site.json", {}), _book(root)
+    if incident:
+        one = _incident(root, incident)
+    else:
+        every = incidents.every(root, require_all=True)
+        open_ = [one for one in every if not one["closed"]]
+        if len(open_) != 1:
+            over = [one for one in every if one["closed"]][:3]
+            return "\n".join([f"[{one['id']}] {incidents.line(one, now)}" for one in open_] or ["Nothing is open."]) + (
+                "\n\nLately over:\n" + "\n".join(f"[{one['id']}] {incidents.line(one, now)}" for one in over) if over else "")
+        one = open_[0]
     shown = [root / path for path in dict.fromkeys(one["evidence"]) if (root / path).is_file()][-6:]
-    return {"text": incidents.tell(one, now, site, book["people"]) + "\n\n" + _what_next(one, root), "pictures": [{"path": str(path), "label": f"{path.parent.name}/{path.name}"} for path in shown]}
+    return {"text": incident_text(root, now, one), "pictures": [{"path": str(path), "label": f"{path.parent.name}/{path.name}"} for path in shown]}
+
+
+def incident_text(root, now, one):
+    """The command and Watch use the same description. Only the command needs picture paths."""
+    site, book = common.read(root / "watch" / "site.json", {}), _book(root)
+    return incidents.tell(one, now, site, book["people"]) + "\n\n" + _what_next(one, root)
 
 
 def _who(by):
@@ -157,12 +168,13 @@ def _who(by):
 
 
 def _incident(root, name=None):
-    open_ = incidents.every(root, still_open=True)
     if name:
         one = incidents.load(root, name)
-        if not one:
-            raise ValueError(f"No incident is called {words(name, 60)}. Open now: {', '.join(each['id'] for each in open_) or 'none'}.")
-        return one
+        if one:
+            return one
+    open_ = incidents.every(root, still_open=True, require_all=True)
+    if name:
+        raise ValueError(f"No incident is called {words(name, 60)}. Open now: {', '.join(each['id'] for each in open_) or 'none'}.")
     if len(open_) != 1:
         raise ValueError("Say which incident: " + ", ".join(one["id"] for one in open_) if open_ else "Nothing is open.")
     return open_[0]
@@ -736,7 +748,7 @@ def checked(root, now):
     old = station(root)
     with contextlib.redirect_stdout(out):
         old.checked()
-    answered, ended = {str(one.get("attempt")) for one in old.everything()[0]}, {}
+    answered, ended = {str(one.get("attempt")) for one in old.everything(with_days=False)[0]}, {}
     with contextlib.suppress(ValueError, OSError):           # a damaged setting is told by `now` and `doctor`; the answers are still there
         memory = (common.read(root / "watch" / "state.json", {}) or {}).get("sources") or {}
         ended = {name: one for name, one in sources.attempts(root, memory).items() if one.get("ended") and name not in answered}

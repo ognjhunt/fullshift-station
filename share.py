@@ -101,7 +101,7 @@ def _follows(root, at, end):
 
 def _troubles(root, at):
     """The open incidents, the most urgent first. One with a damaged line is still trouble: then the table says how urgent it is."""
-    holding, out = _part(lambda: {one["id"] for *_, one in incidents.held(root)}, ()), []
+    out = []
     for one in incidents.every(root, still_open=True):
         kind = KINDS[one["kind"]]
         level = one["level"] if one["level"] in LEVELS else kind["level"]
@@ -110,7 +110,7 @@ def _troubles(root, at):
                         # Access may be asked for before anybody has taken it on, so there the owner decides.
                         "step": STEPS.get(one["step"]) or ("owned" if one["owner"] else "open"), "again": min(1000, one["again"]),
                         # A jam holds nothing by itself, but the stop that turned out to be part of it does.
-                        "held": kind["hold"] or one["id"] in holding})
+                        "held": kind["hold"] or incidents.has_hold(one)})
     return sorted(out, key=lambda one: (LEVELS.index(one["level"]), one["opened"]))[:20]
 
 

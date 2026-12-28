@@ -17,6 +17,27 @@ def at(day, hour, minute=0):
     return datetime(2026, 12, day, hour, minute).astimezone(timezone.utc)
 
 
+class BundledReader(unittest.TestCase):
+    def test_compile_once_per_version_with_fresh_state_and_only_bundled_code(self):
+        from concurrent.futures import ThreadPoolExecutor
+        with tempfile.TemporaryDirectory() as folder:
+            roots = [Path(folder) / str(i) for i in range(8)]
+            for root in roots:
+                root.mkdir()
+                (root / "fullshift").write_text('raise RuntimeError("data is not code")')
+            common._reader_code.cache_clear()
+            first = common.reader(roots[0])
+            first.UNREADABLE.append("one bad record")
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                readers = list(pool.map(common.reader, roots))
+            self.assertEqual(common._reader_code.cache_info().misses, 1)
+            for root, reader in zip(roots, readers):
+                self.assertEqual(reader.HOME, root)
+                self.assertEqual(reader.UNREADABLE, [])
+                self.assertEqual(reader.page.__globals__["RECORDS"], root / "records")
+                self.assertIsNot(reader.page.__globals__, first.page.__globals__)
+
+
 class Times(unittest.TestCase):
     def test_a_time_is_read_whatever_wrote_it(self):
         for text, right in (("2026-12-24T09:00:00Z", "2026-12-24T09:00:00+00:00"), ("2026-12-24T09:00:00.1234567Z", "2026-12-24T09:00:00+00:00"),

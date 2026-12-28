@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from datetime import timedelta
 from pathlib import Path
@@ -50,6 +51,168 @@ class Station(unittest.TestCase):
 
     def saved(self):
         return [json.loads(p.read_text(encoding="utf-8")) for p in sorted((self.home / "records").glob("*/record.json"))]
+
+    def test_markup_in_answers_is_text_and_template_tokens_are_not_replaced(self):
+        from common import reader
+        station = reader(self.home)
+        words = "Load {{COUNT}} {{PROMPT}} {{WHEN}} {{SUMMARY}} <a> & {{STATION}}"
+        station.record(self.finding(because=[words]), show=False)
+        station.page()
+        self.assertIn("Load {{COUNT}} {{PROMPT}} {{WHEN}} {{SUMMARY}} &lt;a&gt; &amp; {{STATION}}", self.page())
+        self.assertEqual(self.page().count('<table class="count">'), 1)
+
+    def test_check_prompt_and_copy_button_precede_the_links_for_earlier_days(self):
+        from common import reader
+        station = reader(self.home)
+        days = '<table class="count"><tr><td><a href="days/earlier.html">Earlier</a></td></tr></table>'
+        html = station.filled("", "", "", days, "", True)
+        button = html.index(station.ASK_BUTTON)
+        prompt = html.index('id="say"')
+        self.assertLess(button, prompt)
+        self.assertIn('aria-controls="say" aria-expanded="false"', station.ASK_BUTTON)
+        self.assertLess(prompt, html.index('id="copy"'))
+        self.assertLess(html.index('id="copy"'), html.index(days))
+        self.assertLess(html.index("document.getElementById('check').onclick"), html.index(days))
+        shared = station.filled("", "", "", days, "", False)
+        self.assertIn(days, shared)
+        self.assertNotIn('id="say"', shared)
+        self.assertNotIn('id="check"', shared)
+
+    def test_long_day_remains_a_complete_static_document_in_order(self):
+        from common import reader
+        from html.parser import HTMLParser
+        station = reader(self.home)
+
+        class Cards(HTMLParser):
+            def handle_starttag(self, tag, attrs):
+                if tag == "article":
+                    seen.append(dict(attrs)["id"])
+
+        for size in (1, station.GROUP_AT-1, station.GROUP_AT, station.STAGE_AT-1, station.STAGE_AT+1):
+            items = [f'<article id="{i}">Attempt {i}</article>' for i in range(size)]
+            static = station.grouped_cards(items)
+            seen = []
+            Cards().feed(static)
+            self.assertEqual(seen, [str(i) for i in range(size)])
+            self.assertTrue(static.startswith(items[0]))
+            # A click on the visible Check button must work while a long history is parsing.
+            html = station.filled("", "", "", "", static, True, size >= station.GROUP_AT)
+            bound = html.index("document.getElementById('check').onclick")
+            self.assertLess(html.index(station.ASK_BUTTON), bound)
+            self.assertLess(bound, html.index(items[0]))
+            self.assertEqual("<script>" in static, size >= station.STAGE_AT)
+            if size < station.GROUP_AT:
+                self.assertEqual(static, "".join(items))
+
+    def test_a_saved_record_still_has_to_be_utf8(self):
+        from common import reader
+        station = reader(self.home)
+        path = self.home / "record.json"
+        content = json.dumps(dict(self.finding(because=["Café ✓"]), id="new", job=JOB), ensure_ascii=False)
+        path.write_bytes(content.encode("utf-8"))
+        self.assertEqual(station.read(path)["because"], ["Café ✓"])
+        for broken in (content.encode("utf-16"), content.encode("utf-8-sig"), content.encode("utf-8") + b"\xff"):
+            path.write_bytes(broken)
+            self.assertIsNone(station.read(path))
+        self.assertTrue(station.damaged())
+
+    def test_page_uses_one_read_and_rechecks_a_replacement_before_rendering(self):
+        from collections import OrderedDict
+        from common import reader
+        result = self.run_it("record", said=self.finding())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        station = reader(self.home)
+        read = mock.Mock(wraps=station.read)
+        with mock.patch.dict(station.page.__globals__, read=read):
+            station.page()
+        reads = [call for call in read.call_args_list if call.args[0].name == "record.json"]
+        stat = reads[0].args[0].stat()
+        self.assertEqual(len(reads), 1 if os.name == "posix" and stat.st_ino and stat.st_ctime_ns % 1_000_000 else 2)
+        details = OrderedDict()
+        saved, _, _ = station.standing(details)
+        one, = saved
+        target = self.home / "records" / one["id"] / "record.json"
+        original = target.stat()
+        replacement = target.with_suffix(".part")
+        replacement.write_bytes(target.read_bytes().replace(b"Five cubes", b"Four cubes"))
+        os.utime(replacement, ns=(original.st_atime_ns, original.st_mtime_ns))
+        os.replace(replacement, target)
+        self.assertIn("Four cubes", station.whole(one, details)["because"][0])
+        target.write_bytes(b"{")
+        self.assertNotIn("because", station.whole(one, details))
+        self.assertTrue(station.damaged())
+
+    def test_record_rechecks_earlier_answers_while_preparing_its_page(self):
+        from common import reader
+        station = reader(self.home)
+        station.record(self.finding(attempt="earlier"), show=False)
+        path, = (self.home / "records").glob("*/record.json")
+        saved = path.stat()
+        def correct(folder, pictures):
+            result = station.keep(folder, pictures)
+            tmp = path.with_suffix(".replacement")
+            tmp.write_bytes(path.read_bytes().replace(b"Five cubes", b"Four cubes"))
+            os.utime(tmp, ns=(saved.st_atime_ns, saved.st_mtime_ns))
+            tmp.replace(path)
+            return result
+        with mock.patch.dict(station.record.__globals__, keep=correct), contextlib.redirect_stdout(io.StringIO()):
+            station.record(self.finding(attempt="next"))
+        self.assertIn("Four cubes", self.page())
+        self.assertIn("same picture", self.page())
+        self.assertFalse(station.damaged())
+
+    def test_unchanged_small_answer_is_reused_only_with_a_reliable_signature(self):
+        from common import reader
+        station = reader(self.home)
+        station.record(self.finding(attempt="earlier"), show=False)
+        path, = (self.home / "records").glob("*/record.json")
+        read = mock.Mock(wraps=station.read)
+        with mock.patch.dict(station.record.__globals__, read=read), contextlib.redirect_stdout(io.StringIO()):
+            station.record(self.finding(attempt="later"))
+        stamp = path.stat()
+        if os.name == "posix" and stamp.st_ino and stamp.st_ctime_ns % 1_000_000:
+            self.assertEqual(sum(call.args[0] == path for call in read.call_args_list), 1)
+        self.assertIn("earlier", self.page())
+        self.assertIn("same picture", self.page())
+
+    def test_reuse_of_current_day_summaries_does_not_keep_a_later_decision(self):
+        from collections import OrderedDict
+        from common import reader
+        station = reader(self.home)
+        station.record(self.finding(attempt="first"), show=False)
+        details = OrderedDict()
+        saved = station.answers(details=details)
+        key, = saved
+        # Counting can apply a human's decision from an earlier record and
+        # compute the local day. Neither should change the source summary.
+        saved[key]["decision"] = {"name": "draft"}
+        saved[key]["day"] = "another day"
+        checked = station.answers(details=details)
+        self.assertNotIn("day", checked[key])
+        self.assertIsNone(checked[key].get("decision"))
+
+    def test_large_active_day_rechecks_and_reuses_only_the_recent_details(self):
+        from collections import OrderedDict
+        from common import reader
+        station = reader(self.home)
+        top = self.home / "records"
+        instant = station.now()
+        for i in range(6):
+            name = f"{instant:%Y%m%d}T00000{i}Z-t{i}"
+            (top / name).mkdir(parents=True)
+            (top / name / "record.json").write_text(json.dumps(dict(
+                id=name, job=JOB, attempt=f"t{i}", recorded_utc=instant.isoformat(), verdict="cannot tell")))
+        details = OrderedDict()
+        with mock.patch.dict(station.answers.__globals__, RECENT_DETAILS=3, now=lambda: instant):
+            before = station.answers(details=details)
+            self.assertLessEqual(len(details), 3)
+            eligible = set(details)
+            read = mock.Mock(wraps=station.read)
+            with mock.patch.dict(station.answers.__globals__, read=read):
+                after = station.answers(details=details)
+            self.assertEqual(after, before)
+            self.assertEqual({call.args[0].parent.name for call in read.call_args_list}, set(before)-eligible)
+            self.assertLessEqual(len(details), 3)
 
     def test_a_finding_is_saved_with_its_pictures_and_shown_on_the_page(self):
         done = self.run_it("record", said=self.finding())
@@ -384,6 +547,32 @@ class Station(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("both cameras", (self.home / "index.html").read_text(encoding="utf-8"))
 
+    def test_the_summary_keeps_quoted_and_multiline_answers_together(self):
+        path = self.home / "summary.json"
+        self.assertEqual(self.run_it("summary").returncode, 0)
+        empty = json.loads(path.read_bytes())
+        self.assertEqual((empty["attempts"], empty["count"]), ([], []))
+        note = ['Ordered “café” \U0001f4e6\nChecked "unit 1" \\ ✓', 'A brace }, { and a tab\tend']
+        self.assertEqual(self.run_it("record", said=self.finding(because=note)).returncode, 0)
+        self.assertEqual(self.run_it("summary").returncode, 0)
+        text = path.read_text(encoding="utf-8")
+        attempt, = json.loads(text)["attempts"]
+        self.assertEqual(attempt["because"], note)
+        self.assertIn(json.dumps(attempt, ensure_ascii=False), text)
+        self.assertTrue(text.endswith("\n"))
+        self.assertEqual(path.read_bytes(), text.replace("\n", os.linesep).encode("utf-8"))
+
+    def test_each_report_uses_the_same_inspection_for_setup_and_arm_checks(self):
+        from common import reader
+
+        self.setup()
+        station = reader(self.home)
+        for make in (station.summary, station.page):
+            inspections = mock.Mock(wraps=station.all_stations)
+            with mock.patch.dict(make.__globals__, all_stations=inspections), contextlib.redirect_stdout(io.StringIO()):
+                make()
+            inspections.assert_called_once_with()
+
     def test_the_summary_for_the_site_has_the_answers_but_no_pictures_or_paths(self):
         self.setup()
         self.run_it("record", said=self.finding(attempt="run-1"))
@@ -443,6 +632,186 @@ class Station(unittest.TestCase):
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("equipment", refused.stderr)
         self.assertFalse((self.home / "site-station.json").exists())
+
+    def test_pack_streams_the_same_bytes_and_a_failed_write_keeps_the_previous_export(self):
+        import errno
+        import zipfile
+        import common
+        self.assertEqual(self.run_it("record", said=self.finding()).returncode, 0)
+        folder, = (self.home / "records").iterdir()
+        import random
+        varied = b"\xff\xd8" + random.Random(20261227).randbytes(80000)
+        compact = b"\xff\xd8" + b"z" * 80000
+        (folder / "sample.jpg").write_bytes(varied)
+        (folder / "plain.jpg").write_bytes(compact)
+        tail = varied + b"z" * 20000
+        middle = varied + b"z" * 20000 + varied
+        (folder / "tail.jpg").write_bytes(tail)
+        (folder / "middle.jpg").write_bytes(middle)
+        (folder / "unfinished.part").write_bytes(b"partial")
+        self.assertEqual(self.run_it("pack").returncode, 0)
+        target = self.home / "pack.zip"
+        original = target.read_bytes()
+        prefix = f"records/{folder.name}/"
+        with zipfile.ZipFile(target) as packed:
+            self.assertIsNone(packed.testzip())
+            self.assertEqual(packed.read(prefix+"sample.jpg"), varied)
+            self.assertEqual(packed.read(prefix+"plain.jpg"), compact)
+            self.assertEqual(packed.getinfo(prefix+"sample.jpg").compress_type, zipfile.ZIP_STORED)
+            self.assertEqual(packed.getinfo(prefix+"plain.jpg").compress_type, zipfile.ZIP_DEFLATED)
+            for name, expected in (("tail.jpg", tail), ("middle.jpg", middle)):
+                self.assertEqual(packed.read(prefix + name), expected)
+                self.assertEqual(packed.getinfo(prefix + name).compress_type, zipfile.ZIP_DEFLATED)
+            self.assertNotIn(prefix+"unfinished.part", packed.namelist())
+        station = common.reader(self.home)
+        with mock.patch("shutil.copyfileobj", side_effect=OSError(errno.ENOSPC, "test full disk")):
+            with self.assertRaises(OSError):
+                station.pack()
+        self.assertEqual(target.read_bytes(), original)
+        self.assertEqual(list(self.home.glob(".pack-*")), [])
+        self.assertEqual((folder / "sample.jpg").read_bytes(), varied)
+
+    def test_pack_draws_from_the_filtered_copy_even_if_an_answer_changes(self):
+        import common
+        import zipfile
+        self.setup()
+        self.assertEqual(self.run_it("record", said=self.finding(attempt="tray-1")).returncode, 0)
+        original, = (self.home / "records").glob("*/record.json")
+        name = original.relative_to(self.home).as_posix()
+        station = common.reader(self.home)
+        reader = common.reader
+        rendered = []
+
+        def render(root, **kwargs):
+            if kwargs.get("archive") is not None:
+                rendered.append(name)
+                self.assertFalse((root / name).exists())
+                saved = json.loads(original.read_bytes())
+                saved["because"] = ["A later private edit"]
+                original.write_text(json.dumps(saved), encoding="utf-8")
+                page = reader(root, **kwargs)
+                # Exported answers must not consult a detail cache from a local page.
+                one = json.loads(kwargs["archive"].read(name))
+                cached = {one["id"]: ("unused", saved)}
+                with mock.patch.object(Path, "stat", side_effect=AssertionError("read outside the archive")):
+                    self.assertEqual(page.whole(one, cached)["because"], one["because"])
+                return page
+            return reader(root, **kwargs)
+
+        with mock.patch.object(common, "reader", render), contextlib.redirect_stdout(io.StringIO()):
+            station.pack()
+        self.assertEqual(rendered, [name])
+        with zipfile.ZipFile(self.home / "pack.zip") as archive:
+            answer = json.loads(archive.read(name))
+            self.assertEqual(len(answer["pictures"]), 4)
+            self.assertTrue(all("from" not in shot for shot in answer["pictures"]))
+            self.assertIn(b"One tower of five", archive.read("index.html"))
+            for entry in archive.namelist():
+                if entry.endswith((".html", ".json")):
+                    self.assertNotIn(b"A later private edit", archive.read(entry))
+                    self.assertNotIn(str(self.home).encode(), archive.read(entry))
+
+    def test_an_unreadable_export_member_does_not_replace_the_prior_pack(self):
+        import common
+        import zipfile
+        self.assertEqual(self.run_it("record", said=self.finding()).returncode, 0)
+        self.assertEqual(self.run_it("pack").returncode, 0)
+        target = self.home / "pack.zip"
+        before = target.read_bytes()
+        station = common.reader(self.home)
+        with mock.patch.object(zipfile.ZipFile, "read", side_effect=zipfile.BadZipFile("damaged during export")):
+            with self.assertRaises(zipfile.BadZipFile), contextlib.redirect_stdout(io.StringIO()):
+                station.pack()
+        self.assertEqual(target.read_bytes(), before)
+        self.assertEqual(list(self.home.glob(".pack-*")), [])
+
+    def test_pack_keeps_the_warning_for_an_unreadable_original(self):
+        import zipfile
+        self.assertEqual(self.run_it("record", said=self.finding()).returncode, 0)
+        broken = self.home / "records" / "20260101-missing" / "record.json"
+        broken.parent.mkdir()
+        broken.write_text('{"private": "unfinished', encoding="utf-8")
+        done = self.run_it("pack")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        with zipfile.ZipFile(self.home / "pack.zip") as archive:
+            self.assertEqual(archive.read(broken.relative_to(self.home).as_posix()), b"")
+            self.assertIn(b"20260101-missing/record.json", archive.read("index.html"))
+            self.assertIn("20260101-missing/record.json", json.loads(archive.read("summary.json"))["could_not_be_read"])
+
+    def test_shared_pages_keep_the_camera_hold_without_reporting_a_damaged_summary(self):
+        import camera_watch
+        import common
+        import zipfile
+
+        self.setup(ready=True, missing=[], pictures=self.both_views(),
+                   arm_check={"passed": True, "note": "Simulated agreement."})
+        self.assertEqual(self.run_it("record", said=self.finding(attempt="run-0", kind="rehearsal")).returncode, 0)
+        self.assertIn("Ready for work", self.page())
+        (self.home / "camera-feed").mkdir()
+        station = common.reader(self.home)
+        with mock.patch.object(camera_watch, "scan", return_value={"incident": True}), contextlib.redirect_stdout(io.StringIO()):
+            station.pack()
+        with zipfile.ZipFile(self.home / "pack.zip") as archive:
+            summary = json.loads(archive.read("summary.json"))
+            self.assertFalse(summary["station"]["ready_for_work"])
+            self.assertEqual(summary["station"]["steps"]["set up"], "camera review required")
+            self.assertFalse(summary["could_not_be_read"])
+            exported = archive.read("index.html").decode()
+        with mock.patch.dict(os.environ, FULLSHIFT_SHARED="1"), contextlib.redirect_stdout(io.StringIO()):
+            common.reader(self.home).page()
+        for page in (exported, (self.home / "index.html").read_text(encoding="utf-8")):
+            self.assertIn("camera review required", page)
+            self.assertNotIn("Ready for work", page)
+            self.assertNotIn("summary.json", page)
+
+    def test_pack_uses_its_own_summary_when_another_export_replaces_the_local_one(self):
+        import common
+        import zipfile
+
+        self.setup()
+        self.assertEqual(self.run_it("record", said=self.finding()).returncode, 0)
+        station = common.reader(self.home)
+
+        def competing_export(*args, **kwargs):
+            report = station.summary(*args, **kwargs)
+            (self.home / "summary.json").write_text('{"other":"another export"}', encoding="utf-8")
+            return report
+
+        with mock.patch.dict(station.pack.__globals__, summary=competing_export), contextlib.redirect_stdout(io.StringIO()):
+            station.pack()
+        with zipfile.ZipFile(self.home / "pack.zip") as archive:
+            report = json.loads(archive.read("summary.json"))
+            self.assertNotIn("other", report)
+            self.assertEqual([line["attempt"] for line in report["attempts"]], ["run-7"])
+            self.assertNotIn(b"summary.json", archive.read("index.html"))
+        self.assertEqual(json.loads((self.home / "summary.json").read_bytes()), {"other": "another export"})
+
+    def test_pack_counts_the_decision_in_the_copy_even_when_it_changes_during_export(self):
+        import common
+        import zipfile
+
+        self.assertEqual(self.run_it("record", said=self.finding()).returncode, 0)
+        station = common.reader(self.home)
+        answer, = self.saved()
+
+        @contextlib.contextmanager
+        def correction():
+            with station.packing() as archive:
+                changed = self.run_it("decide", answer["id"], "not delivered", "Fixture reviewer", "A loose cube.")
+                self.assertEqual(changed.returncode, 0, changed.stderr)
+                yield archive
+
+        with mock.patch.dict(station.pack.__globals__, packing=correction), contextlib.redirect_stdout(io.StringIO()):
+            station.pack()
+        with zipfile.ZipFile(self.home / "pack.zip") as archive:
+            summary = json.loads(archive.read("summary.json"))
+            record = json.loads(archive.read(f'records/{answer["id"]}/record.json'))
+            self.assertEqual(record["decision"]["decision"], "not delivered")
+            self.assertEqual(summary["attempts"][0]["outcome"], "not delivered")
+            self.assertTrue(summary["attempts"][0]["decided_by_a_person"])
+            self.assertEqual(summary["count"][0]["delivered"], 0)
+            self.assertEqual(summary["count"][0]["not delivered"], 1)
+            self.assertIn(b"A person decided: not delivered", archive.read("index.html"))
 
     def test_the_pack_for_the_site_has_the_page_the_answers_and_their_pictures(self):
         self.setup()
@@ -524,6 +893,25 @@ class Station(unittest.TestCase):
         kept.write_text(json.dumps(dict(saved, attempt=12)), encoding="utf-8")                  # as it was kept before
         self.assertEqual(json.loads(self.run_it("count").stdout)[0]["attempts"], 1)
 
+    def test_count_leaves_packaging_and_address_lookup_until_requested(self):
+        # Check Station's own imports only. Standard library dependencies
+        # and modules preloaded by the user's interpreter vary by version.
+        code = """import builtins, runpy, sys
+original = builtins.__import__
+def observed(name, globals=None, locals=None, fromlist=(), level=0):
+    if (globals or {}).get('__name__') in ('__main__', 'common'):
+        if name in ('socket', 'subprocess', 'tempfile', 'zipfile'):
+            raise AssertionError('Unexpected import for a local count: ' + name)
+    return original(name, globals, locals, fromlist, level)
+builtins.__import__ = observed
+sys.argv = ['fullshift', 'count']
+runpy.run_path('fullshift', run_name='__main__')
+"""
+        done = subprocess.run([sys.executable, "-c", code], cwd=str(HERE), capture_output=True, timeout=60,
+                              env={**os.environ, "FULLSHIFT_HOME": str(self.home)})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout), [])
+
     def test_a_full_disk_costs_no_answer_and_is_said_in_words(self):
         self.run_it("record", said=self.finding())
         before = self.saved()
@@ -548,6 +936,24 @@ class Station(unittest.TestCase):
                               env={**os.environ, "FULLSHIFT_HOME": str(self.home)})
         self.assertIn("NOBODY IS WATCHING", done.stderr)
         self.assertNotIn("Traceback", done.stderr)
+
+    def test_record_never_marks_its_unfinished_folder_damaged(self):
+        from common import reader
+        station = reader(self.home)
+        with contextlib.redirect_stdout(io.StringIO()):
+            station.record(self.finding(attempt="original"))
+            self.assertFalse(station.damaged())
+            self.assertNotIn("could not be read", self.page())
+            station.record(self.finding(attempt="original"), show=False)
+            self.assertFalse(station.damaged())
+            self.assertEqual(len(self.saved()), 2)
+            self.assertEqual(station.tally()[0]["attempts"], 1)
+            self.assertEqual(len(list(station.answers_of("original"))), 2)
+            _, broken = sorted((self.home / "records").glob("*/record.json"))
+            broken.write_bytes(b"{")
+            station.record(self.finding(attempt="different"))
+        self.assertEqual(station.damaged(), [f"{broken.parent.name}/record.json"])
+        self.assertIn(broken.parent.name, self.page())
 
     def test_one_damaged_record_does_not_stop_the_count_or_the_page_and_is_named(self):
         self.run_it("record", said=self.finding(attempt="run-1"))
@@ -596,6 +1002,31 @@ class Station(unittest.TestCase):
     def two_days(self, **first):
         self.run_it("record", said=self.finding(attempt="run-1", ended="2026-12-10T09:00:00", because=["Tenth: one tower."], **first))
         self.run_it("record", said=self.finding(attempt="run-2", ended="2026-12-11T09:00:00", because=["Eleventh: one tower."]))
+
+    def test_report_does_not_scan_every_jobs_totals_for_each_earlier_day(self):
+        from common import reader
+
+        class Rows(list):
+            scans = 0
+
+            def __iter__(self):
+                self.scans += 1
+                return super().__iter__()
+
+        (self.home / "jobs" / "second.json").write_text(json.dumps(dict(JOB, id="second", title="Other job")), encoding="utf-8")
+        station = reader(self.home)
+        for day in range(1, 11):
+            station.record(self.finding(attempt=f"run-{day}", ended=f"2026-12-{day:02}T09:00:00"), show=False)
+        station.record(self.finding(job="second", attempt="another", ended="2026-12-04T10:00:00"), show=False)
+        rows = Rows(station.tally())
+        with mock.patch.dict(station.page.__globals__, tally=lambda **kwargs: rows):
+            station.page()
+        self.assertLessEqual(rows.scans, 6)  # one grouping pass, one table and three sums
+        self.assertEqual(self.page().count('href="days/2026-12-04.html"'), 2)
+        earlier = (self.home / "days" / "2026-12-04.html").read_text(encoding="utf-8")
+        self.assertIn("<td>Other job</td><td>1</td>", earlier)
+        self.assertIn("<td>Stack all cubes</td><td>1</td>", earlier)
+        self.assertIn("2 delivered", earlier)
 
     def test_the_front_page_keeps_the_newest_day_and_gives_each_earlier_day_its_own_page(self):
         self.two_days()
@@ -771,6 +1202,60 @@ class Counted(unittest.TestCase):
         self.old("u3", "not delivered", again="-2", said="2026-03-04T05:00:00+00:00")
         self.assertEqual((self.came()["u3"][0], self.station().tally()[0]["attempts"]), ("not delivered", 2))
 
+    def test_same_size_in_place_change_on_a_coarse_volume_invalidates_a_kept_day(self):
+        self.check_edited_day(0)
+
+    def test_an_edit_in_the_same_tick_invalidates_a_kept_day_and_its_details(self):
+        self.check_edited_day(1_800_000_000_002_123_456)
+
+    def check_edited_day(self, tick):
+        from collections import OrderedDict
+        from types import SimpleNamespace
+        path = self.old("u1", "not delivered") / "record.json"
+        real, info = os.stat, path.stat()
+        def coarse(item, *args, **kwargs):
+            if isinstance(item, int) or os.fspath(item) != str(path):
+                return real(item, *args, **kwargs)
+            return SimpleNamespace(st_mode=info.st_mode, st_dev=info.st_dev, st_ino=info.st_ino,
+                                   st_size=info.st_size, st_mtime_ns=info.st_mtime_ns, st_ctime_ns=tick)
+        with mock.patch.object(os, "stat", side_effect=coarse):
+            station, details = self.station(), OrderedDict()
+            with mock.patch.object(time, "time_ns", return_value=tick + 100_000):
+                old, = station.answers(details=details).values()
+                self.assertEqual(old["verdict"], "not delivered")
+                path.write_bytes(path.read_bytes().replace(b'"not delivered"', b'"cannot tell"  '))
+            with mock.patch.object(time, "time_ns", return_value=tick + 10_000_000_000):
+                self.assertEqual(self.units(), {"u1": "cannot tell"})
+                self.assertEqual(station.whole(old, details)["verdict"], "cannot tell")
+                self.assertEqual(self.station().tally()[0]["waiting for a person"], 1)
+
+    def test_unchanged_recent_import_keeps_its_page_and_stops_reading_after_a_later_check(self):
+        path = self.old("u1") / "record.json"
+        station, info = self.station(), path.stat()
+        with mock.patch.object(time, "time_ns", return_value=info.st_ctime_ns + 1):
+            first = station.answers()[path.parent.name]
+        with mock.patch.object(time, "time_ns", return_value=info.st_ctime_ns + 2_000_000_000):
+            self.assertEqual(first["mark"], station.answers()[path.parent.name]["mark"])
+            if station.fine_clock(info):
+                ordinary = open
+                def observe(item, *args, **kwargs):
+                    self.assertNotEqual(str(item), str(path))
+                    return ordinary(item, *args, **kwargs)
+                with mock.patch("builtins.open", observe):
+                    self.assertEqual(station.answers()[path.parent.name]["mark"], first["mark"])
+
+    def test_same_size_replacement_with_preserved_date_invalidates_a_kept_day(self):
+        original = self.old("u1", "not delivered") / "record.json"
+        self.assertEqual(self.units(), {"u1": "not delivered"})
+        info = original.stat()
+        replacement = original.with_suffix(".tmp")
+        replacement.write_bytes(original.read_bytes().replace(b'"not delivered"', b'"cannot tell"  '))
+        os.utime(replacement, ns=(info.st_atime_ns, info.st_mtime_ns))
+        self.assertEqual(replacement.stat().st_size, info.st_size)
+        replacement.replace(original)
+        self.assertEqual(self.units(), {"u1": "cannot tell"})
+        self.assertEqual(self.station().tally()[0]["waiting for a person"], 1)
+
     def test_what_was_damaged_is_not_missed_any_more_once_it_was_done_again(self):
         self.old("u1")
         self.old("u2", at="02:10:00")
@@ -815,12 +1300,37 @@ class Counted(unittest.TestCase):
                 self.assertEqual(self.units(), {"u1": "delivered"})
                 self.assertEqual(self.day_file().read_text(encoding="utf-8"), good)
 
+    def test_a_damaged_summary_cannot_turn_a_hold_into_a_delivery(self):
+        original = self.old("u1", "cannot tell") / "record.json"
+        record = original.read_bytes()
+        self.assertEqual(self.station().tally()[0]["waiting for a person"], 1)
+        good = self.day_file().read_bytes()
+        # Syntactically valid damage. Source identity and all dates still match.
+        self.day_file().write_bytes(good.replace(b'"cannot tell"', b'"delivered"  '))
+        self.assertEqual(self.station().tally()[0]["waiting for a person"], 1)
+        self.assertEqual(self.day_file().read_bytes(), good)
+        self.assertEqual(original.read_bytes(), record)
+
+    def test_an_io_error_cannot_remove_a_job_from_a_day_or_its_summary(self):
+        path = self.old("u1") / "record.json"
+        self.assertEqual(self.units(), {"u1": "delivered"})
+        saved = self.day_file().read_bytes()
+        stat = os.stat
+        def unavailable(name, *args, **kwargs):
+            if not isinstance(name, int) and Path(name) == path:
+                raise OSError("interrupted read")
+            return stat(name, *args, **kwargs)
+        with mock.patch("os.stat", side_effect=unavailable), self.assertRaisesRegex(OSError, "interrupted read"):
+            self.units()
+        self.assertEqual(self.day_file().read_bytes(), saved)
+        self.assertEqual(self.units(), {"u1": "delivered"})
+
     def test_only_what_changed_is_read_again(self):
         for number in range(40):
             self.old(f"u{number}", at=f"02:{number:02d}:00")
         self.units()
         station, read = self.station(), []
-        with mock.patch.dict(station.answers.__globals__, read=lambda path: read.append(path.parent.name) or station.read(path)):
+        with mock.patch.dict(station.answers.__globals__, read=lambda path, *args: read.append(path.parent.name) or station.read(path, *args)):
             station.everything()
             self.assertEqual(read, [])
             changed = self.old("u40", at="03:00:00")
@@ -910,6 +1420,13 @@ class Counted(unittest.TestCase):
         self.assertEqual({name: came for name, (came, _) in self.came().items()},
                          {"only the day": "cannot tell", "unknown": "cannot tell", "the day before": "delivered", "decided": "delivered"})
 
+    def test_a_site_export_that_cannot_be_opened_is_not_the_same_as_no_export(self):
+        self.old("u1")
+        self.assertEqual(self.came()["u1"][0], "delivered")
+        (self.home / "orders.csv").mkdir()
+        self.assertEqual(self.came()["u1"][0], "cannot tell")
+        self.assertIn("cannot be read", self.came()["u1"][1])
+
     def test_with_a_damaged_list_of_the_site_nothing_counts_as_delivered(self):
         """It may have lost the very line that says "rejected"."""
         self.old("u1")
@@ -970,6 +1487,28 @@ class Counted(unittest.TestCase):
         self.assertEqual({name: came for name, (came, _) in self.came().items()},
                          {"late": "cannot tell", "looked again": "delivered", "cut out later": "cannot tell", "scale": "delivered"})
 
+    def test_a_site_correction_reaches_the_saved_page_after_restoring_the_timestamp(self):
+        self.old("u1")
+        path = self.home / "orders.csv"
+        state, made = {}, []
+
+        def write(key, action, root):
+            self.assertEqual(key, "page")
+            action(root)
+            made.append((root / "index.html").read_text(encoding="utf-8"))
+            return True
+
+        io = mock.Mock(page=watch.page, later=write)
+        for word in ("accepted", "rejected", "accepted"):
+            path.write_text(f"day,order,status,attempt\n2026-03-04,1,{word},u1\n", encoding="utf-8")
+            os.utime(path, ns=(1_800_000_000_000_000_000,)*2)
+            watch.keep_page(self.home, io, state)
+            state["page"]["making"] = False
+            watch.keep_page(self.home, io, state)
+        self.assertEqual(len(made), 3)
+        self.assertEqual(["<b>Waiting for a person</b>" in page for page in made], [False, True, False])
+        self.assertIn("record says not delivered", made[1])
+
     def test_where_the_site_says_something_else_it_waits_for_a_person(self):
         for name, verdict in (("yes-no", "delivered"), ("no-yes", "not delivered"), ("yes-yes", "delivered"), ("ask-yes", "cannot tell")):
             self.old(name, verdict)
@@ -983,6 +1522,25 @@ class Counted(unittest.TestCase):
         self.assertIn("The site decides", came["helped"][1])
         (self.home / "orders.csv").write_text("not,a,list\n1,2\n", encoding="utf-8")
         self.assertIn("orders.csv", self.run_it("count").stderr)          # said, and never a reason to show no count
+
+    def test_packed_page_and_summary_follow_the_current_site_list_without_sharing_it(self):
+        import zipfile
+
+        self.old("u1")
+        path = self.home / "orders.csv"
+        for word, outcome in (("accepted", "delivered"), ("rejected", "cannot tell"), ("rejec", "cannot tell")):
+            path.write_text(f"day,order,status,attempt\n2026-03-04,1,{word},u1\n", encoding="utf-8")
+            os.utime(path, ns=(1_800_000_000_000_000_000,)*2)
+            done = self.run_it("pack")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            with zipfile.ZipFile(self.home / "pack.zip") as archive:
+                self.assertNotIn("orders.csv", archive.namelist())
+                raw = archive.read("summary.json")
+                self.assertEqual(raw, (self.home / "summary.json").read_bytes())
+                report = json.loads(raw)
+                self.assertEqual(report["attempts"][0]["outcome"], outcome)
+                self.assertEqual(bool(report["could_not_be_read"]), word == "rejec")
+                self.assertEqual(b"<b>Waiting for a person</b>" in archive.read("index.html"), outcome == "cannot tell")
 
     def test_the_sites_copy_says_the_same_and_names_no_trouble_file(self):
         self.old("u1", at="02:20:00")

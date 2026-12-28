@@ -5,15 +5,55 @@ import ipaddress
 import json
 import os
 import re
-import socket
-import tempfile
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+@lru_cache(maxsize=1)
+def _reader_code(version):
+    # The executable has no .py suffix. Only compile our bundled copy, never one in a data folder.
+    script = Path(__file__).with_name("fullshift")
+    return compile(script.read_bytes(), str(script), "exec", dont_inherit=True)
+
+
+def reader(root, *, archive=None):
+    """The bundled CLI with fresh globals per request. No shared records, argv or temporary modules."""
+    script = Path(__file__).with_name("fullshift")
+    info = script.stat()
+    code = _reader_code((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+    scope = {"__name__": "<run_path>", "__file__": str(script), "STATION_DATA_ROOT": Path(root),
+             "STATION_EXPORT": archive}
+    exec(code, scope)
+    return SimpleNamespace(**scope)
+
+
+def settled_version(info):
+    """Identity for local export reads. A creation time, coarse clock or recent
+    write still needs a byte comparison, including the first settled read."""
+    if (os.name == "posix" and info.st_ino and info.st_ctime_ns % 1_000_000
+            and info.st_ctime_ns < time.time_ns() - 1_000_000_000):
+        return f"{info.st_dev:x}-{info.st_ino:x}-{info.st_size:x}-{info.st_ctime_ns:x}-{info.st_mtime_ns:x}"
+    return None
+
+
+def export_file(root, name):
+    """Only a missing entry means the site supplies no list. A broken link or
+    unreadable export must go through the reader so it can hold the work."""
+    path = Path(root) / name
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        pass
+    return path
 
 
 def utcnow():
@@ -136,16 +176,23 @@ def write(path, data, indent=1):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(data, ensure_ascii=False, indent=indent) + "\n"
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as tmp:
-        try:
+    replace_text(path, text)
+
+
+def replace_text(path, text, prefix="tmp", *, modified_ns=None):
+    """One private, same-directory file. Clean it up even if flushing or closing failed."""
+    import tempfile
+    tmp = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=prefix, delete=False)
+    try:
+        with tmp:
             tmp.write(text)
-            tmp.close()
-            os.replace(tmp.name, path)
-        except BaseException:                                # a full disk, or somebody is reading it: leave nothing behind
-            tmp.close()
-            with contextlib.suppress(OSError):
-                os.unlink(tmp.name)
-            raise
+        if modified_ns is not None:
+            os.utime(tmp.name, ns=(modified_ns, modified_ns))
+        os.replace(tmp.name, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp.name)
+        raise
 
 
 NOBODY = set("""agent agents ai llm model assistant bot robot station system watch computer program app software cli sdk code api claude anthropic opus
@@ -168,6 +215,7 @@ def addresses(host, look_up=False):
     192.168.0.10. and 3232235530 and [::ffff:192.168.0.10] are all 192.168.0.10. `look_up` also asks the network what a name
     stands for. That can take seconds, so it is for the moment a setting is saved, not for a call for help or a look each minute.
     """
+    import socket
     host = str(host or "").strip().strip("[]").rstrip(".").lower().split("%")[0]
     out = {host} - {""}
     try:
@@ -184,6 +232,7 @@ def addresses(host, look_up=False):
 
 def _looked_up(name, wait=5):
     """The addresses the network gives for a name. It cannot be hurried and may take half a minute to say that there are none."""
+    import socket
     out = []
 
     def ask():
@@ -317,11 +366,16 @@ def _ends_whole(path):
 
 def lines(path):
     """Every readable line of such a record. A line that a power cut left unfinished is skipped."""
-    out = []
     try:
         raw = Path(path).read_bytes()
     except FileNotFoundError:
-        return out
+        return []
+    return line_records(raw)
+
+
+def line_records(raw):
+    """Decode a snapshot of the same bytes used to check a log for changes."""
+    out = []
     for line in raw.split(b"\n"):
         try:
             value = parse(line)

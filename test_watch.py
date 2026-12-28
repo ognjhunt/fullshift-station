@@ -198,6 +198,48 @@ class NothingStopsIt(Night):
         self.assertEqual(order[0], "someone_hurt")
         self.assertIn("camera", order)
 
+    def test_unreadable_hold_still_allows_a_different_danger_to_be_reported(self):
+        self.begin()
+        self.turn(2)
+        unreadable = self.root / "incidents" / self.report("camera_moved") / "events.jsonl"
+        self.report("someone_hurt")
+        called, inspect = [], os.stat
+        tell = self.world.io(self.now).tell
+
+        def broken(item, *args, **kwargs):
+            if not isinstance(item, int) and Path(item) == unreadable:
+                raise PermissionError("unreadable history")
+            return inspect(item, *args, **kwargs)
+
+        with mock.patch.object(os, "stat", side_effect=broken):
+            self.turn(1, tell=lambda root, one, *rest: called.append(one["kind"]) or tell(root, one, *rest))
+        self.assertIn("someone_hurt", called)
+        self.assertTrue(any("unreadable history" in line for line in self.said), self.said)
+
+    def test_a_failed_incident_listing_still_allows_a_buffered_danger_call(self):
+        self.begin()
+        self.turn(2)
+        self.world.quiet = True
+        base = self.root / "incidents"
+        scan = os.scandir
+
+        def broken(folder):
+            if not isinstance(folder, int) and Path(folder) == base:
+                raise PermissionError("cannot list incidents")
+            return scan(folder)
+
+        self.addCleanup(incidents.catch_up)
+        with incidents.watching(self.root), mock.patch.object(os, "scandir", side_effect=broken), \
+                mock.patch.object(common, "append", side_effect=OSError(28, "full")):
+            name = self.report("someone_hurt")
+            now = self.turn(.5)
+            self.assertTrue(self.sam_heard_of("someone_hurt"))
+            self.assertIn(name, [one["id"] for one in now["incidents"]])
+            self.assertTrue(any("cannot list incidents" in line for line in now["problems"]))
+        self.turn(.5)
+        self.assertTrue(incidents.load(self.root, name)["told"])
+        self.assertFalse(incidents._unwritten)
+
     def test_real_cameras_are_looked_at_side_by_side(self):
         together = threading.Barrier(3, timeout=20)          # opens only when all three are being looked at at once
 
@@ -208,6 +250,23 @@ class NothingStopsIt(Night):
             return {"camera": camera["id"]}
         got = watch.look_at(self.root, [{"id": name} for name in "abc"], START, None, SimpleNamespace(beside=True, look=look))
         self.assertEqual([(camera["id"], bool(seen), problem) for camera, seen, problem in got], [("a", True, None), ("b", False, "no picture"), ("c", True, None)])
+
+    def test_only_a_running_watch_can_promise_an_in_memory_incident(self):
+        self.begin()
+        self.turn(1)
+        with mock.patch.object(common, "append", side_effect=OSError(28, "full")):
+            for other in (self.root, self.root / "other"):
+                with self.assertRaises(OSError):
+                    incidents.open_incident(other, "jam", self.now, "Cannot be saved.")
+            with incidents.watching(self.root):
+                with self.assertRaises(OSError):
+                    incidents.open_incident(self.root / "other", "jam", self.now, "Different folder.")
+                name = incidents.open_incident(self.root, "jam", self.now, "This one waits for space.")
+                self.assertEqual(incidents.load(self.root, name)["kind"], "jam")
+            with self.assertRaises(OSError):
+                incidents.open_incident(self.root, "jam", self.now, "No watch is running now.")
+        self.turn(1)
+        self.assertFalse(incidents._unwritten)
 
     def test_a_full_disk_does_not_stop_a_call_for_help(self):
         self.begin()
@@ -487,6 +546,22 @@ class Units(Night):
                                               "pictures": [picture]})
         one, = watch.records(self.root, moment("2026-03-04T00:00:00+00:00") - timedelta(minutes=1))
         self.assertEqual(stamp(one["answered"]), picture["file_time_utc"])
+
+    def test_a_restored_site_list_with_the_same_timestamp_changes_the_page(self):
+        self.begin()
+        (self.root / "records").mkdir()
+        made = []
+        path = self.root / "orders.csv"
+        path.write_text("day,order,status,attempt\n2026-03-03,first,accepted,u1\n")
+        before = path.stat()
+        for word, count in (("accepted", 1), ("rejected", 2), ("rejected", 2), ("accepted", 3)):
+            path.write_text(f"day,order,status,attempt\n2026-03-03,first,{word},u1\n")
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            self.turn(2, page=lambda root: made.append(self.now))
+            self.assertEqual(len(made), count)
+        path.unlink()
+        self.turn(2, page=lambda root: made.append(self.now))
+        self.assertEqual(len(made), 4)
 
     def test_the_page_is_made_beside_the_turns_and_only_when_something_on_it_changed(self):
         self.begin()

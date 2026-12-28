@@ -45,12 +45,93 @@ class Record(unittest.TestCase):
             now = self.add(name, "check", minute + 1, who="station", check=check, passed=True)
         return now
 
+    def test_same_length_edit_to_a_hold_cannot_be_hidden_by_the_old_timestamp(self):
+        name = self.open(last_good=-3)
+        self.add(name, "false alarm", 2, person="Sam", why="A shadow")
+        path = self.root / "incidents" / name / "events.jsonl"
+        # A partial restore lost the dismissal. The opened event still holds.
+        before = path.stat()
+        self.assertEqual(incidents.held(self.root), [])
+        path.write_bytes(path.read_bytes().replace(b"false alarm", b"bad command"))
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        self.assertEqual(path.stat().st_size, before.st_size)
+        self.assertEqual(incidents.held(self.root)[0][:2], (at(-3), None))
+
+    def test_equal_metadata_on_a_coarse_volume_cannot_hide_a_new_incident_line(self):
+        name = self.open(last_good=-3)
+        path = self.root / "incidents" / name / "events.jsonl"
+        info, inspect = path.stat(), os.stat
+
+        def coarse(item, *args, **kwargs):
+            if not isinstance(item, int) and Path(item) == path:
+                return mock.Mock(st_dev=info.st_dev, st_ino=info.st_ino, st_mode=info.st_mode,
+                                 st_size=info.st_size, st_mtime_ns=info.st_mtime_ns, st_ctime_ns=0)
+            return inspect(item, *args, **kwargs)
+
+        with mock.patch.object(os, "stat", side_effect=coarse):
+            self.assertEqual(incidents.load(self.root, name)["seen"], "What was seen.")
+            path.write_bytes(path.read_bytes().replace(b"What was seen.", b"View obscured."))
+            self.assertEqual(path.stat().st_size, info.st_size)
+            self.assertEqual(incidents.load(self.root, name)["seen"], "View obscured.")
+
+    def test_read_error_cannot_make_a_hold_disappear(self):
+        name = self.open(last_good=-3)
+        path = self.root / "incidents" / name / "events.jsonl"
+        inspect = os.stat
+
+        def broken(item, *args, **kwargs):
+            if not isinstance(item, int) and Path(item) == path:
+                raise PermissionError("unreadable timeline")
+            return inspect(item, *args, **kwargs)
+
+        with mock.patch.object(os, "stat", side_effect=broken), self.assertRaises(OSError):
+            incidents.held(self.root)
+        self.assertEqual(incidents.held(self.root)[0][:2], (at(-3), None))
+
+    def test_a_disconnected_incident_link_does_not_mean_no_holds(self):
+        base = self.root / "incidents"
+        for missing in (base, base / "old", base / "old" / "events.jsonl"):
+            missing.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                missing.symlink_to(self.root / "offline", target_is_directory=missing.name != "events.jsonl")
+            except (NotImplementedError, OSError) as problem:
+                self.skipTest(str(problem))
+            try:
+                with self.subTest(link=missing), self.assertRaises(OSError):
+                    incidents.held(self.root)
+            finally:
+                missing.unlink()
+        self.assertEqual(incidents.held(self.root), [])
+
+    def test_a_broken_folder_cannot_mask_a_danger_or_clear_a_hold(self):
+        other = mock.Mock(name="inaccessible")
+        other.name = "old"
+        other.is_dir.side_effect = PermissionError("cannot check the folder")
+        name = self.open("someone_hurt")
+        real = mock.Mock()
+        real.name = name
+        real.is_dir.return_value = True
+        with mock.patch.object(os, "scandir") as listing:
+            listing.return_value.__enter__.return_value = [other, real]
+            self.assertEqual([one["id"] for one in incidents.every(self.root, still_open=True)], [name])
+            with self.assertRaisesRegex(OSError, "cannot check the folder"):
+                incidents.held(self.root)
+
+    def test_new_danger_survives_an_unreadable_incident_folder(self):
+        self.addCleanup(incidents.catch_up)
+        with incidents.watching(self.root), mock.patch.object(common, "append", side_effect=OSError("disk offline")):
+            name = self.open("someone_hurt")
+            with mock.patch.object(common, "lines", side_effect=PermissionError("offline")):
+                self.assertEqual([one["id"] for one in incidents.every(self.root, still_open=True)], [name])
+                with self.assertRaisesRegex(OSError, "offline"):
+                    incidents.held(self.root)
+
     def test_a_full_disk_never_silences_danger(self):
         full = mock.patch.object(common, "append", side_effect=OSError(28, "No space left on device"))
-        with mock.patch.object(incidents, "in_the_watch", False), full, self.assertRaises(OSError):      # any other program is told, so that somebody calls
+        with full, self.assertRaises(OSError):      # any other program is told, so that somebody calls
             self.open("someone_hurt")
         self.assertEqual(incidents.every(self.root), [])
-        with mock.patch.object(incidents, "in_the_watch", True):
+        with incidents.watching(self.root):
             with full:
                 name = self.open("someone_hurt")
                 self.assertNotEqual(self.open("someone_hurt"), name)

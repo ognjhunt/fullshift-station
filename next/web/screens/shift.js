@@ -25,7 +25,7 @@ function trouble(state) {
 screen("shift", {
   title: "Shift",
   show(root, ctx) {
-    const view = live(), number = h("dd"), now = h("div.words.now"), wrong = h("div"), testBox = h("div.stack.test", {role:"status"}), rest = h("div.stack"), film = h("div.film"); let drawn = {};
+    const view = live(), number = h("dd"), now = h("div.words.now"), wrong = h("div"), testBox = h("div.stack.test", {role:"status"}), rest = h("div.stack"), film = h("div.film"); let drawn = {}, lastJobs, lastHome;
     const controlBox=h("div.stack"), controls=control(controlBox);
     put(root, h("div.stage.words-first", {}, h("div.words", {}, h("dl.fact.huge", {}, h("dt", {}, "Finished today"), number), wrong, testBox, controlBox, now, film, rest), view.el));
     const once = (el, key, make) => { key = JSON.stringify(key); if (drawn[el.className] !== key) { drawn[el.className] = key; put(el, make()); } };
@@ -34,7 +34,7 @@ screen("shift", {
       const state = ctx.state; if (!state.station) return;
       const { today, recent, fullshift: { away, unsent, page, setup }, step } = state, bad = step === "watch" ? trouble(state) : null;
       const long = shift.phase === "working" && Date.now() - shift.since > Math.max(300, setup.took_s * 5) * 1000;
-      number.textContent = String(today.finished);
+      if (number.textContent !== String(today.finished)) number.textContent = String(today.finished);
       wrong.className = "wrong stack"; now.className = "words now";
       once(wrong, [bad && bad.say, bad && bad.because, shift.unsaved], () => [bad && h("div.words", { role: "alert" }, h("h2", {}, bad.say), h("p.muted", {}, bad.because), bad.do && button(...bad.do, { kind: "plain" })),
         shift.unsaved && h("div.words", { role: "alert" }, h("h2", {}, "The last job could not be saved."), h("p.muted", {}, shift.unsaved))]);
@@ -59,9 +59,17 @@ screen("shift", {
         : shift.phase === "waiting" ? [h("h2", {}, "Waiting for the next job"), h("p.muted", {}, shift.captured ? "Starting views captured. Keep this page open." : "Waiting for starting pictures from every camera. Keep the work area still.")]
         : shift.phase === "elsewhere" ? [h("h2", {}, "Another window is watching"), h("p.muted", {}, "This one only shows the numbers.")]
         : [h("h2", {}, "Nobody is watching"), h("p.muted", {}, shift.why || "The cameras are not on.")]);
-      once(film, recent.map(one => [one.run, one.answer]), () => recent.length > 0 && strip(recent));
+      if (recent !== lastJobs || state.home !== lastHome) {
+        const current = state.home === lastHome && film.firstElementChild;
+        if (!current || !recent.length) {
+          film.firstElementChild?.nearby?.disconnect();
+          put(film, recent.length > 0 && strip(recent));
+        } else strip(recent, current);
+        lastJobs = recent; lastHome = state.home;
+      }
       const note = step === "watch" && state.fullshift.monitoring && !bad && !shift.blind && !shift.unsaved && !state.fullshift.offline && !away ? quality(recent) : "";
-      once(rest, [today, away, unsent, page, state.fullshift.offline, !!state.timing, note], () => [
+      once(rest, [today, away, unsent, page, state.fullshift.offline, !!state.timing, note, shift.delays, !!shift.delays && shift.phase], () => [
+        shift.delays && ["working", "waiting"].includes(shift.phase) && h("p.muted", {role: "status"}, `Camera sampling was delayed ${count(shift.delays.count, "time")}. Longest interval: ${(shift.delays.worst / 1000).toFixed(2)} s.`),
         note && h("p.muted", {role: "status"}, note),
         state.fullshift.scheduled && !state.execution && h("p.small", {}, "Station watches and counts. Use the machine controls for motion and the site procedure for hazards."),
         h("p.small", {}, state.timing ? "Job timing · Robot signals" : "Job timing · Camera movement"),
@@ -72,6 +80,6 @@ screen("shift", {
     };
     draw();
     const off = onShift(draw);
-    return { update: draw, leave() { controls.leave(); off(); view.leave(); } };
+    return { update: draw, leave() { film.firstElementChild?.nearby?.disconnect(); controls.leave(); off(); view.leave(); } };
   },
 });

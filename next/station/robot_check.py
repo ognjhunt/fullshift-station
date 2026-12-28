@@ -15,7 +15,7 @@ def count(profile):
 
 
 def reset(mem):
-    for key in ("robot_check", "robot_result", "robot_units", "robot_file", "robot_link", "robot_detail",
+    for key in ("robot_check", "robot_result", "robot_units", "robot_file", "robot_link", "robot_detail", "arm_sample_at",
                 "anvil_report", "anvil_clock", "maker_health", "sdk_connection"):
         mem.pop(key, None)
 

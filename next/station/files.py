@@ -1,5 +1,7 @@
 """Small safe file helpers. A power cut or a second program must never leave half a file behind."""
+import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -9,6 +11,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import NamedTuple
 
 PICTURES = {".jpg": b"\xff\xd8\xff", ".jpeg": b"\xff\xd8\xff", ".png": b"\x89PNG\r\n\x1a\n", ".webp": b"RIFF"}
 
@@ -85,19 +88,123 @@ def _never(text):
     raise ValueError(f"{text} is not JSON")        # Python reads and writes NaN and Infinity; a browser refuses the whole page's state for one of them
 
 
+_reader = threading.local()
+
+
 def load(text):
     """json.loads for a file that may come from anywhere: whatever is wrong with it is a ValueError."""
     try:
-        return json.loads(text, parse_int=_whole, parse_constant=_never)
+        if not isinstance(text, str):
+            return json.loads(text, parse_int=_whole, parse_constant=_never)
+        # A history scan reads many small records. Reuse the strict parser
+        # in this thread only, with the same bounds on numbers and nesting.
+        if not hasattr(_reader, "decode"):
+            _reader.decode = json.JSONDecoder(parse_int=_whole, parse_constant=_never).decode
+        return _reader.decode(text)
     except RecursionError:
         raise ValueError("nested too deeply") from None
 
 
-def read_json(path, otherwise=None):
-    """The value, or `otherwise` when the file is missing or damaged."""
+def _finite(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise OverflowError
+    return value
+
+
+_browser_json = json.JSONEncoder(allow_nan=False, ensure_ascii=False)
+
+
+def check_page(value):
+    """A value assembled in memory must survive both JSON and UTF-8 encoding."""
+    _browser_json.encode(value).encode("utf-8")
+
+
+def load_for_page(data):
+    """Check a saved run without serializing the entire history on first open."""
+    text = data.removeprefix(b"\xef\xbb\xbf").decode("utf-8")
+    # Strict UTF-8 rules out lone surrogates except in JSON escapes. Fall
+    # back to encoding for these and for unusually deep records. Counting
+    # opening brackets overestimates nesting, including brackets in strings.
+    if "\\ud" not in text and "\\uD" not in text and text.count("[") + text.count("{") < 128:
+        try:
+            if not hasattr(_reader, "page"):
+                _reader.page = json.JSONDecoder(parse_int=_whole, parse_float=_finite, parse_constant=_never).decode
+            return _reader.page(text)
+        except (OverflowError, RecursionError):
+            # A later duplicate key can replace a float that overflowed.
+            pass
+    value = load(text)
+    check_page(value)
+    return value
+
+
+class Revision(NamedTuple):
+    stamp: tuple
+    digest: bytes
+    settled: bool
+
+
+def metadata(info):
+    # On Windows a path can report creation time as ctime while the open
+    # handle reports the last metadata change. Use a consistent identity
+    # for the two lookups. A Windows timestamp never proves unchanged bytes.
+    changed = info.st_ctime_ns
+    if sys.platform == "win32":
+        changed = getattr(info, "st_birthtime_ns", changed)
+    return info.st_dev, info.st_ino, info.st_mtime_ns, changed, info.st_size
+
+
+def changed_bytes(path, previous=None, *, stamp=None):
+    """Return a new revision and the bytes to decode, or None for unchanged contents."""
+    if stamp is None:
+        stamp = metadata(os.stat(path))
+    if previous and previous.settled and previous.stamp == stamp:
+        return previous, None
+    with open(path, "rb", buffering=0) as file:
+        # The path may have been atomically replaced since the initial check.
+        # Cache the identity of the bytes we actually got. If the open file is
+        # already gone again, a transient view cannot qualify the new setup.
+        opened = metadata(os.fstat(file.fileno()))
+        revision, data = snapshot(file, opened)
+    if not opened[1] or opened[:2] != stamp[:2]:
+        # Some volumes lack file IDs. Check the actual bytes at the current
+        # path when the two identities cannot establish that they agree.
+        with open(path, "rb", buffering=0) as current:
+            if data != current.read(len(data) + 1):
+                raise OSError("The file changed while Station was reading it.")
+    return revision, None if previous and previous.digest == revision.digest else data
+
+
+def snapshot(file, stamp):
+    """Remember whether the clock had already moved on *before* reading these bytes."""
+    _, file_id, _, changed_ns, _ = stamp
+    # Even a nanosecond field can repeat within one kernel tick. Windows may
+    # report creation time, and some volumes have very coarse clocks.
+    settled = bool(os.name == "posix" and file_id and changed_ns % 1_000_000
+                   and changed_ns < time.time_ns() - 1_000_000_000)
+    if isinstance(file, int):
+        # The index already has a descriptor and a size. Always check
+        # for EOF, even if the first read returned the reported size.
+        data = os.read(file, min(65536, stamp[4] + 1))
+        if data and (rest := os.read(file, 4096)):
+            with open(file, "rb", buffering=0, closefd=False) as tail:
+                data = b"".join((data, rest, tail.read()))
+    else:
+        data = file.read()
+    return Revision(stamp, hashlib.sha256(data).digest(), settled), data
+
+
+def read_json(path, otherwise=None, *, require_read=False):
+    """Return the fallback for bad JSON. Writers can require a successful disk read before acting on that result."""
     try:
-        return load(Path(path).read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
+        with open(os.fspath(path), "rb") as file:
+            return load(file.read().decode("utf-8-sig"))
+    except OSError:
+        if require_read:
+            raise
+        return otherwise
+    except ValueError:
         return otherwise
 
 
@@ -117,21 +224,48 @@ def add_line(path, value):
         file.write(("\n" if cut_short else "") + data)
 
 
+def _backwards(file):
+    """Read complete lines from the end, even across UTF-8, CRLF or long-line boundaries."""
+    at, tail = file.seek(0, os.SEEK_END), []
+    while at:
+        size = min(8192, at)
+        at -= size
+        file.seek(at)
+        lines = re.split(br"[\r\n]", file.read(size))
+        if len(lines) > 1:
+            yield lines[-1] + b"".join(reversed(tail))
+            yield from reversed(lines[1:-1])
+            tail.clear()
+        tail.append(lines[0])
+    if tail:
+        yield b"".join(reversed(tail))
+
+
 def read_lines(path, last=None):
     """The objects of a .jsonl file, oldest first, skipping a damaged line."""
-    out = []
+    def records(lines):
+        for line in lines:
+            try:
+                value = load(line)
+            except ValueError:
+                continue
+            if isinstance(value, dict):
+                yield value
+
     try:
-        with Path(path).open(encoding="utf-8", errors="replace") as file:
-            for line in file:
-                try:
-                    value = load(line)
-                except ValueError:
-                    continue
-                if isinstance(value, dict):
+        if last and last > 0:
+            out = []
+            with Path(path).open("rb") as file:
+                for value in records(line.decode("utf-8", errors="replace") for line in _backwards(file)):
                     out.append(value)
+                    if len(out) == last:
+                        break
+            return out[::-1]
+        with Path(path).open(encoding="utf-8", errors="replace") as file:
+            out = list(records(file))
+        return out[-last:] if last else out
     except OSError:
         return []
-    return out[-last:] if last else out
 
 
 _threads = {}

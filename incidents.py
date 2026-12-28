@@ -12,8 +12,14 @@ None of them starts, stops or resets a robot. That stays with its own controls a
 """
 import copy
 import contextlib
+import os
 import re
+import stat
+import threading
+import time
+from collections import Counter
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 
 import common
@@ -83,33 +89,55 @@ def _mine(place):
     except FileExistsError:
         return False
     except OSError:                                          # a full disk. Then the watch keeps the record in memory
-        if not in_the_watch:
+        if not _watching[place.parent.absolute()]:
             raise
     return True
 
 
-in_the_watch = False                                         # the watch sets this for its own program, which is the one that calls people
+_guard = threading.RLock()
+_watching = Counter()                                        # only a watch still running here can retry and call people
 _unwritten = {}                                              # path: lines that the disk would not take
+
+
+@contextlib.contextmanager
+def watching(root):
+    """A standalone turn or a running watch, including the time between its turns."""
+    folder = (Path(root) / "incidents").absolute()
+    with _guard:
+        _watching[folder] += 1
+    try:
+        yield
+    finally:
+        with _guard:
+            _watching[folder] -= 1
+            if not _watching[folder]:
+                del _watching[folder]
 
 
 def _append(path, line):
     """Write one line. In the watch a line that the disk refuses is kept in memory, counts like any other, and is written as soon as
     there is room: a full disk must never be the reason that nobody hears of a fire. Any other program is told that it failed."""
-    if not in_the_watch:
-        common.append(path, line)
-        return
-    _unwritten.setdefault(path, []).append(line)
-    catch_up(path)
+    with _guard:
+        if not _watching[path.parent.parent.absolute()]:
+            if path in _unwritten:
+                catch_up(path)
+                if path in _unwritten:
+                    raise OSError("Earlier changes still cannot be saved.")
+            common.append(path, line)
+            return
+        _unwritten.setdefault(path, []).append(line)
+        catch_up(path)
 
 
 def catch_up(*paths):
     """Write what the disk would not take before. The watch does it at every turn. What it still will not take stays for the next."""
-    for path in paths or list(_unwritten):
-        with contextlib.suppress(OSError):
-            while _unwritten[path]:
-                common.append(path, _unwritten[path][0])
-                _unwritten[path].pop(0)
-            del _unwritten[path]
+    with _guard:
+        for path in paths or list(_unwritten):
+            with contextlib.suppress(OSError):
+                while _unwritten[path]:
+                    common.append(path, _unwritten[path][0])
+                    _unwritten[path].pop(0)
+                del _unwritten[path]
 
 
 def add(root, incident, event, now, who="station", by="Station", **fields):
@@ -320,40 +348,124 @@ def spells(one, end):
             (moment(one.get("since") or one["opened"]), moment(one["closed"]) if one["closed"] else end)]
 
 
-_known = {}                                                  # path: (size and time of the file, the incident as it stood)
-
-
 def load(root, incident):
-    return copy.deepcopy(_stands(root, incident))
-
-
-def _stands(root, incident):
-    """The incident as it is remembered here. Only to be read: whoever may change it gets a copy."""
     path = folder(root, incident) / "events.jsonl"
-    waiting = _unwritten.get(path, [])
+    return copy.deepcopy(_stands(str(path), incident, time.time_ns() - 1_000_000_000))
+
+
+def _timeline(path, name, version, raw):
+    """Fold each version once. Callers must copy before making any changes."""
+    written = stamp(datetime.fromtimestamp(version[0] / 1e9, timezone.utc)) if version[0] else None
+    events = common.line_records(raw) if raw is not None else common.lines(path)
+    return fold(name, events, written)
+
+
+# Bound both the number of remembered incidents and the size of their inputs.
+# Long exceptional logs must not displace the ordinary short records.
+_short = lru_cache(maxsize=12288)(_timeline)
+_long = lru_cache(maxsize=256)(_timeline)
+
+
+def _stands(path, name, settled, *, require_all=False):
+    if _unwritten:
+        with _guard:
+            waiting = _unwritten.get(Path(path))
+            if waiting:
+                # Never store a temporary failure or read across catch_up's handoff.
+                try:
+                    earlier = common.lines(path)
+                except OSError:
+                    # A newly opened alert is complete in memory. An update to an
+                    # older incident cannot stand in for its missing history.
+                    if require_all or waiting[0]["event"] != "opened":
+                        raise
+                    earlier = []
+                return fold(name, earlier + waiting)
     try:
-        stat = path.stat()
-        mark = (stat.st_size, stat.st_mtime_ns, len(waiting))
-    except OSError:
-        if not waiting:
-            return None
-        mark = (0, 0, len(waiting))
-    if _known.get(path, (None,))[0] != mark:
-        written = stamp(datetime.fromtimestamp(mark[1] / 1e9, timezone.utc)) if mark[1] else None
-        _known[path] = (mark, fold(incident, common.lines(path) + waiting, written))
-    return _known[path][1]
+        info = os.stat(path)
+    except FileNotFoundError:
+        if require_all and os.path.lexists(path):
+            raise
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError(f"Cannot read the incident record for {name}.")
+    # Creation time on Windows cannot distinguish edits. On a coarse volume
+    # or in the current clock tick, compare the actual lines as well.
+    version = info.st_mtime_ns, info.st_size, info.st_dev, info.st_ino, info.st_ctime_ns
+    if info.st_size > 32768:
+        return _timeline(path, name, version, None)
+    raw = None
+    if os.name != "posix" or not info.st_ino or info.st_ctime_ns >= settled or not info.st_ctime_ns % 1_000_000:
+        with open(path, "rb", buffering=0) as source:
+            raw = source.read()
+        if len(raw) != info.st_size:
+            return _timeline(path, name, version, raw)
+    read = _short if info.st_size <= 2048 else _long
+    return read(path, name, version, raw)
 
 
-def every(root, still_open=False):
-    """All incidents, newest first. A folder with no readable first line is skipped: there is nothing to say about it."""
-    return [copy.deepcopy(one) if still_open else dict(one) for one in _all(root) if not (still_open and one["step"] == CLOSED)]
+def every(root, still_open=False, *, require_all=False):
+    """Newest first. The alert loop must still see readable dangers if another incident is inaccessible."""
+    return [copy.deepcopy(one) if still_open else dict(one) for one in _all(root, require_all=require_all)
+            if not (still_open and one["step"] == CLOSED)]
 
 
-def _all(root):
+def check_open(root):
+    """Readiness needs a complete history. Keep showing any readable danger even if another file failed."""
+    try:
+        return every(root, still_open=True, require_all=True), None
+    except OSError as problem:
+        return every(root, still_open=True), f"The record of trouble cannot be read: {words(problem, 200)}"
+
+
+def _names(base, require_all):
+    try:
+        entries = os.scandir(base)
+    except FileNotFoundError:
+        if require_all and os.path.lexists(base):
+            raise
+        return
+    with entries as listing:
+        for entry in listing:
+            if not common.NAME.fullmatch(entry.name):
+                continue
+            try:
+                if entry.is_dir():
+                    yield entry.name
+                elif require_all and entry.is_symlink():
+                    entry.stat()  # A broken link is not an empty history.
+            except OSError:
+                if require_all:
+                    raise
+
+
+def _all(root, *, require_all=False):
     base = Path(root) / "incidents"
-    names = {path.name for path in base.iterdir() if common.NAME.fullmatch(path.name) and path.is_dir()} if base.is_dir() else set()
-    names |= {path.parent.name for path in _unwritten if path.parent.parent == base}
-    return sorted(filter(None, (_stands(root, name) for name in names)), key=lambda one: (one["opened"], one["id"]), reverse=True)
+    names = set()
+    try:
+        names.update(_names(base, require_all))
+    except OSError:
+        # The watch can still call for help from the lines it could not save.
+        if require_all:
+            raise
+    with _guard:
+        names |= {path.parent.name for path in _unwritten if path.parent.parent == base}
+    settled, items = time.time_ns() - 1_000_000_000, []
+    # Only plain incident names can appear between these fixed path components.
+    prefix, suffix = str(base) + os.sep, os.sep + "events.jsonl"
+    for name in names:
+        try:
+            one = _stands(prefix + name + suffix, name, settled, require_all=require_all)
+        except OSError:
+            # The alert loop still needs to see every readable danger. A count
+            # cannot safely leave out a possible hold, even on a temporary error.
+            if require_all:
+                raise
+            continue
+        if one:
+            items.append(one)
+    items.sort(key=lambda one: (one["opened"], one["id"]), reverse=True)
+    return items
 
 
 def join(root, child, parent, now, why="one cause"):
@@ -369,6 +481,15 @@ def join(root, child, parent, now, why="one cause"):
     add(root, child, "closed", now, why=f"part of {parent}: {why}")
 
 
+def has_hold(one):
+    """Whether this incident has any hold, including one inherited from a joined incident."""
+    return bool(one["earlier"] or _current_doubts(one))
+
+
+def _current_doubts(one):
+    return [] if (one["why"] or "").startswith("part of ") else _doubts(one)
+
+
 def held(root):
     """The stretches of time whose finished work cannot be trusted yet: [(from, until or None, incident)].
 
@@ -379,9 +500,9 @@ def held(root):
     Trouble that was shown to be over and came back holds twice: what was made in between is not in doubt.
     """
     out = []
-    for one in _all(root):
+    for one in _all(root, require_all=True):
         out += [(moment(first), moment(last), dict(one, title=title)) for first, last, title in one["earlier"]]
-        doubts = [] if (one["why"] or "").startswith("part of ") else _doubts(one)
+        doubts = _current_doubts(one)
         if doubts:
             first, title = min(doubts, key=lambda each: moment(each[0]))
             out.append((moment(first), moment(_until(one)) if one["closed"] else None, dict(one, title=title)))

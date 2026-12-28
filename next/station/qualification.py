@@ -1,9 +1,10 @@
 """Verification of an already proven workcell. No images or robot instructions from the office."""
 
+import copy
 import math
 import time
 
-from .files import read_json, write_json
+from .files import changed_bytes, load, read_json, write_json
 from .timing import digest
 
 VIEWS = "station-view-reference.json"
@@ -114,15 +115,18 @@ def reference(station, p):
         return {}
     try:
         path = station.home / VIEWS
-        sig = (g["recipe"], path.stat().st_mtime_ns, path.stat().st_size)
         cached = station.memory.get("reference_cache")
-        if cached and cached[0] == sig:
-            return cached[1]
-        pack = view_pack(p, read_json(path) or {})
-        if digest("views-1", pack) != profile["qualification"]["layout"]:
-            return {}
-        station.memory["reference_cache"] = (sig, pack)
-        return pack
+        if cached and cached[0] != g["recipe"]:
+            cached = None
+        revision, data = changed_bytes(path, cached and cached[1])
+        if data is None:
+            pack = cached[2]
+        else:
+            pack = view_pack(p, load(data.decode("utf-8-sig")) or {})
+            if digest("views-1", pack) != profile["qualification"]["layout"]:
+                return {}
+        station.memory["reference_cache"] = (g["recipe"], revision, pack)
+        return copy.deepcopy(pack)
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
         return {}
 

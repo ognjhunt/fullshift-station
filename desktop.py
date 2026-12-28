@@ -52,16 +52,36 @@ def describe(data, issues):
     return "\n".join(lines)
 
 
+def read_setup(config, result):
+    """Validate the whole folder without touching Tk or committing any settings."""
+    try:
+        data, _ = monitor.collect(config, datetime.now(timezone.utc))
+        result.put((data["sources"], None))
+    except (Exception, SystemExit) as exc:
+        result.put((None, str(exc) or type(exc).__name__))
+
+
+def request_pair(code, purpose, result):
+    """No window, preferences or new permission in the network thread."""
+    try:
+        result.put((fleet.pair(code, purpose=purpose), None))
+    except Exception as exc:
+        result.put((None, str(exc) or type(exc).__name__))
+
+
 class Monitor:
     def __init__(self, window):
         self.window = window
         self.messages = Queue()
         self.timer = None
+        self.headline_timer = None
+        self.busy = False
+        self.connecting = False
         self.running = False
         self.alert = None
         self.panel = None
         self.keeper = None                                   # the watch itself, beside this window
-        self.watching = None                                 # its window, when that is open
+        self.watching = None                                 # its one window for this watch
         self.camera = Queue()
         self.confirmed = None
         self.config = monitor.read(PREFS) if PREFS.exists() else {}
@@ -77,7 +97,6 @@ class Monitor:
             self.dashboard()
         else:
             self.form()
-        self.poll()
 
     def clear(self, title):
         for widget in self.frame.winfo_children():
@@ -96,6 +115,7 @@ class Monitor:
 
     def form(self):
         self.clear("Monitor this station")
+        self.status.set("")
         self.note("Choose one robot data folder per job. Connected Fleet members can see AI costs and usage from ai.csv or run.json.")
         self.folder = tk.StringVar(value=self.config.get("root", ""))
         self.job = tk.StringVar(value=self.config.get("job", "work"))
@@ -114,7 +134,8 @@ class Monitor:
         ttk.Checkbutton(self.frame, text="Resume when I sign in to this computer", variable=self.login).pack(anchor="w")
         self.note("No robot controls. Changing folder, job, role or hours stops sharing. Reconnect to share again.")
         self.actions([("Start monitoring", self.start), ("Setup help", self.help)] + ([("Back", self.dashboard)] if self.config else []))
-        ttk.Label(self.frame, textvariable=self.error, foreground="#a13220", wraplength=470).pack(anchor="w")
+        ttk.Label(self.frame, textvariable=self.status, anchor="w", wraplength=470).pack(fill="x")
+        ttk.Label(self.frame, textvariable=self.error, anchor="w", foreground="#a13220", wraplength=470).pack(fill="x")
 
     def help(self):
         webbrowser.open("https://github.com/ognjhunt/fullshift-station/blob/main/MONITOR.md")
@@ -138,27 +159,64 @@ class Monitor:
                 self.error.set("Choose a Fullshift setup file.")
 
     def start(self):
+        if self.busy or self.running:
+            return
+        if not self.folder.get():
+            self.error.set("Choose the robot's data folder first.")
+            return
+        cfg = dict(format="fullshift-setup-1", mode=self.mode.get(), job=self.job.get().strip(),
+                   hours=self.hours.get().strip(), root=self.folder.get(), login=self.login.get())
+        self.error.set("")
+        self.status.set("Checking the station folder…")
+        self.busy = True
+        result = Queue()
+        controls = [widget for row in [self.frame] + self.frame.winfo_children() for widget in row.winfo_children()
+                    if isinstance(widget, (ttk.Entry, ttk.Checkbutton, ttk.Radiobutton, ttk.Button))]
+        for widget in controls:
+            widget.state(["disabled"])
+
         try:
-            if not self.folder.get():
-                raise ValueError("Choose the robot's data folder first.")
-            cfg = dict(format="fullshift-setup-1", mode=self.mode.get(), job=self.job.get().strip(),
-                       hours=self.hours.get().strip(), root=self.folder.get(), login=self.login.get())
-            data, _ = monitor.collect(cfg, datetime.now(timezone.utc))
-            cfg["sources"] = data["sources"]
-            if self.config.get("who"):
-                cfg["who"] = self.config["who"]
-            if self.config.get("root") == cfg["root"] and self.config.get("stopped"):
-                cfg["stopped"] = self.config["stopped"]
-            for link in LINKS:
-                if link in self.config and all(cfg[k] == self.config[k] for k in ("root","mode","hours","job")):
-                    cfg[link] = self.config[link]
-            startup.install(cfg["login"], Path.home())
-            self.hours_of_the_watch(cfg)
-            monitor.write(PREFS, cfg)
-            self.config = cfg
-            self.dashboard()
+            threading.Thread(target=read_setup, args=(cfg, result), daemon=True).start()
+        except RuntimeError as exc:
+            result.put((None, str(exc)))
+        self.window.after(25, self.finish_setup, cfg, result, controls)
+
+    def finish_setup(self, cfg, result, controls):
+        try:
+            sources, error = result.get_nowait()
+        except Empty:
+            self.window.after(50, self.finish_setup, cfg, result, controls)
+            return
+        try:
+            if error:
+                raise ValueError(error)
+            cfg["sources"] = sources
+            self.save_setup(cfg)
         except Exception as exc:
+            self.busy = False
+            self.status.set("")
             self.error.set(str(exc))
+            for widget in controls:
+                if widget.winfo_exists():
+                    widget.state(["!disabled"])
+
+    def save_setup(self, cfg):
+        # Only the main thread may ask about hours or replace the current watch.
+        if self.config.get("who"):
+            cfg["who"] = self.config["who"]
+        if self.config.get("root") == cfg["root"] and self.config.get("stopped"):
+            cfg["stopped"] = self.config["stopped"]
+        for link in LINKS:
+            if link in self.config and all(cfg[k] == self.config[k] for k in ("root","mode","hours","job")):
+                cfg[link] = self.config[link]
+        startup.install(cfg["login"], Path.home())
+        self.hours_of_the_watch(cfg)
+        monitor.write(PREFS, cfg)
+        if self.keeper and self.keeper.root != Path(cfg["root"]):
+            self.stop_watch()
+        self.config = cfg
+        self.busy = False
+        self.dashboard()
 
     def hours_of_the_watch(self, cfg):
         """The watch keeps the same hours, unless somebody gave it others, with days or breaks. Then that person is asked."""
@@ -172,10 +230,12 @@ class Monitor:
             common.write(site, {**(common.read(site) or {}), "hours": cfg["hours"]})
 
     def dashboard(self):
+        self.exports, self.briefs, self.recent = {}, {}, {}  # local to this view, never written to settings
         self.confirmed = None
+        self.shown = None
         self.clear(self.config["job"] + "   /   Station")
         self.status.set("Reading station…")
-        ttk.Label(self.frame, textvariable=self.status, wraplength=470).pack(anchor="w", pady=6)
+        ttk.Label(self.frame, textvariable=self.status, anchor="w", wraplength=470).pack(fill="x", pady=6)
         bar = ttk.Frame(self.frame)
         bar.pack(fill="x", pady=(0, 6))
         ttk.Button(bar, text="Open the watch", command=self.show_watch).pack(side="right")
@@ -195,12 +255,15 @@ class Monitor:
         items = [(("Stop " if k in self.config else "Connect ") + label, lambda key=k: self.connect(key))
                  for k, label in (("fleet", "Fleet"), ("jobLink", "job")) if k == "fleet" or self.config["mode"] == "operator"]
         self.actions(items + [("Files", lambda: webbrowser.open(REPORT.parent.as_uri() + "/")), ("Settings", self.edit)])
-        ttk.Label(self.frame, textvariable=self.error, foreground="#a13220", wraplength=470).pack(anchor="w")
+        ttk.Label(self.frame, textvariable=self.error, anchor="w", foreground="#a13220", wraplength=470).pack(fill="x")
         if self.timer is not None:
             self.window.after_cancel(self.timer)
         self.running = True
         self.next_upload = 0
         self.refresh()
+        if self.headline_timer is not None:
+            self.window.after_cancel(self.headline_timer)
+        self.headline_timer = self.window.after_idle(self.look_at_watch)
 
     def pairing(self):
         """The app's own connection, or None for the one of ./fullshift connect in this folder. After somebody said stop here, only one
@@ -210,14 +273,14 @@ class Monitor:
 
     def show_watch(self):
         if self.watching:
-            self.watching.window.lift()
-            self.watching.refresh()
+            self.watching.show()
         else:
             self.watching = watch_panel.Panel(self)
 
     def stop_watch(self):
         if self.watching:
-            self.watching.close()
+            self.watching.window.destroy()
+            self.watching = None
         if self.keeper:
             self.keeper.end()
             self.keeper = None
@@ -228,6 +291,10 @@ class Monitor:
 
     def look_at_watch(self):
         """The headline here, and the open window with it. The bell rings once for each new thing that somebody has to see now."""
+        if not self.running:
+            self.headline_timer = None
+            return
+        self.headline_timer = self.window.after(2000, self.look_at_watch)
         try:
             line, bad = watch_panel.headline(self.config["root"], datetime.now(timezone.utc))
         except (OSError, ValueError) as exc:
@@ -237,7 +304,7 @@ class Monitor:
             self.window.bell()
             self.window.deiconify()
         self.last_trouble = line if bad else None
-        if self.watching:
+        if self.watching and not self.watching.closed:
             self.watching.refresh()
 
     def show_camera(self):
@@ -254,49 +321,95 @@ class Monitor:
             self.running = False                             # the watch itself goes on: a form left open must not end it
             self.form()
 
-    def can_change(self):
+    def can_change(self, stopping=False):
+        if self.connecting and not stopping:
+            self.error.set("Waiting for the connection. Try again shortly.")
+            return False
         if getattr(self, "busy", False):
             self.error.set("Finishing the last update. Try again shortly.")
             return False
         return True
 
     def connect(self, key):
-        if not self.can_change():
+        if not self.can_change(stopping=key in self.config):
             return
-        cfg = dict(self.config)
-        if key in cfg:
+        if key in self.config:
             if not messagebox.askyesno("Stop sending?", "Stop local uploads? Revoke the connection on the website too."):
                 return
-            if not self.can_change():
+            if not self.can_change(stopping=True):
                 return
+            cfg = dict(self.config)
             del cfg[key]
-            cfg.update({"stopped": time.time()} if key == "fleet" else {})
-        else:
-            prompt = ("Fleet · Share shift totals, checks, operations and AI costs, provider and model with this station's team. "
-                      "Get a code from Add station in your private Fleet." if key == "fleet" else
-                      "Job · Automatically submit completed, reconciled shifts starting this shift for site review. "
-                      "Use the code from the agreed job. Verify the job and shift before connecting.")
-            code = simpledialog.askstring("Connect", prompt + "\nNo photos or order IDs. Paste the code here.", show="*")
-            if not code or not self.can_change():
-                return
-            try:
-                token = fleet.pair(code, purpose="fleet" if key == "fleet" else "job")
-            except Exception as exc:
-                self.error.set(str(exc))
-                return
-            since = monitor.shift_day(datetime.now(timezone.utc), cfg["hours"])
-            cfg[key] = dict(monitor.setup(cfg), token=token, since=str(since), sent={})
             if key == "fleet":
-                cfg.pop("stopped", None)
-                # The same one question as ./fullshift connect. It covers the camera review and everything the watch finds.
-                cfg[key]["cameraAlerts"] = cfg[key]["watch"] = messagebox.askyesno(
-                    "Share trouble as well?",
-                    "Include trouble, camera state and check results?\n\n"
-                    "Your Fleet team then sees what kind of trouble is open, how urgent it is, since when and whether somebody has it, "
-                    "how many units wait because of it, which kind of camera is not fine, how checks went and where the time of a shift went. "
-                    "Members can choose email alerts.\n\n"
-                    "Never pictures, names, phone numbers, order IDs or anything somebody wrote. Choose No for ordinary reports only.")
-        monitor.write(PREFS, cfg)
+                cfg["stopped"] = time.time()
+            self.save_connection(cfg)
+            return
+        prompt = ("Fleet · Share shift totals, checks, operations and AI costs, provider and model with this station's team. "
+                  "Get a code from Add station in your private Fleet." if key == "fleet" else
+                  "Job · Automatically submit completed, reconciled shifts starting this shift for site review. "
+                  "Use the code from the agreed job. Verify the job and shift before connecting.")
+        code = simpledialog.askstring("Connect", prompt + "\nNo photos or order IDs. Paste the code here.", show="*")
+        if not code or not self.can_change():
+            return
+        previous = self.status.get()
+        self.connecting = True
+        self.status.set("Connecting to Fleet…" if key == "fleet" else "Connecting to the job…")
+        self.error.set("")
+        result = Queue()
+        try:
+            purpose = "fleet" if key == "fleet" else "job"
+            threading.Thread(target=request_pair, args=(code, purpose, result), daemon=True).start()
+        except RuntimeError as exc:
+            result.put((None, str(exc)))
+        self.pair_timer = self.window.after(10, self.finish_pair, key, previous, result, time.monotonic())
+
+    def finish_pair(self, key, previous, result, started):
+        try:
+            token, error = result.get_nowait()
+        except Empty:
+            # A quick local answer should be visible on the next frame. Back off
+            # for slower links. The worker makes exactly one network request.
+            delay = 10 if time.monotonic() - started < .5 else 50
+            self.pair_timer = self.window.after(delay, self.finish_pair, key, previous, result, started)
+            return
+        if self.status.get().startswith("Connecting"):
+            self.status.set(previous)
+        if error:
+            self.connecting = False
+            self.error.set(error)
+            return
+        pairing = dict(monitor.setup(self.config), token=token, sent={})
+        pairing["since"] = str(monitor.shift_day(datetime.now(timezone.utc), self.config["hours"]))
+        if key == "fleet":
+            # The same one question as ./fullshift connect. It covers the camera review and everything the watch finds.
+            pairing["cameraAlerts"] = pairing["watch"] = messagebox.askyesno(
+                "Share trouble as well?",
+                "Include trouble, camera state and check results?\n\n"
+                "Your Fleet team then sees what kind of trouble is open, how urgent it is, since when and whether somebody has it, "
+                "how many units wait because of it, which kind of camera is not fine, how checks went and where the time of a shift went. "
+                "Members can choose email alerts.\n\n"
+                "Never pictures, names, phone numbers, order IDs or anything somebody wrote. Choose No for ordinary reports only.")
+        self.apply_pair(key, pairing)
+
+    def apply_pair(self, key, pairing):
+        # The regular refresh and the watch can continue while pairing. Keep
+        # their changes, including sends that finished while the dialog was up.
+        if self.busy:
+            self.pair_timer = self.window.after(50, self.apply_pair, key, pairing)
+            return
+        self.connecting = False
+        cfg = dict(self.config)
+        cfg[key] = pairing
+        if key == "fleet":
+            cfg.pop("stopped", None)
+        self.save_connection(cfg)
+
+    def save_connection(self, cfg):
+        try:
+            monitor.write(PREFS, cfg)
+        except OSError as exc:
+            self.error.set(str(exc))
+            return
         self.config = cfg
         self.dashboard()
 
@@ -304,6 +417,7 @@ class Monitor:
         if self.running and not getattr(self, "busy", False):
             self.busy = True
             threading.Thread(target=self.check, daemon=True).start()
+            self.window.after(30, self.poll)
 
     def check(self):
         try:
@@ -317,7 +431,7 @@ class Monitor:
                 raise
             errors = []
             try:
-                data, review = monitor.collect(self.config, now)
+                data, review = monitor.collect(self.config, now, exports=self.exports, briefs=self.briefs, recent=self.recent)
                 confirmed = data.pop("_camera_count", None)
             except Exception:
                 monitor.upload_camera(self.config, self.config.get("fleet"), watch)
@@ -378,12 +492,14 @@ class Monitor:
             if data:
                 if self.panel:
                     self.panel.refresh()
-                top = self.body.yview()[0]
-                self.body.config(state="normal")
-                self.body.delete("1.0", "end")
-                self.body.insert("end", body)
-                self.body.yview_moveto(top)
-                self.body.config(state="disabled")
+                if body != self.shown:
+                    top = self.body.yview()[0]
+                    self.body.config(state="normal")
+                    self.body.delete("1.0", "end")
+                    self.body.insert("end", body)
+                    self.body.yview_moveto(top)
+                    self.body.config(state="disabled")
+                    self.shown = body
             alert = error or (data and data["state"] in ("fault", "calibration") and data["state"])
             if alert and alert != self.alert:
                 self.window.bell()
@@ -392,16 +508,36 @@ class Monitor:
             self.timer = self.window.after(15000, self.refresh)
         except Empty:
             pass
-        self.polls = getattr(self, "polls", -1) + 1
-        if self.running and self.polls % 8 == 0:
-            self.look_at_watch()
-        self.window.after(250, self.poll)
+        if self.busy or not self.camera.empty():
+            self.window.after(250, self.poll)
 
     def quit(self):
         if not (self.running or self.keeper) or messagebox.askyesno(
                 "Stop monitoring?", "Closing stops checks and reporting until next launch. Minimize instead to keep monitoring."):
+            if self.connecting:
+                self.window.after_cancel(self.pair_timer)
+                self.connecting = False
             self.stop_watch()
             self.window.destroy()
+
+
+def polling_tk(window):
+    # Without this flag some Python builds check an empty event queue
+    # every 20 ms, even when the next dashboard check is seconds away.
+    return not window.tk.getboolean(window.tk.call("info", "exists", "tcl_platform(threaded)"))
+
+
+def run_window(window):
+    import os
+    import signal
+    # Keep Python's interrupt handling for scripts, terminals and custom
+    # handlers. The windowed app uses Tk only on this thread and always
+    # destroys the root on exit. Tk can wait for input or a scheduled check.
+    if (getattr(sys, "frozen", False) and polling_tk(window) and not os.isatty(0)
+            and signal.getsignal(signal.SIGINT) is signal.default_int_handler):
+        window.wait_window()
+    else:
+        window.mainloop()
 
 
 def lock_instance():
@@ -440,4 +576,4 @@ if __name__ == "__main__":
     app = Monitor(window)
     if "--login" in sys.argv:
         window.iconify()
-    window.mainloop()
+    run_window(window)

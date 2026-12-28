@@ -1,12 +1,14 @@
 """Read-only shift monitor. Join finished runs, local checks and independent site receipts by ID."""
 import csv
+import hashlib
+import io
 import json
 import os
 import re
-import runpy
-import tempfile
-from collections import Counter, defaultdict
-from datetime import date, datetime, timedelta, timezone
+import stat
+import time
+from collections import Counter, defaultdict, namedtuple
+from datetime import date, datetime, time as time_of_day, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
@@ -25,9 +27,7 @@ def write(path, data):
     What begins with _ (snapshot) is for this program alone: V2 refuses a shift.json with keys it does not know."""
     data = {key: value for key, value in data.items() if not key.startswith("_")}
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with tempfile.NamedTemporaryFile("w", encoding="utf8", dir=path.parent, delete=False) as tmp:
-        json.dump(data, tmp, ensure_ascii=False)
-    os.replace(tmp.name, path)
+    common.replace_text(path, json.dumps(data, ensure_ascii=False))
 
 
 def read(path):
@@ -52,20 +52,26 @@ def bounds(day, hours):
 
 def shift_day(at, hours):
     local = at.astimezone()
-    return local.date() - timedelta(days=int(local.strftime("%H:%M") < hours[:5]))
+    # Compare the local wall clock, including both readings of a repeated hour.
+    day = local.date()
+    return day - timedelta(days=1) if local.time() < time_of_day.fromisoformat(hours[:5]) else day
 
 
-def rows(path, fields, optional=""):
-    with path.open(encoding="utf-8-sig", newline="") as stream:
-        reader = csv.DictReader(stream, strict=True)
-        names = reader.fieldnames or []
+def rows(path, fields, optional="", *, raw=None):
+    source = (path.open(encoding="utf-8-sig", newline="") if raw is None else
+              io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8-sig", newline=""))
+    with source as stream:
+        reader = csv.reader(stream, strict=True)
+        names = next(reader, [])
         if not set(fields.split()) <= set(names) <= set((fields + " " + optional).split()) or len(names) != len(set(names)):
             raise ValueError(f"{path.name} needs columns {fields.replace(' ', ', ')}"
                              + (f" and may have {optional.replace(' ', ', ')}." if optional else "."))
         for row in reader:
-            if None in row or None in row.values():
+            if not row:
+                continue
+            if len(row) != len(names):
                 raise ValueError(f"Check line {reader.line_num} of {path.name}.")
-            yield row
+            yield dict(zip(names, row))
 
 
 def identifier(key):
@@ -89,22 +95,70 @@ class SiteList(dict):
         super().__init__()
         self.orders, self.open, self.days, self.odd, self.whole = {}, set(), set(), [], True
 
+    def snapshot(self):
+        other = SiteList()
+        other.update(self)
+        other.orders, other.open, other.days = self.orders.copy(), self.open.copy(), self.days.copy()
+        other.whole, other.odd = self.whole, self.odd.copy()
+        return other
+
+
+def _csv_input(path, recent, parse):
+    """Check the exact bytes each time. Keep one parsed, bounded projection
+    per input in this open view, never raw CSV or a reconciled decision."""
+    prior = recent.pop(path.name, None) if recent is not None else None
+    info = path.stat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"{path.name} must be a CSV file.")
+    if recent is None or info.st_size > 2 * 1024 * 1024:
+        return parse(path, None)
+    with path.open("rb") as source:
+        raw = source.read(info.st_size + 1)
+    if len(raw) != info.st_size:
+        return parse(path, None)
+    identity = (path, hashlib.sha256(raw).digest(), os.environ.get("TZ"), time.tzname,
+                time.timezone, datetime.now().astimezone().tzinfo)
+    if prior and prior[0] == identity:
+        result = prior[1]
+    else:
+        result = parse(path, raw)
+    if len(result) <= 10000 and not (isinstance(result, SiteList) and (result.odd or len(result.orders) > 10000)):
+        recent[path.name] = identity, result
+        return result.snapshot() if isinstance(result, SiteList) else result.copy()
+    return result
+
+
+def _attempts(path, raw):
+    runs = {}
+    for row in rows(path, "attempt order ended", "started setup", raw=raw):
+        unique(runs, row["attempt"], (identifier(row["order"]), fleet.timestamp(row["ended"])))
+    return runs
+
 
 def site_list(root):
-    out, given, accepted = SiteList(), {}, defaultdict(set)
-    path = Path(root) / "orders.csv"
-    if not path.is_file():
+    return read_site_list(common.export_file(root, "orders.csv"))
+
+
+def read_site_list(path, recent=None):
+    if path is None:
+        if recent is not None:
+            recent.pop("orders.csv", None)
+        return SiteList()
+    try:
+        return _csv_input(path, recent, _orders)
+    except (OSError, ValueError, csv.Error) as problem:
+        out = SiteList()
+        out.whole, out.days, out.odd = False, {None}, [common.words(problem)]
         return out
+
+
+def _orders(path, raw):
+    out, given, accepted, conflicts = SiteList(), {}, {}, set()
 
     def odd(day, line, what):
         out.days.add(day)                                    # None: it may belong to any shift
         out.odd.append(f"line {line} {what}")
-    try:
-        lines = list(rows(path, "day order status attempt"))
-    except (OSError, ValueError, csv.Error) as problem:
-        out.whole, out.days, out.odd = False, {None}, [common.words(problem)]
-        return out
-    for line, row in enumerate(lines, 2):
+    for line, row in enumerate(rows(path, "day order status attempt", raw=raw), 2):
         order, status, key = row["order"].strip(), row["status"].strip().lower(), row["attempt"].strip()
         try:
             day = date.fromisoformat(row["day"].strip())
@@ -125,11 +179,11 @@ def site_list(root):
             out[key] = "unclear"
         if given.setdefault(order, (day, status, key)) != (day, status, key):
             odd(day, line, "has an order that is on another line too")
-        if status == "accepted":
-            accepted[order].add(key)
+        if status == "accepted" and accepted.setdefault(order, key) != key:
+            conflicts.update((accepted[order], key))
         given[order] = day, status, key
-    for order, keys in accepted.items():                     # one order earns one receipt
-        out.update({key: "unclear" for key in keys if len(keys) > 1})
+    # One order earns one receipt. Include *every* accepted attempt in a conflict.
+    out.update(dict.fromkeys(conflicts, "unclear"))
     for order, (day, status, key) in given.items():
         settled = status != "assigned" and out[key] == status
         out.orders[order] = day, status if settled else "assigned", key if settled else ""
@@ -235,22 +289,72 @@ def ai_lines(report):
     return lines
 
 
-def inputs(root, job):
+def _version(info):
+    # Windows ctime may be the creation date. A coarse timestamp is also
+    # insufficient to detect an in-place correction with preserved mtime.
+    if info.st_ino and info.st_ctime_ns % 1_000_000 and info.st_size <= 32768:
+        return info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns, info.st_mtime_ns
+
+
+def exported_runs(folder, saved=None):
+    """Open the named export. A long-lived monitor can reuse a verified small projection."""
+    fresh = {}
+    track = saved is not None and os.name == "posix"
+    settled = time.time_ns() - 1_000_000_000
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            if not entry.is_dir():
+                continue
+            path = os.path.join(entry.path, "run.json")
+            try:
+                if track and len(fresh) < 10000 and path in saved and saved[path][0] == _version(os.stat(path)):
+                    fresh[path] = saved[path]
+                    yield entry.name, fresh[path][1]
+                    continue
+                with open(path, encoding="utf-8-sig") as stream:
+                    info = os.fstat(stream.fileno()) if track and len(fresh) < 10000 else None
+                    run = common.parse(stream.read())
+            except FileNotFoundError:
+                if os.path.lexists(path):
+                    raise
+                continue  # A work folder can exist before it has an export.
+            if info and info.st_ctime_ns < settled and isinstance(run, dict) and "ai" not in run:
+                version = _version(info)
+                if version and run.get("state") in ("finished", "stopped"):
+                    # Keep no images, notes, credentials or raw provider output.
+                    fields = {k: run[k] for k in ("kind", "state", "run", "order", "ended") if k in run}
+                    if all(isinstance(v, str) and len(v) <= 200 for v in fields.values()):
+                        fresh[path] = version, fields
+            yield entry.name, run
+    if saved is not None:
+        saved.clear()
+        saved.update(fresh)
+
+
+Check = namedtuple("Check", "result cause why at answered decided")
+Joined = namedtuple("Joined", "key versions runs checks flags checked left")
+
+
+def inputs(root, job, *, exports=None, briefs=None, recent=None):
     """The selected folder must be dedicated to one cell and job. No imports from that folder."""
-    runs, checks, said, left = {}, {}, site_list(root), []
+    prior = recent.pop("last", None) if recent is not None else None
+    versions = None
+    orders = common.export_file(root, "orders.csv")
+    runs, checks, said, left = {}, {}, read_site_list(orders, recent), []
     sources, usage = [], {}
-    if (root / "attempts.csv").is_file():
+    attempts = common.export_file(root, "attempts.csv")
+    if attempts is not None:
         sources.append("attempts.csv")
-        for row in rows(root / "attempts.csv", "attempt order ended", "started setup"):
-            unique(runs, row["attempt"], (identifier(row["order"]), fleet.timestamp(row["ended"])))
+        runs = _csv_input(attempts, recent, _attempts)
+    elif recent is not None:
+        recent.pop("attempts.csv", None)
     if (root / "runs").is_dir():
         sources.append("runs")
-        for path in (root / "runs").glob("*/run.json"):
-            run = read(path)
+        for name, run in exported_runs(root / "runs", exports):
             if run.get("kind", "work") in ("rehearsal", "test") or run["state"] == "running":
                 continue
             if run.get("kind", "work") != "work" or run["state"] not in ("finished", "stopped"):
-                raise ValueError(f"Unknown run type in {path.parent.name}.")
+                raise ValueError(f"Unknown run type in {name}.")
             key = identifier(run["run"])
             unique(runs, key, (identifier(run.get("order", key)), fleet.timestamp(run["ended"])))
             if "ai" in run and usage is not None:
@@ -258,18 +362,29 @@ def inputs(root, job):
                     unique(usage, key, ai_record(run["ai"]))
                 except ValueError:
                     usage = None
-    if (root / "orders.csv").is_file():
+    if orders is not None:
         sources.append("orders.csv")
     flags = checked = None
     if (root / "records").is_dir():
         sources.append("records")
         # Run only our bundled reader, never code in the selected data folder.
-        module = runpy.run_path(str(Path(__file__).with_name("fullshift")), init_globals={"STATION_DATA_ROOT": root})
-        station = SimpleNamespace(**module)
-        saved, counted = station.everything()
-        look = station.latest_station()
+        station = common.reader(root)
+        # Only reuse the read-only join for a records-only folder in this view.
+        # Site receipts, other exports, holds, shift boundaries and camera checks
+        # are always read again. Keep neither original answers nor review notes.
+        if (recent is not None and sources == ["records"] and not station.SHARED and not (root / "ai.csv").is_file()
+                and not said and not said.orders and not said.odd and said.whole):
+            view_key = (root, job, os.environ.get("TZ"), time.tzname, time.timezone, datetime.now().astimezone().tzinfo)
+            if prior and prior.key == view_key and station.same_records(prior.versions):
+                recent["last"] = prior
+                return (prior.runs.copy(), said, prior.checks.copy(), prior.flags and prior.flags.copy(),
+                        prior.checked, sources, usage, prior.left.copy())
+            versions = {}
+        saved, counted = station.everything(with_days=False, briefs=briefs, versions=versions)
+        looks = station.all_stations(versions)
+        look = station.latest_station(looks)
         if look and (look.get("job") or {}).get("id") == job and common.dated(look["recorded_utc"]):
-            flags = {k: v == "done" for k, v in station.steps(look, camera=False, found=(saved, counted)).items()}
+            flags = {k: v == "done" for k, v in station.steps(look, camera=False, found=(saved, counted), looks=looks).items()}
             checked = common.dated(look["recorded_utc"]).isoformat(timespec="milliseconds")      # nothing but a time ever goes out as one
         if station.damaged():
             raise ValueError(station.left_out())
@@ -280,9 +395,8 @@ def inputs(root, job):
         for one in mine:                                     # the robot's own list holds rehearsals too, and does not call them so
             if one["attempt"] not in worked and one["attempt"] in runs:
                 left.append(runs.pop(one["attempt"])[1])
-        for item in saved:
-            if (item["id"] not in counted or station.kind_of(item) != "work"
-                    or (item.get("job") or {}).get("id") != job):
+        for item in mine:
+            if station.kind_of(item) != "work":
                 continue
             key = identifier(item["attempt"])
             try:
@@ -297,11 +411,10 @@ def inputs(root, job):
             category = (item.get("facts") or {}).get("failure_category")
             # Never the robot's work unless a person or the site says so. Where the site's list names it, that is compared like any other.
             helped = fleet.by_person(item) and key not in named
-            checks[key] = SimpleNamespace(result="cannot tell" if helped else station.outcome(item),
-                                          cause=category if category in fleet.CAUSES else "unknown",
-                                          why="A person finished it. The site decides whether it counts" if helped else "Check the attempt", at=at,
-                                          answered=common.dated(station.rests_on(item)),
-                                          decided=bool(item.get("decision")))
+            checks[key] = Check(result="cannot tell" if helped else station.outcome(item),
+                                cause=category if category in fleet.CAUSES else "unknown",
+                                why="A person finished it. The site decides whether it counts" if helped else "Check the attempt",
+                                at=at, answered=common.dated(station.rests_on(item)), decided=bool(item.get("decision")))
     if not any(x in sources for x in ("attempts.csv", "runs", "records")):
         raise ValueError("Choose the folder containing runs, attempts.csv or Station records.")
     if (root / "ai.csv").is_file() and usage is not None:
@@ -316,6 +429,8 @@ def inputs(root, job):
     for order, (_, _, key) in said.orders.items():           # nobody here wrote down which order it was, and the site did
         if key in runs and runs[key][0] == key:
             runs[key] = order, runs[key][1]
+    if versions is not None and len(versions) <= 10000 and None not in versions.values() and sources == ["records"]:
+        recent["last"] = Joined(view_key, versions, runs.copy(), checks.copy(), flags and flags.copy(), checked, left.copy())
     return runs, said, checks, flags, checked, sources, usage, left
 
 
@@ -422,7 +537,7 @@ def holds(root, runs, said, checks):
     return out
 
 
-def snapshot(root, config, now):
+def snapshot(root, config, now, *, exports=None, briefs=None, recent=None):
     """The current shift, the finished ones, and what a person has to look at in each.
 
     Keys that begin with _ stay in this program: "_camera_count", "_watch" with what the watch knows of each shift, and
@@ -431,7 +546,7 @@ def snapshot(root, config, now):
     settings = setup(config)
     hours, job = settings["hours"], settings["job"]
     watch = camera_watch.scan(root, job, now)
-    runs, said, checks, flags, checked, sources, usage, left = inputs(root, job)
+    runs, said, checks, flags, checked, sources, usage, left = inputs(root, job, exports=exports, briefs=briefs, recent=recent)
     if watch:
         sources.append("camera watch")
         if flags and camera_watch.unavailable(watch):
@@ -534,8 +649,8 @@ def partly(seen):
             f"down {common.spoken(seen['seconds'])}, assists {seen['intervention']}, help {common.spoken(seen['human_s'])}")
 
 
-def collect(config, now):
-    data, issues = snapshot(Path(config["root"]), config, now)
+def collect(config, now, *, exports=None, briefs=None, recent=None):
+    data, issues = snapshot(Path(config["root"]), config, now, exports=exports, briefs=briefs, recent=recent)
     missing = set(config.get("sources", [])) - set(data["sources"]) - {"ai.csv"}
     if missing:
         raise ValueError("Restore the missing export: " + ", ".join(sorted(missing)))

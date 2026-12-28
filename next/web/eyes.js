@@ -61,7 +61,7 @@ function element(stream) {
 
 /** Keep a video going. Browsers pause one that changes its place in the page, or that they think nobody looks at. */
 function goOn(el, cam) {
-  el.addEventListener("pause", () => setTimeout(() => { if (cam && !cam.stopped && el.isConnected && el.paused) el.play().catch(() => {}); }, 0));
+  el.addEventListener("pause", () => setTimeout(() => { if (cam && !cam.stopped && el.srcObject && el.isConnected && el.paused) el.play().catch(() => {}); }, 0));
 }
 
 /** The video that this page reads a camera from, in place of the one before. It has to be in the page to be told about new frames, so it sits unseen in the
@@ -162,7 +162,12 @@ function nextFrame(cam, after, deadline, use) {
   return new Promise(done => {
     let over = false, handle = 0, timer = 0, seen = counted(cam), quiet = began, before = began, picture = null;
     const detach = () => { over = true; clearTimeout(timer); if (handle) v.cancelVideoFrameCallback(handle); };
-    const finish = found => { detach(); if (found) use(); done(found); };
+    const finish = found => {
+      detach();
+      try { if (found) use(); }
+      catch { found = null; }       // A frame can disappear between the callback and drawImage.
+      done(found);
+    };
     const current = () => {
       if (over) return false;
       if (cam.stopped || cam.track.readyState !== "live" || now() >= deadline) { finish(null); return false; }
@@ -196,15 +201,26 @@ function nextFrame(cam, after, deadline, use) {
   });
 }
 
+// A synchronous scratch surface. getImageData gives each caller its own snapshot.
+let patches;
 function windows(v) {
-  const pad = document.createElement("canvas"), w = v.videoWidth, h = v.videoHeight;
-  pad.width = 3 * PATCH; pad.height = PATCH; const g = pad.getContext("2d", { willReadFrequently: true });
+  if (!patches) {
+    const pad = document.createElement("canvas");
+    pad.width = 3 * PATCH; pad.height = PATCH;
+    patches = pad.getContext("2d", { willReadFrequently: true });
+  }
+  const g = patches, w = v.videoWidth, h = v.videoHeight;
+  g.clearRect(0, 0, 3 * PATCH, PATCH);
   [[w / 2, h / 2], [w / 5, h / 5], [w * 4 / 5, h * 4 / 5]].forEach(([x, y], i) => g.drawImage(v, Math.round(x - PATCH / 2), Math.round(y - PATCH / 2), PATCH, PATCH, i * PATCH, 0, PATCH, PATCH));
   return g.getImageData(0, 0, 3 * PATCH, PATCH).data;
 }
-function whole(v) {
-  const c = document.createElement("canvas"); c.width = v.videoWidth; c.height = v.videoHeight;
-  const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(v, 0, 0);
+/** Compare every pixel when the smaller windows match. One scratch canvas per camera check. */
+export function frameSum(v, c) {
+  const used = c.width === v.videoWidth && c.height === v.videoHeight;
+  if (!used) { c.width = v.videoWidth; c.height = v.videoHeight; }
+  const g = c.getContext("2d", { willReadFrequently: true });
+  if (used) g.clearRect(0, 0, c.width, c.height);
+  g.drawImage(v, 0, 0);
   const all = new Uint32Array(g.getImageData(0, 0, c.width, c.height).data.buffer); let sum = 0;
   for (let i = 0; i < all.length; i += 1) sum = (Math.imul(sum, 31) + all[i]) | 0;
   return sum;
@@ -215,6 +231,7 @@ const empty = print => !print.some((value, i) => i % 4 === 3 && value);
 
 /** Every two seconds: is each camera still sending, does its picture still change, and is there any light. */
 function watch() {
+  let canvas;
   for (const cam of cams.values()) {
     if (cam.stopped || cam.state === "lost" || opening.has(cam.key)) continue;
     const n = frames(cam), t = now(), was = cam.seen;
@@ -238,7 +255,9 @@ function watch() {
     for (let i = 1; i < print.length; i += 4) { if (print[i] < lo) lo = print[i]; if (print[i] > hi) hi = print[i]; }
     // New frames, but the same pixels to the last one. A camera that has shown its noise for twenty seconds on end and then shows
     // none is stuck. One that has been this still before and moved again by itself is just a clean camera, and is never accused again.
-    const alike = was.print && same(print, was.print), sum = alike ? whole(cam.video) : null, still = alike && (was.sum === null || was.sum === sum);
+    const alike = was.print && same(print, was.print);
+    if (alike && !canvas) canvas = document.createElement("canvas");
+    const sum = alike ? frameSum(cam.video, canvas) : null, still = alike && (was.sum === null || was.sum === sum);
     if (still) cam.streak = 0;
     else { cam.streak = (cam.streak || 0) + 1; if (cam.streak >= 10) cam.noisy = true; if (t - was.changed > 6000) cam.clean = true; }
     cam.seen = { n, t, changed: still ? was.changed : t, print, sum };
@@ -314,8 +333,10 @@ export const eyes = {
       if (hidden() && !asked) {
         let no = null; asked = true;
         try { out[role] = await this.open(role, { device: part.source.device, role }); } catch (error) { no = error; }
+        if (since !== era) break;
         if (!strict && no && no.code === "gone") { try { await this.ask(); no = null; } catch (error) { no = error; } }
         list = await this.list();
+        if (since !== era) break;
         if (strict && !no && (out[role]?.device !== part.source.device || PERSONAL.test(out[role]?.label || ""))) {
           this.close(role);
           no = Object.assign(new Error("Check the assigned work camera."), { told: true, code: "gone" });
@@ -331,6 +352,7 @@ export const eyes = {
       } catch (error) { out[role] = error; }
     }
     for (const [role, one] of Object.entries(out)) if (one.code === "silent" && since === era) try { out[role] = await this.open(role, { device: meant(list, own.get(role), role, strict).id, role }); } catch (error) { out[role] = error; }      // the others are on: once more
+    if (since !== era) return {};
     for (const [key, cam] of [...cams]) if (!cam.role && !before.has(key)) { stop(cam); cams.delete(key); }                // opened by the browser's question only
     for (const [role, one] of Object.entries(out)) if (one.code === "off") delete out[role];
     tell("change");
@@ -341,11 +363,20 @@ export const eyes = {
   async reopen(key) {
     if (turning) { await turning.catch(() => {}); if (this.has(key)) return cams.get(key); }              // a plug event while they are being turned on: this one has its turn already
     const cam = cams.get(key), mine = cam || own.get(key); if (!mine || opening.has(key)) return cam;
+    // Enumeration and device release may take seconds. Do not reopen the
+    // old device after the key was removed, reassigned or moved to a new station.
+    const since = era, current = () => since === era && (cams.get(key) || own.get(key)) === mine;
     opening.add(key);
     try {
-      const { id } = meant(await this.list(), mine, key, assignedOnly);
+      const list = await this.list();
+      if (!current()) throw turnedOff();
+      const { id } = meant(list, mine, key, assignedOnly);
       if (cam && cam.track.readyState === "live") { cam.track.stop(); await wait(400); }                    // one that hangs starts afresh only when nobody holds it any more
-      const fresh = await openDevice(id); if (cam) stop(cam); keep(key, Object.assign(fresh, { role: cam ? cam.role : key }));
+      if (!current()) throw turnedOff();
+      const fresh = await openDevice(id);
+      if (!current()) { stop(fresh); throw turnedOff(); }
+      if (cam) stop(cam);
+      keep(key, Object.assign(fresh, { role: cam ? cam.role : key }));
       tell("state", key, "on", fresh);
       return fresh;
     } catch (error) { throw explain(error); } finally { opening.delete(key); }
@@ -359,6 +390,10 @@ export const eyes = {
     for (const [cam, role] of found) { const old = cams.get(role); if (old) stop(old); cam.role = role === cam.device ? undefined : role; keep(role, cam); }
   },
 
+  keepRoles(roles) {
+    // Even a camera missing at startup can be waiting for a plug event.
+    for (const role of new Set([...own.keys(), ...this.roles()])) if (!roles.includes(role)) this.close(role);
+  },
   close(key) { own.delete(key); const cam = cams.get(key); if (cam) { stop(cam); cams.delete(key); tell("change"); } },
   async closeAll() {
     era++; assignedOnly = false; own.clear();
@@ -381,19 +416,41 @@ export const eyes = {
   /** Something to show: a new video element playing this camera. */
   video(key) { const cam = cams.get(key), el = element(cam ? cam.stream : null); el.setAttribute("aria-hidden", "true"); goOn(el, cam); el.play().catch(() => {}); return el; },
 
-  /** One honest picture: {ok, blob, width, height, at: [earliest, latest] in ms since 1970, camera} or {ok: false, say}. */
-  async still(key, { settle = 200, limit = document.hidden ? 12000 : 5000, quality = 0.9, wide = Infinity } = {}) {
+  /** A retired preview must not keep playing. The hidden camera reader and tracks stay on. */
+  releasePreviews(container) {
+    for (const video of container.querySelectorAll("video")) {
+      video.pause();
+      video.srcObject = null;
+    }
+  },
+
+  /** One picture with its capture interval, or {ok: false, say}. Only a view check can request just the canvas. */
+  async still(key, { settle = 200, limit = document.hidden ? 12000 : 5000, quality = 0.9, wide = Infinity, pixels = true, inspectOnly = false, onFrame } = {}) {
     const cam = cams.get(key); if (!cam) return { ok: false, camera: key, say: "This camera is not on." };
     if (cam.track.readyState !== "live") { set(cam, "lost"); return { ok: false, camera: key, say: "This camera was unplugged." }; }
-    const asked = now(), canvas = document.createElement("canvas");
+    const asked = now();
+    let canvas;
     const frame = await nextFrame(cam, asked + settle, asked + limit, () => {
-      const v = cam.video, share = Math.min(1, wide / v.videoWidth); canvas.width = Math.round(v.videoWidth * share); canvas.height = Math.round(v.videoHeight * share);
-      canvas.getContext("2d").drawImage(v, 0, 0, canvas.width, canvas.height);
+      const v = cam.video, share = Math.min(1, wide / v.videoWidth);
+      const w = Math.round(v.videoWidth * share), h = Math.round(v.videoHeight * share);
+      if (!w || !h) throw new Error("No picture");
+      // Only JPEG-only callers can borrow the encoder. It is unavailable until toBlob finishes.
+      canvas = (!pixels && cam.encoder) || document.createElement("canvas");
+      if (!pixels) cam.encoder = null;
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      const g = canvas.getContext("2d");
+      g.clearRect(0, 0, w, h);
+      g.drawImage(v, 0, 0, w, h);
+      onFrame?.(key);
     });
     if (!frame) return { ok: false, camera: key, say: "This camera has stopped sending pictures. Unplug it and plug it in again." };
+    if (inspectOnly && pixels) return { ok: true, camera: key, canvas, at: [epoch(frame.lo), epoch(frame.hi)] };
     const blob = await new Promise(done => canvas.toBlob(done, "image/jpeg", quality));
     if (!blob) return { ok: false, camera: key, say: "The browser could not save this picture." };
-    return { ok: true, camera: key, blob, canvas, width: canvas.width, height: canvas.height, at: [epoch(frame.lo), epoch(frame.hi)], state: cam.state };
+    const shot = { ok: true, camera: key, blob, width: canvas.width, height: canvas.height, at: [epoch(frame.lo), epoch(frame.hi)], state: cam.state };
+    if (pixels) shot.canvas = canvas;
+    else if (!cam.stopped && !cam.encoder) cam.encoder = canvas;
+    return shot;
   },
 
   /** All of them at once. Separate cameras are never exactly in step; `spread` says by how much, in ms. */

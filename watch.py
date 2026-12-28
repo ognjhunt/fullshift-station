@@ -19,8 +19,8 @@ import json
 import os
 import queue
 import re
-import runpy
 import shutil
+import stat
 import sys
 import threading
 import time
@@ -60,10 +60,10 @@ KEPT = timedelta(days=2)     # from its beginning on, a shift can be counted aga
 
 def real(root, pairing=lambda: None):
     """Everything the watch reaches outside its own folder. `pairing` gives the website connection that the desktop app keeps, if any."""
-    later = Later()
+    later, exports = Later(), {}
     return SimpleNamespace(
         beside=True, cameras=lambda: cameras.load(root), look=cameras.look, poll=sources.poll, signals=sources.signals, attempts=sources.attempts,
-        records=lambda since_: records(root, since_), receipts=lambda: receipts(root), review=lambda: review(root), online=lambda: online(root), free=lambda: shutil.disk_usage(root),
+        records=lambda since_: records(root, since_), receipts=lambda: receipts(root, exports), review=lambda: review(root), online=lambda: online(root), free=lambda: shutil.disk_usage(root),
         later=later.start, done=later.done, ask=oncall.look_into, health=oncall.health, tell=people.tell, answers=people.answers, alive=people.alive,
         ready=ready, stills=judging.stills, judge=oncall.judge, save=save, page=page, share=lambda root, now, found: share.send_watch(root, now, pairing(), found))
 
@@ -98,7 +98,7 @@ class Later:
 
 def older(root):
     """The older half of Station: jobs, setups, answers and the count."""
-    return SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("fullshift")), init_globals={"STATION_DATA_ROOT": Path(root)}))
+    return common.reader(root)
 
 
 def ready(root):
@@ -125,7 +125,7 @@ def page(root):
 def records(root, since_):
     """The answers that stand, from the station's own records: [{"attempt","result","ended","answered","by_person","person","kind"}]."""
     station = older(root)
-    saved, counted = station.everything(f"{since_:%Y%m%dT%H%M%SZ}")
+    saved, counted = station.everything(f"{since_:%Y%m%dT%H%M%SZ}", with_days=False)
     out = []
     for one in saved:
         ended = station.instant(one)
@@ -139,12 +139,15 @@ def records(root, since_):
     return out
 
 
-def receipts(root):
+def receipts(root, recent=None):
     """What the site itself says about each attempt (monitor.site_list). Empty when there is no such file."""
-    if not (Path(root) / "orders.csv").is_file():
+    path = common.export_file(root, "orders.csv")
+    if path is None:
+        if recent is not None:
+            recent.pop("orders.csv", None)
         return {}
     import monitor
-    return monitor.site_list(root)
+    return monitor.read_site_list(path, recent)
 
 
 def review(root):
@@ -181,7 +184,11 @@ def online(root):
 
 def tick(root, now, io, memory):
     """One turn. `memory` is a dict that is saved between turns. Returns what the page and the desktop app show (watch/now.json)."""
-    root, incidents.in_the_watch = Path(root), True
+    with incidents.watching(root):
+        return _tick(Path(root), now, io, memory)
+
+
+def _tick(root, now, io, memory):
     incidents.catch_up()
     last = memory.get("last")
     back = _set_back(memory, now)
@@ -333,10 +340,37 @@ def long_ago(at, now):
     return 1e9 if gone is None or gone < 0 else gone
 
 
+def order_revision(root, kept):
+    """Restoring an export can preserve both length and modified time. Only
+    regenerate the report for a different list or a change in readability."""
+    previous = kept.pop("orders", None)
+    path = common.export_file(root, "orders.csv")
+    if path is None:
+        return None
+    try:
+        info = path.stat()
+        if not stat.S_ISREG(info.st_mode):
+            return "unreadable"
+        version = common.settled_version(info)
+        if version and isinstance(previous, dict) and previous.get("version") == version and previous.get("digest"):
+            kept["orders"] = previous
+            return previous["digest"]
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(256 * 1024), b""):
+                digest.update(block)
+    except OSError:
+        return "unreadable"
+    result = digest.hexdigest()
+    if version:
+        kept["orders"] = dict(version=version, digest=result)
+    return result
+
+
 def keep_page(root, io, memory):
     """Make the page again when the watch saved an answer, when other work is held than before, and when the site's list is a new one."""
-    kept, list_ = memory.setdefault("page", {}), root / "orders.csv"
-    rests = [(first, until, one["id"]) for first, until, one in incidents.held(root)], list_.stat().st_mtime_ns if list_.is_file() else None
+    kept = memory.setdefault("page", {})
+    rests = [(first, until, one["id"]) for first, until, one in incidents.held(root)], order_revision(root, kept)
     rests = hashlib.sha256(repr(rests).encode()).hexdigest()[:16]
     if kept.get("rests on") != rests:
         kept.update({"owed": True, "rests on": rests})
@@ -813,7 +847,7 @@ def remembered(root):
 def run(root, every=10, turns=None, say=print, io=None, stop=None):
     """Keep the watch until it is stopped. A turn that fails is written down, and the next one comes all the same."""
     root = Path(root)
-    with only_one(root):
+    with only_one(root), incidents.watching(root):
         io, memory, failed = io or real(root), remembered(root), 0
         while turns is None or turns > 0:
             began = time.monotonic()

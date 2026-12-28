@@ -77,6 +77,12 @@ class Actions(unittest.TestCase):
                 self.refused("name|person", "false_alarm", by=nobody, why="fine")
                 self.refused("name|person", "answer", word="mine", by=nobody)
 
+    def test_a_named_incident_needs_no_scan_of_other_folders(self):
+        name = incidents.open_incident(self.root, "jam", self.now, "Two cups stuck")
+        with mock.patch.object(incidents, "_all", side_effect=AssertionError("unrelated incidents read")):
+            self.assertIn("Two cups stuck", self.do("trouble", incident=name))
+        self.refused(name, "trouble", incident="missing")
+
     def test_trouble_from_the_first_word_to_the_end(self):
         said = self.do("report", kind="jam", seen="Two cups stuck in the feeder", by="Ana")
         self.assertIn("THE WATCH IS NOT RUNNING", said)

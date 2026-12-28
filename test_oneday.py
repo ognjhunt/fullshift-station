@@ -831,6 +831,21 @@ class Work(Cell):
 
 
 class Danger(Cell):
+    def test_an_unreadable_incident_cannot_clear_handover_or_hide_another_danger(self):
+        self.station(settled_by=["scale"])
+        self.begin()
+        self.until("drills")
+        self.answered()
+        self.watch()
+        self.assertEqual(self.plan()["now"]["id"], "handover")
+        (self.root / "incidents" / "earlier" / "events.jsonl").mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, "record of trouble cannot be read"):
+            oneday.tick_off(self.root, self.now, "handover", WHO, NOTES["handover"])
+        incidents.open_incident(self.root, "smoke_or_fire", self.now, "Smoke.", by=WHO, who="person")
+        plan = self.plan()
+        self.assertTrue(plan["danger"])
+        self.assertIn("emergency number", oneday.says(plan))
+
     def test_with_danger_open_there_is_no_next_step_and_no_handover(self):
         self.station(settled_by=["scale"])
         self.begin()

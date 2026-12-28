@@ -204,12 +204,24 @@ class WhenItDoesNotAnswer(Station):
     @unittest.skipIf(os.name == "nt", "process groups are ended another way there")
     def test_what_it_started_itself_is_ended_with_it(self):
         line = ["/bin/sh", "-c", '(while :; do echo x >> "$0/alive"; sleep 0.05; done) & wait']
+        alive = self.root / "alive"
+
+        def started(*args, **kwargs):
+            # Exercise termination of a running descendant even on a slow
+            # first shell launch. Keep the actual timeout and cleanup intact.
+            process = subprocess.Popen(*args, **kwargs)
+            until = time.monotonic() + 5
+            while not alive.exists() and process.poll() is None and time.monotonic() < until:
+                time.sleep(0.01)
+            return process
+
         with mock.patch.dict(os.environ, FULLSHIFT_AGENT=json.dumps(line)):
-            self.refused("was ended", subprocess.Popen, {"agent": "other", "minutes": 0.4 / 60})
-        written = (self.root / "alive").stat().st_size
+            self.refused("was ended", started, {"agent": "other", "minutes": 0.4 / 60})
+        self.assertTrue(alive.exists(), "the background writer did not start")
+        written = alive.stat().st_size
         time.sleep(0.2)
         self.assertGreater(written, 0)
-        self.assertEqual((self.root / "alive").stat().st_size, written, "a program that the agent had started goes on")
+        self.assertEqual(alive.stat().st_size, written, "a program that the agent had started goes on")
 
     def test_any_other_program_is_given_the_folder_and_prints_the_form(self):
         code = "import json, pathlib, sys; print('ok', json.dumps({'question': pathlib.Path(sys.argv[1], 'question.md').read_text()}))"

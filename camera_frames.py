@@ -32,6 +32,7 @@ def export(meta, frames, inbox):
     """Join a trusted provider's timestamped metadata and corresponding saved images."""
     import cv2
     import copy
+    import contextlib
     import os
     import tempfile
     import uuid
@@ -44,9 +45,16 @@ def export(meta, frames, inbox):
                 raise ValueError("Missing saved image")
             item.update(measure(cv2.imread(str(frames[name]))))
     dest = inbox / (uuid.uuid4().hex + ".json")
-    with tempfile.NamedTemporaryFile("w", dir=inbox, delete=False, encoding="utf8") as f:
-        json.dump(data, f, allow_nan=False)
-    os.replace(f.name, dest)
+    text = json.dumps(data, allow_nan=False)
+    f = tempfile.NamedTemporaryFile("w", dir=inbox, delete=False, encoding="utf8")
+    try:
+        with f:
+            f.write(text)
+        os.replace(f.name, dest)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(f.name)
+        raise
     return dest
 
 

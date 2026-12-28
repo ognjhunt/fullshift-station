@@ -1,0 +1,5 @@
+# Optional isolated Python 3.12 benchmark environment. Station does not depend on these.
+pillow==13.0.0
+playwright==1.57.0
+psutil==7.2.2
+pyinstaller==6.16.0

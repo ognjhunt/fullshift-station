@@ -122,6 +122,17 @@ class Rounds(Folder):
             with self.subTest(robot):
                 self.assertEqual(self.round({}, robot, there)[("robot", None)], answer)
 
+    def test_inaccessible_trouble_cannot_pass_the_check_or_publish_a_clean_sheet(self):
+        now = at(22, 23)
+        (self.root / "incidents" / "earlier" / "events.jsonl").mkdir(parents=True)
+        items = rounds.before_shift(self.root, {"looks": {}, "robot": {}}, now, [], False, (rounds.PASSED, "ok"))
+        old = next(item for item in items if item["item"] == "old trouble")
+        self.assertNotEqual(old["answer"], rounds.PASSED)
+        self.assertIn("cannot be read", old["says"])
+        with self.assertRaises(OSError):
+            rounds.sheet(self.root, rounds.shift_at(NIGHTS, now), now, {}, [], [])
+        self.assertFalse(list(self.root.glob("shifts/*/sheet-*.json")))
+
     def test_before_the_shift_old_trouble_and_somebody_to_call_are_looked_at_too(self):
         incidents.open_incident(self.root, "jam", at(22, 20), "A box is stuck.")
         nobody = (rounds.FAILED, "Nobody has answered a test alert.")
