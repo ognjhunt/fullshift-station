@@ -366,16 +366,26 @@ _short = lru_cache(maxsize=12288)(_timeline)
 _long = lru_cache(maxsize=256)(_timeline)
 
 
-def _stands(path, name, settled):
+def _stands(path, name, settled, *, require_all=False):
     if _unwritten:
         with _guard:
             waiting = _unwritten.get(Path(path))
             if waiting:
                 # Never store a temporary failure or read across catch_up's handoff.
-                return fold(name, common.lines(path) + waiting)
+                try:
+                    earlier = common.lines(path)
+                except OSError:
+                    # A newly opened alert is complete in memory. An update to an
+                    # older incident cannot stand in for its missing history.
+                    if require_all or waiting[0]["event"] != "opened":
+                        raise
+                    earlier = []
+                return fold(name, earlier + waiting)
     try:
         info = os.stat(path)
     except FileNotFoundError:
+        if require_all and os.path.lexists(path):
+            raise
         return None
     if not stat.S_ISREG(info.st_mode):
         raise OSError(f"Cannot read the incident record for {name}.")
@@ -399,19 +409,50 @@ def every(root, still_open=False, *, require_all=False):
             if not (still_open and one["step"] == CLOSED)]
 
 
+def check_open(root):
+    """Readiness needs a complete history. Keep showing any readable danger even if another file failed."""
+    try:
+        return every(root, still_open=True, require_all=True), None
+    except OSError as problem:
+        return every(root, still_open=True), f"The record of trouble cannot be read: {words(problem, 200)}"
+
+
+def _names(base, require_all):
+    try:
+        entries = os.scandir(base)
+    except FileNotFoundError:
+        if require_all and os.path.lexists(base):
+            raise
+        return
+    with entries as listing:
+        for entry in listing:
+            if not common.NAME.fullmatch(entry.name):
+                continue
+            try:
+                if entry.is_dir():
+                    yield entry.name
+                elif require_all and entry.is_symlink():
+                    entry.stat()  # A broken link is not an empty history.
+            except OSError:
+                if require_all:
+                    raise
+
+
 def _all(root, *, require_all=False):
     base = Path(root) / "incidents"
+    names = set()
     try:
-        with os.scandir(base) as entries:
-            names = {entry.name for entry in entries if common.NAME.fullmatch(entry.name) and entry.is_dir()}
-    except FileNotFoundError:
-        names = set()
+        names.update(_names(base, require_all))
+    except OSError:
+        # The watch can still call for help from the lines it could not save.
+        if require_all:
+            raise
     with _guard:
         names |= {path.parent.name for path in _unwritten if path.parent.parent == base}
     settled, items = time.time_ns() - 1_000_000_000, []
     for name in names:
         try:
-            one = _stands(os.path.join(base, name, "events.jsonl"), name, settled)
+            one = _stands(os.path.join(base, name, "events.jsonl"), name, settled, require_all=require_all)
         except OSError:
             # The alert loop still needs to see every readable danger. A count
             # cannot safely leave out a possible hold, even on a temporary error.

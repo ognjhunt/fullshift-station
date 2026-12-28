@@ -216,6 +216,30 @@ class NothingStopsIt(Night):
         self.assertIn("someone_hurt", called)
         self.assertTrue(any("unreadable history" in line for line in self.said), self.said)
 
+    def test_a_failed_incident_listing_still_allows_a_buffered_danger_call(self):
+        self.begin()
+        self.turn(2)
+        self.world.quiet = True
+        base = self.root / "incidents"
+        scan = os.scandir
+
+        def broken(folder):
+            if not isinstance(folder, int) and Path(folder) == base:
+                raise PermissionError("cannot list incidents")
+            return scan(folder)
+
+        self.addCleanup(incidents.catch_up)
+        with incidents.watching(self.root), mock.patch.object(os, "scandir", side_effect=broken), \
+                mock.patch.object(common, "append", side_effect=OSError(28, "full")):
+            name = self.report("someone_hurt")
+            now = self.turn(.5)
+            self.assertTrue(self.sam_heard_of("someone_hurt"))
+            self.assertIn(name, [one["id"] for one in now["incidents"]])
+            self.assertTrue(any("cannot list incidents" in line for line in now["problems"]))
+        self.turn(.5)
+        self.assertTrue(incidents.load(self.root, name)["told"])
+        self.assertFalse(incidents._unwritten)
+
     def test_real_cameras_are_looked_at_side_by_side(self):
         together = threading.Barrier(3, timeout=20)          # opens only when all three are being looked at at once
 

@@ -88,6 +88,44 @@ class Record(unittest.TestCase):
             incidents.held(self.root)
         self.assertEqual(incidents.held(self.root)[0][:2], (at(-3), None))
 
+    def test_a_disconnected_incident_link_does_not_mean_no_holds(self):
+        base = self.root / "incidents"
+        for missing in (base, base / "old", base / "old" / "events.jsonl"):
+            missing.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                missing.symlink_to(self.root / "offline", target_is_directory=missing.name != "events.jsonl")
+            except (NotImplementedError, OSError) as problem:
+                self.skipTest(str(problem))
+            try:
+                with self.subTest(link=missing), self.assertRaises(OSError):
+                    incidents.held(self.root)
+            finally:
+                missing.unlink()
+        self.assertEqual(incidents.held(self.root), [])
+
+    def test_a_broken_folder_cannot_mask_a_danger_or_clear_a_hold(self):
+        other = mock.Mock(name="inaccessible")
+        other.name = "old"
+        other.is_dir.side_effect = PermissionError("cannot check the folder")
+        name = self.open("someone_hurt")
+        real = mock.Mock()
+        real.name = name
+        real.is_dir.return_value = True
+        with mock.patch.object(os, "scandir") as listing:
+            listing.return_value.__enter__.return_value = [other, real]
+            self.assertEqual([one["id"] for one in incidents.every(self.root, still_open=True)], [name])
+            with self.assertRaisesRegex(OSError, "cannot check the folder"):
+                incidents.held(self.root)
+
+    def test_new_danger_survives_an_unreadable_incident_folder(self):
+        self.addCleanup(incidents.catch_up)
+        with incidents.watching(self.root), mock.patch.object(common, "append", side_effect=OSError("disk offline")):
+            name = self.open("someone_hurt")
+            with mock.patch.object(common, "lines", side_effect=PermissionError("offline")):
+                self.assertEqual([one["id"] for one in incidents.every(self.root, still_open=True)], [name])
+                with self.assertRaisesRegex(OSError, "offline"):
+                    incidents.held(self.root)
+
     def test_a_full_disk_never_silences_danger(self):
         full = mock.patch.object(common, "append", side_effect=OSError(28, "No space left on device"))
         with full, self.assertRaises(OSError):      # any other program is told, so that somebody calls

@@ -866,8 +866,11 @@ def _trouble(root, now):
     """The open trouble that nothing may go past: ([the lines], is anybody in danger)."""
     try:
         problem = rounds.stop_failure(root)
-        found = [one for one in incidents.every(Path(root), still_open=True) if one["level"] in ("danger", "now")]
+        active, unreadable = incidents.check_open(root)
+        found = [one for one in active if one["level"] in ("danger", "now")]
         lines = [incidents.line(one, now) for one in found]
+        if unreadable:
+            lines.append(unreadable)
         if problem:
             return [problem, *lines], True
         return lines, any(one["level"] == "danger" for one in found)

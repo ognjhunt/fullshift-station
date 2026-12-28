@@ -224,8 +224,11 @@ def stop_failure(root, checks=None):
 def before_shift(root, seen, now, cameras, robot_there, reachable):
     """The look round, and what else has to be right before work counts tonight."""
     out = look_round(seen, now, cameras, robot_there)
-    left = incidents.every(root, still_open=True)
-    out.append(item("old trouble", FAILED if left else PASSED, "; ".join(incidents.line(one, now) for one in left[:5]) or "Nothing is open."))
+    left, problem = incidents.check_open(root)
+    details = [incidents.line(one, now) for one in left[:5]]
+    if problem:
+        details.append(problem)
+    out.append(item("old trouble", FAILED if details else PASSED, "; ".join(details) or "Nothing is open."))
     out.append(item("somebody to call", *reachable))
     checks = common.lines(Path(root) / "watch" / "checks.jsonl")
     problem = stop_failure(root, checks)
@@ -308,7 +311,7 @@ def sheet(root, shift, now, facts, setups, checks):
     """
     start, end = shift["start"], min(shift["end"], now)
     folder = Path(root) / "shifts" / f"{start.astimezone():%Y-%m-%d-%H%M}"
-    mine = [one for one in incidents.every(root) if moment(one["opened"]) < end and (not one["closed"] or moment(one["closed"]) > start)
+    mine = [one for one in incidents.every(root, require_all=True) if moment(one["opened"]) < end and (not one["closed"] or moment(one["closed"]) > start)
             and not (one["why"] or "").startswith("part of ")]
     left = [one for one in mine if not one["closed"]]
     changed = [one for one in setups if start <= moment(one["at"]) < end]
