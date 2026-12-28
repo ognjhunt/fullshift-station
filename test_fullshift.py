@@ -621,6 +621,73 @@ class Station(unittest.TestCase):
         self.assertEqual(list(self.home.glob(".pack-*")), [])
         self.assertEqual((folder / "sample.jpg").read_bytes(), varied)
 
+    def test_pack_draws_from_the_filtered_copy_even_if_an_answer_changes(self):
+        import common
+        import zipfile
+        self.setup()
+        self.assertEqual(self.run_it("record", said=self.finding(attempt="tray-1")).returncode, 0)
+        original, = (self.home / "records").glob("*/record.json")
+        name = original.relative_to(self.home).as_posix()
+        station = common.reader(self.home)
+        reader = common.reader
+        rendered = []
+
+        def render(root, **kwargs):
+            if kwargs.get("archive") is not None:
+                rendered.append(name)
+                self.assertFalse((root / name).exists())
+                saved = json.loads(original.read_bytes())
+                saved["because"] = ["A later private edit"]
+                original.write_text(json.dumps(saved), encoding="utf-8")
+                page = reader(root, **kwargs)
+                # Exported answers must not consult a detail cache from a local page.
+                one = json.loads(kwargs["archive"].read(name))
+                cached = {one["id"]: ("unused", saved)}
+                with mock.patch.object(Path, "stat", side_effect=AssertionError("read outside the archive")):
+                    self.assertEqual(page.whole(one, cached)["because"], one["because"])
+                return page
+            return reader(root, **kwargs)
+
+        with mock.patch.object(common, "reader", render), contextlib.redirect_stdout(io.StringIO()):
+            station.pack()
+        self.assertEqual(rendered, [name])
+        with zipfile.ZipFile(self.home / "pack.zip") as archive:
+            answer = json.loads(archive.read(name))
+            self.assertEqual(len(answer["pictures"]), 4)
+            self.assertTrue(all("from" not in shot for shot in answer["pictures"]))
+            self.assertIn(b"One tower of five", archive.read("index.html"))
+            for entry in archive.namelist():
+                if entry.endswith((".html", ".json")):
+                    self.assertNotIn(b"A later private edit", archive.read(entry))
+                    self.assertNotIn(str(self.home).encode(), archive.read(entry))
+
+    def test_an_unreadable_export_member_does_not_replace_the_prior_pack(self):
+        import common
+        import zipfile
+        self.assertEqual(self.run_it("record", said=self.finding()).returncode, 0)
+        self.assertEqual(self.run_it("pack").returncode, 0)
+        target = self.home / "pack.zip"
+        before = target.read_bytes()
+        station = common.reader(self.home)
+        with mock.patch.object(zipfile.ZipFile, "read", side_effect=zipfile.BadZipFile("damaged during export")):
+            with self.assertRaises(zipfile.BadZipFile), contextlib.redirect_stdout(io.StringIO()):
+                station.pack()
+        self.assertEqual(target.read_bytes(), before)
+        self.assertEqual(list(self.home.glob(".pack-*")), [])
+
+    def test_pack_keeps_the_warning_for_an_unreadable_original(self):
+        import zipfile
+        self.assertEqual(self.run_it("record", said=self.finding()).returncode, 0)
+        broken = self.home / "records" / "20260101-missing" / "record.json"
+        broken.parent.mkdir()
+        broken.write_text('{"private": "unfinished', encoding="utf-8")
+        done = self.run_it("pack")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        with zipfile.ZipFile(self.home / "pack.zip") as archive:
+            self.assertEqual(archive.read(broken.relative_to(self.home).as_posix()), b"")
+            self.assertIn(b"20260101-missing/record.json", archive.read("index.html"))
+            self.assertIn("20260101-missing/record.json", json.loads(archive.read("summary.json"))["could_not_be_read"])
+
     def test_the_pack_for_the_site_has_the_page_the_answers_and_their_pictures(self):
         self.setup()
         self.run_it("record", said=self.finding(attempt="run-1"))

@@ -23,12 +23,13 @@ def _reader_code(version):
     return compile(script.read_bytes(), str(script), "exec", dont_inherit=True)
 
 
-def reader(root):
+def reader(root, *, archive=None):
     """The bundled CLI with fresh globals per request. No shared records, argv or temporary modules."""
     script = Path(__file__).with_name("fullshift")
     info = script.stat()
     code = _reader_code((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
-    scope = {"__name__": "<run_path>", "__file__": str(script), "STATION_DATA_ROOT": Path(root)}
+    scope = {"__name__": "<run_path>", "__file__": str(script), "STATION_DATA_ROOT": Path(root),
+             "STATION_EXPORT": archive}
     exec(code, scope)
     return SimpleNamespace(**scope)
 

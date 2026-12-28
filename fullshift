@@ -48,7 +48,8 @@ import common
 
 HOME = Path(globals().get("STATION_DATA_ROOT") or os.environ.get("FULLSHIFT_HOME") or Path(__file__).resolve().parent)
 RECORDS = HOME / "records"
-SHARED = bool(os.environ.get("FULLSHIFT_SHARED"))     # building a copy to hand to someone else
+EXPORT = globals().get("STATION_EXPORT")            # only while drawing pages for our own open zip
+SHARED = EXPORT is not None or bool(os.environ.get("FULLSHIFT_SHARED"))     # building a copy to hand to someone else
 VERDICTS = {"delivered": "Delivered", "not delivered": "Not delivered", "cannot tell": "Can\u2019t tell"}
 SETTLED_BY = ("site record", "scale", "machine", "person")     # what can show how a unit came out when no camera can
 KINDS = ("work", "rehearsal", "test")       # only work is counted; a test is a deliberately bad case
@@ -606,6 +607,20 @@ def answers(since="", details=None, *, briefs=None, versions=None):
     shorter copy: every record it speaks of is looked at, and one that is new, gone or changed since is read again itself. The file can
     be deleted at any time.
     """
+    if EXPORT is not None:
+        saved = {}
+        for member in EXPORT.infolist():
+            parts = member.filename.split("/")
+            if len(parts) != 3 or parts[0] != "records" or parts[2] != "record.json":
+                continue
+            name = parts[1]
+            if name.startswith("station-") or name[:8] < since:
+                continue
+            raw = EXPORT.read(member)
+            one = read(RECORDS / name / "record.json", raw)
+            if one:
+                saved[name] = dict(brief(one), mark=hashlib.sha256(raw).hexdigest())
+        return saved
     with record_folder() as (directory, before, names):
         saved = read_answers(directory, names, since, details, briefs, versions)
         if before is not None and not os.path.samestat(before, os.stat(RECORDS)):
@@ -701,7 +716,14 @@ def whole(one, details=None):
     """An answer with its words and its pictures, and the person's word that stands for it."""
     path = RECORDS / one["id"] / "record.json"
     raw = None
-    if details and one["id"] in details:
+    if EXPORT is not None:
+        # Only read the filtered copy in this export. A missing member must
+        # never make a page fall back to the station's private originals.
+        try:
+            raw = EXPORT.read(f"records/{one['id']}/record.json")
+        except KeyError:
+            raw = b""
+    elif details and one["id"] in details:
         before, full = details[one["id"]]
         with contextlib.suppress(OSError):
             mark, raw = record_mark(path, path.stat(), previous=before)
@@ -1439,8 +1461,7 @@ def include(out, path, name):
 
 
 def pack():
-    """One file to hand to the site. Only the sanitized records and presentation need a staging copy."""
-    import subprocess
+    """One file to hand to the site. Render its pages from the sanitized records already in the archive."""
     import tempfile
     summary()
     with tempfile.TemporaryDirectory() as folder, packing() as out:
@@ -1450,11 +1471,15 @@ def pack():
                 continue                                     # a link could carry any file of this computer out with the page
             target = copy / "records" / path.parent.name / path.name
             if path.suffix == ".json":
-                target.parent.mkdir(parents=True, exist_ok=True)
                 value = read(path)
                 for picture in (value or {}).get("pictures") or []:
                     picture.pop("from", None)
-                save(target, value) if value else target.write_text("", encoding="utf-8")
+                if path.name == "record.json" and not path.parent.name.startswith("station-"):
+                    text = json.dumps(value, indent=2, ensure_ascii=False) + "\n" if value else ""
+                    out.writestr(target.relative_to(copy).as_posix(), text.replace("\n", os.linesep))
+                else:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    save(target, value) if value else target.write_text("", encoding="utf-8")
             else:
                 include(out, path, target.relative_to(copy).as_posix())
         if (HOME / "assets").is_dir():
@@ -1462,8 +1487,7 @@ def pack():
         if (HOME / "jobs").is_dir():
             shutil.copytree(HOME / "jobs", copy / "jobs", ignore=links)
         shutil.copy(HOME / "summary.json", copy / "summary.json")
-        subprocess.run([sys.executable, str(Path(__file__).resolve()), "page"], check=True, capture_output=True,
-                       env={**os.environ, "FULLSHIFT_HOME": str(copy), "FULLSHIFT_SHARED": "1"})
+        common.reader(copy, archive=out).page()
         for path in sorted(copy.rglob("*")):
             if path.is_file():
                 out.write(path, path.relative_to(copy).as_posix())
