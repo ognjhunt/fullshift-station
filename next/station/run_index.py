@@ -173,8 +173,44 @@ class Index:
             else:
                 self._change(row, 1)
 
+    def _slice(self):
+        start, n = self.cursor % len(self.order), (len(self.order)+9)//10
+        names = self.order[start:start+n]
+        return names + self.order[:n-len(names)], start+n
+
+    def _verified(self, check):
+        """Check old files without blocking page reads or notifications on disk I/O.
+
+        Keep references to immutable entries. A concurrent writer invalidates
+        its entry by name, and a concurrent refresh replaces the tuple. The
+        caller always checks membership under the lock before using this work.
+        """
+        with self.guard:
+            if self.rebuild or not self.order:
+                return {}
+            paths = self.names
+            if check == "all":
+                entries = self.entries.copy()
+            else:
+                entries = {name: self.entries[name] for name in self._slice()[0] if name in self.entries}
+        unchanged = {}
+        for name, entry in entries.items():
+            signature, row = entry
+            path = paths.get(name)
+            if row is None or not path:
+                continue
+            if signature.settled:
+                same = signature.stamp == stamp(path)
+            else:
+                same = signature == read_record(path)[0]
+            if same:
+                unchanged[name] = entry
+        return unchanged
+
     def read(self, valid, answer, select, check=None):
         """Selectors copy the requested range under the lock. Replaced records remain safe to read."""
+        verify = check in ("sweep", "all")
+        verified = self._verified(check) if verify else None
         with self.guard:
             directory, changed = stamp(self.top), stamp(self.notice)
             zone = (time.tzname, time.timezone, os.environ.get("TZ"))
@@ -183,6 +219,8 @@ class Index:
                 self.zone, self.rebuild = zone, True
                 self.version += 1
             rebuild = self.rebuild or self.changed != changed
+            if rebuild or directory != self.directory:
+                verified = None
             if check == "sweep":
                 self.sweeps += 1
             # Also reconcile membership once per background cycle. Imports may not
@@ -204,11 +242,8 @@ class Index:
                 self.order = list(names)
             if check == "sweep" and self.order:
                 # Cover every known file in ten turns, independently of the number of windows.
-                start, n = self.cursor % len(self.order), (len(self.order)+9)//10
-                self.cursor = start+n
-                self.dirty.update(self.order[start:self.cursor])
-                if self.cursor > len(self.order):
-                    self.dirty.update(self.order[:self.cursor-len(self.order)])
+                portion, self.cursor = self._slice()
+                self.dirty.update(portion)
             elif check == "all":
                 self.dirty.update(self.names)
             elif callable(check):
@@ -216,8 +251,10 @@ class Index:
             self.dirty.update(self.written)
             # Run names begin with the timestamp. Sequential reads let a
             # cold index append almost every row instead of shifting lists.
-            verify = check in ("sweep", "all")
             for name in sorted(self.dirty) if rebuild else self.dirty:
+                if (verified and name in verified and name not in self.written
+                        and verified[name] is self.entries.get(name)):
+                    continue
                 self._read(name, valid, answer, rebuild, verify)
             self.rebuild = False
             self.dirty.clear()

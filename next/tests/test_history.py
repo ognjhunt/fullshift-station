@@ -196,6 +196,40 @@ class History(Bench):
             with patch.object(time, "time_ns", return_value=tick + 10_000_000_000):
                 self.assertEqual(fullshift._number(self.station, {"id": "here"}), 10)
 
+    def test_slow_inventory_checks_leave_the_screen_free_and_keep_concurrent_writes(self):
+        latest = self.add(90, sent={"to": "here", "number": 3, "setup": 1})
+        idx = self.station.runs
+        app = api.running
+        self.assertEqual(app.state()["today"]["waiting"], 90)
+        real = run_index.stamp
+        for check in ("sweep", "all"):
+            with self.subTest(check=check):
+                visits = []
+
+                def delayed(path, *opened):
+                    value = real(path, *opened)
+                    if visits or not str(path).endswith("run.json") or str(path) == str(self.path(latest)):
+                        return value
+                    visits.append(path)
+                    # Re-enter from another reader while an old file is being
+                    # inspected. A locked check would deadlock both requests.
+                    self.assertTrue(idx.guard.acquire(blocking=False), "inventory blocked the page")
+                    idx.guard.release()
+                    self.assertEqual(app.state()["today"]["waiting"], 90)
+                    runs.edit(self.station, latest, lambda one: one["sent"].update(number=9))
+                    return value
+
+                runs.edit(self.station, latest, lambda one: one["sent"].update(number=3))
+                self.assertEqual(fullshift._number(self.station, {"id": "here"}), 4)
+                with patch.object(run_index, "stamp", delayed):
+                    if check == "sweep":
+                        runs.reconcile(self.station)
+                    else:
+                        self.assertEqual(fullshift._number(self.station, {"id": "here"}), 10)
+                self.assertTrue(visits)
+                self.assertEqual(fullshift.progress(self.station, {"id": "here"})["last"], 9)
+                self.check_reopen()
+
     def test_an_open_record_supplies_its_own_file_details(self):
         self.add(32)
         original = os.stat
