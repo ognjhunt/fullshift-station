@@ -22,6 +22,7 @@ def progress(path):
                   failures=len(result["failures"]), checkpoints=0, incomplete_tail=False,
                   remaining_mib_at_results=shutil.disk_usage(path.parent).free//(1 << 20))
     saved = 0
+    first_origin = None
     data = defaultdict(list)
     rates = defaultdict(list)
     if stream.is_file():
@@ -36,6 +37,22 @@ def progress(path):
                         raise ValueError("Missing or repeated attempt checkpoint")
                     output["checkpoints"] += 1
                     output["latest"] = datetime.fromtimestamp(row["time"], timezone.utc).isoformat()
+                    difference = row.get("clock_difference_s")
+                    if difference is None and "command" in row and "period" in settings:
+                        # Older Tk checkpoints record the wall- and timer-based
+                        # start of each CLI invocation. Compare with the first
+                        # command, allowing for real fixture generation time.
+                        command = row["command"]
+                        if "command_ns" in command and "input_ms" in command:
+                            elapsed = (row["attempt"]-1)*settings["period"] + command["input_ms"]/1000
+                            origin = command["command_ns"]/1e9-elapsed
+                            if first_origin is None:
+                                first_origin = origin
+                            difference = origin-first_origin
+                    if difference is not None:
+                        output["max_clock_difference_s"] = max(output.get("max_clock_difference_s", 0), abs(difference))
+                        if abs(difference) > 2:
+                            output.setdefault("first_clock_mismatch", row["attempt"])
                     if "command" in row:
                         data["record_ms"].append(row["command"]["record_ms"])
                         output["reported_at_last_command"] = row["reported"]

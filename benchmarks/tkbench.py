@@ -279,8 +279,12 @@ def standalone_shift(process, meter, output, root, env, src, event, args, save):
         if child_ms is not None:
             command["cli_cpu_ms"] = child_ms
         events.append(command)
+        now = time.time()
+        difference = (now-wall) - (clock()-begin)
+        event["max_clock_difference_s"] = max(event.get("max_clock_difference_s", 0), abs(difference))
         with gzip.open(log, "at", encoding="utf-8") as out:
-            out.write(json.dumps(dict(attempt=i, time=time.time(), batch={}, command=command, reported=reported,
+            out.write(json.dumps(dict(attempt=i, time=now, clock_difference_s=difference,
+                                      batch={}, command=command, reported=reported,
                                       resources=meter.rows[-1]), separators=(",", ":"))+"\n")
         if i % 5 == 0:
             save()
@@ -324,7 +328,7 @@ def standalone_shift(process, meter, output, root, env, src, event, args, save):
     # A suspended run is invalid, but first retain its record and photo
     # reconciliation, including the on-screen totals after the interruption.
     save()
-    assert abs(event["wall_seconds"]-event["timer_seconds"]) <= 2, "Wall clock and monotonic time diverged"
+    assert max(event["max_clock_difference_s"], abs(event["wall_seconds"]-event["timer_seconds"])) <= 2, "Wall clock and monotonic time diverged"
     assert reported == len(events) and not issues
     assert [totals[k] for k in ("delivered", "failed", "pending")] == [
         event["expected"][k] for k in ("delivered", "not delivered", "cannot tell")]

@@ -418,8 +418,11 @@ def monitor(args, home, page, bench, report, row, save, roots, check):
                 live=page.evaluate("""() => ({nodes: document.querySelectorAll("*").length,
                   previews: document.querySelectorAll("video").length})""")))
         rate_log.append(rates)
+        now = time.time()
+        difference = (now-wall) - (clock()-started)
+        row["max_clock_difference_s"] = max(row.get("max_clock_difference_s", 0), abs(difference))
         with gzip.open(log, "at", encoding="utf-8") as out:
-            out.write(json.dumps(dict(attempt=n, time=time.time(), batch=data["batch"], rates=rates,
+            out.write(json.dumps(dict(attempt=n, time=now, clock_difference_s=difference, batch=data["batch"], rates=rates,
                                       resources=meter.rows[-1]), separators=(",", ":"))+"\n")
 
     def interact():
@@ -599,7 +602,7 @@ def reconcile(args, home, station, page, report, row, samples):
             issues.append("Short outage")
         if not backlog or row["drain_s"] > 300:
             issues.append("Outage backlog empty or did not drain in time")
-    if abs(row["wall_seconds"]-row["timer_seconds"]) > 2:
+    if max(row.get("max_clock_difference_s", 0), abs(row["wall_seconds"]-row["timer_seconds"])) > 2:
         issues.append("Wall clock and monotonic time diverged")
     if samples["watch_problem_ms"] or samples["interaction_timeout"] or samples["http_error"]:
         issues.append("Watch fault, interaction timeout or HTTP error")

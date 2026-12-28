@@ -36,7 +36,12 @@ def evaluate(result):
         # Some monotonic clocks pause across sleep. Longer elapsed time
         # alone cannot distinguish that interruption from a healthy run.
         wall, timer = data.get("wall_seconds"), data.get("timer_seconds")
-        check("clock_difference_s", abs(wall-timer) if wall is not None and timer is not None else None, 2)
+        worst = data.get("max_clock_difference_s", 0)
+        if wall is not None and timer is not None:
+            worst = max(worst, abs(wall-timer))
+        elif worst <= 2:
+            worst = None  # A partial trace can reveal a miss, never a pass.
+        check("clock_difference_s", worst, 2)
 
     def resources(data, idle=False, cli=0):
         app = data.get("totals", {}).get("app", {})

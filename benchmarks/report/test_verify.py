@@ -55,6 +55,8 @@ class Targets(unittest.TestCase):
         self.assertEqual(evaluate(report)["checks"]["clock_difference_s"]["status"], "unknown")
         report["measurements"]["shift"]["wall_seconds"] = 28800.2
         self.assertEqual(evaluate(report)["checks"]["clock_difference_s"]["status"], "within")
+        report["measurements"]["shift"]["max_clock_difference_s"] = 15
+        self.assertEqual(evaluate(report)["checks"]["clock_difference_s"]["status"], "miss")
 
     def test_failed_responsiveness_does_not_claim_an_evidence_mismatch(self):
         report = record("outage", saved=480, received=480, record_failures=[])
