@@ -106,11 +106,24 @@ class FirstDay(Browser):
         self.assertEqual(self.bench("return bench.live('dev-a')"), 1)
         # The other window saves a different device for the same role and
         # label. The old page must not keep using the previous stream.
+        self.bench("""
+          const media = navigator.mediaDevices, open = media.getUserMedia.bind(media);
+          bench.overlap = [];
+          media.getUserMedia = want => {
+            bench.overlap.push(bench.live('dev-a'));
+            return open(want);
+          };
+        """)
         self.do("camera.use", cameras=[dict(role="main", device="dev-b", label="Work Camera")])
         page.evaluate("import('/page.js').then(m => m.refresh())")
-        self.until(lambda: self.bench("return ['dev-a','dev-b'].map(bench.live);") == [0, 1],
-                   seconds=8, say="The old page has not switched to the saved camera")
-        self.assertEqual(page.evaluate("import('/eyes.js').then(({eyes}) => eyes.get('main')?.device)"), "dev-b")
+        # getUserMedia can resolve before WebKit plays the first frame.
+        # Wait for Station to install the new stream and check both ends.
+        self.until(lambda: page.evaluate("""async () => {
+          const {eyes} = await import('/eyes.js');
+          return eyes.ready('main') && eyes.get('main').device === 'dev-b';
+        }"""), seconds=8, say="The old page has not switched to the saved camera")
+        self.assertEqual(self.bench("return bench.overlap"), [0])
+        self.assertEqual(self.bench("return ['dev-a','dev-b'].map(bench.live)"), [0, 1])
         self.bench("bench.unplug('dev-a'); bench.plug('dev-a');")
         page.wait_for_timeout(850)
         self.assertEqual(self.bench("return ['dev-a','dev-b'].map(bench.live)"), [0, 1])
