@@ -475,10 +475,11 @@ def rests_on(saved):
     run was made, whatever the time of its file: only pictures that are said to be live can be newer than the unit's own end."""
     if "rests_on" in saved:
         return saved["rests_on"]
-    recorded, ended = saved.get("recorded_utc") or "", instant(saved)
+    recorded = saved.get("recorded_utc") or ""
     times = [one["file_time_utc"] for one in saved.get("pictures") or [] if one.get("file_time_utc")]
     if saved.get("settled_by") or not times:
         return recorded
+    ended = instant(saved)
     return min(recorded, max(times), *([ended] if ended and "live" not in str(saved.get("source")).lower() else []))
 
 
@@ -591,9 +592,14 @@ def answers(since="", details=None, *, briefs=None, versions=None):
                 one = kept.get(name)
                 previous = one.get("checked", one["mark"]) if one else (prior[0] if prior else None)
                 recent_write = stat.st_ctime_ns >= settled
-                reliable = fine_clock(stat)
                 mark, raw = record_mark(source, stat, recent=recent_write and (over or details is not None),
                                         previous=previous)
+                # A settled day already has the complete brief. When counting
+                # it directly, no monitor caches or detail records need updating.
+                if one and previous == mark and raw is None and versions is None:
+                    found[name] = one
+                    continue
+                reliable = fine_clock(stat)
                 if versions is not None:
                     # Never extend a just-written timestamp to the next refresh.
                     versions[name] = mark if not reliable or stat.st_ctime_ns < settled else None
@@ -658,21 +664,27 @@ def everything(since="", details=None, *, with_days=True, briefs=None, versions=
     A watch works by instant or shift. It can skip converting every timestamp to a calendar day for the page."""
     found = answers(since[:8], details, briefs=briefs, versions=versions)
     made_again(found)
-    saved = sorted((one for name, one in found.items() if name >= since),
-                   key=lambda one: (one.get("recorded_utc", ""), one["id"]), reverse=True)
+    entries = (one for name, one in found.items() if name >= since) if since else found.values()
+    saved = sorted(entries, key=lambda one: (one.get("recorded_utc", ""), one["id"]), reverse=True)
     counts, decided, kinds = {}, {}, {}
-    looked = {one.get("attempt") for one in saved if not one["nobody"]}
+    # Only mixed histories need cross-kind and not-yet-reviewed lookups.
+    mixed = any(one["kind"] != saved[0]["kind"] for one in saved)
+    looked = None
     for one in saved:
         if with_days:
             one["day"] = day_of(one)
-        if one["nobody"] and one.get("attempt") in looked:   # "nobody has looked" is true until somebody has, whatever job they said it was
-            continue
+        if one["nobody"]:
+            if looked is None:
+                looked = {item.get("attempt") for item in saved if not item["nobody"]}
+            if one.get("attempt") in looked:                  # somebody has looked, whatever job they said it was
+                continue
         key = (one["job"]["id"], one.get("attempt"), one["kind"])
-        newer = kinds.setdefault(key[:2], one)
-        # An agent's later word on what kind of thing it was does not undo a person's word that it counts either.
-        if (newer["kind"] != one["kind"] and key[1] and one.get("ended") and instant(newer) == instant(one) is not None
-                and not (one.get("decision") and not newer.get("decision"))):
-            continue
+        if mixed:
+            newer = kinds.setdefault(key[:2], one)
+            # An agent's later word on what kind of thing it was does not undo a person's word that it counts either.
+            if (newer["kind"] != one["kind"] and key[1] and one.get("ended") and instant(newer) == instant(one) is not None
+                    and not (one.get("decision") and not newer.get("decision"))):
+                continue
         counts.setdefault(key, one)
         given = one.get("decision")
         if given and (key not in decided or str(given.get("utc") or "") > str(decided[key].get("utc") or "")):
@@ -691,7 +703,7 @@ def gone(saved, counted, job):
 def site_says():
     """What the site's own list says of each attempt (monitor.site_list). What is wrong with that list is said wherever the count is."""
     if not (HOME / SITE_LIST).is_file():
-        return {}
+        return None
     import monitor
     said = monitor.site_list(HOME)
     UNREADABLE.extend(line for line in (f"{SITE_LIST}: {one}" for one in said.odd) if line not in UNREADABLE)
@@ -719,15 +731,20 @@ def states(saved, counted):
         if kind_of(one) != "work":
             out[one["id"]] = (said, None)
             continue
-        if day == "unknown day":                             # made before it was saved, and nobody knows how long before
-            day = moment(one["recorded_utc"]).astimezone().date().isoformat()
-        if day not in near:                                  # most days had no trouble, and their units need no second look
-            near[day] = day_from(day)
-        decided, ended = bool(one.get("decision")), near[day] and instant(one)
+        relevant = stretches
+        if stretches:
+            if day == "unknown day":                         # nobody knows how long before it was saved
+                day = moment(one["recorded_utc"]).astimezone().date().isoformat()
+            if day not in near:
+                near[day] = day_from(day)
+            relevant = near[day]
+        decided, ended = bool(one.get("decision")), relevant and instant(one)
         ended, answered = (common.moment(ended), common.dated(rests_on(one))) if ended else (None, None)
-        receipt = incidents.site_word(receipts, one.get("attempt"), one["facts"].get("order") or one.get("attempt"))
-        state = incidents.counts(near[day], ended, said, answered, decided, one["facts"].get("finished_by") == "person", receipt)
-        if state[0] != "cannot tell" and not decided and not receipt and near[day] and not ended:
+        receipt = None
+        if receipts is not None:                             # even an empty, damaged list can put every unit on hold
+            receipt = incidents.site_word(receipts, one.get("attempt"), one["facts"].get("order") or one.get("attempt"))
+        state = incidents.counts(relevant, ended, said, answered, decided, one["facts"].get("finished_by") == "person", receipt)
+        if state[0] != "cannot tell" and not decided and not receipt and relevant and not ended:
             state = "cannot tell", "Something was wrong that day, and nobody wrote down when this one ended"
         out[one["id"]] = state
     return out
