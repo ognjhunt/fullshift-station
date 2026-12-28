@@ -72,7 +72,12 @@ def sample(browser, path, scripts, verify_last):
             result["last_ms"] = (time.perf_counter()-start)*1000
             digest = page.evaluate("""() => Array.from(document.querySelectorAll('article'),
                 el => [el.textContent, Array.from(el.querySelectorAll('img'), img => [img.getAttribute('src'), img.alt])])""")
-            assert page.locator("article img").first.evaluate("img => img.naturalWidth > 0")
+            # Opening the last details can leave the first lazy photo far outside the viewport.
+            # Visit it after the timers and still require the original to load successfully.
+            photo = page.locator("article img").first
+            photo.scroll_into_view_if_needed()
+            page.wait_for_function("document.querySelector('article img').complete", polling=25)
+            assert photo.evaluate("img => img.naturalWidth > 0 && img.naturalHeight > 0"), "First report photo failed to load"
             result["articles_sha256"] = hashlib.sha256(json.dumps(digest).encode()).hexdigest()
         count = page.locator("article").count()
         assert count and not errors, errors
