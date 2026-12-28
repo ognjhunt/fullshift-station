@@ -1009,9 +1009,11 @@ def steps(look, camera=True, found=None, looks=None):
             "rehearsal": {None: "not yet", "delivered": "done", "not delivered": "did not deliver"}.get(newest("rehearsal"), "waiting for a person")}
 
 
-def equipment():
+def equipment(looks=None):
     """The makes and models from the newest look that gave them: what the site takes, and what it would refuse and why."""
-    looks = sorted((one for one in all_stations() if isinstance(one.get("equipment"), dict)), key=lambda one: one.get("recorded_utc", ""))
+    if looks is None:
+        looks = all_stations()
+    looks = sorted((one for one in looks if isinstance(one.get("equipment"), dict)), key=lambda one: one.get("recorded_utc", ""))
     taken, refused = {}, []
     for key, value in (looks[-1]["equipment"] if looks else {}).items():
         text = re.sub(r"\s*,\s*", " ", re.sub(r"(?<=\w)/(?=\w)", "-", str(value).strip()))      # CRX-10iA/L is CRX-10iA-L on the website
@@ -1055,12 +1057,13 @@ def summary():
     """What the operator may choose to send to the site: answers, reasons and the count. No pictures, no paths."""
     details = OrderedDict()
     saved, counted, state = standing(details)
-    look = latest_station() or {}
-    progress = steps(look, found=(saved, counted))
+    looks = all_stations()
+    look = latest_station(looks) or {}
+    progress = steps(look, found=(saved, counted), looks=looks)
     out = {"made_utc": now().isoformat(timespec="seconds"),
            "station": {"name": look.get("name"), "job": (look.get("job") or {}).get("id"), "ready": look.get("ready"),
                        "steps": progress, "ready_for_work": all(state == "done" for state in progress.values()),
-                       "equipment": equipment()[0],
+                       "equipment": equipment(looks)[0],
                        "missing": look.get("missing") or [], "next": look.get("next"), "ask": asks(look.get("ask")),
                        "looked_at_utc": look.get("recorded_utc"),
                        "picture_sha256": [p["sha256"] for p in look.get("pictures") or []]},
@@ -1123,13 +1126,14 @@ def shots(folder, pictures, dated=True, up=""):
 
 
 def station_card(found):
-    look = latest_station()
+    looks = all_stations()
+    look = latest_station(looks)
     if not look:
         return '<section class="card"><h2>Station</h2><p class="quiet">Not looked at yet.</p></section>'
     job = look.get("job") or {}
     state, tone, progress = "", "", None
     if job and look.get("ready") is not None:
-        progress = steps(look, found=found)
+        progress = steps(look, found=found, looks=looks)
         failed = any(value not in ("done", "not yet", "waiting for a person") for value in progress.values())
         if all(value == "done" for value in progress.values()):
             state, tone = f'Ready for work: {job.get("title")}', " delivered"
@@ -1146,7 +1150,7 @@ def station_card(found):
         parts.append(f'<p class="next"><b>Needs you</b> {e(question)}</p>')
     if look.get("next"):
         parts.append(f'<p class="next"><b>Next</b> {e(look["next"])}</p>')
-    checks = sorted((one for one in all_stations() if isinstance(one.get("arm_check"), dict)),
+    checks = sorted((one for one in looks if isinstance(one.get("arm_check"), dict)),
                     key=lambda one: one.get("recorded_utc", ""))
     if checks:
         check = checks[-1]["arm_check"]

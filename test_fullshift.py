@@ -544,6 +544,17 @@ class Station(unittest.TestCase):
         self.assertIn(json.dumps(attempt, ensure_ascii=False), text)
         self.assertTrue(text.endswith("\n"))
 
+    def test_each_report_uses_the_same_inspection_for_setup_and_arm_checks(self):
+        from common import reader
+
+        self.setup()
+        station = reader(self.home)
+        for make in (station.summary, station.page):
+            inspections = mock.Mock(wraps=station.all_stations)
+            with mock.patch.dict(make.__globals__, all_stations=inspections), contextlib.redirect_stdout(io.StringIO()):
+                make()
+            inspections.assert_called_once_with()
+
     def test_the_summary_for_the_site_has_the_answers_but_no_pictures_or_paths(self):
         self.setup()
         self.run_it("record", said=self.finding(attempt="run-1"))
