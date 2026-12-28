@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from . import workcell, api, anvil_status, robot_check, hiwonder, movement, nexarm_evidence, nexarm_position, nexarm_status, optical_feed
-from . import workers, unattended, timing
+from . import workers, unattended, timing, qualification
 from .api import offer, part_of_state
 from .files import Trouble, lock, now, read_json, write_json
 
@@ -155,6 +155,8 @@ def assign(station, value):
         for key in ("nexarm", "nexarm_trial", "nexarm_sample", "awaiting_start",
                     "bench_clock", "bench_sample", "phase_clock", "phase_stream", "phase_attempt", "program_clock", "timing_receipt"):
             station.memory.pop(key, None)
+        for name in ("inspection", "one_test", "reference_cache", "local_shift", "execution"):
+            station.memory.pop(name, None)
         station.memory.update(kit=profile, arm_status="offline", commissioning={})
         unattended.restore(station)
         station.memory.pop("confirmed", None)
@@ -415,6 +417,7 @@ def poll(station, retry=False):
         station.memory.pop("motion", None)
     for key in ("robot_file","robot_units","robot_detail","robot_link","maker_health"):
         station.memory.pop(key, None)
+    qualification.refresh(station, p)
     sample = {}
     try:
         arm = reading(station, p["driver"], sample)
@@ -464,6 +467,8 @@ def positions(station):
 
 
 def reference(station):
+    if qualification.managed(station):
+        return qualification.reference(station, station.memory["kit"])
     saved = read_json(station.home / "alignment.json") or {}
     if (not isinstance(saved, dict)
             or any(not isinstance(saved.get(field, {}), dict) for field in ("features", "points", "lens"))
@@ -493,10 +498,10 @@ def state(station):
         forget_wrist(pos)
     saved = reference(station)
     references = saved.get("features" if p["alignment"] == "scene" else "points", {})
-    local_info = {}
+    local_info = {"managedSetup": qualification.managed(station)}
     if p["driver"] == "nexarm":
         detail = station.memory.get("nexarm") if arm != "offline" else None
-        local_info = {"bench": detail or {},
+        local_info = {**local_info, "bench": detail or {},
                       "jaws": pos.get("jaws") if pos["checked"].get("above") else None}
         if p.get("calibration") == "manufacturer":
             source = station.memory.get("maker_source") if arm == "online" else None
@@ -559,6 +564,9 @@ def report(station):
         station.memory["confirmed"] = True
     if current:
         values = {k: current[k] for k in ("id", "arm", "verified", "missing", "aligned", "alignment")}
+        problem = qualification.mismatch(station, current)
+        if problem:
+            values["problem"] = problem
         if current.get("cell"):
             values["cell"] = current["cell"]["state"]
         if current.get("autoCalibration"):
@@ -656,6 +664,8 @@ def check_robot(station, body):
 @_serial_read
 def review_trial(station, body):
     p = installation(station, body)
+    if qualification.managed(station):
+        raise Trouble("This setup is checked by Station during the unpaid test.")
     poll(station)
     checked = state(station)
     if (p != installation(station, body) or not p.get("workcell") or not checked["verified"]
@@ -667,7 +677,7 @@ def review_trial(station, body):
 @offer("hardware.verify")
 def verify(station, body):
     p = installation(station, body)
-    if p.get("unattended"):
+    if p.get("unattended") or qualification.managed(station):
         raise Trouble("This installation needs a current controller result.")
     if p["driver"] == "nexarm":
         raise Trouble("Record the result from Hiwonder’s software in Hardware.")
@@ -686,7 +696,9 @@ def verify(station, body):
 
 @offer("hardware.hiwonder")
 def record_hiwonder(station, body):
-    """Record a technician's result for this controller session. No calibration command."""
+    """Record a technician's result for a monitoring bench only. No calibration command."""
+    if qualification.managed(station):
+        raise Trouble("Station needs the actual controller result for this setup.")
     p = installation(station, body)
     if p.get("unattended") or p.get("calibration") != "manufacturer" or p["driver"] != "nexarm":
         raise Trouble("Open the assigned Hiwonder setup.")
@@ -874,11 +886,13 @@ def _align(station, body):
         raise Trouble("Open the assigned camera check again.")
     field = "features" if scene else "points"
     prior = reference(station).get(field, {}).get(role)
+    if qualification.managed(station) and (prior is None or body.get("save") is True):
+        raise Trouble("This installation must use the program's approved camera references.")
     if prior is None and body.get("save") is not True:
         raise Trouble("Confirm the approved view before saving the reference.")
     by = body.get("by")
-    if scene and prior is None and (not isinstance(by, str) or not 1 <= len(by.strip()) <= 80):
-        raise Trouble("Enter the name of the person who approved these views.")
+    if scene and prior is None and by is not None and not (isinstance(by, str) and 1 <= len(by.strip()) <= 80):
+        raise Trouble("Leave the optional reference note blank or use a short name.")
     if scene and prior is not None and body.get("save") is True:
         raise Trouble("This view already has a reference. Check it again.")
     # A failed check or a camera interruption must revoke any earlier match.
@@ -921,7 +935,12 @@ def _align(station, body):
         if prior is None and (not scene or found["ok"]):
             refs[role] = found[field]
             if scene:
-                updated.setdefault("approval", {})[role] = {"by": by.strip(), "at": now()}
+                # A successful paired comparison is the evidence. A lab operator's
+                # optional name is independent of whether the readings matched.
+                evidence = {"at": now(), "matched": True}
+                if by:
+                    evidence["by"] = by.strip()
+                updated.setdefault("approval", {})[role] = evidence
             write_json(station.home / "alignment.json", {**updated, "key": pos["key"]}, private=True)
             station.note("Camera reference saved.", hardware=p["id"], camera=role)
             if not scene:

@@ -93,9 +93,12 @@ def _scope(station, p, data, saved, active):
                 or data["connection"] != station.memory.get("motion_connection")):
             return None, "controller"
     field = "features" if p["alignment"] == "scene" else "points"
+    def compared(role):
+        proof = saved.get("approval", {}).get(role, {})
+        # Keep the exact prior digest of existing approved installations.
+        return proof.get("by") or (proof.get("matched") is True and proof.get("at"))
     if (not isinstance(saved.get(field), dict) or set(saved[field]) != set(p["views"])
-            or (field == "features" and not all(saved.get("approval", {}).get(k, {}).get("by")
-                                                for k in p["views"]))
+            or (field == "features" and not all(compared(k) for k in p["views"]))
             or set(station.views()) != set(p["views"])):
         return None, "camera"
     facts = station.facts

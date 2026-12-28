@@ -43,13 +43,13 @@ screen("shift", {
       const offline = state.fullshift.offline;
       once(testBox, [test, offline, step, !!state.execution?.local, state.fullshift.monitoring], () => test ? [
         h("p", {}, test.text),
-        test.key && !state.execution?.local && !offline && !state.fullshift.monitoring && step === "watch" &&
+        test.key && !state.hardware?.managedSetup && !state.execution?.local && !offline && !state.fullshift.monitoring && step === "watch" &&
           button("Start unpaid test", () => call("setup.startTest", {key:test.key}))
       ] : []);
       once(now, [step, test?.state, !!state.execution?.local, state.fullshift.monitoring, !!state.timing, shift.phase, shift.since, shift.why, shift.blind, shift.captured, long], () => step !== "watch" ? [h("h2", {}, "Nobody is watching"), h("p.muted", {}, "The setup is not complete."), button("Go on with the setup", () => go(""))]
         : test && test.state !== "passed" && !state.fullshift.monitoring ?
           [h("h2", {}, test.state === "checking" ? "Checking the test" : "Setup · billing on hold"),
-           h("p.muted", {}, state.execution?.local?.ready && test.key ? "Press Start here when the work area is ready." : "Leave Station open while Fullshift checks setup.")]
+           h("p.muted", {}, state.execution?.local?.ready && test.key ? "Check the guard and show the team how to stop the robot. Start the test here." : "Leave Station open while Fullshift checks setup.")]
         : state.fullshift.scheduled && !state.fullshift.monitoring ? [h("h2", {}, "Off shift"), h("p.muted", {}, state.execution?.local ? "Start here when the work area is ready." : "Start monitoring from the job in Fullshift. No work is being recorded.")]
         : shift.blind ? [h("h2", {}, "Nobody is watching"), h("p.muted", {}, "No camera shows the work.")]
         : shift.phase === "working" ? [h("h2", {}, "A job is going on"), h("p.muted", {}, `Since ${clock(new Date(shift.since))}.${long ? " Check the job program and work area." : ""}`)]

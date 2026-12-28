@@ -319,7 +319,7 @@ class Shift(Browser):
             self.tap("Start", exact=True)
             self.until(lambda: state["active"], say="no local robot request")
             self.assertEqual(page.get_by_role("button", name="Start unpaid test").count(), 0)
-            self.tap("End", exact=True)
+            self.tap("End early", exact=True)
             self.until(lambda: not state["start"], say="shift was not ended")
             self.assertEqual(history, ["start", "robot", "withdraw", "end"])
 

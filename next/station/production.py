@@ -10,7 +10,7 @@ import secrets
 import threading
 import time
 
-from . import api, fullshift, hardware, runs, workcell
+from . import api, fullshift, hardware, runs, workcell, qualification
 from .files import read_json, write_json, Trouble
 from .timing import digest
 
@@ -99,6 +99,7 @@ class Executor:
         renew,
         stop,
         max_seconds=60,
+        read_setup=None,
     ):
         if (
             not workcell.label(asset)
@@ -139,6 +140,9 @@ class Executor:
             margin=margin,
             limit=max_seconds,
         )
+        self.read_setup = read_setup
+        if read_setup is not None:
+            self.profile["qualification"] = qualification.binding(runner.folder, read_setup)
         self.runner, self.key = runner, fingerprint(self.profile)
         self.protected, self.start, self.renew, self.stop = protected, start, renew, stop
         self.session = secrets.token_hex(16)
@@ -182,6 +186,8 @@ class Executor:
             if (
                 not live(row, self.profile, self.runner.connection)
                 or self.protected() is not True
+                or (self.read_setup is not None
+                    and qualification.measured(self.read_setup) != self.profile["qualification"]["machine"])
                 or self.key != fingerprint(self.profile)
                 or (self.active and now - self.last_tick > 0.9)
             ):
@@ -267,9 +273,22 @@ def report(station):
     r = read(station)
     if r:
         info = {k: r[k] for k in ("key", "state", "cycles")}
-        if station.memory.get("one_test"):
-            info.update(recipe=recipe(r["profile"]),asset=r["profile"]["asset"])
+        if qualification.grant(station):
+            info.update(recipe=recipe(r["profile"]), asset=r["profile"]["asset"])
+            if qualification.managed(station) and r["profile"].get("qualification"):
+                info["qualified"] = True
         return info
+
+
+def setup_current(station):
+    if not qualification.managed(station):
+        return True
+    if not station.memory.get("one_test"):
+        return False
+    h = hardware.state(station)
+    return bool(h and h["verified"] and h["arm"] == "online" and not h["missing"]
+                and not h["moved"] and set(h["aligned"]) == set(h["views"])
+                and h.get("source") == "controller" and h.get("cell", {}).get("state") == "commissioning")
 
 
 def check(station, r):
@@ -286,6 +305,7 @@ def check(station, r):
         and permit["key"] == r["key"]
         and permit["hardware"] == r["profile"]["hardware"]
         and permit["asset"] == r["profile"]["asset"]
+        and setup_current(station)
         and setup.get("ready")
         and setup.get("number") == permit["setup"]
         and permit["end"] / 1000 == mem.get("shift_end")
@@ -454,4 +474,7 @@ def guard(station):
     with LOCK:
         s = station.memory.get("production")
         if s and (time.monotonic() - s["seen"] > LEASE or not check(station, read(station))):
-            cancel(station, "Run interrupted. Check the local controller and start again.")
+            if station.memory.get("shift_end", 0) and time.time() >= station.memory["shift_end"]:
+                cancel(station, "Scheduled time complete. Confirm the machine state locally.")
+            else:
+                cancel(station, "Run interrupted. Check the local controller and start again.")

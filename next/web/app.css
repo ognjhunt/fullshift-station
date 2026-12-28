@@ -210,3 +210,6 @@ span.where { cursor: default; overflow-wrap: anywhere; max-width: min(44vw, 38re
 }
 
 .fingerprint { overflow-wrap: anywhere; }
+
+.guard-check { display:flex; align-items:flex-start; gap:0.7em; padding:0.8em 0; line-height:1.45; cursor:pointer }
+.guard-check input { flex-shrink:0; width:1.35em; height:1.35em; margin:0.1em 0 0; accent-color:currentColor }

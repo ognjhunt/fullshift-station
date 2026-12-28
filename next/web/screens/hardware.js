@@ -244,7 +244,6 @@ screen("hardware", {
     const view = live(), words = h("div.words"), info = h("div.stack.tight");
     put(root, h("div.stage", {}, words, view.el));
     let last, lensOpen = false, busy = false, autoKey, starting = true;
-    const reviewer = h("input", { "aria-label": "Approved by", maxlength: 80, value: ctx.state.hardware?.reviewerHint || "", placeholder: "Your name", autocomplete: "name" });
     const makerForm = h("details", {}), details = h("details.details");
     const back = () => go("");
     let wasIncomplete = false, reviewingFault = false;
@@ -273,12 +272,6 @@ screen("hardware", {
     }
     async function checkViews(kit) {
       if (busy) return;
-      const by = reviewer.value.trim();
-      if (!by && kit.views.some(k => !kit.saved.includes(k))) {
-        feedback.textContent = "Enter the name of the person who approved the views.";
-        reviewer.focus();
-        return;
-      }
       busy = true;
       last = null;
       update(ctx.state);
@@ -293,7 +286,7 @@ screen("hardware", {
             const save = !kit.saved.includes(role);
             const first = save || (kit.wristRecovery && isWrist(role)) ? await picture(role) : undefined;
             const jpeg = await picture(role);
-            const result = await call("hardware.align", { id: kit.id, method: kit.alignment, role, save, first, jpeg, by: save ? by : undefined });
+            const result = await call("hardware.align", { id: kit.id, method: kit.alignment, role, save, first, jpeg });
             if (!result.matched) issues.push(labels[role] + " does not match its approved view.");
           } catch (error) {
             if (isWrist(role)
@@ -330,7 +323,7 @@ screen("hardware", {
       const absent = kit.views.filter(k => kit.missing.includes(k) || !ctx.eyes.ready(k));
       const missing = absent.length > 0, opening = starting && missing;
       const complete = kit.verified && !kit.missing.length && kit.views.every(k => kit.aligned.includes(k)) &&
-        (!kit.workcell || kit.cell?.state === "matched");
+        (!kit.workcell || ["matched","commissioning"].includes(kit.cell?.state));
       if (kit.autoCalibration?.state === "held") reviewingFault = true;
       if (!complete) wasIncomplete = true;
       // A technician rechecking a fault needs the result here.
@@ -421,6 +414,23 @@ screen("hardware", {
       }
       const aligned = kit.views.every(role => kit.aligned.includes(role));
       const blocked = ["fault", "sim"].includes(arm) || kit.bench?.stopped && !verified;
+      if (kit.managedSetup) {
+        const mismatch = ["fault","mismatch","simulation"].includes(kit.cell?.state) ||
+          blocked || (kit.moved.length && !busy);
+        const progress = missing ? "Connecting cameras" : saving ? "Waiting for the approved camera references"
+          : !aligned ? "Matching the work area" : !verified ? "Reading the robot"
+          : "Checking the installed program";
+        put(words, h("p.setup-name", {}, kit.name), headline(mismatch ? "Setup on hold" : progress),
+          h("p", {}, mismatch
+            ? "Robot control is blocked. Station reports the mismatch to Fullshift on check-in. Check the local controller."
+            : "Keep Station open. The unpaid test becomes available when the equipment matches."),
+          h("p.small", {}, (verified ? "Robot verified" : "Waiting for controller") + " · " +
+            kit.aligned.length + " of " + kit.views.length + " camera views match"),
+          feedback, missing && !opening && quiet("Choose cameras", () => go("cameras")),
+          !active && !missing && !saving && kit.moved.length && !busy && button("Check again", () => checkViews(kit)),
+          editing && button("Back to Station", back), kit.packing?.length ? list : null);
+        return;
+      }
       const heading = kit.autoCalibration?.state === "held" ? "Calibration on hold." :
         kit.autoCalibration?.state === "checking" ? "Checking calibration." :
         blocked ? "Check the robot." : opening ? "Opening cameras." : missing ? "Check the cameras." :
@@ -454,7 +464,6 @@ screen("hardware", {
           "Restore the original position and lighting, then check again." :
           kit.wristRecovery && arm !== "online" ? "Waiting for the controller to check wrist framing." : "Comparing with the saved views…"),
         !opening && (!aligned || missing) && !simple && info,
-        !kit.unattended && !active && !grid && saving && !missing && h("label.approval", {}, "Approved by", reviewer),
         !kit.unattended && !active && !grid && !missing && !aligned && button(saving ? "Save and check views" : "Check all views", () => checkViews(kit), { disabled: busy }),
         feedback, missing && !opening && choose);
       put(details, h("summary", {}, "Setup details"),
@@ -467,10 +476,6 @@ screen("hardware", {
           !missing && choose, !kit.unattended && !active && grid && lens,
           kit.wristRecovery && h("p.small", {}, "Wrist corrections affect image comparison only. The approved views stay unchanged.")));
       const review = kit.workcell && !active && verified && aligned && !missing && kit.cell?.state !== "matched";
-      if (review && !inspector.dataset.suggested && reviewer.value.trim()) {
-        inspector.value = reviewer.value.trim();
-        inspector.dataset.suggested = "yes";
-      }
       const work = trial(kit, inspector, !missing);
       const input = document.activeElement;
       const typing = words.contains(input) && input.matches("input, textarea");

@@ -182,10 +182,11 @@ The Hardware page can compare the installed tool, tool load, tool tip, fixture a
 
 For a job with a program check, the bundled Station verifies its camera library and job settings on launch. Optional offline checks and **Start here.txt** are in **Support** or the Mac app’s **Contents/Resources** folder. Use **Check software.cmd** on Windows, **Check software.sh** on Linux or the Mac executable with **--check**. In source packages run **Check software.py** with the same Python as Station. These diagnostics display local versions without opening a device. The SDK may be in the separate job program’s environment. Check that environment as well. Obtain the manufacturer's software separately. Bring the exact control equipment and the approved installation drawing. Do not attach a second process to a robot bus.
 
-1. In the maker's software, a qualified person verifies the actual arm, tool, configured load, tool tip and orientation, mounting, workspace references and site safeguards. Follow the manufacturer's service procedure when needed. The camera alignment check cannot establish these.
-2. Station checks the controller automatically. Address any manufacturer issue first and use **Check robot** to retry. Match the real camera views. Never treat a service flag as evidence of physical performance.
-3. Under **Check the job at this site**, compare the displayed program version and fixture with the actual installation. A mismatch, lost connection or stale report blocks the test. Contact Fullshift if the program does not match.
-4. For a preapproved installation use the first ordinary cycle of the unpaid test. For a monitoring-only job with a program check, inspect the supervised result and record the reviewer. Recheck the setup after changes to the tool, fixture, cameras or software. The paid period begins only when the agreed test passes.
+1. Install the approved equipment, controller package, guards and Station. Follow the manufacturer's procedures for the actual installation. Station cannot verify physical safeguards.
+2. Station checks the live controller, parts, settings, motion limits and camera alignment against the proven setup. A mismatch holds control and goes to Fullshift on the office connection. The installer cannot accept mismatched readings. Resolve any wiring, camera permission or device selection issue at the computer.
+3. Check the guard and show the team how to stop the robot. Tick the single box at the robot and choose **Start unpaid test**. The first normal cycle is part of this test. Fullshift checks that the first view shows unfinished work and verifies the results and rate. An unclear view cannot earn a pass. The paid term begins only after the test passes.
+
+The instructions above apply to the managed V2 setup. A monitoring-only bench can still use its local program review and example photos. It cannot qualify a production job.
 
 ### Connect the existing external program once
 
@@ -226,23 +227,27 @@ Use short alphanumeric identifiers with spaces, dot, plus, underscore or hyphen,
 - **I2RT YAM, Anvil OpenYAM and the internal NexArm** retain their own arm checks. Pass no client to Runner.tick. The separate program stream cannot replace their service results. An I2RT installation still needs the existing Controller.tick connection. NexArm remains an internal test.
 - For a setup using an independent instrument, keep the assigned measurement plan and provide the existing movement record in the UR or xArm callback under movement. The installed observer's connection identifies that session. Other controllers retain their original movement integration.
 
-The installer review, device tag and trial ID remain local. The additional field in the remote heartbeat is only an overall status. The local integration is a trust boundary. Only allow the trusted operator and job software to write these files. The software cannot authenticate a manufacturer's service record or distinguish a dishonest report from the genuine installation. No controller, sensor or inference package is bundled.
+Device records and local camera alignment references stay at the installation. The office receives setup status, controller fingerprint and the assigned work evidence. Only allow the trusted operator and job software to write local records. Station cannot distinguish a dishonest controller report from genuine measurements. A controller, its integration and any model must be delivered with the approved equipment.
 
 ## Shift handover
 
-The site defines its material flow. Fullshift supplies the job and verification rules. The installer checks the actual equipment, assigned views and safeguards, then shows the site lead the controls, monitoring status and fault reporting. Keep Station open and awake during work and uploads. The site link starts and ends monitoring for the planned shift. Machine controls stay separate.
+The site owns material flow. Fullshift supplies the program requirements and finish check. The technician installs the kit, checks the guard and teaches the team how to stop the robot. Keep Station open and awake during work and uploads. A person at the robot starts each shift.
 
 One verified miss gets no credit and requires no routine ticket. Three consecutive misses surface a quality note. A note never changes motion, opens a repair or clears a fault. Handle physical hazards under the site's emergency procedure. Check the message logic with `node tests/quality.mjs` from this directory.
 
 ## Station control
 
-On the paired computer open Shift. With approved local control, the trained operator chooses **Start** for both the unpaid test or shift and the robot. Keep this tab visible. **End** withdraws run permission and requests the end of monitoring. Confirm the machine state locally. Use the machine controls and site procedures for hazards. If the connection fails, confirm that the office received the end. A new test or shift requires a fresh local start. A stopped run needs local action to resume.
+On the paired computer open Shift. For normal work choose **Start**. The planned hours end the shift automatically. **End early** withdraws run permission and requests an early end to monitoring. Check the machine locally. Use machine controls and site procedures for hazards. On a connection failure confirm that the office received the end. A new shift requires a fresh local start.
 
-For an approved installation, supply Fullshift with the reviewed program’s SHA-256 fingerprint from `station.production.recipe(profile)` before the visit. Station compares the live asset, job, hardware, camera layout and program. The first normal job belongs to the unpaid test. Only verified finishes count. A mismatch holds control until corrected. Monitoring-only jobs continue to use the assigned job software.
+Fullshift approves a program and its measured configuration once for each proven setup. Station compares the live asset, job, hardware, camera layout and program at each installation. A mismatch holds control until corrected. Monitoring-only jobs continue to use the assigned job software.
 
 ### Connect an approved workcell
 
-A controller integrator attaches `station.production.Executor` to the same `station.workcell.Runner` that already reads the actual installation. Use the installation's guarded, commissioned routines. Never load executable code or model instructions from a job listing. The SDK is in Station tools.zip on Mac or Support on Windows and Linux. Calibration, a reviewed physical trial and a matching assigned program are required. Compare the local program fingerprint to Hardware details in Jobs before approving.
+A controller integrator attaches `station.production.Executor` to the same Runner that observes the installation. Use guarded, commissioned routines. Never load instructions from a listing. The SDK is in Station tools.zip on Mac or Support on Windows and Linux.
+
+At qualification, use station.qualification.export_reference(home) on the measured lab setup. Include the resulting station-view-reference.json in the local controller kit. Deliver it into the paired Station folder for every matching installation. Do not reuse lab pairing credentials. The reference stays with the controller. Do not learn the expected view from the first photo at a new site.
+
+Supply read_setup as a function that reads the effective controller configuration every time it is called. Return three non-empty dictionaries named parts, settings and limits, with stable named readings (strings or finite numbers). Include effective motion limits and the actual installed equipment and controller settings, independent of the expected values. Use stable model and configuration identifiers. The individual serial is checked separately. Submit the fingerprint from station.production.recipe(executor.profile) with the proven setup once. A new controller revision, view reference or configuration needs a new qualification. Missing measurements cannot qualify a site.
 
 ```python
 from station.production import Executor
@@ -253,6 +258,7 @@ executor = Executor(
     tolerance=validated_distance, margin=validated_margin,
     max_seconds=maximum_cycle_time, protected=guard.current,
     start=guard.begin_routine, renew=guard.renew_permit, stop=guard.inhibit,
+    read_setup=controller.read_effective_setup,
 )
 ```
 
@@ -260,7 +266,7 @@ Call `executor.tick()` immediately after each fresh `runner.tick(...)` at least 
 
 - The model runs locally. Align the input fixture and supply a normalized crop [left, top, width, height]. For each allowlisted routine provide either a calibrated RGB centre or a 16 × 16 RGB centroid flattened in row order. Use one format throughout. Include the empty scene as the reserved class **idle**. Fit centroids from labelled images of this installation. Set maximum error and minimum separation using held-out examples. Distances are Euclidean RGB error averaged as root mean square over pixels. Ambiguous or idle frames issue no request. Two consecutive confident readings must agree. After a cycle, Station must observe the empty fixture before starting another. This model requires a fixed presentation and separable classes. Validate changed lighting, obstructions, wrong items and empty inputs in the actual cell.
 - The local guard checks real readiness immediately before any motion. Only start for a fresh item. Accept one named routine and unique attempt ID, enforce the supplied permit duration independently and return True only on actual acknowledgement. Reject duplicate attempts. Renew only that attempt. Inhibit on cancellation or loss of protection. If acknowledgement is uncertain, inspect the equipment. Never replay a command.
-- Echo the attempt ID through Runner during running and completed, then return to ready for a new item. Timing comes from Runner. The office checks work from separate pictures. Changing the classifier, procedure, hardware, job or views requires reapproval. The controller can never record a pass or start billing.
+- Echo the attempt ID through Runner during running and completed, then return to ready for a new item. Runner supplies timing. The office verifies work from separate pictures. The controller can never record a pass or start billing.
 
 The included test uses synthetic camera samples and controller telemetry. It qualifies no physical installation.
 

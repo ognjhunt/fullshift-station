@@ -46,6 +46,10 @@ def local_shift(station, body):
             raise Trouble("Check the current setup before starting.")
         fields = {"op":"start","cycle":current["cycle"],"setup":current["setup"]}
         test = setup_test(station, there)
+        if current.get("guard"):
+            if not test or not test.get("key") or body.get("guard") is not True:
+                raise Trouble("Check the guard and show the team how to stop the robot first.")
+            fields["guard"] = True
         if test and test.get("key"):
             fields["check"] = test["key"]
     try:
@@ -110,13 +114,15 @@ def report_changes(station):
     approval = (mem.get("kit") or {}).get("unattended")
     run = mem.get("auto_check") or {}
     marker = (approval, mem.get("cycle", 0), run.get("state"), run.get("native")) if approval else None
+    if mem.get("inspection"):
+        marker = ("inspection", mem.get("inspection", {}).get("recipe"))
     if mem.get("local_shift"):
         marker = (marker, bool(mem.get("production")), bool((mem.get("watch") or {}).get("hidden")))
     now = time.monotonic()
     previous, due = mem.setdefault("heartbeat", (None, now + 9))
     if marker == previous and now < due:
         return
-    mem["heartbeat"] = (marker, now + (3 if mem.get("local_shift") else 10))
+    mem["heartbeat"] = (marker, now + (3 if mem.get("local_shift") or mem.get("inspection") else 10))
     check_in(station)
 
 
@@ -151,6 +157,10 @@ def check_in(station):
         executor = production.report(station)
         if executor:
             report["executor"] = executor
+        if report.get("problem") or (executor and executor["state"] == "held"):
+            production.cancel(station, "Station found a mismatch. Check the controller. Fullshift has been notified on check-in.")
+            mem = station.memory
+            mem.pop("execution", None)
         status["hardware"] = report
     try:
         code, reply = fullshift.ask("POST", "/live", there["key"], status, timeout=5)
@@ -182,13 +192,8 @@ def check_in(station):
     mem = station.memory
     if status.get("control",{}).get("lost")==mem.get("lost_control"):
         mem.pop("lost_control",None)
-    plan=reply.get("oneTest")
-    if (isinstance(plan,dict) and plan.get("hardware")== (mem.get("kit") or {}).get("id")
-        and isinstance(plan.get("recipe"),str) and len(plan["recipe"])==64 and plan.get("asset")
-        and type(plan.get("setup")) is int and plan["setup"]>0):
-        mem["one_test"]=dict(plan,link=there["id"])
-    else:
-        mem.pop("one_test",None)
+    from . import qualification
+    qualification.assign(station, there, reply)
     access=reply.get("localShift")
     if isinstance(access,dict) and type(access.get("cycle")) is int and type(access.get("start")) is int:
         mem["local_shift"]=dict(access,link=there["id"])

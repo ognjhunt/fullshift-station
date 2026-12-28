@@ -109,6 +109,9 @@ def accept(station, managed, status, answer):
     station.memory.update(later=0, away=None)
     from . import hardware
     hardware.assign(station, answer.get("hardware"))
+    if answer.get("inspectSetup") or answer.get("oneTest"):
+        from . import qualification
+        qualification.assign(station, link(station), answer)
     station.note("The station was connected to Fullshift.")
     return {}
 
@@ -345,6 +348,8 @@ def step(station):
     """What comes next, in one word: the page shows that screen."""
     facts, here = station.facts, setup(station)
     ready = (here["sent"] or {}).get("ready")
+    if station.memory.get("inspection") and station.cameras(facts):
+        return "hardware"
     if here.get("profile") and station.cameras(facts) and facts.get("job"):
         return "watch"
     return "cameras" if not station.cameras(facts) else "job" if not facts.get("job") else "practice" if not here["practice"] \

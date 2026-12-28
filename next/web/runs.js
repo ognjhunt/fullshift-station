@@ -34,7 +34,7 @@ export function beside(pictures, moments = ["before", "after"]) {
 
 /** The example photos, and the one thing to do with them. */
 export const examples = ({ practice }) => ask({ title: "The example photos", roomy: true,
-  body: [h("p.lead", {}, "The start and finish of one run."), beside(practice || [])],
+  body: [h("p.lead", {}, "The start and finish of one run. If you retake these photos, monitoring pauses. Nothing is watched until the new ones are done."), beside(practice || [])],
   actions: [["Take them again", async () => { await call("setup.again"); go(""); return true; }]] });
 
 export const saidOf = run => ({ waiting: "Waiting for Fullshift", refused: "Fullshift did not take this one" })[run.answer] || capital(run.answer);
