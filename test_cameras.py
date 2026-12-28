@@ -158,6 +158,35 @@ class TakeTest(Cell):
         full = self.take({"from": "file", "path": str(self.folder / "latest.png")})
         self.assertEqual(full["data"], JPEG)
 
+    def test_still_reads_are_sized_to_the_file_and_change_is_not_a_finished_image(self):
+        from contextlib import nullcontext
+        self.put("latest.jpg", JPEG)
+        path = self.folder / "latest.jpg"
+        with path.open("rb") as actual:
+            observed = mock.Mock(wraps=actual)
+            with mock.patch.object(Path, "open", return_value=nullcontext(observed)):
+                self.assertEqual(cameras._file(path)[::2], (JPEG, True))
+            self.assertLessEqual(observed.read.call_args[0][0], len(JPEG)+1)
+        smaller = mock.Mock(st_size=10, st_mtime_ns=0)
+        with mock.patch("os.fstat", side_effect=[smaller, path.stat()]):
+            self.assertEqual(cameras._file(path)[::2], (JPEG, False))
+        with mock.patch.object(cameras, "LARGE", 80), mock.patch("os.fstat", side_effect=[smaller, path.stat()]):
+            with self.assertRaises(Unseen):
+                cameras._file(path)
+
+    def test_newest_preserves_ties_patterns_and_folder_order(self):
+        import fnmatch
+        names = ["third", "last", "first", ".hidden", "also", "missing"]
+        for index, name in enumerate(names):
+            for stem in ("A", "b", "c", "d", ".newer", "z"):
+                self.put(f"{name}/{stem}.jpg", JPEG, ago=2 if stem == "z" else 0)
+            os.utime(self.folder / name, (1000000000-index,)*2)
+        for pattern in ("*.jpg", "[a-d]?.jpg", "[a-d].jpg", "?*jpg", "no-such-file*"):
+            candidates = [p for name in names[:3] for p in (self.folder / name).iterdir()
+                          if not p.name.startswith(".") and fnmatch.fnmatch(p.name, pattern)]
+            expected = sorted(candidates, key=lambda p: (p.stat().st_mtime, str(p)), reverse=True)[:3]
+            self.assertEqual(cameras._newest(self.folder, "*/"+pattern), expected)
+
     def test_what_to_look_at_when_there_is_no_file(self):
         with self.assertRaisesRegex(Unseen, "still saving"):
             self.take(FILE)
@@ -282,6 +311,44 @@ class WebCamera(BaseHTTPRequestHandler):
         pass
 
 
+class MultipartTest(unittest.TestCase):
+    @staticmethod
+    def picture(pieces, timer=lambda: 0.):
+        chunks = iter(pieces)
+        with mock.MagicMock() as feed:
+            feed.headers.get_content_type.return_value = "multipart/x-mixed-replace"
+            feed.read1.side_effect = lambda limit: next(chunks, b"")
+            feed.__enter__.return_value = feed
+            return cameras._fetch(None, "http://127.0.0.1:9/test", None, lambda *a, **k: feed, timer)
+
+    def test_first_complete_picture_even_when_markers_straddle_reads(self):
+        first = b"\xff\xd8\xff\xe0" + b"abc\xff\x00"*5 + b"\xff\xd9"
+        stream = b"--frame\xff\xd9\r\n" + first + b"\r\n--frame\r\n" + JPEG
+        for offset in range(1, 10+len(first)+4):
+            self.assertEqual(self.picture([stream[:offset], stream[offset:]]), first)
+        self.assertEqual(self.picture(bytes([x]) for x in stream), first)
+        for partial in ([], [b"\xff"], [b"\xff\xd8"], [first[:-1]], [b"\xff\xd9"]):
+            with self.assertRaises(Unseen):
+                self.picture(partial)
+
+    def test_work_stays_linear_and_a_slow_or_oversized_stream_still_stops(self):
+        scans = []
+        class Count(bytearray):
+            def find(self, value, start=0):
+                scans.append(len(self)-start)
+                return super().find(value, start)
+        frame = b"\xff\xd8\xff" + b"X"*32000 + b"\xff\xd9"
+        data = b"-"*4096 + frame
+        chunks = [data[i:i+127] for i in range(0, len(data), 127)]
+        with mock.patch.object(cameras, "bytearray", Count, create=True):
+            self.assertEqual(self.picture(chunks), frame)
+        self.assertLess(sum(scans), 3*len(data))
+        with mock.patch.object(cameras, "LARGE", 8192), self.assertRaises(Unseen):
+            self.picture(chunks)
+        with self.assertRaises(Unseen):
+            self.picture(chunks, timer=iter(range(1000)).__next__)
+
+
 class WebTest(Cell):
     def setUp(self):
         super().setUp()
@@ -317,6 +384,26 @@ class WebTest(Cell):
         with self.assertRaisesRegex(Unseen, "does not accept") as told:
             self.take("/locked.jpg", secret="old")
         self.assertNotIn("me", str(told.exception).split())
+
+    def test_each_camera_challenge_closes_even_if_the_saved_login_fails(self):
+        import http.client
+        original, answers = http.client.HTTPConnection.getresponse, []
+        def observed(client):
+            response = original(client)
+            answers.append(response)
+            return response
+        common.write(self.root / "watch/secrets.json", {
+            "side": "me:pw", "side@": "127.0.0.1", "old": "me:old", "old@": "127.0.0.1"})
+        try:
+            with mock.patch.object(http.client.HTTPConnection, "getresponse", observed):
+                with self.assertRaisesRegex(Unseen, "does not accept"):
+                    self.take("/locked.jpg", secret="old")
+                self.assertEqual(self.take("/locked.jpg", secret="side")["data"], JPEG)
+            self.assertEqual([r.status for r in answers], [401, 401, 401, 200])
+            self.assertTrue(all(r.isclosed() for r in answers))
+        finally:
+            for response in answers:
+                response.close()
 
     def test_it_is_never_sent_on_to_another_place(self):
         with self.assertRaisesRegex(Unseen, "another address"):

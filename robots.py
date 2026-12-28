@@ -19,7 +19,6 @@ import threading
 import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from xml.etree import ElementTree
 
 import common
 from common import moment, plain_id, spoken, words
@@ -918,8 +917,11 @@ def _mtconnect(source, now, net):
     if b"<!DOCTYPE" in body or b"<!ENTITY" in body or b"\0" in body:         # never in a real answer; a known way to fill the memory
         raise Strange
     try:
-        root = ElementTree.fromstring(body)
-    except (ElementTree.ParseError, ValueError, LookupError):
+        from xml.etree.ElementTree import ParseError, fromstring
+        root = fromstring(body)
+    except ImportError:
+        raise Strange("This Python cannot load its XML parser. Use a complete Python installation to read MTConnect.") from None
+    except (ParseError, ValueError, LookupError):
         raise Strange from None
     devices = {device.get("name", ""): device for device in root.iter()
                if _kind(device) == "DeviceStream" and any(_kind(item) == "Execution" for item in device.iter())}

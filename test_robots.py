@@ -608,6 +608,13 @@ class Robots(unittest.TestCase):
             self.assertEqual((seen["state"], pretend.dialled), ("unknown", []))
             self.assertIn(f"./fullshift secret cell {HOST}", seen["says"])
 
+    def test_an_unavailable_xml_parser_leaves_mtconnect_unknown(self):
+        from unittest.mock import patch
+        with patch("xml.etree.ElementTree.fromstring", side_effect=ImportError("missing expat")):
+            result = self.state("mtconnect", WORKING["mtconnect"], "unknown")
+            self.assertIn("XML", result["says"])
+            self.state("ur", WORKING["ur"], "running")
+
     def test_mtconnect(self):
         def current(state, *expect, device=None, **more):
             return self.state("mtconnect", web({"/current": agent(**more)}), state, *expect, **({"device": device} if device else {}))

@@ -8,6 +8,7 @@ the gripper or the bracket that stay put in the picture, or compares only at one
 """
 import fnmatch
 import hashlib
+import heapq
 import http.client
 import math
 import os
@@ -289,7 +290,12 @@ def _file(path):
         before = os.fstat(file.fileno())
         if before.st_size > LARGE:
             raise Unseen(f"{path.name} is {before.st_size >> 20} MB, too large for one picture. Have it saved as JPEG.")
-        data = file.read(LARGE + 1)
+        # A fixed 32 MiB read reserves that much even for a tiny frame. Detect growth with one extra byte.
+        data = file.read(before.st_size + 1)
+        if len(data) > before.st_size:
+            data += file.read(LARGE + 1 - len(data))
+            if len(data) > LARGE:
+                raise Unseen(f"{path.name} grew beyond {LARGE >> 20} MB, too large for one picture.")
         after = os.fstat(file.fileno())
     return data, after.st_mtime, (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns) and _ends(data)
 
@@ -325,18 +331,24 @@ def _newest(place, match):
 
 
 def _latest(places, name, wanted):
+    # As in fnmatch, normalize case on the local OS. Keep just the three fallbacks across all folders.
+    matches = re.compile(fnmatch.translate(os.path.normcase(name))).match
     found = []
     for place in places:
         with os.scandir(place) as entries:
             for entry in entries:
-                if fnmatch.fnmatch(entry.name, name) and not entry.name.startswith("."):
-                    try:
-                        if wanted(entry):
-                            found.append((entry.stat().st_mtime, entry.path))
-                    except FileNotFoundError:                # cleared away while the list was read
-                        continue
-        found = sorted(found, reverse=True)[:3]
-    return [Path(path) for _, path in found]
+                if entry.name.startswith(".") or not matches(os.path.normcase(entry.name)):
+                    continue
+                try:
+                    if wanted(entry):
+                        choice = (entry.stat().st_mtime, entry.path)
+                        if len(found) < 3:
+                            heapq.heappush(found, choice)
+                        elif choice > found[0]:
+                            heapq.heapreplace(found, choice)
+                except FileNotFoundError:                    # cleared away while the list was read
+                    continue
+    return [Path(path) for _, path in sorted(found, reverse=True)]
 
 
 def keep(name, host):
@@ -360,6 +372,14 @@ def _login(root, way):
     return held.split(":", 1)
 
 
+class _CloseChallenge(urllib.request.BaseHandler):
+    # Authentication needs the headers only. Release the first socket before urllib retries with a login.
+    handler_order = 100
+
+    def http_error_401(self, request, answer, code, says, headers):
+        answer.close()
+
+
 class _SameHost(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, request, answer, code, says, headers, address):
         old, new = urlsplit(request.full_url), urlsplit(address)
@@ -381,27 +401,32 @@ def _fetch(root, address, login, opener=None, timer=time.monotonic):
         if login:
             keys = urllib.request.HTTPPasswordMgrWithDefaultRealm()
             keys.add_password(None, address, *login)
-            handlers += [urllib.request.HTTPDigestAuthHandler(keys), urllib.request.HTTPBasicAuthHandler(keys)]
+            handlers += [_CloseChallenge(), urllib.request.HTTPDigestAuthHandler(keys), urllib.request.HTTPBasicAuthHandler(keys)]
         opener = urllib.request.build_opener(*handlers).open
     end = timer() + QUICK
     try:
         asked = urllib.request.Request(address, headers={"User-Agent": "Station", "Accept": "image/*, multipart/*"})
         with opener(asked, timeout=5) as answer:
             kind, data = answer.headers.get_content_type(), bytearray()
+            multipart, first = kind.startswith("multipart/"), -1
             while len(data) <= LARGE and timer() < end:
                 piece = answer.read1(1 << 16)
-                if not piece and kind.startswith("multipart/"):
+                if not piece and multipart:
                     break
                 if not piece:
                     if kind.startswith("text/") or data.lstrip()[:1] == b"<":
                         raise Unseen(f"{host} answers with a page and not with a picture. Find the camera's snapshot address in its manual.")
                     return bytes(data)
+                previous = len(data)
                 data += piece
-                if kind.startswith("multipart/"):
-                    first = data.find(b"\xff\xd8\xff")
-                    last = data.find(b"\xff\xd9", first) if first >= 0 else -1
-                    if last > 0:
-                        return bytes(data[first:last + 2])
+                if multipart:
+                    # A marker may straddle two reads. Search only the new bytes and its possible prefix.
+                    if first < 0:
+                        first = data.find(b"\xff\xd8\xff", max(0, previous-2))
+                    if first >= 0:
+                        last = data.find(b"\xff\xd9", max(first, previous-1))
+                        if last > 0:
+                            return bytes(memoryview(data)[first:last + 2])
     except urllib.error.HTTPError as problem:
         problem.close()
         if problem.code in (401, 403):

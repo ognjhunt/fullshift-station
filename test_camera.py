@@ -434,6 +434,18 @@ class Images(unittest.TestCase):
             # Fixture squares are not coded markers. Its missing points must override claimed ones.
             self.assertIn("obstruction",watch.scan(d,"packing",NOW)["errors"])
 
+    def test_interrupted_export_leaves_no_partial_observations(self):
+        import camera_frames
+        import sys
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, cv2=object()):
+            root = Path(tmp)
+            with patch.object(os, "replace", side_effect=OSError("disk full")), self.assertRaises(OSError):
+                camera_frames.export({"cameras": {}}, {}, root)
+            self.assertEqual(list(root.iterdir()), [])
+            with self.assertRaises(ValueError):
+                camera_frames.export({"cameras": {}, "invalid": float("nan")}, {}, root)
+            self.assertEqual(list(root.iterdir()), [])
+
     def test_measured_shift_and_obstruction(self):
         try:
             import cv2
