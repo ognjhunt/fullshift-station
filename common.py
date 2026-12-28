@@ -5,8 +5,6 @@ import ipaddress
 import json
 import os
 import re
-import socket
-import tempfile
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -182,6 +180,7 @@ def write(path, data, indent=1):
 
 def replace_text(path, text, prefix="tmp", *, modified_ns=None):
     """One private, same-directory file. Clean it up even if flushing or closing failed."""
+    import tempfile
     tmp = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=prefix, delete=False)
     try:
         with tmp:
@@ -215,6 +214,7 @@ def addresses(host, look_up=False):
     192.168.0.10. and 3232235530 and [::ffff:192.168.0.10] are all 192.168.0.10. `look_up` also asks the network what a name
     stands for. That can take seconds, so it is for the moment a setting is saved, not for a call for help or a look each minute.
     """
+    import socket
     host = str(host or "").strip().strip("[]").rstrip(".").lower().split("%")[0]
     out = {host} - {""}
     try:
@@ -231,6 +231,7 @@ def addresses(host, look_up=False):
 
 def _looked_up(name, wait=5):
     """The addresses the network gives for a name. It cannot be hurried and may take half a minute to say that there are none."""
+    import socket
     out = []
 
     def ask():

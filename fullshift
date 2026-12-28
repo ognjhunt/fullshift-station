@@ -37,12 +37,9 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
-import tempfile
 import threading
 import time
-import zipfile
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -1408,6 +1405,8 @@ def links(folder, names):
 @contextlib.contextmanager
 def packing():
     """Close and sync the new archive before replacing a previous handoff, even on a full disk."""
+    import tempfile
+    import zipfile
     with tempfile.TemporaryDirectory(dir=HOME, prefix=".pack-") as staging:
         part = Path(staging) / "pack.zip"
         with part.open("w+b") as file:
@@ -1420,6 +1419,7 @@ def packing():
 
 def include(out, path, name):
     """Stream the evidence once. Store already-compressed images at their original quality."""
+    import zipfile
     import zlib
     with path.open("rb") as file:
         info = zipfile.ZipInfo(name, time.localtime()[:6])
@@ -1440,6 +1440,8 @@ def include(out, path, name):
 
 def pack():
     """One file to hand to the site. Only the sanitized records and presentation need a staging copy."""
+    import subprocess
+    import tempfile
     summary()
     with tempfile.TemporaryDirectory() as folder, packing() as out:
         copy = Path(folder)

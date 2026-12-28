@@ -701,6 +701,25 @@ class Station(unittest.TestCase):
         kept.write_text(json.dumps(dict(saved, attempt=12)), encoding="utf-8")                  # as it was kept before
         self.assertEqual(json.loads(self.run_it("count").stdout)[0]["attempts"], 1)
 
+    def test_count_leaves_packaging_and_address_lookup_until_requested(self):
+        # Check Station's own imports only. Standard library dependencies
+        # and modules preloaded by the user's interpreter vary by version.
+        code = """import builtins, runpy, sys
+original = builtins.__import__
+def observed(name, globals=None, locals=None, fromlist=(), level=0):
+    if (globals or {}).get('__name__') in ('__main__', 'common'):
+        if name in ('socket', 'subprocess', 'tempfile', 'zipfile'):
+            raise AssertionError('Unexpected import for a local count: ' + name)
+    return original(name, globals, locals, fromlist, level)
+builtins.__import__ = observed
+sys.argv = ['fullshift', 'count']
+runpy.run_path('fullshift', run_name='__main__')
+"""
+        done = subprocess.run([sys.executable, "-c", code], cwd=str(HERE), capture_output=True, timeout=60,
+                              env={**os.environ, "FULLSHIFT_HOME": str(self.home)})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout), [])
+
     def test_a_full_disk_costs_no_answer_and_is_said_in_words(self):
         self.run_it("record", said=self.finding())
         before = self.saved()
