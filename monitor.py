@@ -95,7 +95,6 @@ class SiteList(dict):
         super().__init__()
         self.orders, self.open, self.days, self.odd, self.whole = {}, set(), set(), [], True
 
-
     def snapshot(self):
         other = SiteList()
         other.update(self)
@@ -107,13 +106,15 @@ class SiteList(dict):
 def _csv_input(path, recent, parse):
     """Check the exact bytes each time. Keep one parsed, bounded projection
     per input in this open view, never raw CSV or a reconciled decision."""
-    if recent is None:
+    prior = recent.pop(path.name, None) if recent is not None else None
+    info = path.stat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"{path.name} must be a CSV file.")
+    if recent is None or info.st_size > 2 * 1024 * 1024:
         return parse(path, None)
-    prior = recent.pop(path.name, None)
-    limit = 2 * 1024 * 1024
     with path.open("rb") as source:
-        raw = source.read(limit + 1)
-    if len(raw) > limit:
+        raw = source.read(info.st_size + 1)
+    if len(raw) != info.st_size:
         return parse(path, None)
     identity = (path, hashlib.sha256(raw).digest(), os.environ.get("TZ"), time.tzname,
                 time.timezone, datetime.now().astimezone().tzinfo)
@@ -135,7 +136,7 @@ def _attempts(path, raw):
 
 
 def site_list(root):
-    return read_site_list(common.order_file(root))
+    return read_site_list(common.export_file(root, "orders.csv"))
 
 
 def read_site_list(path, recent=None):
@@ -144,8 +145,6 @@ def read_site_list(path, recent=None):
             recent.pop("orders.csv", None)
         return SiteList()
     try:
-        if not stat.S_ISREG(path.stat().st_mode):
-            raise ValueError("The site's list must be a CSV file.")
         return _csv_input(path, recent, _orders)
     except (OSError, ValueError, csv.Error) as problem:
         out = SiteList()
@@ -340,12 +339,13 @@ def inputs(root, job, *, exports=None, briefs=None, recent=None):
     """The selected folder must be dedicated to one cell and job. No imports from that folder."""
     prior = recent.pop("last", None) if recent is not None else None
     versions = None
-    orders = common.order_file(root)
+    orders = common.export_file(root, "orders.csv")
     runs, checks, said, left = {}, {}, read_site_list(orders, recent), []
     sources, usage = [], {}
-    if (root / "attempts.csv").is_file():
+    attempts = common.export_file(root, "attempts.csv")
+    if attempts is not None:
         sources.append("attempts.csv")
-        runs = _csv_input(root / "attempts.csv", recent, _attempts)
+        runs = _csv_input(attempts, recent, _attempts)
     elif recent is not None:
         recent.pop("attempts.csv", None)
     if (root / "runs").is_dir():

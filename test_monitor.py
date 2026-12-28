@@ -370,6 +370,17 @@ class Monitoring(unittest.TestCase):
         self.assertNotIn("private", json.dumps(data))
         self.assertIn("private",str(review))
 
+    def test_a_broken_attempt_export_cannot_silently_shrink_the_report(self):
+        self.record("u1", "2026-01-02T00:30:00")
+        self.source("u2,order-b,2026-01-02T02:00:00\n")
+        row = self.scan()[0]["current"]
+        self.assertEqual(row["delivered"] + row["pending"] + row["failed"], 2)
+        path = self.home / "attempts.csv"
+        path.unlink()
+        path.mkdir()
+        with self.assertRaisesRegex(ValueError, "attempts.csv"):
+            self.scan()
+
     def test_desktop_csv_rechecks_cache_only_the_parsed_inputs(self):
         self.source("u1,order-a,2026-01-02T02:00:00+00:00\n", "2026-01-01,order-a,accepted,u1\n")
         recent = {}

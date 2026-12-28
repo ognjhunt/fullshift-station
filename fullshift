@@ -702,7 +702,7 @@ def gone(saved, counted, job):
 
 def site_says():
     """What the site's own list says of each attempt (monitor.site_list). What is wrong with that list is said wherever the count is."""
-    path = common.order_file(HOME)
+    path = common.export_file(HOME, SITE_LIST)
     if path is None:
         return None
     import monitor

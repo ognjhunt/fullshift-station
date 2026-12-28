@@ -44,10 +44,10 @@ def settled_version(info):
     return None
 
 
-def order_file(root):
+def export_file(root, name):
     """Only a missing entry means the site supplies no list. A broken link or
     unreadable export must go through the reader so it can hold the work."""
-    path = Path(root) / "orders.csv"
+    path = Path(root) / name
     try:
         path.lstat()
     except FileNotFoundError:

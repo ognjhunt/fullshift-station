@@ -141,7 +141,7 @@ def records(root, since_):
 
 def receipts(root, recent=None):
     """What the site itself says about each attempt (monitor.site_list). Empty when there is no such file."""
-    path = common.order_file(root)
+    path = common.export_file(root, "orders.csv")
     if path is None:
         if recent is not None:
             recent.pop("orders.csv", None)
@@ -344,7 +344,7 @@ def order_revision(root, kept):
     """Restoring an export can preserve both length and modified time. Only
     regenerate the report for a different list or a change in readability."""
     previous = kept.pop("orders", None)
-    path = common.order_file(root)
+    path = common.export_file(root, "orders.csv")
     if path is None:
         return None
     try:
