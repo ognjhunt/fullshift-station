@@ -2063,7 +2063,7 @@ class Closed(Browser):
         self.assertEqual(self.bench("return ['dev-a', 'dev-b'].map(bench.live).join();"), "0,0")
         away.rename(home)
         self.troubles.clear()                                  # a browser notes every picture that is not there any more
-        page.get_by_role("link", name="Shift").click()
+        page.get_by_role("link", name="Shift", exact=True).click()
         self.reads("Waiting for the next job", "h2")
         self.until(lambda: self.bench("return ['dev-a', 'dev-b'].map(bench.live).join();") == "1,1")
 
