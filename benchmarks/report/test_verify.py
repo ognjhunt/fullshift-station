@@ -46,6 +46,16 @@ class Targets(unittest.TestCase):
         for name in ("attempts_reconciled", "private_bytes.steady_delta", "configured_views"):
             self.assertEqual(checks[name]["status"], "miss")
 
+    def test_a_sleep_cannot_certify_two_long_but_inconsistent_shift_clocks(self):
+        sample = dict(timer_seconds=28800.1, wall_seconds=32608.1)
+        for kind in ("shift", "outage", "tk-shift", "tk-run", "browser"):
+            report = record(kind, **({"0": {"launches": [sample]}} if kind.startswith("tk-") else sample))
+            self.assertEqual(evaluate(report)["checks"]["clock_difference_s"]["status"], "miss")
+        report = record("shift", timer_seconds=28800.1)
+        self.assertEqual(evaluate(report)["checks"]["clock_difference_s"]["status"], "unknown")
+        report["measurements"]["shift"]["wall_seconds"] = 28800.2
+        self.assertEqual(evaluate(report)["checks"]["clock_difference_s"]["status"], "within")
+
     def test_an_extra_delay_cannot_cover_an_unreported_gap(self):
         report = record("shift", intervals_over_500ms=2, reported_delays={"count": 3},
                         delay_log=[dict(intervals=3, longest_ms=700)])

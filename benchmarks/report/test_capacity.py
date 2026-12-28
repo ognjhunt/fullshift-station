@@ -15,7 +15,7 @@ class Burst(unittest.TestCase):
         self.assertIsNone(result["signal/720p/2"]["tested_events_per_hour"])
 
     def test_reconciliation_overrun_and_package_are_distinct(self):
-        event = dict(observations=[dict(input_ms=10)]*100, correct=100, photos=400, timer_seconds=400.02,
+        event = dict(observations=[dict(input_ms=10)]*100, correct=100, photos=400, timer_seconds=400.02, wall_seconds=400.02,
                      record_time={"n": 100}, resources={"totals": {"app": {"private": {"worst": 125, "n": 10}}}})
         raw = record("tk-run", **{"0": {"launches": [event]}})
         raw["settings"].update(attempts=100, period=4)

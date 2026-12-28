@@ -32,6 +32,12 @@ def evaluate(result):
         for stat, limit in limits.items():
             check(name+"."+stat, summary.get(stat), limit, summary.get("n"), n)
 
+    def clocks(data):
+        # Some monotonic clocks pause across sleep. Longer elapsed time
+        # alone cannot distinguish that interruption from a healthy run.
+        wall, timer = data.get("wall_seconds"), data.get("timer_seconds")
+        check("clock_difference_s", abs(wall-timer) if wall is not None and timer is not None else None, 2)
+
     def resources(data, idle=False, cli=0):
         app = data.get("totals", {}).get("app", {})
         measured["process_tree"] = app
@@ -90,6 +96,7 @@ def evaluate(result):
     if kind in ("idle", "control", "watch", "look", "browser", "shift", "outage"):
         resources(m.get("resources", {}), idle=kind == "idle")
     if kind in ("browser", "shift", "outage"):
+        clocks(m)
         n = settings["attempts"]
         summary = m.get("summary", {})
         timing("preview_ms", summary.get("preview_ms", {}), {"worst": 2000}, n=settings["views"])
@@ -153,6 +160,8 @@ def evaluate(result):
                 event = group["launches"][0]
                 resources(event.get("resources", {}), idle=kind == "tk-idle",
                           cli=0 if kind == "tk-idle" else event.get("cli_cpu_s"))
+                if kind in ("tk-run", "tk-shift"):
+                    clocks(event)
                 if kind == "tk-shift":
                     for name in ("timer_seconds", "wall_seconds"):
                         check(name, event.get(name), 28800, lower=True)
