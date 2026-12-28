@@ -499,10 +499,21 @@ class Monitoring(unittest.TestCase):
             path.write_bytes(saved.replace(b"accepted", b"rejected"))
             os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
             self.assertEqual(reader()["u1"], "rejected")
-            path.write_bytes(saved[:-4])
-            self.assertFalse(reader().whole)
-            path.write_bytes(saved)
-            self.assertEqual(reader()["u1"], "accepted")
+            for ending in (b"\n", b"\r\n"):
+                with self.subTest(ending=ending):
+                    content = ending.join(saved.splitlines()) + ending
+                    # An empty final field leaves the order open. A missing
+                    # column makes the entire export unreadable.
+                    cut = content.rsplit(b",", 1)[0]
+                    path.write_bytes(cut + b"," + ending)
+                    incomplete = reader()
+                    self.assertTrue(incomplete.whole)
+                    self.assertEqual(incomplete.open, {"order-a"})
+                    self.assertNotIn("u1", incomplete)
+                    path.write_bytes(cut)
+                    self.assertFalse(reader().whole)
+                    path.write_bytes(content)
+                    self.assertEqual(reader()["u1"], "accepted")
             path.unlink()
             self.assertEqual(reader(), {})
 
@@ -1159,7 +1170,7 @@ class Monitoring(unittest.TestCase):
         self.addCleanup(gc.collect)
         with patch.object(desktop, "PREFS", self.home/"new-settings.json"), \
                 patch.object(desktop.watch_panel, "Keeper"), patch.object(desktop.Monitor, "refresh"), \
-                patch.object(desktop.Monitor, "look_at_watch"):
+                patch.object(desktop.Monitor, "look_at_watch", lambda self: None):
             window = tk.Tk()
             self.addCleanup(window.destroy)
             app = desktop.Monitor(window)
