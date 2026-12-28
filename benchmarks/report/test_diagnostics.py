@@ -26,6 +26,12 @@ class DiagnosticOptions(unittest.TestCase):
             for path in ("Documents", "Downloads", "Library/Application Support"):
                 self.assertTrue((home/path).is_dir())
 
+    def test_export_loop_uses_fixed_sources_and_bounds_the_number_of_archives(self):
+        self.assertEqual(self.options("exports", "--samples", "34", "--through", "2024-01-01T00:00:00+00:00").samples, 34)
+        for flags in [("--samples", "121"), ("--package", "installed")]:
+            with self.subTest(flags=flags), self.assertRaises(SystemExit):
+                self.options("exports", *flags)
+
     def test_standard_workloads_keep_their_original_inputs(self):
         for name in ("browser", "shift", "outage", "tk-shift", "edges"):
             options = self.options(name)

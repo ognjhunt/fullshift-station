@@ -313,6 +313,56 @@ def records(home, n, images, through=None, same_day=False, *, per_day=480):
     return root
 
 
+def exports(args, src, home, report, save):
+    """Time independent CLI processes. Check each saved handoff outside the timed interval."""
+    results = report["measurements"]["exports"] = {}
+    for n in sorted(set(args.sizes)):
+        reserve = n * 24000 + (400 if args.images else 80) * MIB
+        room(home, reserve)
+        root = records(home, n, args.images, args.through, args.same_day)
+        pictures = {}
+        for path in (root / "records").glob("*/end.jpg"):
+            pictures[path.relative_to(root).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+        assert len(pictures) == (min(n, 480) if args.images else 0)
+        expected = None
+        result = results[str(n)] = {"samples": [], "pictures": len(pictures)}
+        for _ in range(args.samples):
+            room(home, reserve)
+            sample = {}
+            for command in ("summary", "pack"):
+                argv = [sys.executable, str(src / "fullshift"), command]
+                env = {**os.environ, "FULLSHIFT_HOME": str(root)}
+                _, timing = measure(lambda: subprocess.run(argv, env=env, cwd=src, check=True,
+                                                            capture_output=True, timeout=600))
+                sample[command+"_ms"] = timing["wall_ms"][0]
+                if timing["child_cpu_ms"]:
+                    sample[command+"_cpu_ms"] = timing["child_cpu_ms"][0]
+                raw = (root / "summary.json").read_bytes()
+                summary = json.loads(raw)
+                assert summary.pop("made_utc") and not summary["could_not_be_read"]
+                assert sum(row["attempts"] for row in summary["count"]) == n
+                rows = summary["attempts"]
+                assert len(rows) == n and {row["attempt"] for row in rows} == {f"a{i}" for i in range(n)}
+                assert sorted(h for row in rows for h in row["picture_sha256"]) == sorted(pictures.values())
+                fingerprint = hashlib.sha256(json.dumps(summary, sort_keys=True).encode()).hexdigest()
+                if expected is None:
+                    expected = result["summary_sha256"] = fingerprint
+                assert fingerprint == expected
+            with zipfile.ZipFile(root / "pack.zip") as archive:
+                names = archive.namelist()
+                assert len(names) == len(set(names)) and "index.html" in names
+                assert archive.read("summary.json") == raw
+                assert sum(name.endswith("/record.json") for name in names) == n
+                assert archive.testzip() is None
+                assert {name for name in names if name.endswith(".jpg")} == set(pictures)
+                for name, digest in pictures.items():
+                    assert hashlib.sha256(archive.read(name)).hexdigest() == digest
+            sample.update(summary_bytes=len(raw), pack_bytes=(root / "pack.zip").stat().st_size)
+            result["samples"].append(sample)
+            save()
+        print("exports", n, "jobs", len(pictures), "photos", args.samples, "pairs of files", flush=True)
+
+
 def standalone(args, src, home, report, save):
     import monitor
     results = report["measurements"]["standalone"] = {}
@@ -415,6 +465,8 @@ def exercise(args, src, home, report, save):
         run(args, home, report, save)
     if args.workload in ("state", "open", "background", "overlap", "sequence", "quick"):
         state(args, home, report, save)
+    if args.workload == "exports":
+        exports(args, src, home, report, save)
     if args.workload in ("standalone", "quick"):
         standalone(args, src, home, report, save)
     if args.workload in ("uploads", "quick"):

@@ -182,7 +182,7 @@ def revision(ref, home):
 
 def parse():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("workload", choices=("quick", "state", "open", "background", "overlap", "sequence", "maintenance", "standalone", "incidents", "tk-incidents", "record", "imports", "receipts", "interfaces", "rtsp", "photos", "local-http", "uploads", "drain", "retry", "edges", "setup", "gallery", "browser", "shift", "idle", "look",
+    parser.add_argument("workload", choices=("quick", "state", "open", "background", "overlap", "sequence", "maintenance", "standalone", "exports", "incidents", "tk-incidents", "record", "imports", "receipts", "interfaces", "rtsp", "photos", "local-http", "uploads", "drain", "retry", "edges", "setup", "gallery", "browser", "shift", "idle", "look",
                                              "control", "watch", "launch", "outage", "vision", "drift", "worker", "tk", "tk-open", "tk-idle", "tk-shift", "tk-run"))
     parser.add_argument("--revision", help="Trusted local commit to test with this version of the harness")
     parser.add_argument("--output", type=Path, required=True, help="New JSON file outside the application")
@@ -256,13 +256,15 @@ def parse():
         parser.error("Use a 0.01–1.5 s synthetic link with tk only")
     if not args.views and args.workload not in ("tk-run", "record"):
         parser.error("Use zero views with tk-run or record for independently settled work")
-    if args.same_day and args.workload not in ("standalone", "record"):
+    if args.workload == "exports" and (args.package or args.samples > 120):
+        parser.error("Use a source build and at most 120 summary and archive exports per batch")
+    if args.same_day and args.workload not in ("standalone", "exports", "record"):
         parser.error("--same-day is for standalone reports")
     if args.workload == "record" and args.samples > 480:
         parser.error("At most 480 CLI attempts in one batch")
     if args.through is not None:
-        if args.workload not in ("standalone", "record", "imports", "receipts", "tk", "tk-open"):
-            parser.error("--through applies to standalone, record, imports, receipts, tk and tk-open")
+        if args.workload not in ("standalone", "exports", "record", "imports", "receipts", "tk", "tk-open"):
+            parser.error("--through applies to standalone, exports, record, imports, receipts, tk and tk-open")
         try:
             through = datetime.fromisoformat(args.through)
         except ValueError:
@@ -338,7 +340,7 @@ def main():
                 save()
                 isolate(home)
                 sys.path[:0] = [str(src / "next"), str(src)]
-                if args.workload in ("quick", "state", "open", "background", "overlap", "sequence", "maintenance", "standalone", "uploads", "worker"):
+                if args.workload in ("quick", "state", "open", "background", "overlap", "sequence", "maintenance", "standalone", "exports", "uploads", "worker"):
                     from workloads import exercise
                 elif args.workload in ("incidents", "tk-incidents"):
                     from incident_history import exercise
