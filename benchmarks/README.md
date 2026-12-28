@@ -57,6 +57,8 @@ The drain trial times groups of queued jobs through the actual upload path, veri
 
 The static-page comparison uses the same seeded records and a fresh page for each observation. It times first visible article plus two paint frames, then the real Check an attempt action. The first and last pairs also compare each article’s words, order, image links and labels and open the last details by keyboard. Use `--no-script` for a separate static visibility check with scripting disabled. Omit `--same-day` for a history spread across shifts.
 
+To compare clean build time and package sizes, use `python -B benchmarks/report/pair.py --before BASE --after HEAD --output ../managed-builds build managed`. Repeat with a new output folder and `build standalone`. Each build runs in a fresh temporary directory, including its PyInstaller cache. The system file cache is left alone. The results keep build logs, check times, installed bytes, archive sizes, hashes and failures. Build a separate copy to run the UI.
+
 For a packaged comparison, build both launchers from the same driver. Pass both build directories so the driver can verify their manifests. Use `standalone` and `tk-open --attempts 4 --sizes 0 480` for a stock desktop check. For Tk button measurements only, add `--tk-probe` to both standalone builds and use `tk --attempts 4 --samples 9 --sizes 0 480`. Never release the instrumented build.
 
 ```sh

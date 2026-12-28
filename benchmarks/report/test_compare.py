@@ -3,13 +3,38 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from subprocess import CompletedProcess
+from unittest.mock import patch
 
 from compare import compare, describe, effect
 from gate import check
-from pair import plan
+from pair import build_trial, plan
 
 
 class Analysis(unittest.TestCase):
+    def test_build_comparison_preserves_logs_and_failed_attempts(self):
+        def package(command, **options):
+            output = Path(command[-1])
+            output.mkdir()
+            (output/"build.log").write_bytes(b"trace")
+            if not status:
+                (output/"benchmark-build.json").write_text(json.dumps(dict(
+                    host={}, commit="abc", edition="managed", instrumented=False, build_seconds=2.3,
+                    installed_bytes=22, download_bytes=14)))
+            return CompletedProcess(command, status)
+
+        with tempfile.TemporaryDirectory() as folder, patch("pair.subprocess.run", side_effect=package):
+            for status in (0, 2):
+                path = Path(folder)/f"{status}.json"
+                with path.with_suffix(".log").open("w") as stream:
+                    result = build_trial(path, stream, "abc", "managed")
+                self.assertEqual(result.returncode, status)
+                self.assertEqual(path.with_suffix(".build.log").read_bytes(), b"trace")
+                data = json.loads(path.read_bytes())
+                self.assertEqual(bool(data["failures"]), bool(status))
+                self.assertEqual(data["measurements"]["build"], {} if status else
+                                 dict(build_ms=2300, installed_bytes=22, download_bytes=14))
+
     def test_pair_driver_reverses_order_in_each_round(self):
         self.assertEqual(list(plan(3)), [("a", 1), ("b", 1), ("b", 2), ("a", 2), ("a", 3), ("b", 3)])
 

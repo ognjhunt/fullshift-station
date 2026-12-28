@@ -1,10 +1,12 @@
 """Run the same offline driver in AB, BA, AB order and retain failed trials."""
 import argparse
+import hashlib
 import json
 import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 from compare import compare
@@ -23,6 +25,36 @@ def plan(rounds):
             yield side, n
 
 
+def build_trial(path, stream, revision, edition):
+    """Keep each build's manifest and compiler log, without retaining six copies of the app."""
+    suite = hashlib.sha256()
+    for source in (Path(__file__), BENCH/"run.py", BENCH/"build.py"):
+        suite.update(source.read_bytes())
+    start = datetime.now(timezone.utc).isoformat()
+    with tempfile.TemporaryDirectory(prefix="station-package-") as folder:
+        output = Path(folder)/"package"
+        command = [sys.executable, "-B", str(BENCH/"build.py"), edition,
+                   "--revision", revision, "--output", str(output)]
+        print(json.dumps(command), file=stream, flush=True)
+        outcome = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT)
+        log = output/"build.log"
+        if log.is_file():
+            shutil.copyfile(log, path.with_suffix(".build.log"))
+        data, metrics = {}, {}
+        if not outcome.returncode:
+            data = json.loads((output/"benchmark-build.json").read_bytes())
+            if data["commit"] != revision or data["edition"] != edition or data["instrumented"]:
+                raise ValueError("Unexpected package identity")
+            metrics = {k: v for k, v in data.items() if k.endswith("_bytes")}
+            metrics.update({k[:-8]+"_ms": 1000*v for k, v in data.items() if k.endswith("_seconds")})
+        report = dict(started=start, ended=datetime.now(timezone.utc).isoformat(), host=data.get("host", {}),
+                      settings=dict(workload="build", edition=edition), commit=revision, dirty=False,
+                      suite=suite.hexdigest(), seed=None, packaged=True, build=data, measurements=dict(build=metrics),
+                      failures=[f"Build failed ({outcome.returncode})"] if outcome.returncode else [])
+        path.write_text(json.dumps(report, indent=1, allow_nan=False)+"\n", encoding="utf-8")
+        return outcome
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     cli.add_argument("--before", required=True, type=revision)
@@ -36,6 +68,8 @@ def main():
     args = cli.parse_args()
     if any(arg.split("=")[0] in ("--revision", "--output", "--package") for arg in args.arguments):
         cli.error("Specify the revisions, package folders and output before the workload")
+    if args.workload == "build" and (args.packages or args.arguments not in (["managed"], ["standalone"])):
+        cli.error("Use build managed or build standalone without prebuilt packages")
     root = args.output.resolve()
     root.mkdir(parents=True, exist_ok=False)
     records = {"a": [], "b": []}
@@ -52,8 +86,11 @@ def main():
             command += ["--package", str(packages[side].resolve(strict=True))]
         print(path.name, revisions[side], flush=True)
         with path.with_suffix(".log").open("x", encoding="utf-8") as stream:
-            print(json.dumps(command), file=stream, flush=True)
-            outcome = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT)
+            if args.workload == "build":
+                outcome = build_trial(path, stream, revisions[side], args.arguments[0])
+            else:
+                print(json.dumps(command), file=stream, flush=True)
+                outcome = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT)
         if not path.is_file():
             raise RuntimeError(f"No result for {path.name}. Check its log.")
         if outcome.returncode:
