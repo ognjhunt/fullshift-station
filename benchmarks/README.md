@@ -77,6 +77,7 @@ Use `python -B benchmarks/run.py WORKLOAD --revision HEAD --output ../trial.json
 | Workload | Question answered |
 | --- | --- |
 | state, open, sequence | How long do warm and edited state, polling, process startup and a permanent number reservation take? Can an old file change lead to reuse of a number? |
+| overlap | How long does requesting a page take just as history verification or upload numbering begins? Use two indexed revisions with `--samples 34 --images`. Add `--coarse` to force matching timestamps. Thread CPU and wall times are separate. This forces contention, so it cannot establish how often it happens. |
 | background, maintenance, uploads | What work do idle and pending checks do? What happens to retained records, corrections, expiry and lost acknowledgments? |
 | setup, launch, idle | Can an operator go from an empty home to a counted job? How quickly does it reopen? What is the five-minute camera-off cost? |
 | gallery | How much data does revisiting a shift with 40 jobs load? Does keyboard review reach the oldest job and open the right images? |

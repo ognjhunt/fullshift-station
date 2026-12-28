@@ -91,12 +91,16 @@ def state(args, home, report, save):
                             path.write_bytes(data)
                             item["photos"].append(dict(when=moment, camera=camera, file=path.name, at=at.isoformat(),
                                                        sha256=hashlib.sha256(data).hexdigest()))
-            if args.workload in ("background", "sequence"):
+            if args.workload in ("background", "overlap", "sequence"):
                 item.update(kept=end, answer="finished", sent={"number": i+1, "to": "test", "setup": 1})
             (folder / "run.json").write_text(json.dumps(item), encoding="utf-8")
         prev = size
         runs.news(app.station)
         row = results[str(size)] = {}
+        if args.workload == "overlap":
+            overlap(args, app, row, size)
+            save()
+            continue
         if args.workload == "sequence":
             from station import fullshift
             app.state()
@@ -157,6 +161,69 @@ def state(args, home, report, save):
                 row["edit"]["profile"] = profile(edit)
         print("state", size, row["warm"]["summary"], flush=True)
         save()
+
+
+def overlap(args, app, row, size):
+    """Request a fresh page as soon as the verifier takes the history lock.
+
+    Measure each thread's CPU separately. No sleep or disk delay is inserted.
+    This is a deliberate collision, not the incidence of collisions in a shift.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, current_thread
+    from unittest.mock import patch
+    from station import fullshift, runs
+
+    station = app.station
+    if not hasattr(station, "runs") or not hasattr(runs, "reconcile"):
+        raise ValueError("overlap needs two builds with the managed history index")
+    idx = station.runs
+    original, reader, ready = idx.guard, current_thread(), Event()
+    reference = app.state()
+    assert not reference.get("trouble") and sum(reference["today"].values()) == size
+
+    class Observed:
+        def __enter__(self):
+            original.acquire()
+            if current_thread() is not reader:
+                ready.set()
+
+        def __exit__(self, *args):
+            original.release()
+
+    def verify():
+        page = app.state()
+        assert not page.get("trouble") and page["today"] == reference["today"]
+        assert page["recent"] == reference["recent"]
+
+    def reserve():
+        number = fullshift._number(station, {"id": "test"})
+        assert number == size+1
+
+    def timed(action):
+        began, cpu = time.perf_counter_ns(), time.thread_time_ns()
+        action()
+        return (time.perf_counter_ns()-began)/1e6, (time.thread_time_ns()-cpu)/1e6
+
+    _, row["quiet"] = measure(verify, args.samples)
+    with patch.object(idx, "guard", Observed()), ThreadPoolExecutor(1) as pool:
+        for label, action in (("sweep", lambda: runs.reconcile(station)), ("reserve", reserve)):
+            readings = []
+            for _ in range(args.samples):
+                ready.clear()
+                future = pool.submit(timed, action)
+                if not ready.wait(10):
+                    future.result(timeout=10)
+                    raise RuntimeError("The verifier did not take the history lock")
+                wall, cpu = timed(verify)
+                background_ms, background_cpu = future.result()
+                readings.append(dict(poll_ms=wall, poll_cpu_ms=cpu, worker_ms=background_ms, worker_cpu_ms=background_cpu))
+            summary = {key: stats([x[key] for x in readings]) for key in readings[0]}
+            row[label] = dict(samples=readings, summary=summary)
+            print(label, size, summary["poll_ms"], flush=True)
+    if args.profile:
+        row["sweep"]["profile"] = profile(lambda: runs.reconcile(station))
+        row["reserve"]["profile"] = profile(reserve)
 
 
 def background(args, app, row, size, latest):
@@ -325,7 +392,7 @@ def exercise(args, src, home, report, save):
     if args.workload == "maintenance":
         from maintenance import run
         run(args, home, report, save)
-    if args.workload in ("state", "open", "background", "sequence", "quick"):
+    if args.workload in ("state", "open", "background", "overlap", "sequence", "quick"):
         state(args, home, report, save)
     if args.workload in ("standalone", "quick"):
         standalone(args, src, home, report, save)
