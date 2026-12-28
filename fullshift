@@ -119,7 +119,8 @@ def put(path, text):
     """All of it or nothing. A power cut or a full disk in the middle costs this save, and never what was there before."""
     part = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.part")
     try:
-        with part.open("w", encoding="utf-8") as file:
+        handle = part.open("wb") if isinstance(text, bytes) else part.open("w", encoding="utf-8")
+        with handle as file:
             file.write(text)
             file.flush()
             os.fsync(file.fileno())
@@ -1040,17 +1041,32 @@ def site_station():
     print(f"Wrote {HOME / 'site-station.json'} ({', '.join(taken)}). The operator imports it on their station page on the Fullshift website.")
 
 
-def summary_text(report):
+def summary_bytes(report):
     """A small JSON handoff. Keep each attempt and each day's count on its own line."""
+    import io
+    # Encode each row as we go. Keep only the exact bytes that the local
+    # summary and a concurrent export must agree on, including line endings.
     encode = json.JSONEncoder(ensure_ascii=False).encode
-    fields = []
-    for key, value in report.items():
-        if key in ("attempts", "count") and value:
-            text = "[\n    " + ",\n    ".join(map(encode, value)) + "\n  ]"
-        else:
-            text = json.dumps(value, indent=2, ensure_ascii=False).replace("\n", "\n  ")
-        fields.append(f"  {encode(key)}: {text}")
-    return "{\n" + ",\n".join(fields) + "\n}\n"
+    stream = io.BytesIO()
+    with io.TextIOWrapper(stream, encoding="utf-8") as file:
+        file.write("{\n")
+        for position, (key, value) in enumerate(report.items()):
+            if position:
+                file.write(",\n")
+            file.write(f"  {encode(key)}: ")
+            if key in ("attempts", "count"):
+                file.write("[")
+                first = True
+                for row in value:
+                    file.write("\n    " if first else ",\n    ")
+                    file.write(encode(row))
+                    first = False
+                file.write("]" if first else "\n  ]")
+            else:
+                file.write(json.dumps(value, indent=2, ensure_ascii=False).replace("\n", "\n  "))
+        file.write("\n}\n")
+        file.flush()
+        return stream.getvalue()
 
 
 def summary(*, export=None):
@@ -1068,6 +1084,7 @@ def summary(*, export=None):
         missing = export.UNREADABLE + [line for line in UNREADABLE if line.startswith(SITE_LIST)]
     look = latest_station(looks) or {}
     progress = steps(look, found=(saved, counted), looks=looks)
+    current = [each for each in saved if each["id"] in counted]
     out = {"made_utc": now().isoformat(timespec="seconds"),
            "station": {"name": look.get("name"), "job": (look.get("job") or {}).get("id"), "ready": look.get("ready"),
                        "steps": progress, "ready_for_work": all(state == "done" for state in progress.values()),
@@ -1076,21 +1093,21 @@ def summary(*, export=None):
                        "looked_at_utc": look.get("recorded_utc"),
                        "picture_sha256": [p["sha256"] for p in look.get("pictures") or []]},
            "count": tally(found=(saved, counted, state)), "could_not_be_read": sorted(missing),
-           "attempts": [{"attempt": one.get("attempt"), "kind": kind_of(one), "job": (one.get("job") or {}).get("id"),
+           "attempts": ({"attempt": one.get("attempt"), "kind": kind_of(one), "job": (one.get("job") or {}).get("id"),
                          "outcome": state[one["id"]][0], "waiting": state[one["id"]][1], "agent_said": one.get("verdict"),
                          "decided_by_a_person": bool(one.get("decision")), "source": one.get("source"),
                          "happened": happened(one), "day": day_of(one), "happened_utc": instant(one),
                          "checked_utc": one.get("recorded_utc"),
                          "because": one.get("because") or [], "ask": asks(one.get("ask")), "notes": one.get("notes") or [],
                          "picture_sha256": [p["sha256"] for p in one.get("pictures") or []]}
-                        for one in (load(each, details) for each in saved if each["id"] in counted)]}
-    text = summary_text(out)
-    put(HOME / "summary.json", text)
-    print(f"Wrote {HOME / 'summary.json'}: {len(out['attempts'])} attempts, no pictures and no file paths.")
+                        for one in (load(each, details) for each in current))}
+    payload = summary_bytes(out)
+    put(HOME / "summary.json", payload)
+    print(f"Wrote {HOME / 'summary.json'}: {len(current)} attempts, no pictures and no file paths.")
     if export is not None:
-        top = export.station_card((saved, counted), looks=looks, checks=progress)
+        top = export.station_card((saved, counted), looks=looks, current_steps=progress)
         export.page(found=(saved, counted, state), top=top)
-    return text
+    return payload
 
 
 # ---------------------------------------------------------------------------------------------- the page
@@ -1138,7 +1155,7 @@ def shots(folder, pictures, dated=True, up=""):
     return "".join(parts) + "</div>"
 
 
-def station_card(found, *, looks=None, checks=None):
+def station_card(found, *, looks=None, current_steps=None):
     if looks is None:
         looks = all_stations()
     look = latest_station(looks)
@@ -1147,7 +1164,7 @@ def station_card(found, *, looks=None, checks=None):
     job = look.get("job") or {}
     state, tone, progress = "", "", None
     if job and look.get("ready") is not None:
-        progress = checks if checks is not None else steps(look, found=found, looks=looks)
+        progress = current_steps if current_steps is not None else steps(look, found=found, looks=looks)
         failed = any(value not in ("done", "not yet", "waiting for a person") for value in progress.values())
         if all(value == "done" for value in progress.values()):
             state, tone = f'Ready for work: {job.get("title")}', " delivered"
@@ -1518,8 +1535,8 @@ def pack():
             shutil.copytree(HOME / "assets", copy / "assets", ignore=links)
         if (HOME / "jobs").is_dir():
             shutil.copytree(HOME / "jobs", copy / "jobs", ignore=links)
-        text = summary(export=common.reader(copy, archive=out))
-        out.writestr("summary.json", text.replace("\n", os.linesep))
+        payload = summary(export=common.reader(copy, archive=out))
+        out.writestr("summary.json", payload)
         for path in sorted(copy.rglob("*")):
             if path.is_file():
                 out.write(path, path.relative_to(copy).as_posix())

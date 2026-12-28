@@ -535,7 +535,7 @@ class Station(unittest.TestCase):
         self.assertEqual(self.run_it("summary").returncode, 0)
         empty = json.loads(path.read_bytes())
         self.assertEqual((empty["attempts"], empty["count"]), ([], []))
-        note = ['Ordered “café”\nChecked "unit 1" \\ ✓', 'A brace }, { and a tab\tend']
+        note = ['Ordered “café” \U0001f4e6\nChecked "unit 1" \\ ✓', 'A brace }, { and a tab\tend']
         self.assertEqual(self.run_it("record", said=self.finding(because=note)).returncode, 0)
         self.assertEqual(self.run_it("summary").returncode, 0)
         text = path.read_text(encoding="utf-8")
@@ -543,6 +543,7 @@ class Station(unittest.TestCase):
         self.assertEqual(attempt["because"], note)
         self.assertIn(json.dumps(attempt, ensure_ascii=False), text)
         self.assertTrue(text.endswith("\n"))
+        self.assertEqual(path.read_bytes(), text.replace("\n", os.linesep).encode("utf-8"))
 
     def test_each_report_uses_the_same_inspection_for_setup_and_arm_checks(self):
         from common import reader
@@ -1497,6 +1498,25 @@ class Counted(unittest.TestCase):
         self.assertIn("The site decides", came["helped"][1])
         (self.home / "orders.csv").write_text("not,a,list\n1,2\n", encoding="utf-8")
         self.assertIn("orders.csv", self.run_it("count").stderr)          # said, and never a reason to show no count
+
+    def test_packed_page_and_summary_follow_the_current_site_list_without_sharing_it(self):
+        import zipfile
+
+        self.old("u1")
+        path = self.home / "orders.csv"
+        for word, outcome in (("accepted", "delivered"), ("rejected", "cannot tell"), ("rejec", "cannot tell")):
+            path.write_text(f"day,order,status,attempt\n2026-03-04,1,{word},u1\n", encoding="utf-8")
+            os.utime(path, ns=(1_800_000_000_000_000_000,)*2)
+            done = self.run_it("pack")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            with zipfile.ZipFile(self.home / "pack.zip") as archive:
+                self.assertNotIn("orders.csv", archive.namelist())
+                raw = archive.read("summary.json")
+                self.assertEqual(raw, (self.home / "summary.json").read_bytes())
+                report = json.loads(raw)
+                self.assertEqual(report["attempts"][0]["outcome"], outcome)
+                self.assertEqual(bool(report["could_not_be_read"]), word == "rejec")
+                self.assertEqual(b"<b>Waiting for a person</b>" in archive.read("index.html"), outcome == "cannot tell")
 
     def test_the_sites_copy_says_the_same_and_names_no_trouble_file(self):
         self.old("u1", at="02:20:00")
