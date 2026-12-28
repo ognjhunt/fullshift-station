@@ -1,4 +1,5 @@
 """Check the analysis itself, including failed and mismatched trials."""
+import gzip
 import json
 import tempfile
 import unittest
@@ -6,7 +7,7 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from unittest.mock import patch
 
-from compare import compare, describe, effect
+from compare import compare, describe, effect, samples
 from gate import check
 from pair import BENCH, build_trial, plan
 
@@ -83,6 +84,48 @@ class Analysis(unittest.TestCase):
             self.assertIn("Mismatched engine", result["issues"])
             self.assertIn("Need at least three alternating pairs", result["issues"])
             self.assertEqual(result["metrics"]["launch.screen_ms"]["after"]["n"], 3)
+
+    def test_an_interrupted_pair_keeps_the_numbers_without_claiming_a_gain(self):
+        with tempfile.TemporaryDirectory() as root:
+            paths = [Path(root)/f"{i}.json" for i in range(6)]
+            for i, path in enumerate(paths):
+                path.write_text(json.dumps(dict(host={}, settings={}, suite="same", seed=1,
+                    commit="a" if i < 3 else "b", packaged=True, started="034125"[i], ended=True,
+                    failures=["Stopped to protect disk space"] if i == 5 else [],
+                    measurements={"launch": {"screen_ms": [100 if i < 3 else 50]}})))
+            trial = compare(paths[:3], paths[3:])
+            self.assertEqual(trial["order"], ["AB", "BA", "AB"])
+            metric = trial["metrics"]["launch.screen_ms"]
+            self.assertEqual(metric["median"]["paired_percent"], [-50]*3)
+            self.assertEqual(metric["median"]["direction"], "inconclusive")
+            self.assertEqual(metric["p95"]["direction"], "inconclusive")
+            row = json.loads(paths[-1].read_text())
+            row["failures"] = []
+            paths[-1].write_text(json.dumps(row))
+            clean = compare(paths[:3], paths[3:])
+            self.assertEqual(clean["metrics"]["launch.screen_ms"]["median"]["direction"], "lower")
+            exited = compare(paths[:3], paths[3:], failures=["Process exited 1"])
+            self.assertEqual(exited["metrics"]["launch.screen_ms"]["median"]["direction"], "inconclusive")
+            # Power was lost halfway through the second gzip member.
+            batch = gzip.compress(b'{"batch":{"interaction_ms":[25]}}\n')
+            paths[-1].with_suffix(".samples.jsonl.gz").write_bytes(batch + batch[:14])
+            partial = compare(paths[:3], paths[3:])
+            self.assertIn("5.samples.jsonl.gz", " ".join(partial["issues"]))
+            self.assertEqual(partial["metrics"]["camera.interaction_ms"]["after"]["n"], 1)
+            self.assertEqual(partial["metrics"]["launch.screen_ms"]["median"]["direction"], "inconclusive")
+
+    def test_missing_or_out_of_order_checkpoints_cannot_establish_a_gain(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root)/"trial.json"
+            trial = dict(measurements={}, settings=dict(workload="browser", attempts=2))
+            for log, problem in (([], True), ([1], True), ([1, 1], True), ([2, 1], True), ([1, 2], False)):
+                if log:
+                    with gzip.open(path.with_suffix(".samples.jsonl.gz"), "wt") as stream:
+                        for n in log:
+                            stream.write(json.dumps(dict(attempt=n, batch=dict(observer_ms=[250])))+"\n")
+                issues = []
+                samples(trial, path, issues)
+                self.assertEqual(bool(issues), problem, log)
 
     def test_gate_rejects_failed_or_partial_results(self):
         for value in ({}, {"ended": True, "failures": ["wrong answer"]}):

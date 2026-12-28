@@ -96,8 +96,7 @@ def main():
         if outcome.returncode:
             failures.append(f"{path.name} exited {outcome.returncode}")
         records[side].append(path)
-    result = compare(records["a"], records["b"])
-    result["issues"].extend(failures)
+    result = compare(records["a"], records["b"], failures=failures)
     report = root/"comparison.json"
     report.write_text(json.dumps(result, indent=1, allow_nan=False)+"\n", encoding="utf-8")
     print(report)

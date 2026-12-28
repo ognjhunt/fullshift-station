@@ -4,6 +4,7 @@ import gzip
 import json
 import math
 import statistics
+import zlib
 from collections import defaultdict
 from itertools import chain
 from pathlib import Path
@@ -20,12 +21,12 @@ def describe(values):
                 worst=ordered[-1], mean=statistics.fmean(values))
 
 
-def effect(before, after, stat):
+def effect(before, after, stat, *, valid=True):
     pairs = [(describe(old).get(stat), describe(new).get(stat)) for old, new in zip(before, after)]
     changes = [100*(b/a-1) if a and b is not None else None for a, b in pairs]
     comparable = [v for v in changes if v is not None]
     label = "inconclusive"
-    if len(comparable) == len(pairs) >= 3:
+    if valid and len(comparable) == len(pairs) >= 3:
         dist = describe(comparable)
         if abs(dist["median"]) > max(5, 2*dist["mad"]):
             if max(changes) < -5:
@@ -35,7 +36,7 @@ def effect(before, after, stat):
     return dict(pairs=pairs, paired_percent=changes, direction=label)
 
 
-def samples(result, path):
+def samples(result, path, issues):
     out = defaultdict(list)
     def add(label, seq):
         out[label].extend(v for v in seq if isinstance(v, (int, float)) and math.isfinite(v))
@@ -77,14 +78,30 @@ def samples(result, path):
         if isinstance(row, dict):
             visit(row, workload)
     log = path.with_suffix(".samples.jsonl.gz")
+    settings = result.get("settings", {})
+    stream_expected = settings.get("workload") in ("browser", "shift", "outage", "tk-run", "tk-shift")
+    expected = settings.get("attempts") if stream_expected else None
+    observed = 0
     if log.exists():
-        with gzip.open(log, "rt", encoding="utf-8") as stream:
-            for entry in stream:
-                batch = json.loads(entry)["batch"]
-                for name, values in batch.items():
-                    if name.endswith("_at_ms") or name == "watch_problem_ms":
-                        continue
-                    add("camera."+name, values)
+        try:
+            with gzip.open(log, "rt", encoding="utf-8") as stream:
+                for entry in stream:
+                    row = json.loads(entry)
+                    if not isinstance(row, dict) or not isinstance(row.get("batch"), dict):
+                        raise ValueError("Malformed checkpoint")
+                    observed += 1
+                    if stream_expected and row.get("attempt") != observed:
+                        raise ValueError("Missing or repeated checkpoint")
+                    batch = row["batch"]
+                    for name, values in batch.items():
+                        if name.endswith("_at_ms") or name == "watch_problem_ms":
+                            continue
+                        add("camera."+name, values)
+        except (OSError, EOFError, ValueError, TypeError, zlib.error) as error:
+            # Keep the complete earlier checkpoints after a truncated write.
+            issues.append(f"{log.name} could not be read completely ({type(error).__name__})")
+    if expected is not None and observed != expected:
+        issues.append(f"{log.name} has {observed} checkpoints, expected {expected}")
     return out
 
 
@@ -99,10 +116,10 @@ def key(row):
                 engine=row.get("engine"), opencv=worker.get("opencv"), numpy=worker.get("numpy"), build=layout)
 
 
-def compare(before, after):
+def compare(before, after, *, failures=()):
     if not before or len(before) != len(after):
         raise ValueError("Supply both files for each pair in matching order")
-    rows, raw, issues = [], [], []
+    rows, raw, issues = [], [], list(failures)
     for path in [*before, *after]:
         report = json.loads(path.read_bytes())
         if report.get("dirty") or not report.get("commit"):
@@ -112,7 +129,7 @@ def compare(before, after):
         for failure in report.get("failures", []):
             issues.append(f"{path.name} {failure}")
         rows.append(report)
-        raw.append(samples(report, path))
+        raw.append(samples(report, path, issues))
     profile = key(rows[0])
     diffs = sorted(set(k for report in rows[1:] for k, v in key(report).items() if profile.get(k) != v))
     if diffs:
@@ -131,7 +148,8 @@ def compare(before, after):
         if not any(values):
             continue
         metrics[name] = dict(before=describe(chain.from_iterable(left)), after=describe(chain.from_iterable(right)),
-                             median=effect(left, right, "median"), p95=effect(left, right, "p95"))
+                             median=effect(left, right, "median", valid=not issues),
+                             p95=effect(left, right, "p95", valid=not issues))
     return dict(profile=profile, revision=revision, order=order, issues=issues, metrics=metrics,
                 raw=[str(p.name) for p in before+after],
                 loads=[row["host"].get("load") for row in rows])
