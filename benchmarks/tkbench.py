@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -93,6 +94,21 @@ def exercise(args, src, home, report, save):
         shutil.rmtree(folder)
 
 
+def temporary_bytes(folder):
+    """Logical size of regular files in this launch's private temporary directory."""
+    total = 0
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            info = entry.stat(follow_symlinks=False)
+            if getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0):
+                continue
+            if stat.S_ISREG(info.st_mode):
+                total += info.st_size
+            elif stat.S_ISDIR(info.st_mode):
+                total += temporary_bytes(entry.path)
+    return total
+
+
 def observe(command, env, folder, root, settings, src, event, args, stream, save):
     """Leave the application untouched. Observe an actual report and watch, then simulate a process exit."""
     from telemetry import Meter
@@ -102,6 +118,13 @@ def observe(command, env, folder, root, settings, src, event, args, stream, save
     for path in (output, watch):
         if path.exists():
             path.unlink()
+    temporary = None
+    if args.workload == "tk-open" and args.package:
+        # One-file builds may expand their runtime into scratch. Measure it
+        # outside both timers. Never walk a shared system temporary directory.
+        temporary = folder / "tmp"
+        temporary.mkdir()
+        env = dict(env, TMPDIR=str(temporary), TMP=str(temporary), TEMP=str(temporary))
     start = clock()
     process = subprocess.Popen(command, env=env, cwd=folder)
     event["existing"] = True
@@ -130,6 +153,8 @@ def observe(command, env, folder, root, settings, src, event, args, stream, save
             meter = Meter(regions=True, station=process.pid)
             standalone_shift(process, meter, output, root, env, src, event, args, save)
         event["resources"] = meter.finish()
+        if temporary:
+            event["running_tmp_bytes"] = temporary_bytes(temporary)
     finally:
         closing = clock()
         if process.poll() is None:
@@ -154,6 +179,9 @@ def observe(command, env, folder, root, settings, src, event, args, stream, save
                 process.wait(timeout=10)
         event["exit_injected"] = True
         event["terminate_ms"] = (clock()-closing)*1000
+        if temporary:
+            event["left_tmp_bytes"] = temporary_bytes(temporary)
+            shutil.rmtree(temporary)
 
 
 def windows_cpu_ms(child):
