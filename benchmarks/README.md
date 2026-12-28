@@ -149,6 +149,18 @@ python -B benchmarks/report/capacity.py tk-run --package ../standalone --revisio
 
 These use the build folders from `benchmarks/build.py`. Each combination runs sequentially. Use `--heights` and `--views` to select fewer. Include a slower rate when the first rate fails. Try a faster one when every rate passes. The output keeps every trial with its timing and count, including failures. The shortest verified period stops at the first miss or unknown, including an inconclusive repeat. A short screen cannot establish throughput. The analysis allows 1% timer overhead for the last sample and shows the observed rate. Camera resets count as events and are excluded from the job rate. Rates include the simulated generator and local service. Only the separate eight-hour runs test a full shift.
 
+## Running the standalone tests locally
+
+For a faster local check on a machine with two spare cores, run this from the repository root.
+
+```sh
+python -B benchmarks/report/root_tests.py --workers 2 --output ../standalone-tests
+```
+
+Both processes discover the full root suite. Each runs a different group of whole modules in a separate temporary home. The command verifies that every discovered test ran once. A failed case, a worker that stops early or mismatched discovery fails the command. Choose a new output folder outside the checkout. It contains the test logs and case identifiers, including skips. Delete the folder when you no longer need those results.
+
+Use `--workers 1` with a different output folder to compare time and resource use under the same conditions. On a memory-constrained machine the serial run may be faster. Keep the regular CI run and the separate managed, desktop and browser suites. This command covers root discovery only.
+
 ## Reading results
 
 ```sh
