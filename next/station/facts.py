@@ -1,5 +1,4 @@
 """One station folder: its cameras, its job, and what changed when."""
-import copy
 import os
 from contextlib import contextmanager
 from pathlib import Path
@@ -51,15 +50,18 @@ class Station:
                 else:
                     revision, data = changed_bytes(path, previous and previous[0], stamp=stamp)
                 if data is None:
+                    if revision is previous[0]:
+                        return previous
                     current = revision, previous[1]
                     self._current = current
                     return current
-                one = load(data.decode("utf-8-sig"))
+                text = data.decode("utf-8-sig")
+                one = load(text)
             except (OSError, ValueError):
                 continue
             if (isinstance(one, dict) and one.get("format") == "fullshift-station-1" and isinstance(one.get("parts"), dict)
                     and one.get("name") and all(isinstance(part, dict) for part in one["parts"].values())):
-                current = revision, one
+                current = revision, text
                 if not backup:
                     self._current = current
                 return current
@@ -71,15 +73,17 @@ class Station:
     @property
     def facts(self):
         """An independent copy for every reader."""
-        return copy.deepcopy(self._read()[1])
+        # Decode the validated text in one pass instead of walking every nested container in Python.
+        return load(self._read()[1])
 
     @contextmanager
     def edit(self):
         """Change facts safely: `with station.edit() as facts: facts["name"] = "…"`."""
         with lock(self.home):
-            facts = self.facts
-            before = copy.deepcopy(facts)
+            _, text = self._read()
+            facts = load(text)
             yield facts
+            before = load(text)
             if facts != before:
                 write_json(self.path.with_suffix(".json.before"), before)
                 write_json(self.path, facts)
