@@ -169,6 +169,31 @@ class History(Bench):
             facts["name"] = "Third"
         self.assertEqual(self.station.facts["name"], "Third")
 
+    def test_windows_path_and_handle_can_disagree_on_ctime(self):
+        from types import SimpleNamespace
+        same = dict(st_dev=3, st_ino=17, st_size=30, st_mtime_ns=140)
+        path = SimpleNamespace(**same, st_birthtime_ns=100, st_ctime_ns=100)
+        opened = SimpleNamespace(**same, st_birthtime_ns=100, st_ctime_ns=150)
+        legacy = SimpleNamespace(**same, st_ctime_ns=100)
+        with patch.object(files.sys, "platform", "win32"):
+            self.assertEqual(files.metadata(path), files.metadata(opened))
+            self.assertEqual(files.metadata(path), files.metadata(legacy))
+            opened.st_mtime_ns += 1
+            self.assertNotEqual(files.metadata(path), files.metadata(opened))
+        opened.st_mtime_ns -= 1
+        with patch.object(files.sys, "platform", "darwin"):
+            self.assertNotEqual(files.metadata(path), files.metadata(opened))
+
+    def test_index_matches_the_same_file_on_disk_after_an_in_place_edit(self):
+        name = self.add(1)
+        path = self.path(name)
+        path.write_bytes(path.read_bytes().replace(b'"one"', b'"two"'))
+        revision, data = run_index.read_record(path)
+        self.assertEqual(revision.stamp, run_index.stamp(path))
+        self.assertEqual(files.load(data)["because"], "two")
+        if os.name == "nt":
+            self.assertFalse(revision.settled)
+
     def test_open_file_and_cache_entry_agree_after_a_concurrent_replacement(self):
         path = self.station.path
         before = files.metadata(path.stat())

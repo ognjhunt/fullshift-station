@@ -146,7 +146,13 @@ class Revision(NamedTuple):
 
 
 def metadata(info):
-    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size
+    # On Windows a path can report creation time as ctime while the open
+    # handle reports the last metadata change. Use a consistent identity
+    # for the two lookups. A Windows timestamp never proves unchanged bytes.
+    changed = info.st_ctime_ns
+    if sys.platform == "win32":
+        changed = getattr(info, "st_birthtime_ns", changed)
+    return info.st_dev, info.st_ino, info.st_mtime_ns, changed, info.st_size
 
 
 def changed_bytes(path, previous=None, *, stamp=None):
