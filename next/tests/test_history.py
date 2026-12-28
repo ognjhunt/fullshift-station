@@ -91,6 +91,23 @@ class History(Bench):
             self.assertEqual(revision.stamp, files.metadata(os.fstat(current.fileno())))
         self.assertEqual(files.load(data)["name"], "Other")
 
+    def test_a_temporary_read_failure_cannot_restore_older_settings_over_the_current_station(self):
+        path = self.station.path
+        with self.station.edit() as facts:
+            facts["name"] = "Current"
+        backup = path.with_suffix(".json.before")
+        before = path.read_bytes(), backup.read_bytes()
+        def unavailable(item, *args, **kwargs):
+            if item == path:
+                raise PermissionError("station temporarily inaccessible")
+            return open(item, *args, **kwargs)
+        with patch.object(files, "open", unavailable, create=True):
+            with self.assertRaises(files.Trouble):
+                with self.station.edit() as facts:
+                    facts["notes"] = "would replace newer work"
+        self.assertEqual((path.read_bytes(), backup.read_bytes()), before)
+        self.assertEqual(self.station.facts["name"], "Current")
+
     def test_a_damaged_station_does_not_hide_a_revised_backup_or_a_repair(self):
         path = self.station.path
         backup = path.with_suffix(".json.before")

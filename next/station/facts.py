@@ -40,8 +40,10 @@ class Station:
         path = self.path
         try:
             stamp = metadata(path.stat())
-        except OSError:
+        except FileNotFoundError:
             raise Trouble(f"The station folder {self.home} is not there any more. Plug in the disk it is on, or open another station.")
+        except OSError as error:
+            raise Trouble("Station cannot check its settings. Check the disk and folder access, then try again.") from error
         previous = self._current
         for backup in (False, True):
             try:
@@ -57,7 +59,13 @@ class Station:
                     return current
                 text = data.decode("utf-8-sig")
                 one = load(text)
-            except (OSError, ValueError):
+            except OSError as error:
+                # A backup can recover damaged data. A temporary I/O error on
+                # the primary must not let a later edit restore stale settings.
+                if not backup:
+                    raise Trouble("Station cannot read its settings. Check the disk and folder access, then try again.") from error
+                continue
+            except ValueError:
                 continue
             if (isinstance(one, dict) and one.get("format") == "fullshift-station-1" and isinstance(one.get("parts"), dict)
                     and one.get("name") and all(isinstance(part, dict) for part in one["parts"].values())):
