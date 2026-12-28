@@ -519,7 +519,9 @@ SAYS = (
 )
 
 
-OVER_TCP = b"option rtsp_transport tcp\n"                    # over UDP a busy network loses parts of a picture
+# Prefer TCP so a busy network does not lose parts of a picture. One still
+# needs a complete key frame, but no estimate of the stream's frame rate.
+RTSP_OPTIONS = b"option rtsp_transport tcp\noption fpsprobesize 0\n"
 
 
 def _ffmpeg(arguments, feed, run):
@@ -536,8 +538,8 @@ def _ffmpeg(arguments, feed, run):
                      f"{STOP}check its power and cable.") from None
     except OSError:
         raise Unseen("ffmpeg is on this computer but does not start. Install it again.") from None
-    if feed and OVER_TCP in feed and b"unknown keyword" in done.stderr:      # older than 5.0. Without that line it tries UDP, then TCP
-        return _ffmpeg(arguments, feed.replace(OVER_TCP, b""), run)
+    if feed and RTSP_OPTIONS in feed and b"unknown keyword" in done.stderr:      # FFmpeg before 5.0 tries UDP, then TCP
+        return _ffmpeg(arguments, feed.replace(RTSP_OPTIONS, b""), run)
     if done.returncode or not done.stdout:
         said = re.sub(r"\S+://\S+", "", done.stderr.decode(errors="replace").lower())
         says = SAYS[:-1] if feed else SAYS                   # only a camera plugged in here can be held by another program
@@ -551,7 +553,7 @@ def _rtsp(address, login, run):
     could read the password. Only whole pictures are read, so a look never lands in a half-built one."""
     if login:
         address = address.replace("://", "://" + ":".join(quote(part, safe="") for part in login) + "@", 1)
-    feed = f"ffconcat version 1.0\nfile '{address}'\n".encode() + OVER_TCP
+    feed = f"ffconcat version 1.0\nfile '{address}'\n".encode() + RTSP_OPTIONS
     return _ffmpeg(["-protocol_whitelist", "pipe,rtsp,rtp,tcp,udp", "-safe", "0", "-skip_frame", "nokey", "-f", "concat", "-i", "pipe:0"],
                    feed, run)
 

@@ -299,6 +299,21 @@ class TakeTest(Cell):
             seen = list(several.map(lambda _: self.take(way, run=slow)["data"], range(4)))
         self.assertEqual((seen, max(most)), ([JPEG] * 4, 1))
 
+    def test_a_single_rtsp_picture_skips_the_frame_rate_estimate_but_still_waits_for_a_key_frame(self):
+        def run(line, input, **how):
+            self.assertIn(b"option fpsprobesize 0\n", input)
+            self.assertIn(b"option rtsp_transport tcp\n", input)
+            self.assertEqual(line[line.index("-skip_frame") + 1], "nokey")
+            self.assertEqual(line[line.index("-frames:v") + 1], "1")
+            self.assertEqual(line[line.index("-q:v") + 1], "3")
+            self.assertEqual(how["timeout"], 15)
+            self.assertNotIn("10.0.0.5", " ".join(line))
+            return subprocess.CompletedProcess(line, 0, stdout=JPEG, stderr=b"")
+
+        with mock.patch("picture.ffmpeg", return_value="/usr/bin/ffmpeg"):
+            way = {"from": "stream", "address": "rtsp://10.0.0.5/live"}
+            self.assertEqual(self.take(way, run=run)["data"], JPEG)
+
     def test_an_ffmpeg_that_is_too_old_for_options_in_its_list(self):
         fed = []
 
@@ -308,7 +323,7 @@ class TakeTest(Cell):
             return subprocess.CompletedProcess(line, int(old), stdout=b"" if old else JPEG, stderr=b"Line 3: unknown keyword 'option'")
         with mock.patch("picture.ffmpeg", return_value="/usr/bin/ffmpeg"):
             self.assertEqual(self.take({"from": "stream", "address": "rtsp://10.0.0.5/live"}, run=run)["data"], JPEG)
-        self.assertEqual(fed, [b"ffconcat version 1.0\nfile 'rtsp://10.0.0.5/live'\noption rtsp_transport tcp\n",
+        self.assertEqual(fed, [b"ffconcat version 1.0\nfile 'rtsp://10.0.0.5/live'\noption rtsp_transport tcp\noption fpsprobesize 0\n",
                                b"ffconcat version 1.0\nfile 'rtsp://10.0.0.5/live'\n"])
 
     def test_ffmpeg_gets_a_fixed_line_and_its_words_are_never_shown(self):
