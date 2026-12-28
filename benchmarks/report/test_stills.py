@@ -29,6 +29,28 @@ class StillsTests(unittest.TestCase):
             dll.kernel32.GetProcessTimes.return_value = 0
             self.assertIsNone(windows_cpu_ms(SimpleNamespace(_handle=81)))
 
+    def test_saved_photo_must_match_its_camera_bytes_checksum_and_attempt(self):
+        from photos import verify
+        raw = b"original"
+        digest = hashlib.sha256(raw).hexdigest()
+        expected = [("before", "side", raw)]
+        shot = dict(when="before", camera="side", file="before-side.jpg", sha256=digest)
+        record = dict(state="finished", photos=[shot])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            photo = path / shot["file"]
+            photo.write_bytes(raw)
+            seen = set()
+            verify(path, record, expected, seen)
+            with self.assertRaises(AssertionError):
+                verify(path, record, expected, seen)
+            for wrong in ({"camera": "robot"}, {"when": "after"}, {"sha256": "0"*64}):
+                with self.assertRaises(AssertionError):
+                    verify(path, dict(record, photos=[{**shot, **wrong}]), expected, set())
+            photo.write_bytes(b"other")
+            with self.assertRaises(AssertionError):
+                verify(path, record, expected, set())
+
     def test_machine(self):
         with tempfile.TemporaryDirectory() as tmp:
             shots, hashes = evidence(Path(tmp), 3, "cannot tell", 0, 720)

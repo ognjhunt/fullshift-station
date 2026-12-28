@@ -26,7 +26,7 @@ def profile(fn):
     return dict(own_time_top=[(Path(path).name, line, name, n, round(own*1000, 4), round(total*1000, 4))
                               for (path, line, name), (_, n, own, total, _) in rows[:25]],
                 calls={name: sum(data[1] for key, data in rows if name in key[2])
-                       for name in ("scandir", "posix.stat", "nt.stat", "builtins.sorted", "listdir",
+                       for name in ("scandir", "posix.stat", "nt.stat", "lstat", "builtins.sorted", "listdir",
                                     "everything", "read_json", "_io.open", "_dates",
                                     "when", "moment", "today", "work", "fsync")})
 
