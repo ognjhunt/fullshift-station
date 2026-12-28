@@ -8,10 +8,27 @@ from unittest.mock import patch
 
 from compare import compare, describe, effect
 from gate import check
-from pair import build_trial, plan
+from pair import BENCH, build_trial, plan
 
 
 class Analysis(unittest.TestCase):
+    def test_mac_button_probe_uses_packaged_layout_without_changing_the_release(self):
+        import sys
+        with patch.object(sys, "path", [str(BENCH), *sys.path]):
+            from build import options
+        with tempfile.TemporaryDirectory() as folder, patch.object(sys, "platform", "darwin"):
+            source = Path(folder)
+            spec = source/"standalone-mac.spec"
+            original = "analysis = Analysis(['desktop.py'])"
+            spec.write_text(original)
+            self.assertEqual(options(source, "standalone", "release", False), (source, [spec.name]))
+            _, files = options(source, "standalone", "release", True)
+            program = (source/files[0]).read_text()
+            context = {"Analysis": lambda paths, runtime_hooks: runtime_hooks}
+            exec(program, context)
+            self.assertEqual(context["analysis"], [str(BENCH/"tk_hook.py")])
+            self.assertEqual(spec.read_text(), original)
+
     def test_build_comparison_preserves_logs_and_failed_attempts(self):
         def package(command, **options):
             output = Path(command[-1])

@@ -23,7 +23,14 @@ def options(src, edition, layout, probe):
     if sys.platform == "darwin" and layout == "release" and (src/"standalone-mac.spec").exists():
         if not probe:
             return src, ["standalone-mac.spec"]
-        layout = "folder"  # Instrumented equivalent, never the shipped build.
+        # Use the same layout, hidden imports and runtime libraries as the release.
+        # Only the disposable source export ever contains this injected hook.
+        instrumented = src/"test-only.spec"
+        with instrumented.open("x", encoding="utf-8") as spec:
+            spec.write("from functools import partial\n")
+            spec.write(f"Analysis = partial(Analysis, runtime_hooks=[{str(HERE/'tk_hook.py')!r}])\n")
+            spec.write((src/"standalone-mac.spec").read_text(encoding="utf-8"))
+        return src, [instrumented.name]
     flags = ["--onedir" if layout == "folder" else "--onefile", "--windowed", "--name", "Fullshift",
              "--hidden-import", "html", "--hidden-import", "zipfile", "--hidden-import", "hashlib",
              "--add-data", "fullshift:."]
@@ -66,6 +73,8 @@ def contents(launcher, layout):
 
 
 def build(args):
+    if not args.revision:
+        raise ValueError("Build a trusted commit in a disposable source export")
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
     log = out/"build.log"
@@ -96,6 +105,7 @@ def build(args):
             run("check", [str(exe), "--check-build"], directory)
             if sys.platform == "darwin":
                 bundle = out/"Fullshift.app"
+                run("verify", ["/usr/bin/codesign", "--verify", "--deep", "--strict", str(bundle)], directory)
                 archive = home/"test.zip"
                 run("compress", ["/usr/bin/ditto", "-c", "-k", "--keepParent", str(bundle), str(archive)], directory)
                 record["download_bytes"] = archive.stat().st_size
