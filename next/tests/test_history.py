@@ -457,6 +457,25 @@ class History(Bench):
         self.assertTrue((self.station.home / "older" / self.names[0]).is_dir())
         self.check_reopen()
 
+    def test_page_consults_one_setup_and_does_not_reuse_it_for_a_later_decision(self):
+        self.ready()
+        with patch.object(fullshift, "link", wraps=fullshift.link) as link, \
+                patch.object(runs, "example", wraps=runs.example) as example:
+            page = server.view(self.station)
+        self.assertEqual(page["step"], "watch")
+        self.assertTrue(page["fullshift"]["setup"]["ready"])
+        self.assertEqual(link.call_count, 1)
+        self.assertEqual(example.call_count, 2)
+        path = fullshift._file(self.station)
+        there = path.read_bytes()
+        path.unlink()
+        self.assertEqual(server.view(self.station)["step"], "connect")
+        with self.assertRaises(files.Trouble):
+            self.do("run.start", kind="work", tab="one")
+        path.write_bytes(there)
+        self.assertEqual(server.view(self.station)["step"], "watch")
+        self.assertFalse(runs.work(self.station))
+
     def test_changes_to_example_files_cannot_authorize_recording(self):
         self.ready()
         example = runs.example(self.station, "practice", self.station.facts)

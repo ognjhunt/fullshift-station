@@ -138,7 +138,10 @@ def _disconnected(station):
 
 def setup(station, facts=None):
     """The example photos that fit the cameras and the job as they are now, and what Fullshift made of them."""
-    facts, there = facts or station.facts, link(station)
+    return _setup(station, facts or station.facts, link(station))
+
+
+def _setup(station, facts, there):
     out = {kind: runs.example(station, kind, facts) for kind in ("practice", "mistake")}
     made_of = [facts.get("job"), station.views(facts), *(out[kind] and out[kind]["run"] for kind in out), there and there["id"]]
     approved = station.memory.get("one_test")
@@ -386,9 +389,16 @@ def outbox(station):
 
 # ---------------------------------------------------------------- what the page shows
 
+def page_inputs(station, facts=None):
+    """One screen's setup and connection. Never kept between requests or used to authorize work."""
+    facts, there = facts or station.facts, link(station)
+    return facts, there, _setup(station, facts, there)
+
+
 @part_of_state("fullshift")
-def state(station):
-    here, there, target = setup(station), link(station), urlsplit(ADDRESS)
+def state(station, inputs=None):
+    facts, there, here = inputs or page_inputs(station)
+    target = urlsplit(ADDRESS)
     sent, away = here["sent"] or {}, station.memory.get("away")
     private = bool(there and there.get("shifts"))
     status = {"scheduled": private, "monitoring": private and station.memory.get("shift_end", 0) > time.time(),
@@ -400,7 +410,7 @@ def state(station):
             status["setupTest"] = test
     if os.environ.get("FULLSHIFT_MANAGED_JOB"):
         from .enrollment import waiting
-        status.update(installing=waiting(station), managed=True, onsite=target.scheme == "https", retention=station.facts.get("v2_retention"))
+        status.update(installing=waiting(station), managed=True, onsite=target.scheme == "https", retention=facts.get("v2_retention"))
     return {**status, "connected": bool(there), "unsent": queued(station), "away": away if there and station.memory.get("tries", 0) > 1 else None,
             "page": f"{target.scheme}://{target.netloc}/" + (f"jobs#/jobs/{there['job']}/station" if private else f"?cell={there['id']}" if there else ""),
             "setup": {"number": sent.get("number"), "ready": sent.get("ready"), "because": sent.get("because", ""), "longest_pause_s": (here["practice"] or {}).get("longest_pause_s", 0),
@@ -409,13 +419,13 @@ def state(station):
 
 
 @part_of_state("step")
-def step(station):
+def step(station, inputs=None):
     """What comes next, in one word: the page shows that screen."""
-    facts, here = station.facts, setup(station)
+    facts, there, here = inputs or page_inputs(station)
     ready = (here["sent"] or {}).get("ready")
     if station.memory.get("inspection") and station.cameras(facts):
         return "hardware"
     if here.get("profile") and station.cameras(facts) and facts.get("job"):
         return "watch"
     return "cameras" if not station.cameras(facts) else "job" if not facts.get("job") else "practice" if not here["practice"] \
-        else "connect" if not link(station) else "watch" if ready else "failed" if ready is False else "testing"
+        else "connect" if not there else "watch" if ready else "failed" if ready is False else "testing"

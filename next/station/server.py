@@ -186,10 +186,18 @@ def why(problem):
 
 
 def view(station):
-    out = {"station": station.facts, "job": station.job(), "home": str(station.home), "history": station.history(40)}
+    from . import fullshift
+    facts = station.facts
+    out = {"station": facts, "job": station.job(facts), "home": str(station.home), "history": station.history(40)}
+    inputs = None
     for name, piece in api.PIECES.items():
         try:
-            out[name] = piece(station)
+            if piece is fullshift.state or piece is fullshift.step:
+                if inputs is None:
+                    inputs = fullshift.page_inputs(station, facts)
+                out[name] = piece(station, inputs)
+            else:
+                out[name] = piece(station)
         except runs.HistoryUnavailable:
             raise
         except Trouble as trouble:
