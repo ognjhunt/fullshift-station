@@ -7,9 +7,13 @@ on:
         description: Test plan
         required: true
         type: choice
-        options: [smoke, managed, standalone]
+        options: [smoke, history, packages, managed, standalone]
+      baseline:
+        description: Full SHA of a trusted earlier commit for history or packages
+        type: string
+        required: false
       target:
-        description: Dedicated runner for an eight-hour test (ignored for hosted smoke tests)
+        description: Dedicated runner for an eight-hour test (ignored for hosted checks)
         required: true
         type: choice
         options: [windows-x64, macos-arm64, linux-x64, windows-arm64, macos-x64, linux-arm64]
@@ -46,6 +50,48 @@ jobs:
         if: always()
         with:
           name: packaged-${{ runner.os }}-${{ runner.arch }}
+          path: ${{ runner.temp }}/offline
+          if-no-files-found: error
+          retention-days: 14
+  compare:
+    if: inputs.mode == 'history' || inputs.mode == 'packages'
+    # Use one standard hosted runner for both revisions in every pair.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest, macos-15-intel, ubuntu-24.04-arm, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: matrix.os != 'windows-11-arm'
+        with:
+          python-version: "3.12"
+      - if: inputs.mode == 'history'
+        run: python -m pip install pillow==13.0.0
+      - if: inputs.mode == 'packages'
+        run: |
+          python -m pip install -r benchmarks/requirements.txt
+          python -m playwright install chromium
+      - name: Measure both revisions in alternating order
+        env:
+          BEFORE: ${{ inputs.baseline }}
+          PLAN: ${{ inputs.mode }}
+        shell: python
+        run: |
+          import os, subprocess, sys
+          display = ["xvfb-run", "-a"] if sys.platform == "linux" and os.environ["PLAN"] == "packages" else []
+          subprocess.run([*display, sys.executable, "-B", "benchmarks/report/runner_pairs.py",
+                          os.environ["PLAN"], "--before", os.environ["BEFORE"],
+                          "--output", os.path.join(os.environ["RUNNER_TEMP"], "offline")], check=True)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ inputs.mode }}-${{ matrix.os }}-${{ runner.arch }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/offline
           if-no-files-found: error
           retention-days: 14

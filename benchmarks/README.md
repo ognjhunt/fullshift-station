@@ -78,6 +78,19 @@ python -B benchmarks/build.py managed --revision CANDIDATE --output ../candidate
 python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --packages ../base-app ../candidate-app --output ../startup launch --samples 4 --via-icon
 ```
 
+### Paired comparisons across hosted desktops
+
+In **Offline packaged performance**, choose `history` or `packages` and supply the full commit SHA of a trusted baseline in the selected branch's history. Each hosted worker runs both builds in three alternating pairs. The history plan measures managed state with and without images, plus standalone reporting. The packages plan uses the shipped entry points, twelve launches per revision and 102 jobs per revision in each edition. The hosted package comparison uses Chromium. The target and browser selectors apply only to dedicated shifts.
+
+The six hosted runner labels cover Windows, Linux and macOS on x64 and ARM64. Check the actual architecture, Python and recorded errors on each worker. Windows on ARM uses the runner's existing Python. A missing wheel, display or unsupported binary is a failed or blocked case. Keep those results separate from machines that ran the test. These short comparisons cannot certify a shift.
+
+Run either plan locally in an isolated environment with the benchmark requirements installed. Replace `BASE_SHA` with the full commit ID.
+
+```sh
+python -B benchmarks/report/runner_pairs.py history --before BASE_SHA --output ../history-pairs
+python -B benchmarks/report/runner_pairs.py packages --before BASE_SHA --output ../package-pairs
+```
+
 ## Workloads
 
 Use `python -B benchmarks/run.py WORKLOAD --revision HEAD --output ../trial.json` to run one profile. The default history sizes are 0, 480, 2,000 and 10,000. Adjust them with `--sizes`. Use the same past ISO timestamp with a UTC offset in `--through` for paired standalone, record, imports, tk and tk-open profiles to avoid changing the day split during measurement.
