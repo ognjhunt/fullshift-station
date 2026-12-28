@@ -101,7 +101,7 @@ The `receipts` workload measures the repeated reads a live desktop and Watch mak
 
 ### Watch history
 
-Use `python -B benchmarks/run.py incidents --revision HEAD --sizes 0 480 2000 --samples 34 --profile --output ../incident-reader.json` to measure a cold list, checking holds, the Watch status command and opening a named incident. Use `tk-incidents` with a graphical session and Tk for the corresponding window refreshes. Each nonempty fixture leaves one incident open and marks older incidents as false alarms. It starts no watch or alert channel. Keep first reads separate from warm samples. For comparisons, use the same workload arguments with `benchmarks/report/pair.py` to collect three alternating pairs.
+Use `python -B benchmarks/run.py incidents --revision HEAD --sizes 0 480 2000 --samples 34 --profile --output ../incident-reader.json` to measure a cold list, checking holds, the Watch status command and opening a named incident. Use `tk-incidents` with a graphical session and Tk for the corresponding window refreshes. Each nonempty fixture leaves one incident open and marks older incidents as false alarms. It starts no watch or alert channel. Keep first reads separate from warm samples. Default fixture files age during a run. Use `--incident-age recent` to keep the reader's clock at the last write and force verification of recent files. Use `--incident-age settled` to wait 1.1 seconds before starting the timer. The latter still checks actual bytes on Windows and coarse volumes. For comparisons, use the same workload arguments with `benchmarks/report/pair.py` to collect three alternating pairs.
 
 ## Capacity
 

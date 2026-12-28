@@ -1,5 +1,6 @@
 """Supply isolated Watch histories to the real reader, command and optional Tk panel."""
 import json
+import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -38,6 +39,13 @@ def exercise(args, src, home, report, save):
         room(home, 64*MIB + size*16000)
         root = home / f"history-{size}"
         current = history(root, size)
+        if args.incident_age == "recent":
+            # The process exits after this workload. Hold only the reader's
+            # clock in its first tick, leaving Tk and all timers on real time.
+            tick = time.time_ns()
+            incidents.time = SimpleNamespace(time_ns=lambda: tick)
+        elif args.incident_age == "settled" and size:
+            time.sleep(1.1)  # Outside all timers. Coarse clocks still require byte reads.
         row = results[str(size)] = {}
         all_items, row["first"] = measure(lambda: incidents.every(root))
         assert len(all_items) == size and sum(not one["closed"] for one in all_items) == bool(size)

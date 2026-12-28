@@ -157,6 +157,8 @@ def parse():
     parser.add_argument("--images", action="store_true")
     parser.add_argument("--coarse", action="store_true",
                         help="Simulate identical timestamps on managed run files in state, overlap or sequence")
+    parser.add_argument("--incident-age", choices=("natural", "recent", "settled"), default="natural",
+                        help="Watch history fixture age. Force the incident reader to recheck bytes or wait before first read.")
     parser.add_argument("--same-day", action="store_true", help="Put the entire standalone report on one local day")
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--browser", choices=("chromium", "firefox", "webkit", "chrome", "msedge"), default="chromium")
@@ -213,6 +215,8 @@ def parse():
         args.attempts = 480 if args.workload == "shift" else 16
     if args.workload == "quick":
         args.sizes = [0, 480]
+    if args.incident_age != "natural" and args.workload not in ("incidents", "tk-incidents"):
+        parser.error("--incident-age supports incidents and tk-incidents only")
     if args.coarse and args.workload not in ("state", "overlap", "sequence"):
         parser.error("--coarse supports state, overlap and sequence only")
     if args.limit_inspector and (args.workload not in ("browser", "shift", "outage") or args.profile
