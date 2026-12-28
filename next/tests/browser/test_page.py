@@ -699,6 +699,54 @@ class Shift(Browser):
         self.assertTrue(during)
         self.assertTrue(all(runs.moment(two["started"]) <= t <= runs.moment(two["ended"]) for t in during))
 
+    def test_recovery_on_either_side_of_the_camera_pause(self):
+        # A brief unreadable signal may rejoin this job. After a camera
+        # finish the same signal must never open or count a second job.
+        result = self.open().evaluate("""async () => {
+          const { watch } = await import("/watch.js"), { eyes } = await import("/eyes.js");
+          const Worker = window.Worker, date = Date.now, { grey, still } = eyes;
+          let clock, now, frame;
+          try {
+            window.Worker = class { constructor() { clock = this; } terminate() {} };
+            Object.defineProperty(performance, "now", { value: () => now, configurable: true });
+            Date.now = () => now + 100000;
+            eyes.grey = () => frame;
+            eyes.still = async () => ({ ok: false });
+            function run(delay) {
+              now = 0;
+              const seen = [], edge = { id: "same", start: 100500 };
+              let sample;
+              const observer = watch({
+                roles: () => ["above"], timing: () => sample, still: 4,
+                onstart() { seen.push("start"); },
+                ondelay({ms}) { seen.push(ms); },
+                onlost() { seen.push("lost"); },
+                onstill() { seen.push(observer.signal ? "robot" : "camera"); observer.again(); },
+              });
+              const tick = (at, pixel) => {
+                now = at; frame = [pixel, 0, 0, 0]; clock.onmessage();
+              };
+              tick(0, 0); tick(250, 0);
+              sample = { until: 112500, spans: [edge] };
+              tick(500, 128); tick(750, 255);
+              sample = null;
+              tick(750 + delay, 255);
+              sample = { until: 112500, spans: [edge] };
+              observer.receive();
+              now += 250;
+              sample = { until: 112500, spans: [{ ...edge, end: Date.now() }] };
+              observer.receive(); tick(now + 250, 255);
+              observer.stop();
+              return seen;
+            }
+            return [run(3900), run(4390)];
+          } finally {
+            window.Worker = Worker; Date.now = date; delete performance.now;
+            Object.assign(eyes, { grey, still });
+          }
+        }""")
+        self.assertEqual(result, [["start", 3900, "robot"], ["start", 4390, "camera"]])
+
     def test_robot_timing_pauses_close_jobs_and_camera_fallback(self):
         # Use the real page, local receiver, signal writer and drawn work cameras.
         from station.timing import Program
