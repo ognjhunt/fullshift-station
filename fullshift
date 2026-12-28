@@ -702,10 +702,11 @@ def gone(saved, counted, job):
 
 def site_says():
     """What the site's own list says of each attempt (monitor.site_list). What is wrong with that list is said wherever the count is."""
-    if not (HOME / SITE_LIST).is_file():
+    path = common.order_file(HOME)
+    if path is None:
         return None
     import monitor
-    said = monitor.site_list(HOME)
+    said = monitor.read_site_list(path)
     UNREADABLE.extend(line for line in (f"{SITE_LIST}: {one}" for one in said.odd) if line not in UNREADABLE)
     return said
 

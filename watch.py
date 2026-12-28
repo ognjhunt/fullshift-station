@@ -140,10 +140,11 @@ def records(root, since_):
 
 def receipts(root):
     """What the site itself says about each attempt (monitor.site_list). Empty when there is no such file."""
-    if not (Path(root) / "orders.csv").is_file():
+    path = common.order_file(root)
+    if path is None:
         return {}
     import monitor
-    return monitor.site_list(root)
+    return monitor.read_site_list(path)
 
 
 def review(root):

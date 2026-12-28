@@ -35,6 +35,19 @@ def reader(root):
     return SimpleNamespace(**scope)
 
 
+def order_file(root):
+    """Only a missing entry means the site supplies no list. A broken link or
+    unreadable export must go through the reader so it can hold the work."""
+    path = Path(root) / "orders.csv"
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        pass
+    return path
+
+
 def utcnow():
     return datetime.now(timezone.utc)
 

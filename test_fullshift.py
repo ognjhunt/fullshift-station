@@ -1184,6 +1184,13 @@ class Counted(unittest.TestCase):
         self.assertEqual({name: came for name, (came, _) in self.came().items()},
                          {"only the day": "cannot tell", "unknown": "cannot tell", "the day before": "delivered", "decided": "delivered"})
 
+    def test_a_site_export_that_cannot_be_opened_is_not_the_same_as_no_export(self):
+        self.old("u1")
+        self.assertEqual(self.came()["u1"][0], "delivered")
+        (self.home / "orders.csv").mkdir()
+        self.assertEqual(self.came()["u1"][0], "cannot tell")
+        self.assertIn("cannot be read", self.came()["u1"][1])
+
     def test_with_a_damaged_list_of_the_site_nothing_counts_as_delivered(self):
         """It may have lost the very line that says "rejected"."""
         self.old("u1")

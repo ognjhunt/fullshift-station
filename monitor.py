@@ -3,6 +3,7 @@ import csv
 import json
 import os
 import re
+import stat
 import time
 from collections import Counter, defaultdict, namedtuple
 from datetime import date, datetime, time as time_of_day, timedelta, timezone
@@ -92,15 +93,20 @@ class SiteList(dict):
 
 
 def site_list(root):
+    return read_site_list(common.order_file(root))
+
+
+def read_site_list(path):
     out, given, accepted, conflicts = SiteList(), {}, {}, set()
-    path = Path(root) / "orders.csv"
-    if not path.is_file():
+    if path is None:
         return out
 
     def odd(day, line, what):
         out.days.add(day)                                    # None: it may belong to any shift
         out.odd.append(f"line {line} {what}")
     try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            raise ValueError("The site's list must be a CSV file.")
         lines = list(rows(path, "day order status attempt"))
     except (OSError, ValueError, csv.Error) as problem:
         out.whole, out.days, out.odd = False, {None}, [common.words(problem)]
@@ -286,7 +292,8 @@ def inputs(root, job, *, exports=None, briefs=None, recent=None):
     """The selected folder must be dedicated to one cell and job. No imports from that folder."""
     prior = recent.pop("last", None) if recent is not None else None
     versions = None
-    runs, checks, said, left = {}, {}, site_list(root), []
+    orders = common.order_file(root)
+    runs, checks, said, left = {}, {}, read_site_list(orders), []
     sources, usage = [], {}
     if (root / "attempts.csv").is_file():
         sources.append("attempts.csv")
@@ -306,7 +313,7 @@ def inputs(root, job, *, exports=None, briefs=None, recent=None):
                     unique(usage, key, ai_record(run["ai"]))
                 except ValueError:
                     usage = None
-    if (root / "orders.csv").is_file():
+    if orders is not None:
         sources.append("orders.csv")
     flags = checked = None
     if (root / "records").is_dir():

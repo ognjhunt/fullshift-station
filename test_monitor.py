@@ -370,6 +370,40 @@ class Monitoring(unittest.TestCase):
         self.assertNotIn("private", json.dumps(data))
         self.assertIn("private",str(review))
 
+    def test_unreadable_site_export_holds_the_monitor_and_the_watch(self):
+        self.record("u1", "2026-01-02T00:30:00")
+        recent = {}
+
+        def counts():
+            data, _ = monitor.snapshot(self.home, SETTINGS, NOW, recent=recent)
+            row = data["current"]
+            return row["delivered"], row["pending"]
+
+        self.assertEqual(counts(), (1, 0))
+        path = self.home / "orders.csv"
+        path.mkdir()
+        self.assertEqual(counts(), (0, 1))
+        for read in (monitor.site_list, watch.receipts):
+            with self.subTest(read=read.__name__):
+                said = read(self.home)
+                self.assertEqual(incidents.site_word(said, "u1"), "unclear")
+                self.assertFalse(said.whole)
+                self.assertTrue(said.odd)
+        path.rmdir()
+        path.write_text("day,order,status,attempt\n2026-01-01,u1,accepted,u1\n")
+        self.assertEqual(counts(), (1, 0))
+
+    def test_a_missing_site_export_is_optional_but_a_broken_link_is_not(self):
+        self.assertTrue(monitor.site_list(self.home).whole)
+        path = self.home / "orders.csv"
+        try:
+            path.symlink_to(self.home / "shared.csv")
+        except (NotImplementedError, OSError):
+            self.skipTest("No symbolic links on this volume")
+        self.assertFalse(monitor.site_list(self.home).whole)
+        (self.home / "shared.csv").write_text("day,order,status,attempt\n2026-01-01,A,rejected,u1\n")
+        self.assertEqual(watch.receipts(self.home)["u1"], "rejected")
+
     def test_receipts_quoted_order_and_every_conflicting_acceptance(self):
         lines = ['2026-01-01,"#1, red",accepted,' + key for key in ("first", "second", "third", "third")]
         lines.extend(["", '2026-01-01,"#2, blue",accepted,fourth', '2026-01-01,"#2, blue",accepted,fourth'])
