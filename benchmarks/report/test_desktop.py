@@ -3,6 +3,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock
 from pathlib import Path
@@ -10,10 +11,29 @@ from pathlib import Path
 from pair import BENCH
 sys.path.insert(0, str(BENCH))
 from run import defer_interrupt, exited
-from tkbench import temporary_bytes
+from tkbench import run_probe, temporary_bytes
 
 
 class DesktopMeasures(unittest.TestCase):
+    def test_exit_includes_cleanup_and_keeps_the_child_status(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for code in (0, 17):
+                stamp = Path(folder) / "exiting"
+                script = ("import atexit,time,pathlib\n"
+                          "atexit.register(lambda: pathlib.Path('exiting').write_text(str(time.perf_counter_ns())))\n"
+                          f"raise SystemExit({code})")
+                result, stopped = run_probe([sys.executable, "-I", "-c", script], None, folder, timeout=15)
+                self.assertEqual(result.returncode, code)
+                self.assertLessEqual(int(stamp.read_text()), stopped)
+                self.assertLessEqual(stopped, time.perf_counter_ns())
+                stamp.unlink()
+
+    def test_stuck_child_retains_a_bounded_wait(self):
+        command = [sys.executable, "-I", "-c", "import time\ntime.sleep(60)"]
+        with tempfile.TemporaryDirectory() as folder, self.assertRaises(subprocess.TimeoutExpired) as error:
+            run_probe(command, None, folder, timeout=0.1)
+        self.assertEqual(error.exception.cmd, command)
+
     def test_stop_between_browser_calls_and_restore_handler(self):
         previous = signal.getsignal(signal.SIGINT)
         with self.assertRaises(KeyboardInterrupt):

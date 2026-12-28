@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as Deadline
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -17,6 +18,21 @@ from stills import evidence, storage
 from workloads import records
 
 clock = time.perf_counter
+
+
+def run_probe(command, env, folder, timeout):
+    """Time process exit without the polling delay of a timed POSIX wait."""
+    with ThreadPoolExecutor(max_workers=1) as executor, subprocess.Popen(command, env=env, cwd=folder) as child:
+        try:
+            status = executor.submit(child.wait).result(timeout=timeout)
+            stopped = time.perf_counter_ns()
+        except Deadline as error:
+            child.kill()
+            raise subprocess.TimeoutExpired(command, timeout) from error
+        except BaseException:
+            child.kill()
+            raise
+    return subprocess.CompletedProcess(command, status), stopped
 
 
 def exercise(args, src, home, report, save):
@@ -65,7 +81,7 @@ def exercise(args, src, home, report, save):
                     (profile / "probe.json").write_text(json.dumps(dict(
                         root=str(root), home=str(profile), samples=args.samples, began=clock(), pair_delay=args.pair_delay)), encoding="utf-8")
                     # Preserve the last completed UI step even if the process exits late.
-                    outcome = subprocess.run(command, env=env, cwd=folder, timeout=100+args.samples*2)
+                    outcome, stopped = run_probe(command, env, folder, timeout=100+args.samples*2)
                     event["exit_status"] = outcome.returncode
                     if path.exists():
                         event.update(json.loads(path.read_text(encoding="utf-8")))
@@ -75,6 +91,10 @@ def exercise(args, src, home, report, save):
                     outcome.check_returncode()
                     if "quit_ms" not in event:
                         raise RuntimeError("No completed button probe. Use the separate test-only build for tk.")
+                    if "quit_clock_ns" in event:
+                        event["quit_to_exit_ms"] = (stopped - event.pop("quit_clock_ns")) / 1e6
+                        if event["quit_to_exit_ms"] < event["quit_ms"]:
+                            raise RuntimeError("Inconsistent shutdown clocks")
                     assert event["mapped"] and event["watch_running"] and event["existing"] == returning
                     assert returning or event["auto_start_stub"]
                     if args.pair_delay:

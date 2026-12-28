@@ -135,6 +135,7 @@ def install():
                 window.after(10, end)
         def end():
             save()
+            measured["quit_clock_ns"] = time.perf_counter_ns()
             start = elapsed()
             app.quit()
             measured["quit_ms"] = elapsed()-start
