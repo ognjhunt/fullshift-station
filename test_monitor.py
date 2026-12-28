@@ -1029,6 +1029,41 @@ class Monitoring(unittest.TestCase):
             window.quit()
 
     @unittest.skipUnless(os.environ.get("DISPLAY") and os.name=="posix","needs a desktop")
+    def test_the_packaged_dashboard_dispatches_work_until_the_window_closes(self):
+        import tkinter as tk
+        import sys
+        import signal
+        import desktop
+        from unittest.mock import Mock
+        self.addCleanup(gc.collect)
+        # A Tcl build without the threading flag would make Python
+        # poll. Use real Tk timers, including while minimized.
+        window = tk.Tk()
+        window.withdraw()
+        fired = []
+        def fire():
+            fired.append(True)
+            window.after_idle(window.destroy)
+        window.after(10, fire)
+        with patch.object(sys, "frozen", True, create=True), patch.object(os, "isatty", return_value=False), \
+                patch.object(signal, "getsignal", return_value=signal.default_int_handler), \
+                patch.object(desktop, "polling_tk", return_value=True), \
+                patch.object(window, "wait_window", wraps=window.wait_window) as native:
+            desktop.run_window(window)
+            native.assert_called_once_with()
+        self.assertEqual(fired, [True])
+        for frozen, console, custom, polls in ((False, False, False, True), (True, True, False, True),
+                                               (True, False, True, True), (True, False, False, False)):
+            stub = Mock()
+            handler = (lambda *_: None) if custom else signal.default_int_handler
+            with patch.object(sys, "frozen", frozen, create=True), patch.object(os, "isatty", return_value=console), \
+                    patch.object(signal, "getsignal", return_value=handler), \
+                    patch.object(desktop, "polling_tk", return_value=polls):
+                desktop.run_window(stub)
+                stub.mainloop.assert_called_once_with()
+                stub.wait_window.assert_not_called()
+
+    @unittest.skipUnless(os.environ.get("DISPLAY") and os.name=="posix","needs a desktop")
     def test_slow_setup_leaves_window_alive_and_does_not_commit_a_bad_folder(self):
         import threading
         import tkinter as tk

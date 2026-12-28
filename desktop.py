@@ -521,6 +521,25 @@ class Monitor:
             self.window.destroy()
 
 
+def polling_tk(window):
+    # Without this flag some Python builds check an empty event queue
+    # every 20 ms, even when the next dashboard check is seconds away.
+    return not window.tk.getboolean(window.tk.call("info", "exists", "tcl_platform(threaded)"))
+
+
+def run_window(window):
+    import os
+    import signal
+    # Keep Python's interrupt handling for scripts, terminals and custom
+    # handlers. The windowed app uses Tk only on this thread and always
+    # destroys the root on exit. Tk can wait for input or a scheduled check.
+    if (getattr(sys, "frozen", False) and polling_tk(window) and not os.isatty(0)
+            and signal.getsignal(signal.SIGINT) is signal.default_int_handler):
+        window.wait_window()
+    else:
+        window.mainloop()
+
+
 def lock_instance():
     # The lock is released by the OS even after a crash.
     HOME.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -557,4 +576,4 @@ if __name__ == "__main__":
     app = Monitor(window)
     if "--login" in sys.argv:
         window.iconify()
-    window.mainloop()
+    run_window(window)

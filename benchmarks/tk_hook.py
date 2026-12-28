@@ -42,10 +42,8 @@ def install():
             measured["receiver_ms"].append(reply[-1]-started)
             raise ValueError("Simulated connection failure")
         fleet.pair = offline
-    original = tk.Tk.mainloop
 
-    def enter(window, *args, **kwargs):
-        app = sys._getframe(1).f_globals["app"]
+    def observe(window, app):
         measured["platform"] = window.tk.call("tk", "windowingsystem")
         measured["existing"] = bool(app.config)
         def save():
@@ -53,7 +51,7 @@ def install():
         def fault(typ, exc, tb):
             measured["error"] = "".join(traceback.format_exception(typ, exc, tb))[-1000:]
             save()
-            window.quit()
+            window.destroy()
         window.report_callback_exception = fault
         def widgets(el):
             for child in el.winfo_children():
@@ -142,8 +140,17 @@ def install():
             measured["quit_ms"] = elapsed()-start
             save()
         window.after(5, first)
-        return original(window, *args, **kwargs)
-    tk.Tk.mainloop = enter
+
+    def instrument(original):
+        def enter(window, *args, **kwargs):
+            tk.Tk.mainloop, tk.Tk.wait_window = loops
+            measured["event_loop"] = original.__name__
+            observe(window, sys._getframe(1).f_globals["app"])
+            return original(window, *args, **kwargs)
+        return enter
+
+    loops = tk.Tk.mainloop, tk.Tk.wait_window
+    tk.Tk.mainloop, tk.Tk.wait_window = map(instrument, loops)
 
 
 if os.environ.get("STATION_PERF_TK") == "1":
