@@ -266,6 +266,62 @@ class Shift(Bench):
         self.send()
         self.assertEqual(len(self.fullshift.calls) - before, 3)
 
+    def _managed_outage(self):
+        from station import checkin, fullshift
+        for _ in range(4):
+            self.job_done()
+        files.write_json(fullshift._file(self.station), dict(key=self.fullshift.token, shifts=True, job="FS-123456789ABC"), private=True)
+        self.fullshift.refuse = (503, {})
+        checkin.check_in(self.station)
+        self.assertTrue(self.station.memory["unreachable"])
+
+    def _tried(self):
+        before = len(self.fullshift.calls)
+        self.send()
+        return [int(path.rsplit("/", 1)[-1]) for method, path in self.fullshift.calls[before:] if method == "PUT"]
+
+    def test_limit_repeated_photos_only_while_both_services_are_down(self):
+        from station import checkin
+        self._managed_outage()
+        self.assertEqual(self._tried(), [1, 2, 3])
+        self.assertEqual(self._tried(), [1])
+        self.assertEqual(self._tried(), [1, 2, 3], "periodically retry the full batch even without a heartbeat")
+        self.assertEqual(self.look("fullshift")["unsent"], 4)
+        self.fullshift.refuse = lambda method, path: (200, {}) if path.endswith("/live") else (503, {}) if path.endswith("/jobs/1") else None
+        checkin.check_in(self.station)
+        self.assertEqual(self._tried(), [1, 2, 3, 4])
+        self.assertEqual(sorted(self.fullshift.jobs), [2, 3, 4])
+        self.fullshift.refuse = None
+        self.assertEqual(self._tried(), [1])
+        self.assertEqual(self.look("today")["finished"], 4)
+
+    def test_near_expiry_records_keep_every_opportunity_to_send(self):
+        from station import fullshift
+        self._managed_outage()
+        self.assertEqual(self._tried(), [1, 2, 3])
+        second = fullshift.unsent(self.station)[1]["run"]
+        runs.edit(self.station, second, lambda one: one.update(v2_until=int(time.time())+45))
+        self.fullshift.refuse = lambda method, path: (503, {}) if path.endswith("/jobs/1") else None
+        self.assertEqual(self._tried(), [1, 2, 3, 4])
+        self.assertEqual(sorted(self.fullshift.jobs), [2, 3, 4])
+
+    def test_connection_can_recover_before_the_next_check_in(self):
+        self._managed_outage()
+        self.assertEqual(self._tried(), [1, 2, 3])
+        self.fullshift.refuse = None
+        self.assertEqual(self._tried(), [1, 2, 3, 4])
+        self.assertEqual(self.look("fullshift")["unsent"], 0)
+
+    def test_unrelated_or_mixed_failures_still_try_the_other_photos(self):
+        self._managed_outage()
+        self.fullshift.refuse = lambda method, path: (429 if path.endswith("/jobs/2") else 503, {})
+        self.assertEqual(self._tried(), [1, 2, 3])
+        self.assertEqual(self._tried(), [1, 2, 3])
+        self.fullshift.refuse = (504, {})
+        self.assertEqual(self._tried(), [1, 2, 3])
+        self.fullshift.refuse = lambda method, path: (200, {}) if path.endswith("/live") else (429, {}) if path.endswith("/jobs/1") else None
+        self.assertEqual(self._tried(), [1, 2, 3, 4])
+
     def test_a_wrong_code_and_no_answer_are_two_things(self):
         for reply, words in (((503, b"")), "does not answer"), (None, "does not work any more"):
             with mock.patch.object(self.fullshift, "take", (lambda *call: reply) if reply else self.fullshift.take), self.assertRaisesRegex(Trouble, words):

@@ -346,6 +346,15 @@ def _ask_again(station, there, batch=None):
                 runs.edit(station, one["run"], lambda value: value.update(change))
 
 
+def _probe_only(previous, destination, outage, pending):
+    """The same service and failed batch. Never defer photos in their last five minutes."""
+    if previous != (destination, outage, tuple(x["run"] for x in pending[:3])):
+        return False
+    cutoff = time.time() + 300
+    return all("v2_until" not in x or (type(x["v2_until"]) is int and x["v2_until"] > cutoff)
+               for x in pending)
+
+
 @every(2)
 def outbox(station):
     """Send what Fullshift does not have yet, oldest first, one at a time. When it cannot be reached, wait a little longer each time.
@@ -357,9 +366,13 @@ def outbox(station):
         return
     batch = {}
     went, row, problem = False, 0, None
+    outage = memory.get("unreachable") if there.get("shifts") else None
+    previous = memory.pop("failed_uploads", None)
+    unavailable = []
     try:
         ready = _send_setup(station, there["key"])
-        for one in unsent(station):
+        pending = unsent(station)
+        for one in pending:
             if ready or one["setup"]["to"] == there["id"]:
                 try:
                     _send_job(station, there, one, batch)
@@ -368,6 +381,16 @@ def outbox(station):
                     if isinstance(trouble, Away) and not isinstance(trouble, Busy):
                         raise
                     row, problem = row + 1, trouble
+                    if (outage and not went and memory.get("unreachable") == outage
+                            and isinstance(trouble, Busy) and trouble.status in (502, 503, 504)):
+                        # Only after three unavailable uploads AND a failed check-in.
+                        # Probe with the oldest on the next retry. The marker is consumed
+                        # once so a partially recovered service keeps seeing later jobs.
+                        unavailable.append(one["run"])
+                        if len(unavailable) == 3:
+                            memory["failed_uploads"] = there["id"], outage, tuple(unavailable)
+                        elif row == 1 and previous and _probe_only(previous, there["id"], outage, pending):
+                            raise
                     if row == 3:
                         raise
                     if not isinstance(trouble, Busy):                       # nobody thought of this one
