@@ -261,7 +261,6 @@ def standalone_shift(process, meter, output, root, env, src, event, args, save):
     wait(begin+args.period*args.attempts)
     event["timer_seconds"] = clock()-begin
     event["wall_seconds"] = time.time()-wall
-    assert abs(event["wall_seconds"]-event["timer_seconds"]) <= 2
     event["fixture_cpu_s"] = sum(e["fixture_cpu_ms"] for e in events)/1000
     if all("cli_cpu_ms" in e for e in events):
         event["cli_cpu_s"] = sum(e["cli_cpu_ms"] for e in events)/1000
@@ -295,6 +294,10 @@ def standalone_shift(process, meter, output, root, env, src, event, args, save):
     event["watch_age_ms"] = ages
     event["watch_problems"] = dict(issues)
     event["record_to_report"] = stats([e["record_to_report_ms"] for e in events])
+    # A suspended run is invalid, but first retain its record and photo
+    # reconciliation, including the on-screen totals after the interruption.
+    save()
+    assert abs(event["wall_seconds"]-event["timer_seconds"]) <= 2, "Wall clock and monotonic time diverged"
     assert reported == len(events) and not issues
     assert [totals[k] for k in ("delivered", "failed", "pending")] == [
         event["expected"][k] for k in ("delivered", "not delivered", "cannot tell")]

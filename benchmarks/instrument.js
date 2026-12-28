@@ -40,15 +40,17 @@
     constructor(url, ...rest) {
       super(url, ...rest);
       if (!String(url).endsWith("/clock.js")) return;
-      let last = 0, gap;
+      let last, wall, gap;
       this.addEventListener("message", () => {
-        const t = start();
-        if (last) {
-          const delay = Math.round((t - last) * 1000) / 1000;
+        const t = start(), now = Date.now();
+        if (last !== undefined) {
+          // Some OS clocks pause during sleep. Match the observer and retain
+          // monotonic timing if a wall-clock correction goes backwards.
+          const delay = Math.max(now - wall, Math.round((t - last) * 1000) / 1000);
           record("observer_ms", delay);
           if (delay > 500) gap = { delay, count: window.samplingDelays?.().count };
         }
-        last = t;
+        last = t; wall = now;
       });
       // watch() installs onmessage synchronously after constructing its worker.
       // Inspect the same dispatch after that handler. A later delay, a different
