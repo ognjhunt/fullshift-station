@@ -15,7 +15,7 @@ import psutil
 from playwright.sync_api import TimeoutError as BrowserTimeout, sync_playwright
 
 from receiver import JOB, KIT, roles
-from run import HERE, MIB, ROOT, SEED, room, stats
+from run import HERE, MIB, ROOT, SEED, exited, room, stats
 from telemetry import Meter
 
 clock = time.monotonic
@@ -29,7 +29,7 @@ def scripts(args):
 
 
 @contextlib.contextmanager
-def service(src, home, args):
+def service(src, home, args, failures):
     from station import fullshift
     with subprocess.Popen([sys.executable, "-I", "-B", str(HERE / "receiver.py"), str(src), str(home),
                            str(args.views), args.timing], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
@@ -41,9 +41,7 @@ def service(src, home, args):
             yield proc, welcome["code"]
         finally:
             proc.stdin.close()
-            try:
-                proc.wait(timeout=8)
-            except subprocess.TimeoutExpired:
+            if not exited(proc, 8, failures, "local receiver"):
                 proc.kill()
 
 
@@ -72,7 +70,7 @@ def prepare(bench, browser, args, code):
 
 
 @contextlib.contextmanager
-def server_process(src, args, bench, row):
+def server_process(src, args, bench, row, failures):
     from station import files, place
     config = place.app_home() / "app.json"
     config.unlink(missing_ok=True)
@@ -82,7 +80,7 @@ def server_process(src, args, bench, row):
         env.pop("FULLSHIFT_HOME")
     if args.via_icon:
         from icon import entry
-        with entry(args.package, src, env, config, row) as opened:
+        with entry(args.package, src, env, config, row, failures) as opened:
             yield opened
         return
     start = clock()
@@ -104,9 +102,7 @@ def server_process(src, args, bench, row):
                 before = clock()
                 children = psutil.Process(proc.pid).children(recursive=True)
                 proc.terminate()
-                try:
-                    proc.wait(6)
-                except subprocess.TimeoutExpired:
+                if not exited(proc, 6, failures, "managed test server"):
                     proc.kill()
                 for child in children:
                     with contextlib.suppress(psutil.NoSuchProcess):
@@ -176,7 +172,7 @@ def launch(args, src, bench, browser, report, row, save):
     kind = "Packaged no-argument launches, test browser handoff" if args.via_icon else "Independent --serve processes"
     row["conditions"] = kind+", already-running browser, new isolated contexts, OS caches left intact"
     for _ in range(args.samples):
-        with server_process(src, args, bench, row) as (_, base, start, ticket):
+        with server_process(src, args, bench, row, report["failures"]) as (_, base, start, ticket):
             page = open_page(browser, base, args, row, report["failures"], start, ticket)
             try:
                 other = open_page(browser, base, args, row, report["failures"], clock(), ticket, "reopen_ms")
@@ -200,7 +196,7 @@ def exercise(args, src, home, report, save):
     bench = Bench()
     bench.setUp()
     try:
-        with service(src, home, args) as (office, code):
+        with service(src, home, args, report["failures"]) as (office, code):
             before = set(psutil.Process().children())
             with sync_playwright() as driver:
                 driver_pid, = {p.pid for p in psutil.Process().children() if p not in before}
@@ -235,7 +231,7 @@ def exercise(args, src, home, report, save):
                         if args.workload == "gallery":
                             import gallery
                             expected = gallery.populate(bench, browser, args, scripts(args))
-                    with server_process(src, args, bench, row) as (proc, base, start, ticket):
+                    with server_process(src, args, bench, row, report["failures"]) as (proc, base, start, ticket):
                         page = open_page(browser, base, args, row, report["failures"], start, ticket)
                         try:
                             if args.workload == "setup":

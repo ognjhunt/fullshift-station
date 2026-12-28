@@ -45,8 +45,9 @@ def viewer(home, environ, *, python=False):
 
 
 @contextlib.contextmanager
-def entry(package, src, env, config, row):
+def entry(package, src, env, config, row, failures):
     import psutil
+    from run import exited
     from station import files, server
     if sys.platform not in ("darwin", "linux", "win32") or not package:
         raise ValueError("The isolated icon fixture needs a packaged launcher")
@@ -99,9 +100,7 @@ def entry(package, src, env, config, row):
             before = time.monotonic()
             with contextlib.suppress(psutil.NoSuchProcess):
                 pid.terminate()
-                try:
-                    pid.wait(timeout=6)
-                except psutil.TimeoutExpired:
+                if not exited(pid, 6, failures, "packaged server", psutil.TimeoutExpired):
                     pid.kill()
                     pid.wait(timeout=5)
             row.setdefault("terminate_ms", []).append((time.monotonic()-before)*1000)

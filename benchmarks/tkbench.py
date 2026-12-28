@@ -12,7 +12,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from run import HERE, MIB, native_home, room, stats
+from run import HERE, MIB, exited, native_home, room, stats
 from stills import evidence, storage
 from workloads import records
 
@@ -80,7 +80,7 @@ def exercise(args, src, home, report, save):
                     if args.pair_delay:
                         assert len(event["pair_completion_ms"]) == len(event["receiver_ms"]) == args.samples
                 else:
-                    observe(command, env, folder, root, settings, src, event, args, stream, save)
+                    observe(command, env, folder, root, settings, src, event, args, stream, save, report["failures"])
                 print(n, i, "return" if returning else "setup", event.get("ready_ms", event.get("report_ms")), flush=True)
                 save()
         row["summary"] = {}
@@ -109,7 +109,7 @@ def temporary_bytes(folder):
     return total
 
 
-def observe(command, env, folder, root, settings, src, event, args, stream, save):
+def observe(command, env, folder, root, settings, src, event, args, stream, save, failures):
     """Leave the application untouched. Observe an actual report and watch, then simulate a process exit."""
     from telemetry import Meter
     import psutil
@@ -167,9 +167,8 @@ def observe(command, env, folder, root, settings, src, event, args, stream, save
                     pass
             if not family:
                 process.terminate()
-            try:
-                process.wait(timeout=8)
-            except subprocess.TimeoutExpired:
+            if not exited(process, 8, failures, "desktop after injected exit"):
+                event["forced_cleanup"] = True
                 for child in family:
                     try:
                         child.kill()

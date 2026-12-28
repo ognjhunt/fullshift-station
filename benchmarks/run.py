@@ -24,6 +24,16 @@ SEED = 7255362
 MIB = 1024 ** 2
 
 
+def exited(process, seconds, failures, role, timeout_error=subprocess.TimeoutExpired):
+    """Count teardown timeouts even if the driver subsequently reaps the child."""
+    try:
+        process.wait(timeout=seconds)
+    except timeout_error:
+        failures.append(f"Timed out after {seconds} s waiting for {role} to exit")
+        return False
+    return True
+
+
 def command(*args):
     try:
         return subprocess.check_output(args, stderr=subprocess.DEVNULL, timeout=8, text=True).strip()

@@ -1,15 +1,30 @@
 """Package measurements stay inside each launch's isolated temporary folder."""
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import Mock
 from pathlib import Path
 
 from pair import BENCH
 sys.path.insert(0, str(BENCH))
+from run import exited
 from tkbench import temporary_bytes
 
 
 class DesktopMeasures(unittest.TestCase):
+    def test_forced_cleanup_keeps_the_missed_exit_deadline(self):
+        app, failures = Mock(), []
+        app.wait.side_effect = [0, subprocess.TimeoutExpired("synthetic", 8), TimeoutError()]
+        self.assertTrue(exited(app, 8, failures, "test desktop"))
+        self.assertFalse(failures)
+        self.assertFalse(exited(app, 8, failures, "test desktop"))
+        self.assertFalse(exited(app, 6, failures, "test viewer", TimeoutError))
+        self.assertEqual(len(failures), 2)
+        self.assertIn("test desktop", failures[0])
+        self.assertIn("6 s", failures[1])
+        app.kill.assert_not_called()
+
     def test_nested_files_and_teardown(self):
         with tempfile.TemporaryDirectory() as workspace:
             tmp = Path(workspace) / "tmp"
