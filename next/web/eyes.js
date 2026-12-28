@@ -214,9 +214,13 @@ function windows(v) {
   [[w / 2, h / 2], [w / 5, h / 5], [w * 4 / 5, h * 4 / 5]].forEach(([x, y], i) => g.drawImage(v, Math.round(x - PATCH / 2), Math.round(y - PATCH / 2), PATCH, PATCH, i * PATCH, 0, PATCH, PATCH));
   return g.getImageData(0, 0, 3 * PATCH, PATCH).data;
 }
-function whole(v) {
-  const c = document.createElement("canvas"); c.width = v.videoWidth; c.height = v.videoHeight;
-  const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(v, 0, 0);
+/** Compare every pixel when the smaller windows match. One scratch canvas per camera check. */
+export function frameSum(v, c) {
+  const used = c.width === v.videoWidth && c.height === v.videoHeight;
+  if (!used) { c.width = v.videoWidth; c.height = v.videoHeight; }
+  const g = c.getContext("2d", { willReadFrequently: true });
+  if (used) g.clearRect(0, 0, c.width, c.height);
+  g.drawImage(v, 0, 0);
   const all = new Uint32Array(g.getImageData(0, 0, c.width, c.height).data.buffer); let sum = 0;
   for (let i = 0; i < all.length; i += 1) sum = (Math.imul(sum, 31) + all[i]) | 0;
   return sum;
@@ -227,6 +231,7 @@ const empty = print => !print.some((value, i) => i % 4 === 3 && value);
 
 /** Every two seconds: is each camera still sending, does its picture still change, and is there any light. */
 function watch() {
+  let canvas;
   for (const cam of cams.values()) {
     if (cam.stopped || cam.state === "lost" || opening.has(cam.key)) continue;
     const n = frames(cam), t = now(), was = cam.seen;
@@ -250,7 +255,9 @@ function watch() {
     for (let i = 1; i < print.length; i += 4) { if (print[i] < lo) lo = print[i]; if (print[i] > hi) hi = print[i]; }
     // New frames, but the same pixels to the last one. A camera that has shown its noise for twenty seconds on end and then shows
     // none is stuck. One that has been this still before and moved again by itself is just a clean camera, and is never accused again.
-    const alike = was.print && same(print, was.print), sum = alike ? whole(cam.video) : null, still = alike && (was.sum === null || was.sum === sum);
+    const alike = was.print && same(print, was.print);
+    if (alike && !canvas) canvas = document.createElement("canvas");
+    const sum = alike ? frameSum(cam.video, canvas) : null, still = alike && (was.sum === null || was.sum === sum);
     if (still) cam.streak = 0;
     else { cam.streak = (cam.streak || 0) + 1; if (cam.streak >= 10) cam.noisy = true; if (t - was.changed > 6000) cam.clean = true; }
     cam.seen = { n, t, changed: still ? was.changed : t, print, sum };

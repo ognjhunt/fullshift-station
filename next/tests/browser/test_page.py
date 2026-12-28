@@ -412,6 +412,34 @@ class Shift(Browser):
             page.get_by_text("New test in progress").wait_for(timeout=5000)
             self.assertEqual(page.get_by_text("First photo unclear", exact=False).count(), 0)
 
+    def test_repeated_frame_check_matches_every_pixel_and_clears_the_previous_camera(self):
+        page = self.open(new=True, allowed=False)
+        self.assertTrue(page.evaluate("""async () => {
+            const { frameSum } = await import('/eyes.js');
+            const scratch = document.createElement("canvas");
+            // Repeated sizes, transparent and opaque pixels, odd dimensions and all tail lengths.
+            for (const width of [1, 2, 3, 4, 301, 301, 300, 300, 1280, 1920]) {
+                const frame = document.createElement("canvas");
+                frame.videoWidth = frame.width = width;
+                frame.videoHeight = frame.height = 103;
+                const ctx = frame.getContext("2d");
+                const pixels = ctx.createImageData(width, 103);
+                for (let i = 0; i < pixels.data.length; i += 4) {
+                    pixels.data[i] = i % 251;
+                    pixels.data[i+1] = i >> 7 & 255;
+                    pixels.data[i+2] = 255 - pixels.data[i];
+                    pixels.data[i+3] = 255;
+                }
+                ctx.putImageData(pixels, 0, 0);
+                const data = new Uint32Array(pixels.data.buffer);
+                const original = data.reduce((sum, n) => (Math.imul(sum, 31) + n) | 0, 0);
+                if (frameSum(frame, scratch) !== original) return false;
+                ctx.clearRect(0, 0, width, 103);
+                if (frameSum(frame, scratch) !== 0) return false;
+            }
+            return true;
+        }"""))
+
     def test_view_check_does_not_encode_or_replace_photos(self):
         page = self.start()
         checked = page.evaluate("""async () => {
