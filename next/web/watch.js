@@ -14,8 +14,13 @@ export function moved(a, b, noise = 9) {
 }
 
 /** One picture from every camera. A camera that gives none is left out, and so are all of them when the computer slept meanwhile. */
-export async function take() {
-  const asked = Date.now(), all = await eyes.stills(eyes.roles(), { settle: 0, limit: 5000, quality: 0.86 });
+export function take(pixels = true) { return fresh({ quality: 0.86, pixels }); }
+
+/** A view check only. These pictures never enter a recording. */
+export function inspectViews() { return fresh({ inspectOnly: true }); }
+
+async function fresh(options) {
+  const asked = Date.now(), all = await eyes.stills(eyes.roles(), { settle: 0, limit: 5000, ...options });
   return Date.now() - asked > ASLEEP ? [] : all.filter(one => one.ok);
 }
 
@@ -25,41 +30,46 @@ export async function take() {
  *   onstill()         the program confirmed the end, or the cameras saw a pause of `still` seconds
  *   onagain()         it moved again after onstill
  *   onlost()          the computer slept in the middle of it, so nobody saw what happened. The next one may begin
+ *   ondelay({ms, from, slept, phase})  more than two ordinary intervals passed between looks
  *   ontick({phase, seconds, blind, before})   after every look
  * The camera on the robot is never used to decide, because its whole picture moves.
  */
-export function watch({ roles, timing = () => null, still = 4, start = 0.004, onstart = () => {}, onstill = () => {}, onagain = () => {}, onlost = () => {}, ontick = () => {} }) {
-  let last = {}, level = 0, phase = "waiting", hot = 0, quietSince = performance.now(), began = 0, before = [], beforeAt = -1e9, taking = false;
-  let pauses = [], during = [], duringAt = 0, noise = {}, over = false, looked = Date.now(), calm = {}, stops = [];
+export function watch({ roles, timing = () => null, needsPixels = () => false, still = 4, start = 0.004, onstart = () => {}, onstill = () => {}, onagain = () => {}, onlost = () => {}, ondelay = () => {}, ontick = () => {} }) {
+  let last = {}, level = 0, phase = "waiting", hot = 0, quietSince = performance.now(), began = 0, before = [], beforeAt = -1e9, taking = -1;
+  let pauses = [], during = [], duringAt = 0, noise = {}, over = false, looked = Date.now(), tick = performance.now(), calm = {}, stops = [];
   let sinceOpen = looked, signal = null, lastPictures = null, movedDuring = false, previous = [], generation = 0;
-  let pending = null, missing = null;
+  let pending = null, missing = null, resetAt = 0, early = null;
   const used = new Set();
   const clock = new Worker("/clock.js"), since = t => (performance.now() - t) / 1000;
 
   /** The newest pictures from while nothing moves. They are ready when something begins to. */
-  async function keepBefore() {
-    if (taking) return; taking = true;
-    const mine = generation;
+  async function keepBefore(between = false) {
+    if (taking === generation) return;
+    const mine = taking = generation, asked = performance.now();
     try {
-      const list = await take();
-      if (mine === generation && phase === "waiting" && since(quietSince) > 0.7) {
-        previous = before; before = list; beforeAt = performance.now(); calm = { ...last };
+      const list = await take(needsPixels());
+      if (!over && mine === generation && phase === "waiting" &&
+          (between ? quietSince <= asked : since(quietSince) > 0.7)) {
+        previous = before; before = list; beforeAt = asked; calm = { ...last };
       }
-    } finally { taking = false; }
+    } finally { if (taking === mine) taking = -1; }
   }
   /** A few small pictures on the way, from one camera, spread over the whole job however long it takes. */
+  const inMotion = () => eyes.still(roles()[0], { settle: 0, limit: 2500, wide: 640, quality: 0.7, pixels: false });
   async function keepDuring() {
-    if (taking) return; taking = true; duringAt = performance.now();
-    const mine = generation;
-    try { const one = await eyes.still(roles()[0], { settle: 0, limit: 2500, wide: 640, quality: 0.7 }); if (mine === generation && phase !== "waiting" && one.ok) { during.push(one); if (during.length > 8) during = during.filter((_, i) => i % 2); } } finally { taking = false; }
+    if (taking === generation) return;
+    duringAt = performance.now();
+    const mine = taking = generation;
+    try { const one = await inMotion(); if (mine === generation && phase !== "waiting" && one.ok) { during.push(one); if (during.length > 8) during = during.filter((_, i) => i % 2); } } finally { if (taking === mine) taking = -1; }
   }
 
-  function begin(t, edge, buffered = null) {
-    generation++; phase = "moving"; began = edge ? t - (looked - edge.start) : t - 500;
+  function begin(t, edge, buffered = null, now = looked) {
+    generation++; phase = "moving"; began = edge ? t - (now - edge.start) : t - 500;
     quietSince = t; pauses = []; stops = []; during = []; duringAt = t; movedDuring = !edge;
     // Keep the entire last pre-start sample. Never patch in a later view from another moment.
+    const ready = Math.max(resetAt, edge?.ready || 0);
     const pictures = !edge ? before : [before, previous].find(group =>
-      group.length && group.every(p => p.at[1] <= edge.start && edge.start - p.at[1] <= ASLEEP)) || [];
+      group.length && group.every(p => p.at[0] >= ready && p.at[1] <= edge.start && edge.start - p.at[1] <= ASLEEP)) || [];
     if (buffered) {
       began = t - (looked - buffered.at); quietSince = buffered.quiet;
       const mine = generation;
@@ -73,10 +83,10 @@ export function watch({ roles, timing = () => null, still = 4, start = 0.004, on
 
   // The page can receive several transitions in a single update. Consume them
   // in order, once, and let the final photo finish before opening the next job.
-  function observe(t) {
+  function observe(t, now = looked) {
     if (signal?.end !== undefined) return true;
     const sample = timing();
-    const spans = sample && sample.until > looked ? sample.spans : [];
+    const spans = sample && sample.until > now ? sample.spans : [];
     const next = spans.find(s => s.start >= sinceOpen && !used.has(s.id));
     const expected = signal || (phase === "moving" && missing);
     if (expected) {
@@ -91,7 +101,7 @@ export function watch({ roles, timing = () => null, still = 4, start = 0.004, on
       }
     }
     if (!signal && next && phase !== "still") {
-      if (phase === "moving" && Math.abs(looked - (t - began) - next.start) > 3000) {
+      if (phase === "moving" && Math.abs(now - (t - began) - next.start) > 3000) {
         again(); onlost("The program started a different job before the cameras saw a finish.");
       }
       used.add(next.id);
@@ -99,7 +109,15 @@ export function watch({ roles, timing = () => null, still = 4, start = 0.004, on
       signal = next;
       // Camera movement might have arrived first. Adopt that recording,
       // rather than creating a second one for the same attempt.
-      if (phase === "waiting") begin(t, next);
+      if (phase === "waiting") begin(t, next, null, now);
+      // Short jobs can end before the first ordinary motion sample. Keep
+      // one spare without delaying or replacing any scheduled picture.
+      if (next.end === undefined && !next.closing) {
+        const mine = generation;
+        inMotion().then(one => {
+          if (one.ok && !over && mine === generation) early = one;
+        }).catch(() => {});   // the ordinary samples still run
+      }
     }
     if (signal?.closing && !lastPictures) lastPictures = take().catch(() => []);
     if (signal?.end !== undefined) {
@@ -111,7 +129,10 @@ export function watch({ roles, timing = () => null, still = 4, start = 0.004, on
 
   clock.onmessage = () => {
     if (over) return;
-    const slept = Date.now() - looked > ASLEEP; looked = Date.now();
+    const from = looked, lastTick = tick;
+    looked = Date.now(); tick = performance.now();
+    const delay = Math.max(looked - from, tick - lastTick), slept = delay > ASLEEP;
+    if (delay > 500) ondelay({ ms: Math.ceil(delay), from, slept, phase });
     if (slept) { sinceOpen = looked; const lost = phase !== "waiting"; last = {}; again(); if (lost) onlost(); }
     const sample = timing(), live = sample && sample.until > looked;
     let blind = true; level = 0;
@@ -139,10 +160,15 @@ export function watch({ roles, timing = () => null, still = 4, start = 0.004, on
       // already stopped moving before the heartbeat times out.
       if (live && pending && pending.until !== sample.until) pending = null;
       if (live && moving && hot >= 2 && !pending)
-        pending = { until: sample.until, at: looked - 250, quiet: t, before, early: take().catch(() => []) };
+        pending = { until: sample.until, at: looked - 250, quiet: t, before, early: take(false).catch(() => []) };
       if (pending && moving) pending.quiet = t;
       if (!live && (hot >= 2 || pending)) begin(t, null, pending);
-      else if (!moving && t - quietSince > 900 && t - beforeAt > 2500) keepBefore();
+      else if (live && sample.ready > resetAt && taking !== generation) {
+        // The program has returned to ready. Its tray can be different
+        // from the still view just after the previous finish.
+        resetAt = sample.ready;
+        keepBefore(true);
+      } else if (!moving && t - quietSince > 900 && t - beforeAt > 2500) keepBefore();
       if (moving) quietSince = t;
     } else if (moving) {
       movedDuring = true;
@@ -169,19 +195,38 @@ export function watch({ roles, timing = () => null, still = 4, start = 0.004, on
     // never create a second run. A new start at the exact last end is valid.
     if (phase === "still") sinceOpen = Math.max(sinceOpen, signal?.end ?? Date.now() - (performance.now() - quietSince));
     generation++; pending = null; missing = null; signal = null; lastPictures = null; previous = []; phase = "waiting"; hot = 0; quietSince = performance.now();
-    before = pictures; beforeAt = pictures.length ? performance.now() : -1e9;
-    calm = pictures.length ? { ...last } : {}; during = []; began = 0;
+    resetAt = 0; early = null;
+    // The last view is still a motion reference. It must never become another job's evidence.
+    before = []; beforeAt = -1e9; calm = pictures.length ? { ...last } : {}; during = []; began = 0;
+    if (pictures.length && !over) keepBefore(true);
   }
 
   return {
     get phase() { return phase; }, get pauses() { return [...pauses]; },
     get signal() { return signal; },
-    after() { return lastPictures || take(); },
+    /** Start the evidence capture when the program reports an edge.
+     * The fixed 250 ms camera observer still owns movement, sleep and gap detection. */
+    receive() {
+      const now = Date.now(), t = performance.now();
+      if (!over && Math.max(now - looked, t - tick) <= ASLEEP) observe(t, now);
+    },
+    async after() {
+      const edge = signal, photos = await (lastPictures || take());
+      if (!edge) return photos;
+      // An end frame can arrive after a tray reset even before the next
+      // start. Do not let it enter this recording or the drift reference.
+      const sample = timing(), index = sample?.spans.findIndex(one => one.id === edge.id);
+      const next = index >= 0 && sample.spans[index + 1];
+      const boundary = next ? next.ready ?? next.start : index >= 0 ? sample.ready : undefined;
+      return photos.filter(p => p.at[0] >= edge.end && (boundary === undefined || p.at[1] < boundary));
+    },
     /** When the last movement ended, in ms since 1970. */
     get quiet() { return signal?.end ?? Date.now() - (performance.now() - quietSince); },
     /** At most four of the pictures from on the way, evenly spread. */
     get during() {
-      const shots = signal ? during.filter(one => one.at[0] >= signal.start && one.at[1] <= signal.end) : during;
+      const belongs = one => one.at[0] >= signal.start && one.at[1] <= signal.end;
+      const shots = signal ? during.filter(belongs) : during;
+      if (signal && !shots.length && early && belongs(early)) return [early];
       const n = Math.min(4, shots.length);
       return Array.from({ length: n }, (_, i) => shots[Math.floor((i + 0.5) * shots.length / n)]);
     },

@@ -8,7 +8,7 @@ import { Recording } from "../runs.js";
 /** A photo from every camera, or the reason why not. An example has to show what all of them see. One that is on and gives none may only need a moment. */
 async function everyCamera(state) {
   for (let turn = 1; ; turn += 1) {
-    const pictures = await take(), missing = rolesOf(state).filter(role => !pictures.some(one => one.camera === role));
+    const pictures = await take(false), missing = rolesOf(state).filter(role => !pictures.some(one => one.camera === role));
     if (!missing.length) return pictures;
     if (turn === 3 || !missing.every(role => eyes.has(role))) throw Object.assign(new Error(`There is no picture from this camera: ${nameOf(missing[0]).toLowerCase()}. Check that it is on, then press again.`), { told: true });
   }

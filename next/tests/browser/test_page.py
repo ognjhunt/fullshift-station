@@ -224,6 +224,14 @@ class FirstDay(Browser):
         self.tap("Yes, it is finished")
         self.reads("Connect it to Fullshift", seconds=30)
 
+    def test_granted_setup_never_starts_the_personal_default_camera(self):
+        page = self.open(new=True)
+        self.bench("bench.hangs['dev-f'] = 9;")
+        self.cameras()
+        self.assertEqual(page.evaluate("bench.opened"), ["dev-a", "dev-b", "dev-c"])
+        self.assertEqual(page.evaluate("bench.hangs['dev-f']"), 9)
+        self.assertIn("FaceTime HD Camera", page.locator(".resting").inner_text())
+
     def test_the_browser_says_no(self):
         page = self.open(new=True, allowed=False)
         self.bench("bench.allowed = 'denied';")
@@ -235,6 +243,20 @@ class FirstDay(Browser):
         self.reads("Which camera is which?")
 
     def test_without_a_mouse(self):
+        forward = "Tab"
+        if sys.platform == "darwin" and self.browser.browser_type.name == "webkit":
+            # macOS WebKit can use Option-Tab for controls. Probe a plain
+            # button outside Station, then use the same key for the whole flow.
+            probe = self.browser.new_page()
+            try:
+                probe.set_content("<button>Next</button>")
+                probe.keyboard.press(forward)
+                if not probe.locator("button:focus").count():
+                    forward = "Alt+Tab"
+                    probe.keyboard.press(forward)
+                    self.assertEqual(probe.locator("button:focus").count(), 1)
+            finally:
+                probe.close()
         page, presses = self.open(new=True, allowed=False), 0
 
         def press(want, key="Enter", at=None):
@@ -243,10 +265,10 @@ class FirstDay(Browser):
                 here = self.focus()
                 if want in here and here.split(" ")[0] in ("BUTTON", "TEXTAREA", "INPUT") and (at is None or page.evaluate(at)):
                     break
-                page.keyboard.press("Tab")
+                page.keyboard.press(forward)
                 presses += 1
             else:
-                self.fail(f"the Tab key never reaches {want!r}")
+                self.fail(f"{forward} never reaches {want!r}")
             page.keyboard.press(key)
         press("Choose the cameras")
         page.locator(".tile").nth(2).get_by_role("button", name="From above").wait_for()
@@ -300,6 +322,156 @@ class Shift(Browser):
             checkin.remember_test(self.station, there, {"state": "testing", "text": "New test in progress"})
             page.get_by_text("New test in progress").wait_for(timeout=5000)
             self.assertEqual(page.get_by_text("First photo unclear", exact=False).count(), 0)
+
+    def test_view_check_does_not_encode_or_replace_photos(self):
+        page = self.start()
+        checked = page.evaluate("""async () => {
+          const { take, inspectViews } = await import('/watch.js');
+          const { eyes } = await import('/eyes.js');
+          const original = HTMLCanvasElement.prototype.toBlob;
+          const calls = new Map();
+          try {
+            HTMLCanvasElement.prototype.toBlob = function(...args) {
+              calls.set(this, (calls.get(this) || 0) + 1);
+              return original.apply(this, args);
+            };
+            const inspected = await inspectViews();
+            const pictures = await take();
+            const roles = eyes.roles();
+            return roles.length > 0 && roles.every(key => {
+              const a = inspected.find(p => p.camera === key), b = pictures.find(p => p.camera === key);
+              return a?.ok && b?.ok && a.canvas !== b.canvas && !a.blob && !calls.has(a.canvas) &&
+                a.canvas.width === b.width && a.canvas.height === b.height && a.at[0] <= b.at[1] &&
+                b.blob.type === 'image/jpeg' && b.blob.size > 0 && calls.get(b.canvas) === 1;
+            });
+          } finally { HTMLCanvasElement.prototype.toBlob = original; }
+        }""")
+        self.assertTrue(checked)
+
+    def test_jpeg_encoder_is_exclusive_and_never_changes_a_stored_picture(self):
+        page = self.start()
+        results = page.evaluate("""async () => {
+          const { eyes } = await import("/eyes.js");
+          const options = {settle: 0, quality: .864, pixels: false};
+          const first = await eyes.still("side", {settle: 0});
+          const pixels = first.canvas.toDataURL(), retained = first.canvas;
+          const encode = HTMLCanvasElement.prototype.toBlob;
+          const borrowed = [];
+          let release, wait;
+          const pending = new Promise(resolve => wait = resolve);
+          try {
+            HTMLCanvasElement.prototype.toBlob = function(done, type, quality) {
+              if (quality !== options.quality) return encode.call(this, done, type, quality);
+              borrowed.push(this);
+              if (borrowed.length > 1) return encode.call(this, done, type, quality);
+              release = () => encode.call(this, done, type, quality);
+              wait();
+            };
+            const before = eyes.still("side", options);
+            await Promise.race([pending, new Promise((_, reject) => setTimeout(() => reject(Error("no JPEG")), 10000))]);
+            bench.scene = "done";
+            const after = await eyes.still("side", options);
+            release();
+            const original = await before;
+            const small = await eyes.still("side", {...options, wide:640});
+            const all = [original, after, small];
+            const colour = async one => {
+              const url = URL.createObjectURL(one.blob), image = new Image(); image.src = url;
+              await image.decode(); URL.revokeObjectURL(url);
+              const pad = document.createElement("canvas"), g = pad.getContext("2d");
+              const k = image.naturalWidth / 1280;
+              g.drawImage(image, 657*k, 627*k, 1, 1, 0, 0, 1, 1);
+              const [r, green] = g.getImageData(0, 0, 1, 1).data;
+              return [image.naturalWidth, r - green > 80];
+            };
+            return [pixels === retained.toDataURL(), !borrowed.includes(retained),
+                    borrowed[0] !== borrowed[1], borrowed.slice(0, 2).includes(borrowed[2]),
+                    all.every(p => p.ok && !p.canvas), await Promise.all(all.map(colour))];
+          } finally { HTMLCanvasElement.prototype.toBlob = encode; }
+        }""")
+        self.assertEqual(results, [True, True, True, True, True, [[1280, False], [1280, True], [640, True]]])
+
+    def test_the_last_job_loads_on_keyboard_focus_and_a_removed_picture_cannot_return(self):
+        page = self.start()
+        self.work()
+        self.comes("finished")
+        page.locator(".strip button img").first.wait_for()
+        page.evaluate("""async () => {
+          const { strip } = await import("/runs.js"), { page } = await import("/page.js");
+          const data = page.state.recent[0];
+          const jobs = window.testJobs = Array.from({length:40}, (_,i) => ({...data, run:String(i)}));
+          const line = window.testStrip = strip(jobs);
+          const frame = document.createElement("div");
+          frame.style.cssText = "position:fixed;top:0;left:0;width:360px;z-index:2";
+          frame.id = "many";
+          document.body.append(frame); frame.append(line);
+        }""")
+        self.until(lambda: page.evaluate("testStrip.querySelector('img').naturalWidth > 0"), say="no newest picture")
+        last = page.locator("#many button").last
+        self.assertEqual(page.locator("#many button").count(), 40)
+        self.assertIsNone(last.locator("img").get_attribute("src"))
+        page.evaluate("""async () => {
+          const { strip } = await import("/runs.js");
+          window.expiredImage = testStrip.children[38].firstElementChild;
+          testJobs[38] = { ...testJobs[38], photos: [] };
+          strip(testJobs, testStrip);
+        }""")
+        last.focus()
+        self.until(lambda: page.evaluate("document.activeElement.querySelector('img')?.naturalWidth > 0"),
+                   say="the focused photo did not load")
+        self.assertTrue(page.evaluate("!expiredImage.isConnected && !expiredImage.hasAttribute('src')"))
+        self.assertEqual(page.locator("#many .no-picture").count(), 1)
+        last.press("Enter")
+        self.assertEqual(page.locator("dialog[open] .two img").count(), 4)
+        self.assertEqual(page.locator("dialog[open] img").count(), len(self.look("recent")[0]["photos"]))
+        page.keyboard.press("Escape")
+        fallback = page.evaluate("""async () => {
+          const { strip } = await import("/runs.js"), original = window.IntersectionObserver;
+          try {
+            window.IntersectionObserver = undefined;
+            const other = strip(testJobs);
+            return !!other.lastChild.firstChild.getAttribute("src");
+          } finally { window.IntersectionObserver = original; }
+        }""")
+        self.assertTrue(fallback)
+
+    def test_thumbnail_survives_correction_but_not_expiry(self):
+        page = self.start()
+        self.work()
+        self.comes("finished")
+        photo = page.locator(".strip button img").first
+        photo.wait_for()
+        page.evaluate("""() => { window.keptImage = document.querySelector(".strip button img");
+                         keptImage.parentElement.focus(); }""")
+        name = self.look("recent")[0]["run"]
+        runs.edit(self.station, name, lambda row: row.update(answer="not finished", because="One cube is missing."))
+        page.locator('.strip button[aria-label^="Not finished"]').wait_for()
+        self.assertTrue(page.evaluate("keptImage.isConnected && document.activeElement === keptImage.parentElement"))
+        runs.edit(self.station, name, lambda row: row.update(because="Two cubes are missing."))
+        self.until(lambda: page.evaluate("async () => (await import('/page.js')).page.state.recent[0].because") == "Two cubes are missing.", say="the correction never arrived")
+        page.locator(".strip button").first.click()
+        page.locator("dialog", has_text="Two cubes are missing.").wait_for()
+        page.keyboard.press("Escape")
+        runs.edit(self.station, name, lambda row: row.update(v2_expired="expired"))
+        page.locator(".strip button .no-picture").wait_for()
+        self.assertFalse(page.evaluate("keptImage.isConnected"))
+
+    def test_navigating_releases_the_discarded_previews_only(self):
+        page = self.start()
+        self.assertTrue(page.evaluate("""() => {
+          window.oldViews = [...document.querySelectorAll(".views video")];
+          window.tracks = oldViews.map(video => video.srcObject.getVideoTracks()[0]);
+          return tracks.length === 2;
+        }"""))
+        page.locator('nav a[href="#/setup"]').click()
+        page.locator(".screen.setup").wait_for()
+        page.wait_for_function("oldViews.every(v => v.isConnected && v.videoWidth && !v.paused)")
+        page.evaluate("location.hash = '#/connect'")
+        page.locator(".screen.connect").wait_for()
+        self.assertTrue(page.evaluate("oldViews.every(v => !v.srcObject) && tracks.every(t => t.readyState === 'live')"))
+        page.locator('nav a[href="#/shift"]').click()
+        page.wait_for_function("""() => [...document.querySelectorAll(".views video")].filter(v =>
+            v.videoWidth && !v.paused && tracks.includes(v.srcObject.getVideoTracks()[0])).length === 2""")
 
     def test_single_local_start_and_end(self):
         """Exercise the real tab and camera loop with a simulated office and controller."""
@@ -370,6 +542,135 @@ class Shift(Browser):
         self.assertEqual(page.locator("dialog button").count(), 1, "nobody at the site can change the answer")
         self.assertEqual([len(one.get("unwatched", [])) for one in self.fullshift.jobs.values()], [1] + [0] * (len(self.fullshift.jobs) - 1), "only what was before the shift")
 
+    def signal_source(self):
+        from station.timing import Program
+        with self.station.edit() as facts:
+            facts["name"] = "FS-0123456789AB"
+            facts["equipment"] = dict(name="Test", id="HW-0123456789AB", driver="vendor",
+                                      alignment="scene", views=["above", "side"])
+        self.serve(self.station.home)
+        self.station.memory.update(kit=self.station.facts["equipment"], shift_end=time.time()+300)
+        source = Program(self.station.facts["name"], self.station.facts["equipment"]["id"], folder=self.station.home)
+        page = self.start()
+        page.get_by_text("Starting views captured.", exact=False).wait_for()
+
+        return page, source
+
+    def test_incoming_edges_request_photos_without_moving_the_observer_clock(self):
+        page = self.start()
+        result = page.evaluate("""async () => {
+          const { watch } = await import('/watch.js');
+          let sample, ticks = 0, starts = 0, finish = 0;
+          const watching = watch({ roles: () => ["above"], timing: () => sample,
+            onstart: () => starts++, onstill: () => finish++, ontick: () => ticks++ });
+          try {
+            const start = Date.now();
+            const one = { id: "same", start };
+            sample = { spans: [one], until: start+12000 };
+            watching.receive(); watching.receive();
+            const a = [starts, finish, ticks];
+            sample = { ...sample, spans: [{...one, end: start+1}] };
+            watching.receive(); watching.receive();
+            const b = [starts, finish, ticks];
+            watching.stop();
+            watching.again();
+            sample = { ...sample, spans: [{id: "new", start: start+2}] };
+            watching.receive();
+            return [a, b, [starts, finish, ticks]];
+          } finally { watching.stop(); }
+        }""")
+        self.assertEqual(result, [[1, 0, 0], [1, 1, 0], [1, 1, 0]])
+
+    def test_a_photo_delayed_until_the_next_tray_is_not_sent(self):
+        page, source = self.signal_source()
+        # Stall just the attempt's full-size end cameras while a reset arrives.
+        page.evaluate("""async () => {
+          const { eyes } = await import('/eyes.js'), { shift } = await import('/shift.js');
+          const original = eyes.stills.bind(eyes);
+          eyes.stills = async (roles, opts) => {
+            if (shift.phase === 'working' && !opts.inspectOnly) {
+              eyes.stills = original;
+              await new Promise(done => window.resumePhoto = done);
+            }
+            return original(roles, opts);
+          };
+        }""")
+        source.tick("running", "one", at=time.time(), simulated=False)
+        self.reads("A job is going on", "h2")
+        self.bench("bench.scene = 'done';")
+        page.wait_for_timeout(400)
+        source.tick("completed", "one", at=time.time(), simulated=False)
+        self.until(lambda: page.evaluate("typeof window.resumePhoto === 'function'"), say="the last shot did not start")
+        source.tick("ready", None, at=time.time(), simulated=False)
+        self.bench("bench.scene = 'start';")
+        self.until(lambda: page.evaluate("async () => !!(await import('/page.js')).page.state.timing?.ready"),
+                   say="the tray reset never arrived")
+        page.evaluate("window.resumePhoto()")
+        self.comes("can't tell")
+        job, = runs.work(self.station)
+        self.assertCountEqual(job["unseen"], ["above", "side"])
+        self.assertNotIn("after", [p["when"] for p in job["photos"]])
+        self.assertNotIn("withheld", job)  # never even offered to the local server
+        self.assertNotIn("after", [p["when"] for p in self.fullshift.jobs[1]["photos"]])
+        self.assertEqual(self.look("today")["finished"], 0)
+        page.get_by_text("Starting views captured.", exact=False).wait_for(timeout=7000)
+
+    def test_missed_movement_keeps_the_job_uncounted(self):
+        page, source = self.signal_source()
+        # Both edges reach Station after the work. A finished tray alone
+        # cannot prove what happened during a sampling gap.
+        source.clock.sample((source.job, source.setup, "vendor", source.connection),
+                            "running", "one", time.time())
+        self.bench("bench.scene = 'done';")
+        page.wait_for_timeout(160)
+        source.tick("completed", "one", at=time.time(), simulated=False)
+        self.until(lambda: bool(self.fullshift.jobs), say="the held job never reached the receiver")
+        sent = self.fullshift.jobs[1]
+        self.assertNotIn("during", [p["when"] for p in sent["photos"]])
+        self.assertTrue(sent.get("unseen"))
+        self.comes("can't tell")
+        self.assertEqual(self.look("today")["finished"], 0)
+
+    def test_a_ready_tray_replaces_the_finished_scene_before_a_short_job(self):
+        from tests.browser.drive import tower
+        page, source = self.signal_source()
+
+        def signal(phase, key=None):
+            at = time.time()
+            source.tick(phase, key, at=at, simulated=False)
+            return at
+
+        signal("running", "first")
+        self.reads("A job is going on", "h2")
+        self.bench("bench.scene = 'done';")
+        page.wait_for_timeout(350)
+        signal("completed", "first")
+        self.until(lambda: len(runs.work(self.station)) == 1)
+        self.reads("Waiting for the next job", "h2")
+        # The immediate picture after the last finish can still show a full tower.
+        page.wait_for_timeout(300)
+        self.bench("bench.scene = 'start';")
+        ready = signal("ready")
+        self.until(lambda: page.evaluate("import('/page.js').then(m => !!m.page.state.timing?.ready)"))
+        page.wait_for_timeout(650)
+        signal("running", "second")
+        self.reads("A job is going on", "h2")
+        self.bench("bench.scene = 'one left';")
+        page.wait_for_timeout(400)
+        signal("completed", "second")
+        self.until(lambda: len(runs.work(self.station)) == 2)
+        one, two = runs.work(self.station)
+        for job, when, finished in ((one, "after", True), (two, "before", False)):
+            shot = next(s for s in job["photos"] if s["camera"] == "side" and s["when"] == when)
+            photo = self.station.home / "runs" / job["run"] / shot["file"]
+            self.assertEqual(tower(photo.read_bytes()) == 6, finished)
+            if not finished:
+                self.assertGreaterEqual(runs.moment(shot["at"]), ready - .001)
+                self.assertLessEqual(runs.moment(shot["at"]), runs.moment(two["started"]))
+        during = [runs.moment(s["at"]) for s in two["photos"] if s["when"] == "during"]
+        self.assertTrue(during)
+        self.assertTrue(all(runs.moment(two["started"]) <= t <= runs.moment(two["ended"]) for t in during))
+
     def test_robot_timing_pauses_close_jobs_and_camera_fallback(self):
         # Use the real page, local receiver, signal writer and drawn work cameras.
         from station.timing import Program
@@ -412,8 +713,16 @@ class Shift(Browser):
         self.until(lambda: len(self.look("recent")) == 2)
         self.assertEqual([one["timing"] for one in self.look("recent")], ["robot", "robot"])
         self.assertEqual(len(runs.work(self.station)), 2)
-        self.assertLess(runs.moment(runs.work(self.station)[0]["ended"]),
-                        runs.moment(runs.work(self.station)[1]["started"]))
+        first, second = runs.work(self.station)
+        self.assertLess(runs.moment(first["ended"]), runs.moment(second["started"]))
+        last = {p["camera"]: p for p in first["photos"] if p["when"] == "after"}
+        before = {p["camera"]: p for p in second["photos"] if p["when"] == "before"}
+        for role, previous in last.items():
+            if role not in before:
+                self.assertIn(role, second.get("unseen", []))
+                continue
+            self.assertGreater(runs.moment(before[role]["at"]), runs.moment(previous["at"]))
+            self.assertLessEqual(runs.moment(before[role]["at"]), runs.moment(second["started"]))
         signal("running", "three")
         self.reads("A job is going on", "h2")
         self.work("one left")
@@ -554,6 +863,13 @@ class Shift(Browser):
         self.comes("not a job")
         self.until(lambda: page.get_by_role("alert").count() == 0, say="the next one was saved, and it still says so")
         self.assertEqual(len(self.fullshift.jobs[1]["unwatched"]), 2)
+
+    def test_a_short_sampling_delay_is_visible_and_logged(self):
+        page = self.start()
+        page.evaluate("() => { const until = performance.now()+690; while (performance.now() < until) {} }")
+        page.get_by_text("Camera sampling was delayed", exact=False).first.wait_for()
+        self.until(lambda: any(row.get("longest_ms", 0) >= 650 for row in self.station.history()), seconds=20)
+        self.assertEqual(self.look("recent"), [])
 
     def test_the_computer_sleeps_in_the_middle_of_a_job(self):
         self.start()
@@ -778,6 +1094,13 @@ class OneCamera(Browser):
 
     def test_the_page_is_loaded_again(self):
         """Somebody sees that nobody is watching and loads the page again. It watches before the 40 seconds are over, and a job had fitted into the time before."""
+        self.reload_camera()
+
+    def test_reload_loses_the_close_request(self):
+        """Discarding the old page before its final request arrives must not lose the time without pictures."""
+        self.reload_camera(drop_close=True)
+
+    def reload_camera(self, drop_close=False):
         self.prepared(cameras=[("main", "dev-a")])
         page = self.open()
         self.reads("Waiting for the next job", "h2")
@@ -788,6 +1111,11 @@ class OneCamera(Browser):
         began = time.time()
         self.work()
         ended = time.time()
+        if drop_close:
+            page.evaluate("""() => {
+              const send = window.fetch.bind(window);
+              window.fetch = (url, options) => url === "/api/page.bye" ? new Promise(() => {}) : send(url, options);
+            }""")
         page.reload()
         self.reads("Waiting for the next job", "h2")
         page.wait_for_timeout(2500)
@@ -811,6 +1139,42 @@ class Cameras(Browser):
 
     def on(self):
         return self.bench("return ['dev-a', 'dev-b', 'dev-c', 'dev-f'].map(bench.live).join();")
+
+    def test_camera_comparison_worker_and_fallback_agree(self):
+        page = self.waiting()
+        result = page.evaluate("""async () => {
+          const { prepare, hides } = await import("/sight.js"), { drift } = await import("/drift.js");
+          async function view(scene, move) {
+            const image = new Image(); bench.shift["dev-a"] = [move, 0];
+            image.src = "data:image/jpeg;base64," + bench.photo("dev-a", scene);
+            await image.decode(); return image;
+          }
+          const first = await view("start", 0), end = await view("done", 0);
+          const frames = [await view("done", 0), await view("done", 520), await view("start", 0)];
+          const Original = window.Worker;
+          let answers = 0;
+          window.Worker = class extends Original {
+            constructor(url, options) {
+              super(url, options);
+              this.addEventListener("message", () => answers++);
+            }
+          };
+          const pair = [prepare(first), prepare(end)];
+          const test = async () => {
+            const worker = drift();
+            try { return await Promise.all(frames.map(frame => worker.check("above", pair, frame))); }
+            finally { worker.close(); }
+          };
+          try {
+            const threaded = await test();
+            window.Worker = class { constructor() { throw new Error("No module workers"); } };
+            const local = await test();
+            window.Worker = class { postMessage() { this.onerror({preventDefault(){}}); } terminate() {} };
+            const stopped = await test();
+            return [answers, threaded, local, stopped, frames.map(frame => hides(...pair, frame))];
+          } finally { window.Worker = Original; }
+        }""")
+        self.assertEqual(result, [3] + [["", "outside", ""]] * 4)
 
     def test_one_that_was_turned_along_a_straight_edge(self):
         """The edge of a table fits itself wherever the camera turned along it. That alone does not say that the camera stayed."""
@@ -1082,6 +1446,25 @@ class Closed(Browser):
         self.assertIn("damaged", page.locator("main").inner_text())
         self.tap("Bench")
         self.reads("Waiting for the next job", "h2")
+
+    def test_unreadable_history_is_visible_until_the_disk_recovers(self):
+        from station import run_index
+        self.prepared()
+        page = self.open()
+        self.reads("Waiting for the next job", "h2")
+        top, stamp = self.station.home / "runs", run_index.stamp
+
+        def unavailable(path):
+            if path == top:
+                raise PermissionError("cannot read the run folder")
+            return stamp(path)
+
+        with mock.patch.object(run_index, "stamp", unavailable):
+            self.reads("Bench did not open.")
+            self.assertIn("cannot read the run history", page.locator("main").inner_text())
+            self.until(lambda: self.bench("return ['dev-a', 'dev-b'].map(bench.live).join();") == "0,0")
+        self.reads("Waiting for the next job", "h2")
+        self.until(lambda: self.bench("return ['dev-a', 'dev-b'].map(bench.live).join();") == "1,1")
 
     def test_its_folder_goes_away_during_the_shift_and_comes_back(self):
         """Somebody pulls out the disk that it is on. Whatever screen is showing."""

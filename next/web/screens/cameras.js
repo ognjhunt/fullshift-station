@@ -95,13 +95,22 @@ screen("cameras", {
       finally { discovering = false; }
     };
 
+    async function availableCameras() {
+      if (managed) return eyes.list();
+      // When the browser already shows work camera names, open just the
+      // selected devices. Its default choice can be a personal camera.
+      const visible = await eyes.list().catch(() => []);
+      if (gone || (visible.some(one => !one.personal) && visible.every(one => !one.nameless))) return visible;
+      return eyes.ask();
+    }
+
     const start = async (known, automatic = false, twins = null) => {
       waiting = false;
       for (const id of Object.keys(problems)) delete problems[id];
       put(root, h("div.words", {}, headline(managed ? "Opening work cameras." : "Choose Allow."),
         h("p.lead", {}, managed ? "Keep the work area in view. Job photos go to Fullshift." :
           "Allow camera access when asked. Station sends job photos to Fullshift.")));
-      try { list = known || await mine(managed ? eyes.list() : eyes.ask());
+      try { list = known || await mine(availableCameras());
         if (gone) return;
         if (managed) {
           list = list.filter(one => !one.personal && !one.nameless);
@@ -238,7 +247,7 @@ screen("cameras", {
     else if (Object.keys(saved).length || (required && editing)) start();
     else first();
     return { leave() {
-      gone = true; off(); drop();
+      gone = true; off(); eyes.releasePreviews(root); drop();
       permission?.removeEventListener?.("change", retry);
       window.removeEventListener("focus", retry);
       document.removeEventListener("visibilitychange", retry);

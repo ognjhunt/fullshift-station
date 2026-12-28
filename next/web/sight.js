@@ -14,7 +14,7 @@ export function middle(list) { if (!list.length) return NaN; const a = Float64Ar
 
 /* ------------------------------------------------------------------------------------------------ getting pictures ready */
 
-function pixels(picture, most = 2 * W, canvas = null, turned = false) {
+export function pixels(picture, most = 2 * W, canvas = null, turned = false) {
   if (picture.data) return picture; canvas = canvas || document.createElement("canvas");
   const w = picture.videoWidth || picture.naturalWidth || picture.width, h = picture.videoHeight || picture.naturalHeight || picture.height;
   if (!w || !h) throw new Error("There is no picture to compare yet.");
@@ -91,7 +91,22 @@ function sample({ a, w, h }, x, y) {               // x, y with the middle of a 
   return (a[o] * (1 - u) + a[o + 1] * u) * (1 - v) + (a[o + w] * (1 - u) + a[o + w + 1] * u) * v;
 }
 
-const tmpl = new Float32Array(289), gx = new Float32Array(289), gy = new Float32Array(289), wide = new Float32Array(29 * 29);
+const tmpl = new Float32Array(121), wide = new Float32Array(29 * 29);
+
+// A patch belongs to one prepared reference image, including when mirrored. Its template
+// and spatial derivatives do not depend on the new frame, search position or gain.
+function template(L, patch, level, r, scale) {
+  if (patch[level]) return patch[level];
+  const px = patch.px / scale, py = patch.py / scale, n = (2 * r + 1) ** 2;
+  const tmpl = new Float32Array(n), gx = new Float32Array(n), gy = new Float32Array(n);
+  let k = 0, mean = 0, power = 0, A = 0, B = 0, C = 0;
+  for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++, k++) {
+    mean += tmpl[k] = sample(L, px + i, py + j); const u = gx[k] = (sample(L, px + i + 1, py + j) - sample(L, px + i - 1, py + j)) / 2, v = gy[k] = (sample(L, px + i, py + j + 1) - sample(L, px + i, py + j - 1)) / 2;
+    A += u * u; B += u * v; C += v * v;
+  }
+  mean /= n; for (k = 0; k < n; k++) { tmpl[k] -= mean; power += tmpl[k] * tmpl[k]; }
+  return patch[level] = { n, tmpl, gx, gy, power, A, B, C };
+}
 
 /** Look for one patch of `before` in `now`, starting where T puts it: first a small search on the coarse picture, then finer and finer.
  *  `sure` says how well its place is known in each direction, so that an edge only speaks for the way across it. */
@@ -111,12 +126,10 @@ function follow(before, now, patch, T, reach) {
     if (best < 0.35) return null;
   }
   for (const [level, r] of [[1, 6], [0, 8]]) {
-    const scale = level ? 2 : 1, L = before.levels[level], N = now.levels[level], px = patch.px / scale, py = patch.py / scale, n = (2 * r + 1) ** 2; let k = 0, mean = 0, power = 0, A = 0, B = 0, C = 0;
-    for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++, k++) {
-      mean += tmpl[k] = sample(L, px + i, py + j); const u = gx[k] = (sample(L, px + i + 1, py + j) - sample(L, px + i - 1, py + j)) / 2, v = gy[k] = (sample(L, px + i, py + j + 1) - sample(L, px + i, py + j - 1)) / 2;
-      A += u * u; B += u * v; C += v * v;
-    }
-    mean /= n; for (k = 0; k < n; k++) { tmpl[k] -= mean; power += tmpl[k] * tmpl[k]; } if (!(power > n * 0.5) || !(A + C > 0)) return null;
+    const scale = level ? 2 : 1, N = now.levels[level];
+    const { n, tmpl, gx, gy, power, A, B, C } = template(before.levels[level], patch, level, r, scale);
+    if (!(power > n * 0.5) || !(A + C > 0)) return null;
+    let k;
     const damp = n * 0.3, det = (A + damp) * (C + damp) - B * B; let ux = dx / scale, uy = dy / scale, rest = 0;
     for (let turn = 0; turn < 7; turn++) {
       let s = 0, ss = 0, st = 0, p = 0, q = 0; k = 0;

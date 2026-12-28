@@ -61,7 +61,7 @@ function element(stream) {
 
 /** Keep a video going. Browsers pause one that changes its place in the page, or that they think nobody looks at. */
 function goOn(el, cam) {
-  el.addEventListener("pause", () => setTimeout(() => { if (cam && !cam.stopped && el.isConnected && el.paused) el.play().catch(() => {}); }, 0));
+  el.addEventListener("pause", () => setTimeout(() => { if (cam && !cam.stopped && el.srcObject && el.isConnected && el.paused) el.play().catch(() => {}); }, 0));
 }
 
 /** The video that this page reads a camera from, in place of the one before. It has to be in the page to be told about new frames, so it sits unseen in the
@@ -162,7 +162,12 @@ function nextFrame(cam, after, deadline, use) {
   return new Promise(done => {
     let over = false, handle = 0, timer = 0, seen = counted(cam), quiet = began, before = began, picture = null;
     const detach = () => { over = true; clearTimeout(timer); if (handle) v.cancelVideoFrameCallback(handle); };
-    const finish = found => { detach(); if (found) use(); done(found); };
+    const finish = found => {
+      detach();
+      try { if (found) use(); }
+      catch { found = null; }       // A frame can disappear between the callback and drawImage.
+      done(found);
+    };
     const current = () => {
       if (over) return false;
       if (cam.stopped || cam.track.readyState !== "live" || now() >= deadline) { finish(null); return false; }
@@ -196,9 +201,16 @@ function nextFrame(cam, after, deadline, use) {
   });
 }
 
+// A synchronous scratch surface. getImageData gives each caller its own snapshot.
+let patches;
 function windows(v) {
-  const pad = document.createElement("canvas"), w = v.videoWidth, h = v.videoHeight;
-  pad.width = 3 * PATCH; pad.height = PATCH; const g = pad.getContext("2d", { willReadFrequently: true });
+  if (!patches) {
+    const pad = document.createElement("canvas");
+    pad.width = 3 * PATCH; pad.height = PATCH;
+    patches = pad.getContext("2d", { willReadFrequently: true });
+  }
+  const g = patches, w = v.videoWidth, h = v.videoHeight;
+  g.clearRect(0, 0, 3 * PATCH, PATCH);
   [[w / 2, h / 2], [w / 5, h / 5], [w * 4 / 5, h * 4 / 5]].forEach(([x, y], i) => g.drawImage(v, Math.round(x - PATCH / 2), Math.round(y - PATCH / 2), PATCH, PATCH, i * PATCH, 0, PATCH, PATCH));
   return g.getImageData(0, 0, 3 * PATCH, PATCH).data;
 }
@@ -381,19 +393,40 @@ export const eyes = {
   /** Something to show: a new video element playing this camera. */
   video(key) { const cam = cams.get(key), el = element(cam ? cam.stream : null); el.setAttribute("aria-hidden", "true"); goOn(el, cam); el.play().catch(() => {}); return el; },
 
-  /** One honest picture: {ok, blob, width, height, at: [earliest, latest] in ms since 1970, camera} or {ok: false, say}. */
-  async still(key, { settle = 200, limit = document.hidden ? 12000 : 5000, quality = 0.9, wide = Infinity } = {}) {
+  /** A retired preview must not keep playing. The hidden camera reader and tracks stay on. */
+  releasePreviews(container) {
+    for (const video of container.querySelectorAll("video")) {
+      video.pause();
+      video.srcObject = null;
+    }
+  },
+
+  /** One picture with its capture interval, or {ok: false, say}. Only a view check can request just the canvas. */
+  async still(key, { settle = 200, limit = document.hidden ? 12000 : 5000, quality = 0.9, wide = Infinity, pixels = true, inspectOnly = false } = {}) {
     const cam = cams.get(key); if (!cam) return { ok: false, camera: key, say: "This camera is not on." };
     if (cam.track.readyState !== "live") { set(cam, "lost"); return { ok: false, camera: key, say: "This camera was unplugged." }; }
-    const asked = now(), canvas = document.createElement("canvas");
+    const asked = now();
+    let canvas;
     const frame = await nextFrame(cam, asked + settle, asked + limit, () => {
-      const v = cam.video, share = Math.min(1, wide / v.videoWidth); canvas.width = Math.round(v.videoWidth * share); canvas.height = Math.round(v.videoHeight * share);
-      canvas.getContext("2d").drawImage(v, 0, 0, canvas.width, canvas.height);
+      const v = cam.video, share = Math.min(1, wide / v.videoWidth);
+      const w = Math.round(v.videoWidth * share), h = Math.round(v.videoHeight * share);
+      if (!w || !h) throw new Error("No picture");
+      // Only JPEG-only callers can borrow the encoder. It is unavailable until toBlob finishes.
+      canvas = (!pixels && cam.encoder) || document.createElement("canvas");
+      if (!pixels) cam.encoder = null;
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      const g = canvas.getContext("2d");
+      g.clearRect(0, 0, w, h);
+      g.drawImage(v, 0, 0, w, h);
     });
     if (!frame) return { ok: false, camera: key, say: "This camera has stopped sending pictures. Unplug it and plug it in again." };
+    if (inspectOnly && pixels) return { ok: true, camera: key, canvas, at: [epoch(frame.lo), epoch(frame.hi)] };
     const blob = await new Promise(done => canvas.toBlob(done, "image/jpeg", quality));
     if (!blob) return { ok: false, camera: key, say: "The browser could not save this picture." };
-    return { ok: true, camera: key, blob, canvas, width: canvas.width, height: canvas.height, at: [epoch(frame.lo), epoch(frame.hi)], state: cam.state };
+    const shot = { ok: true, camera: key, blob, width: canvas.width, height: canvas.height, at: [epoch(frame.lo), epoch(frame.hi)], state: cam.state };
+    if (pixels) shot.canvas = canvas;
+    else if (!cam.stopped && !cam.encoder) cam.encoder = canvas;
+    return shot;
   },
 
   /** All of them at once. Separate cameras are never exactly in step; `spread` says by how much, in ms. */

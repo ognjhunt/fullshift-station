@@ -2,11 +2,10 @@
 
 import os
 from pathlib import Path
-from unittest import TestCase
+from unittest import TestCase, skipUnless
 from urllib.parse import urlsplit
 
-from playwright.sync_api import expect
-from .drive import browser
+from .drive import ENGINE, browser, sync_playwright
 
 WEB = Path(__file__).parents[2] / "web"
 ORIGIN = "http://station.invalid"
@@ -31,8 +30,11 @@ export async function call(method, value) {
 """
 
 
+@skipUnless(sync_playwright or ENGINE, "Playwright is not installed")
 class LocalStart(TestCase):
     def test_guard_is_one_local_decision_only_for_the_current_test(self):
+        from playwright.sync_api import expect
+
         def route(r):
             path = urlsplit(r.request.url).path
             if not r.request.url.startswith(ORIGIN + "/"):

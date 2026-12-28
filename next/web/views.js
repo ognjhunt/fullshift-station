@@ -48,14 +48,27 @@ export async function turnOnQuietly() {
   if (page.state.home === home && (allowed === "granted" || visible)) try { await turnOn(); } catch (error) { report(error); }
 }
 
+// A synchronous route change can move the same live preview straight to the next
+// screen. Never hold a discarded video past this task, or reuse it across stations.
+let leaving;
+
 /** live() → {el, leave()}: one large picture and the others small. Tap a small one to make it large. */
 export function live() {
+  const home = page.state.home;
+  if (home && leaving?.home === home && page.state.cameras?.length && rolesOf(page.state).every(role => eyes.ready(role))) {
+    const previous = leaving;
+    leaving = null;
+    previous.taken = true;
+    previous.draw();
+    return previous.view;
+  }
   const box = h("div.pictures");
   let big = localStorage.getItem("big") || null, drawn = "", starting = !!page.state.fullshift.managed;
   const draw = () => {
     const list = rolesOf(page.state), on = list.filter(role => eyes.has(role)); if (!list.length) return;
     const key = JSON.stringify([list, on, big, !on.length && starting, on.map(role => eyes.get(role).n)]);
     if (key === drawn) return; drawn = key;
+    eyes.releasePreviews(box);
     if (!on.length && starting) return void put(box, h("div.photo", {}, h("div.waits", {role:"status"}, "Opening work cameras…")));
     if (!on.length) return void put(box, h("div.photo", {}, h("div.waits", {}, button("Turn on the cameras", async () => { const all = Object.values(await turnOn()); if (all.length === list.length) throw all[0]; }))));
     const first = on.includes(big) ? big : on[0], rest = on.filter(role => role !== first);
@@ -72,7 +85,17 @@ export function live() {
   }
   draw();
   const started = turnOnQuietly().catch(report).then(() => { starting = false; if (box.isConnected) draw(); });
-  return { el: box, started, leave() { off.forEach(stop => stop()); } };
+  const view = { el: box, started, leave() {
+    const ticket = leaving = { home, draw, view };
+    queueMicrotask(() => {
+      if (leaving === ticket) leaving = null;
+      if (!ticket.taken) {
+        off.forEach(stop => stop());
+        eyes.releasePreviews(box);
+      }
+    });
+  } };
+  return view;
 }
 
 /** While Station watches, the computer must not go to sleep. Returns a function that lets it sleep again. */

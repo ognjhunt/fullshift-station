@@ -28,7 +28,8 @@ export async function call(name, body = {}) {
   const binary = body instanceof Blob || body instanceof ArrayBuffer;
   const response = await send("/api/" + name, { method: "POST", headers: { "X-Station": pass, "Content-Type": binary ? "application/octet-stream" : "application/json" }, body: binary ? body : JSON.stringify(body) });
   const out = await answer(response);
-  refresh();
+  // During a shift the server already wakes our long poll on each job edge.
+  if (!polling || !["watch.look", "run.start", "run.finish"].includes(name)) refresh();
   return out;
 }
 
@@ -51,7 +52,7 @@ let wake = null, polling = false;
 export const onState = fn => { listeners.add(fn); return () => listeners.delete(fn); };
 
 async function fetchState(after, signal) {
-  return answer(await fetch(`/api/state?tab=${tab}${after ? "&after=" + encodeURIComponent(after) : ""}`, { signal, headers: { "X-Station": pass } }));
+  return answer(await fetch(`/api/state?tab=${tab}${after ? "&unchanged=1&after=" + encodeURIComponent(after) : ""}`, { signal, headers: { "X-Station": pass } }));
 }
 
 /** Two answers can overtake each other on their way. The older one is of no use any more. */
@@ -78,7 +79,7 @@ export async function poll(lost) {
     try {
       const before = page.state && page.state.n;
       const state = await fetchState(before, wake.signal);
-      if (!page.state || state.n !== page.state.n) take(state);
+      if (!state.unchanged && (!page.state || state.n !== page.state.n)) take(state);
       if (failures) { failures = 0; lost(false); }
     } catch (error) {
       if (error.status === 401) { lost("out"); return; }
