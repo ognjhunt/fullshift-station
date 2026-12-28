@@ -9,8 +9,10 @@ from run import SEED, stats
 
 def exercise(args, src, home, report, save):
     from tests.test_timing import JobTiming, api
+    from station import server
     trial = JobTiming()
     trial.setUp()
+    worker = None
     try:
         app = api.running
         trial.station.memory["shift_end"] = time.time()+3600
@@ -18,6 +20,8 @@ def exercise(args, src, home, report, save):
         # Include full mark/state work. Ignore the date or minute turning over
         # while the application is waiting for the specified transition.
         def listen(entered, phase, new):
+            if args.with_housekeeping:
+                app.pages["one"] = time.monotonic()
             cpu = time.thread_time()
             deadline, other = time.monotonic()+5, 0
             mark = app.mark()
@@ -45,6 +49,14 @@ def exercise(args, src, home, report, save):
 
         rng = random.Random(SEED)
         row = report["measurements"]["edges"] = {"trials": []}
+        # Keep the original direct wait diagnostic by default. A newer
+        # server can also listen for folder changes in its housekeeping
+        # loop. Older versions sleep in that interval and have no close.
+        if args.with_housekeeping:
+            row["wait_worker"] = hasattr(server, "_watch_pause")
+            if row["wait_worker"]:
+                worker = threading.Thread(target=server._housekeeping, args=(app,), daemon=True)
+                worker.start()
         last = None
         with ThreadPoolExecutor(max_workers=1) as listener:
             for index in range(args.samples):
@@ -70,4 +82,9 @@ def exercise(args, src, home, report, save):
         row["summary"] = {key: stats([r[key] for r in row["trials"]])
                           for key in row["trials"][0] if key.endswith("_ms")}
     finally:
+        if worker is not None:
+            app.close()
+            worker.join(timeout=5)
+            if worker.is_alive():
+                report["failures"].append("The background listener did not exit")
         trial.doCleanups()

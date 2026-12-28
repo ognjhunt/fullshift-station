@@ -14,7 +14,7 @@
   const live = {};
   if (profile) bench.generated = {};
   const texture = new Map();
-  function grain(g, id) {
+  function grain(g, id, attempt) {
     if (!texture.has(id)) {
       const c = document.createElement("canvas"); c.width = 640; c.height = 360;
       const ctx = c.getContext("2d"), data = ctx.createImageData(640, 360);
@@ -32,7 +32,7 @@
     g.drawImage(texture.get(id), 0, 0, 1280, 720);
     // Read this small counter back out of every saved photo, including resized during shots.
     for (let bit = 0; bit < 10; bit++) {
-      g.fillStyle = bench.attempt & (1 << bit) ? "white" : "black";
+      g.fillStyle = attempt & (1 << bit) ? "white" : "black";
       g.fillRect(241 + 12 * bit, 31, 10, 10);
     }
   }
@@ -45,7 +45,7 @@
     return side ? [x, 590, colour] : [x, i % 2 ? 210 : 470, colour];
   });
 
-  function draw(g, view, id) {
+  function draw(g, view, id, scene = bench.scene, attempt = bench.attempt) {
     const t = performance.now() / 1000, [dx, dy] = bench.away.has(id) ? [0, -580] : bench.shift[id] || [0, 0], side = view !== "above";          // turned right away: no cube is left in its picture
     g.setTransform(scale, 0, 0, scale, dx * scale, dy * scale);
     g.fillStyle = "#8d8a82"; g.fillRect(-1280, -720, 3840, 2160);
@@ -53,7 +53,7 @@
     else {
       g.fillStyle = "#cfc9ba"; if (side) g.fillRect(-300, 660, 1900, 400); else g.fillRect(120, 80, 1040, 560);
       g.strokeStyle = "#a49d8c"; g.lineWidth = 3; for (let i = 0; i < 9; i++) { g.beginPath(); g.moveTo(140 + i * 125, side ? 660 : 80); g.lineTo(140 + i * 125, side ? 720 : 640); g.stroke(); }
-      for (const [x, y, colour] of spots(bench.scene, side)) { g.fillStyle = colour; g.fillRect(x, y, SIZE, SIZE); g.strokeStyle = "rgba(0,0,0,.35)"; g.strokeRect(x, y, SIZE, SIZE); }
+      for (const [x, y, colour] of spots(scene, side)) { g.fillStyle = colour; g.fillRect(x, y, SIZE, SIZE); g.strokeStyle = "rgba(0,0,0,.35)"; g.strokeRect(x, y, SIZE, SIZE); }
       const reach = bench.moving ? [560 + 230 * Math.sin(t * 2.2), 260 + 110 * Math.cos(t * 1.7)] : [1120, 110];
       g.strokeStyle = "#ecebe6"; g.lineWidth = 46; g.lineCap = "round"; g.beginPath(); g.moveTo(1240, 60); g.lineTo(...reach); g.stroke();
       if (bench.fan) { g.fillStyle = (t * 5 | 0) % 2 ? "#ecebe6" : "#3a3936"; g.fillRect(20, 20, 190, 190); }          // something that never stands still
@@ -62,7 +62,7 @@
     g.setTransform(scale, 0, 0, scale, 0, 0);
     if (bench.dark.has(id)) { g.fillStyle = "#020202"; g.fillRect(0, 0, 1280, 720); return; }
     if (bench.covered.has(id)) { g.fillStyle = "#7d6a58"; g.fillRect(0, 0, 1280, 720); }          // a box right in front of it
-    if (profile) grain(g, id);
+    if (profile) grain(g, id, attempt);
     for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(${random() > .5 ? "255,255,255" : "0,0,0"},.035)`; g.fillRect(random() * 1280, random() * 720, 3, 3); }
     g.fillStyle = `rgb(${random() * 40 | 0},20,20)`; g.fillRect(638, 358, 2, 2); g.fillRect(255, 143, 2, 2);          // a real sensor is never quite still
   }
@@ -70,10 +70,28 @@
   function open(d) {
     const canvas = document.createElement("canvas"); canvas.width = width; canvas.height = height;
     const counters = profile && (bench.generated[d.id] = {frames: 0, start: performance.now(), draw_ms: 0});
+    let lastAttempt, lastScene, buffer;
     const g = canvas.getContext("2d"), tick = () => {
       if (bench.frozen.has(d.id)) return;
       const start = counters && performance.now();
-      draw(g, d.view, d.id);
+      // Optional diagnostic. One camera keeps delivering the previous
+      // tray, including its job tag. All other feeds change normally.
+      if (profile?.sideLagMs && d.view === "side") {
+        if (lastAttempt && lastAttempt !== bench.attempt && bench.scene === "start" && !bench.moving) {
+          buffer = { attempt: lastAttempt, scene: lastScene, start, frames: 0 };
+          (bench.sideBuffer ||= []).push(buffer);
+        }
+        lastAttempt = bench.attempt;
+        lastScene = bench.scene;
+        if (buffer && (start - buffer.start >= profile.sideLagMs || bench.moving)) {
+          buffer.elapsed_ms = start - buffer.start;
+          buffer = null;
+        }
+      }
+      if (buffer) {
+        buffer.frames++;
+        draw(g, d.view, d.id, buffer.scene, buffer.attempt);
+      } else draw(g, d.view, d.id);
       if (counters) {
         counters.frames++;
         counters.current = performance.now();

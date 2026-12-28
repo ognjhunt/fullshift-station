@@ -212,12 +212,25 @@ def parse():
     parser.add_argument("--via-icon", action="store_true", help="Test the packaged entry point and intercept its browser handoff")
     parser.add_argument("--package", type=Path, help="Launcher built from the measured source. See README for the test-only tk hook.")
     parser.add_argument("--timing", choices=("camera", "signal", "loss", "reconnect", "loss-reset"), default="camera")
+    parser.add_argument("--side-lag-ms", type=int, default=0,
+                        help="Hold the previous tray on one synthetic camera after ready, up to 500 ms")
+    parser.add_argument("--signal-tail", choices=("ready", "cut"),
+                        help="Observe 14 s after a browser trial while idle or disconnected")
+    parser.add_argument("--with-housekeeping", action="store_true",
+                        help="Run the server's background wait alongside the edges measurement")
     parser.add_argument("--b-frames", type=int, choices=(0, 1, 2, 3), default=0, help="Maximum B-frames between references in the RTSP fixture")
     parser.add_argument("--renderer-slowdown", type=int, choices=(1, 2, 4, 6, 8), default=1,
                         help="Synthetic slowdown of the disposable Chromium renderer during a short browser trial")
     args = parser.parse_args()
     if args.renderer_slowdown != 1 and (args.workload != "browser" or not args.limit_inspector):
         parser.error("--renderer-slowdown needs browser with --limit-inspector")
+    if args.side_lag_ms or args.signal_tail:
+        if args.workload != "browser" or args.timing != "signal":
+            parser.error("Tray diagnostics need browser --timing signal")
+        if not 0 <= args.side_lag_ms <= 500 or (args.side_lag_ms and args.views < 2):
+            parser.error("Use 1–500 ms of side lag with two or more cameras")
+    if args.with_housekeeping and args.workload != "edges":
+        parser.error("--with-housekeeping applies to edges only")
     if args.b_frames and args.workload != "rtsp":
         parser.error("--b-frames applies to rtsp only")
     if not (1 <= args.samples <= 10000 and 1 <= args.attempts <= 480 and args.period >= 1

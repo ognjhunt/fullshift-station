@@ -23,6 +23,8 @@ clock = time.monotonic
 
 def scripts(args):
     config = dict(height=args.height, rate=30, seed=SEED, views=args.views, texture=getattr(args, "texture", "fixed"))
+    if getattr(args, "side_lag_ms", 0):
+        config["sideLagMs"] = args.side_lag_ms
     setup = (ROOT / "next/tests/browser/cameras.js").read_text(encoding="utf-8")
     probe = (HERE / "instrument.js").read_text(encoding="utf-8")
     return "window.stationFixture = "+json.dumps(config)+";\n"+setup+"\n"+probe
@@ -508,7 +510,24 @@ def monitor(args, home, page, bench, report, row, save, roots, check):
     row["reported_delays"] = page.evaluate("samplingDelays()")
     row["summary"] = {name: stats(values) for name, values in samples.items() if not name.endswith("_at_ms")}
     row["interaction_end_to_end_ms"] = actions
-    if source:
+    # Keep fault diagnostics outside the capacity window. Reconcile
+    # everything through the end, including partial or unexpected jobs.
+    if args.signal_tail:
+        row["tail_begin"] = time.time()
+        if args.signal_tail == "cut":
+            source.disconnect()
+        until = clock()+14
+        while clock() < until:
+            check()
+            if args.signal_tail == "ready" and clock()-beat >= .95:
+                tick()
+            page.wait_for_timeout(250)
+        row["tail_end"] = time.time()
+    if args.side_lag_ms:
+        row["side_buffer"] = page.evaluate("bench.sideBuffer || []")
+        if [b["attempt"] for b in row["side_buffer"] if b["frames"]] != list(range(1, args.attempts+1)):
+            report["failures"].append("The delayed side camera missed a tray change")
+    if source and args.signal_tail != "cut":
         source.disconnect()
     target = clock()+30
     while clock() < target:

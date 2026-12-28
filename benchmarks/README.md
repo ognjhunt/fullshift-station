@@ -144,6 +144,14 @@ For an additional Chromium endurance measurement use `--limit-inspector` on `bro
 
 For a short stress test, add `--limit-inspector --renderer-slowdown 4` to `browser` with a Chromium engine. The slowdown applies to the isolated tab, including the camera generator. The server, storage, display and other processes still use the host computer. Record these results separately from physical hardware results. A full shift cannot use this switch.
 
+Run the following diagnostic twice with a new output path, once with `--signal-tail ready` and once with `--signal-tail cut`. The fixture keeps the previous tray and job tag on the side camera for 245 ms after each tray change, without moving the program's transitions. `side_buffer` records the observed delay and frame count. Both modes observe another 14 seconds after the capacity window. The first continues to report an idle program. The second disconnects at the end of the last cycle. Check the saved and displayed totals, every view and tag, and any uncounted recording. A deliberate interruption can fail strict reconciliation. Preserve that failure and inspect the hold separately. Neither mode changes a shift or outage test.
+
+```sh
+python -B benchmarks/run.py browser --timing signal --views 2 --height 720 --attempts 10 --period 4 --side-lag-ms 245 --signal-tail ready --output ../stagger-ready.json
+```
+
+Add `--with-housekeeping` to the paired `edges` command to include background file notifications when available. The original direct wait remains the default. The CPU measurement there is the waiting thread alone. Use the packaged browser run for total resource cost.
+
 The browser meter includes the browser driver's process tree. The drawing control measures an independent synthetic stream workload. Do not subtract two unmatched samples to certify a CPU limit. The receiver is a separate process. On macOS the region sampler estimates private resident and swapped pages. RSS and physical footprint are separate metrics. Platform energy counters are raw units. GPU use, battery draw and physical device costs need separate instrumentation where unavailable.
 
 The manual `Offline packaged performance` workflow contains hosted smoke checks and isolated desktop jobs for longer tests. Dedicated runner labels are `station-performance-` followed by the chosen OS and architecture. They require a preconfigured test account, a display and the optional environment above. A label alone does not prove the hardware configuration. Verify it in the results. Keep release packaging and test builds separate.
