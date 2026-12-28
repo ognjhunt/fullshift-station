@@ -6,7 +6,7 @@ import { Recording } from "./runs.js";
 import { prepare } from "./sight.js";
 import { drift } from "./drift.js";
 import { file } from "./ui.js";
-import { fixedRoles, rolesOf, stayAwake, turnOnQuietly } from "./views.js";
+import { cameraKey, fixedRoles, rolesOf, stayAwake, turnOnQuietly } from "./views.js";
 import { inspectViews, watch } from "./watch.js";
 
 /** What the page shows of it. `phase`: "off", "elsewhere" (another window watches), "waiting" or "working". `hidden`: {role: why} of cameras that do not show it all.
@@ -47,7 +47,7 @@ async function check() {
   const state = page.state, other = state && state.watch && state.watch.tab !== tab;
   if (state && delayHome !== state.home) { delayed = undefined; delayHome = state.home; }
   const able = state && state.station && state.step === "watch" && (!state.fullshift.scheduled || state.fullshift.monitoring) && !other && fixedRoles(state).some(role => eyes.has(role));
-  const key = able ? JSON.stringify([state.home, state.hardware?.id, state.hardware?.cycle, state.fullshift.setup.number, rolesOf(state)]) : "";
+  const key = able ? JSON.stringify([state.home, state.hardware?.id, state.hardware?.cycle, state.fullshift.setup.number, cameraKey(state)]) : "";
   if (going && going.key !== key) { going.stop(); going = null; if (!able) blindSince = blindSince || new Date().toISOString(); }
   if (!able) {
     if (state && state.step === "watch" && (!state.fullshift.scheduled || state.fullshift.monitoring) && !other && Date.now() - tried > 15000) { tried = Date.now(); turnOnQuietly(); }
@@ -55,7 +55,12 @@ async function check() {
   }
   if (going || asking) return;
   asking = true;
-  try { if (await here()) going = begin(key, page.state); else tell({ phase: "elsewhere" }); }
+  try {
+    const mine = await here();
+    if (cameraKey(page.state) !== cameraKey(state)) { queueMicrotask(check); return; }
+    if (mine) going = begin(key, page.state);
+    else tell({ phase: "elsewhere" });
+  }
   catch (error) { tell({ phase: "off", why: said(error) }); setTimeout(check, 10000); } finally { asking = false; }
 }
 onState(state => {

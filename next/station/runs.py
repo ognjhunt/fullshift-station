@@ -138,7 +138,10 @@ def start(station, body):
         raise Trouble("A run is practice, a mistake or work.")
     if not facts.get("job"):
         raise Trouble("Say what the job is first.")
-    value = {**retention.policy(facts), "kind": kind, "state": "running", "started": now(), "job": facts["job"], "views": station.views(facts), "tab": body.get("tab"), "photos": []}
+    views = station.views(facts)
+    if "views" in body and body["views"] != views:
+        raise Trouble("The selected cameras changed. Wait for the new views and start again.")
+    value = {**retention.policy(facts), "kind": kind, "state": "running", "started": now(), "job": facts["job"], "views": views, "tab": body.get("tab"), "photos": []}
     # The camera detector can see movement while the last idle report
     # expires. Only allow its short local buffer, never a robot timestamp.
     movement = body.get("movement")
@@ -149,6 +152,10 @@ def start(station, body):
             look(station, {"tab": value["tab"]})     # this window saw it begin
         value["setup"] = passed(station)
     with lock(station.home):
+        # Setup validation can take time. A second window may have saved
+        # different views while it ran.
+        if station.views() != views:
+            raise Trouble("The selected cameras changed. Wait for the new views and start again.")
         home = fresh(station.home / "runs" / datetime.now().strftime("%Y%m%d-%H%M%S"))
         home.mkdir(parents=True)
         try:

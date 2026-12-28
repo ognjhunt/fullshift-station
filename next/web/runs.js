@@ -1,13 +1,13 @@
 /* Runs: keeping a new one, and showing one with its pictures. */
 import { h, ask, photo, file, markFor, clock, capital } from "./ui.js";
-import { call, go, sendFile, tab } from "./page.js";
-import { nameOf, inOrder } from "./views.js";
+import { call, go, page, sendFile, tab } from "./page.js";
+import { nameOf, inOrder, revisions } from "./views.js";
 
 /** A run while it happens. Its pictures go to the program one after the other, and `finish` waits for all of them. */
 export class Recording {
-  constructor(kind) { this.kind = kind; this.queue = Promise.resolve(); this.began = new Date().toISOString(); }
+  constructor(kind) { this.kind = kind; this.views = revisions(page.state); this.queue = Promise.resolve(); this.began = new Date().toISOString(); }
   start(before = [], movement) {
-    this.queue = this.queue.then(async () => { this.id = (await call("run.start", { kind: this.kind, tab, movement })).run; });
+    this.queue = this.queue.then(async () => { this.id = (await call("run.start", { kind: this.kind, views: this.views, tab, movement })).run; });
     return this.add("before", before);
   }
   add(when, pictures) {

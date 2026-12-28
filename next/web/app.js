@@ -2,6 +2,7 @@
 import { h, put, ask, button, rows, say, field } from "./ui.js";
 import { screens, page, call, go, poll, refresh, onState, report } from "./page.js";
 import { eyes } from "./eyes.js";
+import { cameraKey } from "./views.js";
 import "./shift.js";
 import "./calibration.js";
 
@@ -41,7 +42,7 @@ const place = () => {
 function show() {
   if (!page.state) return;                         // an address typed before the first answer is here: opened as soon as it is
   const { name, rest } = place();
-  const key = [name, rest, page.state.hardware?.id].join("/");
+  const key = [name, rest, page.state.hardware?.id, ["practice", "mistake"].includes(name) ? cameraKey(page.state) : ""].join("/");
   if (showing && showing.key === key) return;
   if (showing && showing.leave) { try { showing.leave(); } catch (error) { report(error); } }
   document.querySelectorAll("dialog").forEach(box => box.close());

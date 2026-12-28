@@ -199,7 +199,7 @@ screen("cameras", {
         await call("camera.use", { cameras: cameras.map(({ from, ...rest }) => rest) });
       } catch (error) { eyes.name(cameras.map(one => [one.role, one.from])); throw error; }
       for (const one of list) if (shown(one) && !cameras.some(camera => camera.device === one.id)) eyes.close(shown(one));
-      for (const { role } of cameras) if (eyes.has(role)) await call("camera.state", { role, state: eyes.get(role).state });
+      for (const { role, device } of cameras) if (eyes.has(role)) await call("camera.state", { role, device, state: eyes.get(role).state });
       await ctx.refresh();
       if (!gone) go("");
     }

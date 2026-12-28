@@ -469,6 +469,8 @@ class Unattended(Bench):
         self.enable()
         self.complete()
         self.do("camera.use", cameras=[dict(role="main", device="different", label="Work camera", same=True)])
+        self.assertNotIn("main", self.station.live)
+        self.assertEqual(self.station.memory["auto_check"], dict(state="held", reason="changed"))
         self.held("changed")
 
     def test_a_stream_from_a_different_live_device_is_never_compared(self):

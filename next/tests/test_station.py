@@ -92,6 +92,51 @@ class Setup(Bench):
         self.do("camera.use", cameras=[{"role": "above", "device": "dev-above", "label": "Work camera"}, {"role": "side", "device": "new", "label": "Another one"}])
         self.assertEqual(self.look("step"), "practice")
 
+    def test_a_replacement_does_not_inherit_a_stream_or_an_old_windows_recording(self):
+        self.ready()
+        before = self.station.views()
+        checked = {"side": True, "above": True}
+        self.station.memory["commissioning"] = {"checked": checked}
+        self.do("camera.state", role="side", state="on", rev=before["side"])
+        self.assertEqual(self.station.live["side"], "on")
+        self.do("camera.use", cameras=[dict(role="above", device="dev-above", label="Work camera"),
+                                        dict(role="side", device="new-side", label="Work camera")])
+        current = self.station.views()
+        self.assertNotEqual(before["side"], current["side"])
+        self.assertEqual(checked, {"above": True})
+        self.do("camera.state", role="side", state="on", device="dev-side")
+        self.assertNotIn("side", self.station.live)
+        self.do("camera.state", role="side", state="on", rev=before["side"])
+        self.assertNotIn("side", self.station.live)
+        with self.assertRaisesRegex(Trouble, "camera"):
+            self.do("run.start", kind="practice", views=before)
+        self.do("camera.state", role="side", state="on", rev=current["side"])
+        self.assertEqual(self.station.live["side"], "on")
+        result = self.do("run.start", kind="practice", views=current)
+        self.assertEqual(runs.read(self.station, result["run"])["views"], current)
+
+    def test_an_assignment_changed_during_setup_validation_cannot_start_work(self):
+        self.ready()
+        from station import fullshift
+        passed = fullshift.passed
+
+        def switch(station):
+            result = passed(station)
+            self.do("camera.use", cameras=[dict(role="above", device="dev-above", label="Work camera")])
+            return result
+
+        before = list((self.station.home / "runs").iterdir())
+        with mock.patch.object(fullshift, "passed", switch), self.assertRaisesRegex(Trouble, "camera"):
+            self.do("run.start", kind="work", views=self.station.views())
+        self.assertCountEqual(before, (self.station.home / "runs").iterdir())
+
+    def test_an_old_window_cannot_bring_back_a_removed_camera(self):
+        self.ready()
+        self.do("camera.state", role="side", state="on")
+        self.do("camera.use", cameras=[dict(role="above", device="dev-above", label="Work camera")])
+        self.do("camera.state", role="side", state="on")
+        self.assertNotIn("side", self.station.live)
+
     def test_the_same_camera_under_a_new_name_from_the_browser_is_the_same(self):
         self.ready()
         self.do("camera.use", cameras=[{"role": role, "device": "new-" + role, "label": "Work camera", "same": True} for role in ("above", "side")])

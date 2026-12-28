@@ -326,8 +326,10 @@ export const eyes = {
       if (hidden() && !asked) {
         let no = null; asked = true;
         try { out[role] = await this.open(role, { device: part.source.device, role }); } catch (error) { no = error; }
+        if (since !== era) break;
         if (!strict && no && no.code === "gone") { try { await this.ask(); no = null; } catch (error) { no = error; } }
         list = await this.list();
+        if (since !== era) break;
         if (strict && !no && (out[role]?.device !== part.source.device || PERSONAL.test(out[role]?.label || ""))) {
           this.close(role);
           no = Object.assign(new Error("Check the assigned work camera."), { told: true, code: "gone" });
@@ -343,6 +345,7 @@ export const eyes = {
       } catch (error) { out[role] = error; }
     }
     for (const [role, one] of Object.entries(out)) if (one.code === "silent" && since === era) try { out[role] = await this.open(role, { device: meant(list, own.get(role), role, strict).id, role }); } catch (error) { out[role] = error; }      // the others are on: once more
+    if (since !== era) return {};
     for (const [key, cam] of [...cams]) if (!cam.role && !before.has(key)) { stop(cam); cams.delete(key); }                // opened by the browser's question only
     for (const [role, one] of Object.entries(out)) if (one.code === "off") delete out[role];
     tell("change");
@@ -353,11 +356,20 @@ export const eyes = {
   async reopen(key) {
     if (turning) { await turning.catch(() => {}); if (this.has(key)) return cams.get(key); }              // a plug event while they are being turned on: this one has its turn already
     const cam = cams.get(key), mine = cam || own.get(key); if (!mine || opening.has(key)) return cam;
+    // Enumeration and device release may take seconds. Do not reopen the
+    // old device after the key was removed, reassigned or moved to a new station.
+    const since = era, current = () => since === era && (cams.get(key) || own.get(key)) === mine;
     opening.add(key);
     try {
-      const { id } = meant(await this.list(), mine, key, assignedOnly);
+      const list = await this.list();
+      if (!current()) throw turnedOff();
+      const { id } = meant(list, mine, key, assignedOnly);
       if (cam && cam.track.readyState === "live") { cam.track.stop(); await wait(400); }                    // one that hangs starts afresh only when nobody holds it any more
-      const fresh = await openDevice(id); if (cam) stop(cam); keep(key, Object.assign(fresh, { role: cam ? cam.role : key }));
+      if (!current()) throw turnedOff();
+      const fresh = await openDevice(id);
+      if (!current()) { stop(fresh); throw turnedOff(); }
+      if (cam) stop(cam);
+      keep(key, Object.assign(fresh, { role: cam ? cam.role : key }));
       tell("state", key, "on", fresh);
       return fresh;
     } catch (error) { throw explain(error); } finally { opening.delete(key); }
@@ -371,6 +383,10 @@ export const eyes = {
     for (const [cam, role] of found) { const old = cams.get(role); if (old) stop(old); cam.role = role === cam.device ? undefined : role; keep(role, cam); }
   },
 
+  keepRoles(roles) {
+    // Even a camera missing at startup can be waiting for a plug event.
+    for (const role of new Set([...own.keys(), ...this.roles()])) if (!roles.includes(role)) this.close(role);
+  },
   close(key) { own.delete(key); const cam = cams.get(key); if (cam) { stop(cam); cams.delete(key); tell("change"); } },
   async closeAll() {
     era++; assignedOnly = false; own.clear();

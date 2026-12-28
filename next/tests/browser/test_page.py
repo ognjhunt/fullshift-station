@@ -99,6 +99,54 @@ class FirstDay(Browser):
         page.wait_for_timeout(1500)
         self.assertEqual((page.evaluate(found), self.bench("return bench.live('dev-c');")), ("above,side", 0))
 
+    def test_an_open_page_releases_a_view_reassigned_in_another_window(self):
+        self.prepared(cameras=[("main", "dev-a")])
+        page = self.open()
+        self.reads("Waiting for the next job", "h2")
+        self.assertEqual(self.bench("return bench.live('dev-a')"), 1)
+        # The other window saves a different device for the same role and
+        # label. The old page must not keep using the previous stream.
+        self.do("camera.use", cameras=[dict(role="main", device="dev-b", label="Work Camera")])
+        page.evaluate("import('/page.js').then(m => m.refresh())")
+        self.until(lambda: self.bench("return ['dev-a','dev-b'].map(bench.live);") == [0, 1],
+                   seconds=8, say="The old page has not switched to the saved camera")
+        self.assertEqual(page.evaluate("import('/eyes.js').then(({eyes}) => eyes.get('main')?.device)"), "dev-b")
+        self.bench("bench.unplug('dev-a'); bench.plug('dev-a');")
+        page.wait_for_timeout(850)
+        self.assertEqual(self.bench("return ['dev-a','dev-b'].map(bench.live)"), [0, 1])
+
+    def test_a_camera_taken_off_the_list_while_unplugged_stays_off(self):
+        self.prepared()
+        page = self.open(allowed=False)
+        self.bench("bench.plugged.delete('dev-b'); bench.allowed = 'granted';")
+        missing = page.evaluate("import('/views.js').then(async m => Object.keys(await m.turnOn()))")
+        self.assertEqual(missing, ["side"])
+        self.do("camera.use", cameras=[dict(role="above", device="dev-a", label="Work Camera")])
+        page.evaluate("import('/page.js').then(m => m.refresh())")
+        self.bench("bench.plug('dev-b');")
+        page.evaluate("import('/eyes.js').then(({eyes}) => eyes.reopen('side').then(() => null))")
+        self.assertEqual(self.bench("return ['dev-a','dev-b'].map(bench.live)"), [1, 0])
+
+    def test_a_slow_reconnect_cannot_undo_a_new_camera_assignment(self):
+        self.prepared(cameras=[("main", "dev-a")])
+        page = self.open()
+        self.reads("Waiting for the next job", "h2")
+        page.evaluate("""async () => {
+            const {eyes} = await import('/eyes.js'), list = eyes.list;
+            const original = await eyes.list();
+            eyes.list = () => new Promise(resolve => {
+                eyes.list = list;
+                window.resumeList = () => resolve(original);
+            });
+            window.restarting = eyes.reopen("main").then(() => null, () => null);
+        }""")
+        self.until(lambda: page.evaluate("!!window.resumeList"), seconds=6)
+        self.do("camera.use", cameras=[dict(role="main", device="dev-b", label="Work Camera")])
+        page.evaluate("import('/page.js').then(m => m.refresh())")
+        self.until(lambda: self.bench("return bench.live('dev-b')") == 1, seconds=8)
+        page.evaluate("async () => { resumeList(); await restarting; }")
+        self.assertEqual(self.bench("return ['dev-a','dev-b'].map(bench.live)"), [0, 1])
+
     def test_a_second_camera_during_the_shift(self):
         """The first one gets another name then. It is on already, so nobody turns it on once more under the old one."""
         self.prepared(cameras=[("main", "dev-a")])
