@@ -1251,6 +1251,28 @@ class Counted(unittest.TestCase):
         self.assertEqual({name: came for name, (came, _) in self.came().items()},
                          {"late": "cannot tell", "looked again": "delivered", "cut out later": "cannot tell", "scale": "delivered"})
 
+    def test_a_site_correction_reaches_the_saved_page_after_restoring_the_timestamp(self):
+        self.old("u1")
+        path = self.home / "orders.csv"
+        state, made = {}, []
+
+        def write(key, action, root):
+            self.assertEqual(key, "page")
+            action(root)
+            made.append((root / "index.html").read_text(encoding="utf-8"))
+            return True
+
+        io = mock.Mock(page=watch.page, later=write)
+        for word in ("accepted", "rejected", "accepted"):
+            path.write_text(f"day,order,status,attempt\n2026-03-04,1,{word},u1\n", encoding="utf-8")
+            os.utime(path, ns=(1_800_000_000_000_000_000,)*2)
+            watch.keep_page(self.home, io, state)
+            state["page"]["making"] = False
+            watch.keep_page(self.home, io, state)
+        self.assertEqual(len(made), 3)
+        self.assertEqual(["<b>Waiting for a person</b>" in page for page in made], [False, True, False])
+        self.assertIn("record says not delivered", made[1])
+
     def test_where_the_site_says_something_else_it_waits_for_a_person(self):
         for name, verdict in (("yes-no", "delivered"), ("no-yes", "not delivered"), ("yes-yes", "delivered"), ("ask-yes", "cannot tell")):
             self.old(name, verdict)
