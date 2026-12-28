@@ -14,6 +14,8 @@ Windows can report a creation time where POSIX gives a last metadata change time
 
 Use `python -B benchmarks/run.py sequence --revision HEAD --coarse --sizes 480 2000 10000 --samples 102 --profile --output ../coarse.json` on a revision with the run index. This simulates identical run timestamps and still performs real disk reads. Repeat without the flag on native Windows and with the intended storage. Run `tests.test_history` from next and `test_fullshift` from the repository root for same-length edits, expiry, corrected counts and rebuild checks. The simulation does not exercise a Windows driver or a FAT disk.
 
+Use `python -B benchmarks/run.py sequence --revision HEAD --after-import --images --sizes 480 2000 10000 --samples 102 --profile --output ../import-check.json` to repeat the first number reservation after a bulk import. This simulates a first read while every timestamp was still ambiguous. Before timing, the fixture waits 1.1 seconds and resets only the cached age flags for each sample. On a precise volume, `settled_after` counts the records eligible for cheaper checks once their actual bytes have been verified. Zero can be correct on Windows or a coarse volume. Compare with a normal reservation and with `--coarse` separately.
+
 ### Keyboard
 
 For keyboard-only setup, run `tests.browser.test_page.FirstDay.test_without_a_mouse`. On macOS WebKit the test tries a plain button first and follows the browser’s Tab or Option-Tab behavior through the entire setup. It does not change preferences. The shortcut can vary with [Safari and macOS keyboard settings](https://support.apple.com/guide/safari/keyboard-shortcuts-and-gestures-cpsh003/mac).

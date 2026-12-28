@@ -298,6 +298,54 @@ class History(Bench):
                 decode.assert_not_called()
             self.assertEqual(api.running.mark(), unchanged)
 
+    def test_an_import_that_has_just_settled_only_needs_one_byte_check(self):
+        here = {"id": "here"}
+        self.add(16, sent={"to": "here", "number": 4, "setup": 1})
+        with patch.object(time, "time_ns", lambda: 0):
+            self.assertEqual(fullshift._number(self.station, here), 5)
+        index = self.station.runs
+        self.assertTrue(all(not info.settled for info, row in index.entries.values()))
+        opened = []
+
+        def settled(file, stamp):
+            opened.append(index.guard.locked())
+            info, data = files.snapshot(file, stamp)
+            return info._replace(settled=True), data
+
+        with patch.object(run_index, "snapshot", settled):
+            self.assertEqual(fullshift._number(self.station, here), 5)
+            self.assertEqual(opened, [False] * 16)
+            self.assertTrue(all(info.settled for info, row in index.entries.values()))
+            self.assertEqual(fullshift._number(self.station, here), 5)
+            self.assertEqual(len(opened), 16)
+
+    def test_a_late_check_cannot_promote_a_replacement_even_if_the_row_was_reused(self):
+        here = {"id": "here"}
+        name = self.add(1, sent={"to": "here", "number": 4, "setup": 1})
+        with patch.object(time, "time_ns", lambda: 0):
+            self.assertEqual(fullshift._number(self.station, here), 5)
+        index = self.station.runs
+        verify = index._verified
+        info, row = index.entries[name]
+
+        def settled(file, stamp):
+            checked, data = files.snapshot(file, stamp)
+            return checked._replace(settled=True), data
+
+        def between(check):
+            with patch.object(run_index, "snapshot", settled):
+                matched = verify(check)
+            # A second reader saw the same bytes, but its check supersedes
+            # the first. A correction then lands within the same clock tick.
+            index.entries[name] = info, row
+            path = self.path(name)
+            path.write_bytes(path.read_bytes().replace(b'"number": 4', b'"number": 9'))
+            return matched
+
+        with patch.object(index, "_verified", between):
+            self.assertEqual(fullshift._number(self.station, here), 10)
+        self.check_reopen()
+
     def test_two_writes_in_one_fine_grained_clock_tick_cannot_reuse_a_number(self):
         name = self.add(1, sent={"to": "here", "number": 3, "setup": 1})
         path = self.path(name)
@@ -687,19 +735,59 @@ class History(Bench):
         name = self.add(1)
         path = self.path(name)
         good = path.read_bytes()
-        ordinary = open
 
-        def unavailable(where, *args, **kwargs):
-            if str(where) == str(path):
-                raise OSError("temporary input error")
-            return ordinary(where, *args, **kwargs)
+        def unavailable(original):
+            def check(where, *args, **kwargs):
+                if str(where) == str(path):
+                    raise OSError("temporary input error")
+                return original(where, *args, **kwargs)
+            return check
 
-        with patch("builtins.open", unavailable):
+        # The index opens a descriptor. Archival opens a Python file.
+        with patch("builtins.open", unavailable(open)), patch.object(os, "open", unavailable(os.open)):
             self.assertRaises(files.Trouble, runs.work, self.station)
             self.assertRaises(OSError, runs.put_away, self.station, name)
         self.assertEqual(path.read_bytes(), good)
         self.assertEqual(len(runs.work(self.station)), 1)
         self.assertFalse(runs.untold(self.station))
+        self.check_reopen()
+
+    def test_a_short_read_and_an_understated_size_cannot_truncate_a_record(self):
+        name = self.add(1, because="réglé\r\n" * 22000)
+        path = self.path(name)
+        expected = path.read_bytes()
+        self.assertGreater(len(expected), 65536)
+        ordinary = os.read
+        for limit in (1, 29, 65536):
+            with self.subTest(limit=limit):
+                def partial(fd, amount):
+                    return ordinary(fd, min(limit, amount))
+                # The first chunk can match a stale size without being EOF.
+                stamp = (*run_index.stamp(path)[:-1], limit)
+                with patch.object(run_index, "stamp", return_value=stamp), patch.object(os, "read", partial):
+                    info, raw = run_index.read_record(path)
+                self.assertEqual(raw, expected)
+                self.assertEqual(info.stamp, stamp)
+        self.assertEqual(self.look("today")["waiting"], 1)
+
+    def test_an_error_checking_the_end_of_a_record_closes_the_handle_and_holds_numbering(self):
+        name = self.add(1, sent={"to": "here", "number": 8, "setup": 1})
+        original, handles = os.read, []
+
+        def interrupted(fd, size):
+            handles.append(fd)
+            if len(handles) == 2:
+                raise OSError("short disk read")
+            return original(fd, size)
+
+        with patch.object(os, "read", interrupted), self.assertRaises(runs.HistoryUnavailable):
+            fullshift._number(self.station, {"id": "here"})
+        self.assertEqual(len(handles), 2)
+        self.assertEqual(handles[0], handles[1])
+        with self.assertRaises(OSError):
+            os.fstat(handles[0])
+        self.assertTrue(self.path(name).is_file())
+        self.assertEqual(fullshift._number(self.station, {"id": "here"}), 9)
         self.check_reopen()
 
     def test_reusing_a_folder_name_never_reuses_its_number_or_contents(self):

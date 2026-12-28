@@ -104,12 +104,14 @@ def stats(values):
                 worst=max(values), first=values[0], mean=statistics.fmean(values))
 
 
-def measure(function, count=1):
+def measure(function, count=1, *, prepare=None):
     wall, cpu, children = [], [], []
     def child_time():
         clocks = os.times()
         return clocks.children_user + clocks.children_system
     for _ in range(count):
+        if prepare:
+            prepare()
         child = child_time()
         start, before = time.perf_counter_ns(), time.process_time_ns()
         result = function()
@@ -187,6 +189,8 @@ def parse():
     parser.add_argument("--samples", type=int, default=10)
     parser.add_argument("--sizes", type=int, nargs="+", default=[0, 480, 2000, 10000])
     parser.add_argument("--images", action="store_true")
+    parser.add_argument("--after-import", action="store_true",
+                        help="Recheck a just-imported history before each sequence number reservation")
     parser.add_argument("--coarse", action="store_true",
                         help="Simulate identical timestamps on managed run files in state, overlap or sequence")
     parser.add_argument("--incident-age", choices=("natural", "recent", "settled"), default="natural",
@@ -262,6 +266,8 @@ def parse():
         args.sizes = [0, 480]
     if args.incident_age != "natural" and args.workload not in ("incidents", "tk-incidents"):
         parser.error("--incident-age supports incidents and tk-incidents only")
+    if args.after_import and args.workload != "sequence":
+        parser.error("--after-import supports sequence only")
     if args.coarse and args.workload not in ("state", "overlap", "sequence"):
         parser.error("--coarse supports state, overlap and sequence only")
     if args.limit_inspector and (args.workload not in ("browser", "shift", "outage") or args.profile

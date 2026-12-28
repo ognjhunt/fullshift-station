@@ -177,7 +177,15 @@ def snapshot(file, stamp):
     # report creation time, and some volumes have very coarse clocks.
     settled = bool(os.name == "posix" and file_id and changed_ns % 1_000_000
                    and changed_ns < time.time_ns() - 1_000_000_000)
-    data = file.read()
+    if isinstance(file, int):
+        # The index already has a descriptor and a size. Always check
+        # for EOF, even if the first read returned the reported size.
+        data = os.read(file, min(65536, stamp[4] + 1))
+        if data and (rest := os.read(file, 4096)):
+            with open(file, "rb", buffering=0, closefd=False) as tail:
+                data = b"".join((data, rest, tail.read()))
+    else:
+        data = file.read()
     return Revision(stamp, hashlib.sha256(data).digest(), settled), data
 
 

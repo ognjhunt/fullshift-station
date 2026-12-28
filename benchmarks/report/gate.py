@@ -18,9 +18,11 @@ def check(record):
             if len(action["wall_ms"]) != settings["samples"]:
                 raise ValueError("Missing samples")
             calls = action["profile"]["calls"]
-            stats = calls["posix.stat"] + calls["nt.stat"]
+            stats = calls["posix.stat"] + calls["nt.stat"] + calls.get("posix.fstat", 0) + calls.get("nt.fstat", 0)
+            opened = calls["_io.open"] + calls.get("posix.open", 0) + calls.get("nt.open", 0)
+            reads = calls.get("posix.read", 0) + calls.get("nt.read", 0)
             if (calls["everything"] or calls["scandir"] or calls["listdir"] or stats > 200
-                    or calls["read_json"] > 32 or calls["_io.open"] > 32
+                    or calls["read_json"] > 32 or opened > 32 or reads > 64
                     or calls["_dates"] > (3 if name == "edit" else 0)):
                 raise ValueError(f"{size} {name} scanned a history or exceeded the fixed I/O budget: {calls}")
             if name == "mark" and (calls["builtins.sorted"] or calls["fsync"]):

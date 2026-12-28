@@ -28,6 +28,8 @@ def profile(fn):
                 calls={name: sum(data[1] for key, data in rows if name in key[2])
                        for name in ("scandir", "posix.stat", "nt.stat", "lstat", "builtins.sorted", "listdir",
                                     "everything", "read_json", "_io.open", "_dates",
+                                    "posix.open", "nt.open", "posix.fstat", "nt.fstat",
+                                    "posix.read", "nt.read", "posix.close", "nt.close",
                                     "when", "moment", "today", "work", "fsync")})
 
 
@@ -47,6 +49,20 @@ def jpeg(number):
     raw = io.BytesIO()
     image.save(raw, "JPEG", quality=86)
     return raw.getvalue()
+
+
+def after_import(index, size):
+    """Repeat the first verification after a bulk import. Only the fixture uses this index."""
+    if not hasattr(index, "entries") or len(index.entries) != size:
+        raise ValueError("--after-import needs an indexed revision and a complete history")
+    recent = {name: (info._replace(settled=False), row) for name, (info, row) in index.entries.items()}
+    # Let the on-disk files age. On coarse volumes their bytes still need checking every time.
+    if recent:
+        time.sleep(1.1)
+
+    def reset():
+        index.entries = recent.copy()
+    return reset
 
 
 def state(args, home, report, save):
@@ -107,8 +123,13 @@ def state(args, home, report, save):
             def next_number():
                 value = fullshift._number(app.station, {"id": "test"})
                 assert value == size+1
-            _, row["reserve"] = measure(next_number, args.samples)
+            prepare = after_import(getattr(app.station, "runs", None), size) if args.after_import else None
+            _, row["reserve"] = measure(next_number, args.samples, prepare=prepare)
+            if prepare:
+                row["settled_after"] = sum(info.settled for info, _ in app.station.runs.entries.values())
             if args.profile:
+                if prepare:
+                    prepare()
                 row["reserve"]["profile"] = profile(next_number)
             if size:
                 # A correction made without touching the Station notice file.

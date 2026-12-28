@@ -10,13 +10,19 @@ import threading
 import time
 from bisect import bisect_left, bisect_right, insort
 from collections import Counter, defaultdict
+from typing import NamedTuple
 
-from .files import load_for_page, metadata, snapshot
+from .files import Revision, load_for_page, metadata, snapshot
 
 
-def stamp(path, file=None):
-    if file is not None:
-        return metadata(os.fstat(file.fileno()))
+class _Settled(NamedTuple):
+    original: tuple
+    revision: Revision
+
+
+def stamp(path, fd=None):
+    if fd is not None:
+        return metadata(os.fstat(fd))
     try:
         return metadata(os.stat(path))
     except (FileNotFoundError, NotADirectoryError):
@@ -26,13 +32,15 @@ def stamp(path, file=None):
 def read_record(path):
     """Read the file and its signature through the same handle, including on a cold rebuild."""
     try:
-        file = open(path, "rb", buffering=0)
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     except (FileNotFoundError, NotADirectoryError):
         if stamp(path) is not None:
             raise
         return None, None
-    with file:
-        return snapshot(file, stamp(path, file))
+    try:
+        return snapshot(fd, stamp(path, fd))
+    finally:
+        os.close(fd)
 
 
 class Index:
@@ -220,8 +228,13 @@ class Index:
             if row is None or not path:
                 continue
             if not signature.settled:
-                same = signature == read_record(path)[0]
-            elif directory is None:
+                # A file can age out of the ambiguous time window. Only
+                # reuse the row after checking both the stamp and the bytes.
+                current = read_record(path)[0]
+                if current and current.stamp == signature.stamp and current.digest == signature.digest:
+                    unchanged[name] = _Settled(entry, current) if current.settled else entry
+                continue
+            if directory is None:
                 same = signature.stamp == stamp(path)
             else:
                 try:
@@ -277,9 +290,13 @@ class Index:
             # Run names begin with the timestamp. Sequential reads let a
             # cold index append almost every row instead of shifting lists.
             for name in sorted(self.dirty) if rebuild else self.dirty:
-                if (verified and name in verified and name not in self.written
-                        and verified[name] is self.entries.get(name)):
-                    continue
+                if verified and name in verified and name not in self.written:
+                    match, known = verified[name], self.entries.get(name)
+                    if match is known:
+                        continue
+                    if isinstance(match, _Settled) and match.original is known:
+                        self.entries[name] = match.revision, known[1]
+                        continue
                 self._read(name, valid, answer, rebuild, verify)
             self.rebuild = False
             self.dirty.clear()
