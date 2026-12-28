@@ -25,6 +25,7 @@ import urllib.request
 import zlib
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from itertools import combinations
 from pathlib import Path, PurePath
 from statistics import median
@@ -359,14 +360,22 @@ def _listing(place):
         yield entries, ""
 
 
+@lru_cache(maxsize=64)
+def _matcher(pattern):
+    """Cache the compiled wildcard, never the folder listing."""
+    match = re.compile(fnmatch.translate(os.path.normcase(pattern))).match
+    if os.name == "posix":
+        return match
+    return lambda name: match(os.path.normcase(name))
+
+
 def _latest(places, name, wanted):
-    # As in fnmatch, normalize case on the local OS. Keep just the three fallbacks across all folders.
-    matches = re.compile(fnmatch.translate(os.path.normcase(name))).match
+    matches = _matcher(name)
     found = []
     for place in places:
         with _listing(place) as (entries, prefix):
             for entry in entries:
-                if entry.name.startswith(".") or not matches(os.path.normcase(entry.name)):
+                if entry.name.startswith(".") or not matches(entry.name):
                     continue
                 try:
                     if wanted(entry):

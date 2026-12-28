@@ -188,6 +188,19 @@ class TakeTest(Cell):
             expected = sorted(candidates, key=lambda p: (p.stat().st_mtime, str(p)), reverse=True)[:3]
             self.assertEqual(cameras._newest(self.folder, "*/"+pattern), expected)
 
+    def test_repeated_pattern_is_compiled_once_but_always_finds_new_photos(self):
+        import fnmatch
+        pattern = "mixed-?-[AB].JpG"
+        self.put("mixed-1-B.JpG", JPEG, ago=1)
+        self.put("mixed-2-B.jpg", JPEG)
+        names = ["mixed-1-B.JpG", "mixed-2-B.jpg"]
+        expected = [self.folder / n for n in reversed(names) if fnmatch.fnmatch(n, pattern)]
+        with mock.patch.object(fnmatch, "translate", wraps=fnmatch.translate) as translate:
+            self.assertEqual(cameras._newest(self.folder, pattern), expected)
+            self.put("mixed-3-A.JpG", JPEG, ago=-1)
+            self.assertEqual(cameras._newest(self.folder, pattern), [self.folder / "mixed-3-A.JpG", *expected])
+            self.assertLessEqual(translate.call_count, 1)
+
     def test_folder_lookup_also_works_without_descriptor_support(self):
         self.put("frames/a.jpg", JPEG, ago=1)
         self.put("frames/b.jpg", JPEG)
