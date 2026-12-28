@@ -180,10 +180,27 @@ class Monitoring(unittest.TestCase):
                     return mark
                 return checked
 
-            with patch.dict(station.same_records.__globals__, view_stamp=replace_after(station.view_stamp),
-                            record_mark=replace_after(station.record_mark)):
+            check = station.view_stamp if isinstance(versions["record-one"], tuple) else station.record_mark
+            with patch.dict(station.same_records.__globals__, {check.__name__: replace_after(check)}):
                 self.assertFalse(station.same_records(versions))
             self.assertEqual(station.tally()[0]["waiting for a person"], 1)
+
+    def test_a_replaced_records_folder_cannot_publish_the_old_tally(self):
+        self.record("one", "2026-01-02T01:00:00")
+        if not (self.home / "records").stat().st_ino:
+            self.skipTest("No file identity on this volume")
+        station = common.reader(self.home)
+
+        def replace_after(*args):
+            saved = station.read_answers(*args)
+            (self.home / "records").rename(self.home / "old")
+            self.record("two", "2026-01-02T02:00:00", verdict="cannot tell")
+            return saved
+
+        with patch.dict(station.answers.__globals__, read_answers=replace_after):
+            with self.assertRaisesRegex(OSError, "records folder changed"):
+                station.tally()
+        self.assertEqual(station.tally()[0]["waiting for a person"], 1)
 
     def test_dashboard_checks_bytes_with_and_without_directory_handles(self):
         self.record("one", "2026-01-02T01:00:00", verdict="not delivered")
