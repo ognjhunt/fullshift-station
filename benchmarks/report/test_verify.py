@@ -22,6 +22,19 @@ class Targets(unittest.TestCase):
         for key in ("private_bytes.worst", "cpu_logical_cores"):
             self.assertEqual(result["checks"][key]["status"], "unknown")
 
+    def test_missing_memory_samples_cannot_turn_into_a_pass(self):
+        resources = dict(seconds=28800, totals={"app": {}},
+                         macos={"errors": 1, "private_plus_swap": {"n": 479, "worst": 800*MIB, "steady_delta": 1}})
+        data = record("shift", resources=resources)
+        checks = evaluate(data)["checks"]
+        for name in ("private_bytes.worst", "private_bytes.steady_delta"):
+            self.assertEqual(checks[name]["status"], "unknown")
+        resources["macos"]["private_plus_swap"]["worst"] = 1030*MIB
+        self.assertEqual(evaluate(data)["checks"]["private_bytes.worst"]["status"], "miss")
+        del resources["macos"]
+        resources.update(samples=[{}, {}], totals={"app": {"private": {"n": 1, "worst": 12*MIB}}})
+        self.assertEqual(evaluate(data)["checks"]["private_bytes.worst"]["status"], "unknown")
+
     def test_shared_memory_and_private_growth_have_separate_outcomes(self):
         resources = dict(seconds=28800, totals={"app": {"cpu_s": 24000, "cores": .8, "rss": {"worst": 2048*MIB}}},
                          macos={"errors": 0, "private_plus_swap": {"n": 480, "worst": 824*MIB, "steady_delta": 51*MIB}})

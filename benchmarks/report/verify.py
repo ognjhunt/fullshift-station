@@ -47,10 +47,12 @@ def evaluate(result):
         if "macos" in data:
             mem = data["macos"].get("private_plus_swap", {})
             measured["memory_basis"] = "private resident plus private swap"
+            partial = bool(data["macos"]["errors"])
             measured["memory_errors"] = data["macos"]["errors"]
         else:
             mem = app.get("private", {})
             measured["memory_basis"] = "process USS"
+            partial = bool(data.get("errors")) or mem.get("n", 0) < len(data.get("samples", ()))
         measured["private_bytes"] = mem
         measured["missed_process_samples"] = data.get("missed", {})
         # Keep short-lived startup peaks visible. Physical footprint and RSS are never substitutes for private bytes.
@@ -60,6 +62,12 @@ def evaluate(result):
                   data.get("seconds"), 28800)
             for name in ("threads", "handles", "processes"):
                 measured[name+"_steady_delta"] = app.get(name, {}).get("steady_delta")
+        # Keep an observed breach. A partial process tree cannot establish compliance.
+        measured["incomplete_private_samples"] = partial
+        if partial:
+            for name in ("private_bytes.worst", "private_bytes.steady_delta"):
+                if name in checks and checks[name]["status"] == "within":
+                    checks[name]["status"] = "unknown"
 
     check("finished_without_failures", int(bool(result.get("ended")) and not result["failures"]), 1, lower=True)
     check("clean_revision", int(result.get("dirty") is False), 1, lower=True)

@@ -181,8 +181,8 @@ def parse():
     if args.workload == "record" and args.samples > 480:
         parser.error("At most 480 CLI attempts in one batch")
     if args.through is not None:
-        if args.workload not in ("standalone", "record", "imports", "tk"):
-            parser.error("--through applies to standalone, record, imports and tk")
+        if args.workload not in ("standalone", "record", "imports", "tk", "tk-open"):
+            parser.error("--through applies to standalone, record, imports, tk and tk-open")
         try:
             through = datetime.fromisoformat(args.through)
         except ValueError:

@@ -69,7 +69,7 @@ python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --packages .
 
 ## Workloads
 
-Use `python -B benchmarks/run.py WORKLOAD --revision HEAD --output ../trial.json` to run one profile. The default history sizes are 0, 480, 2,000 and 10,000. Adjust them with `--sizes`. Use the same past ISO timestamp with a UTC offset in `--through` for paired standalone, record, imports and Tk profiles to avoid changing the day split during measurement.
+Use `python -B benchmarks/run.py WORKLOAD --revision HEAD --output ../trial.json` to run one profile. The default history sizes are 0, 480, 2,000 and 10,000. Adjust them with `--sizes`. Use the same past ISO timestamp with a UTC offset in `--through` for paired standalone, record, imports, tk and tk-open profiles to avoid changing the day split during measurement.
 
 | Workload | Question answered |
 | --- | --- |
