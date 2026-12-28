@@ -1,0 +1,123 @@
+# Measuring Station offline
+
+Run these commands in the repository root with a trusted checkout. All output paths must be new and should be outside the working tree. Only the benchmark tools use the extra packages. The ordinary Station commands still work with their usual dependencies.
+
+See [the fixture map](COVERAGE.md) for controller, camera, SDK and platform coverage and the separate field checks.
+
+## Two starting points
+
+For a short cross-platform check on any supported Python with no browser or equipment, use
+
+```sh
+python -B benchmarks/run.py quick --revision HEAD --samples 3 --profile --output ../short.json
+python -B benchmarks/report/gate.py ../short.json
+```
+
+The gate checks bounded reads and writes, counts, exports, and a retried upload. It does not set a machine speed threshold. To run the packaged apps, use a disposable desktop account with Python 3.12, Tcl/Tk and a browser. Provision a separate virtual environment with `python -m pip install -r benchmarks/requirements.txt` and `python -m playwright install chromium` before going offline. Use the same interpreter throughout. Linux needs a display and the browser's native libraries. For a nonphysical display, prefix the command with `xvfb-run -a` and record that choice. On Python builds with relocated Tcl/Tk, point TCL_LIBRARY and TK_LIBRARY at the matching directories under the base Python installation. Check with `python -m tkinter`.
+
+The following commands build from a commit, launch the actual programs, and retain logs in separate directories. Choose one mode per machine at a time.
+
+```sh
+python -B benchmarks/report/native.py smoke --revision HEAD --output ../smoke
+python -B benchmarks/report/native.py managed --revision HEAD --browser chromium --limit-inspector --output ../managed
+python -B benchmarks/report/native.py standalone --revision HEAD --output ../standalone
+```
+
+- **smoke** covers packaged startup, setup, timed and camera-only work, the Tk desktop and a separate instrumented button test. Use it before committing a machine to a shift.
+- **managed** includes ten launches, five idle minutes, an eight-hour shift with 480 jobs and a separate 16-minute trial with a ten-minute receiver outage.
+  For the managed plan, `--limit-inspector` bounds the Chromium debugger during the shift and outage. The dedicated runner uses it with Chromium, Chrome or Edge. Omit this flag for Firefox or WebKit. See the driver details below.
+- **standalone** includes returning desktop launches, five idle minutes and 480 actual CLI recordings over eight hours while the packaged monitor and Watch run. The CLI supplies four distinct stills per job. Standalone does not run the browser movement observer.
+- Use `--browser chrome` or `--browser msedge` for an installed channel with an isolated browser process, or install the matching Playwright engine for `--browser firefox` or `--browser webkit`. WebKit is a browser engine test. Native Safari needs a separate field check. The launch test includes a running isolated browser, a new context and a first populated heading after two animation frames. Setup, first video frames and real input actions are measured separately.
+- The no-argument launcher needs local port 8757 free. The driver preflights a disposable URL handler to collect the ticket for Playwright. No click on the user's icon, existing session or personal browser is needed. `--serve` isolates launch on an ephemeral port for development and omits that handoff. Do not use a serve-only result to qualify the no-argument launcher.
+
+Keep real stations, credentials, equipment, personal cameras and alerting integrations out of the lab. Use an isolated host with only loopback available to test processes, an interactive session and stable power. Leave the machine's security settings intact. These tools use temporary homes, synthetic browser streams, simulated controller timing, synthetic records and a local receiver. The Python audit hook is a second check in the driver. It cannot control networking in a separate executable. The driver checks for at least 1.5 GiB of reserve plus expected scratch before large steps. Allow ample additional headroom for the OS, packaging, virtual memory and retained output. Preserve partial results when interrupted and start a new trial in a different directory.
+
+## Comparing revisions
+
+Keep this directory and `next/tests/browser/cameras.js` fixed throughout a comparison. Pass the two product revisions as arguments. The driver exports them using Git. Replace BASE and CANDIDATE below with exact trusted commits. The comparison helper alternates AB, BA, AB on one host. Each pair member gets new temporary data. Use the same timezone, workday, display, browser, power policy, camera settings and background load. Do not flush the system cache.
+
+```sh
+python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../state state --samples 34 --profile
+python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../gallery gallery --timing signal --browser chromium --samples 34
+python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../signals edges --samples 102
+python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../pictures state --samples 34 --images --profile
+python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../backlog drain --attempts 8 --samples 34 --images
+python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../signals browser --timing signal --views 2 --height 720 --period 12 --attempts 34 --samples 34
+python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../readers interfaces --samples 34 --profile --height 1080
+python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../pairing tk --attempts 1 --samples 34 --sizes 0 --pair-delay 0.25
+python -B benchmarks/report/history.py --before BASE --after CANDIDATE --samples 102 --size 10000 --output ../alternating.json
+# Repeat the monitor's local read for an open shift. Choose a recent time today (UTC) at least 480 seconds after both local midnight and UTC midnight.
+python -B benchmarks/report/history.py --before BASE --after CANDIDATE --tasks refresh --images --size 480 --same-day --samples 102 --through UTC_TIME --output ../refresh.json
+python -B benchmarks/report/history.py --before BASE --after CANDIDATE --tasks revise --images --size 10000 --samples 102 --through UTC_TIME --output ../revise.json
+python -B benchmarks/report/open_report.py --before BASE --after CANDIDATE --browser chrome --same-day --samples 102 --size 10000 --output ../pages.json
+python -B benchmarks/report/history.py --before BASE --after CANDIDATE --tasks record --images --size 378 --same-day --samples 102 --through UTC_TIME --output ../save-cost.json
+```
+
+The drain trial times groups of queued jobs through the actual upload path, verifies each numbered acceptance and counts TCP connections. Repeat with `--close-each` for receivers that close after every response. Caller CPU excludes receiver threads. The process total includes the local fake. Neither measurement simulates WAN delays or TLS.
+
+The static-page comparison uses the same seeded records and a fresh page for each observation. It times first visible article plus two paint frames, then the real Check an attempt action. The first and last pairs also compare each article’s words, order, image links and labels and open the last details by keyboard. Use `--no-script` for a separate static visibility check with scripting disabled. Omit `--same-day` for a history spread across shifts.
+
+For a packaged comparison, build both launchers from the same driver. Pass both build directories so the driver can verify their manifests. Use `standalone` and `tk-open --attempts 4 --sizes 0 480` for a stock desktop check. For Tk button measurements only, add `--tk-probe` to both standalone builds and use `tk --attempts 4 --samples 9 --sizes 0 480`. Never release the instrumented build.
+
+```sh
+python -B benchmarks/build.py managed --revision BASE --output ../base-app
+python -B benchmarks/build.py managed --revision CANDIDATE --output ../candidate-app
+python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --packages ../base-app ../candidate-app --output ../startup launch --samples 4 --via-icon
+```
+
+## Workloads
+
+Use `python -B benchmarks/run.py WORKLOAD --revision HEAD --output ../trial.json` to run one profile. The default history sizes are 0, 480, 2,000 and 10,000. Adjust them with `--sizes`. Use the same past ISO timestamp with a UTC offset in `--through` for paired standalone, record, imports and Tk profiles to avoid changing the day split during measurement.
+
+| Workload | Question answered |
+| --- | --- |
+| state, open, sequence | How long do warm and edited state, polling, process startup and a permanent number reservation take? Can an old file change lead to reuse of a number? |
+| background, maintenance, uploads | What work do idle and pending checks do? What happens to retained records, corrections, expiry and lost acknowledgments? |
+| setup, launch, idle | Can an operator go from an empty home to a counted job? How quickly does it reopen? What is the five-minute camera-off cost? |
+| gallery | How much data does revisiting a shift with 40 jobs load? Does keyboard review reach the oldest job and open the right images? |
+| edges | How long from signal file change until a waiting window is notified and can read the new state? This excludes camera and screen latency. |
+| control, watch | How much of the process-tree cost belongs to drawing simulated streams alone, and how much to live monitoring? Use a matched duration. Keep inclusive usage visible. |
+| vision, drift, look, worker | Separate view comparison, fresh sampling and optional calibration worker startup and computation. Use `--profile` for call counts or renderer hotspots. Run worker in environments with and without OpenCV. |
+| browser, shift, outage | Time actions, camera cadence, photographs, queueing and receipt. Compare stored files and uploads, view identities, image tags, timing, local results and screen totals. |
+| interfaces | Use all nine standalone reader fixtures with socket pairs or loopback UDP. Check request whitelists and outcomes. Measure a local image, newest-file lookup among 0–10,000 older names, HTTP and MJPEG bytes in memory and FFmpeg argument construction with a stub for RTSP, AVFoundation, V4L2 and DirectShow. No devices or external connections. Add `--profile` for parser costs and Python allocation peaks. |
+| standalone, record, imports | Generate reports, open an existing latest-day page with `--images`, export, record two stills per view per new attempt and reconcile external records with independent site receipts. Use `standalone --same-day` or `record --same-day` for a dense day ending at least three hours after local midnight. |
+| tk, tk-open, tk-idle, tk-run, tk-shift | Separate button responses, report readiness on stock launch, idle resources and live CLI-to-report latency. `tk --pair-delay 0.25` replaces the Watch interaction with a simulated failed connection and records the artificial wait separately. |
+
+The standalone `record` and `tk-run` workloads accept zero to four views. Use `--views 0` for an independent synthetic machine reading. Other counts supply distinct before and after files including wrist and opposite views at three and four cameras. These are stills with a supplied verdict, so they do not measure a video driver.
+
+The synthetic job log includes the scheduled start delay, the end signal, the next ready signal and the time the driver observed the next scene assignment. A delayed generator may leave no time for a final frame. Count the failure and look at `end_to_ready_ms` before attributing a missing photo to Station. Never count a held attempt as successful.
+
+Standalone `tk-run` and `tk-shift` separate generator wall and CPU time from CLI time, while retaining scheduled-to-saved latency. On Windows the CLI counter uses [the process handle and GetProcessTimes](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes). Python [os.times](https://docs.python.org/3/library/os.html#os.times) cannot provide Windows child CPU time. Missing handle access leaves combined CPU unknown.
+
+For camera trials, vary `--views 1` through `--views 4` and `--height 720` or `--height 1080`. The synthetic source targets 30 fps. Record measured rates and device roles. A source setting is insufficient evidence of actual delivery. Use `--timing camera`, `signal`, `loss`, `reconnect` or `loss-reset` in short trials. In camera timing the fixture alternates work and reset motions. Preserve the expected reset verdict. Vary the period and count with `--period` and `--attempts`. Record the duration beside each tested rate and verify sustained capacity separately. Full shifts fix the count, period and standard views. Use stock builds for qualification.
+
+## Capacity
+
+Compare several periods with the same built release on one isolated host. For example, to screen the available camera counts, use
+
+```sh
+python -B benchmarks/report/capacity.py browser --package ../managed --revision HEAD --browser chromium --via-icon --limit-inspector --periods 6 4 --attempts 6 --output ../screen-rates
+python -B benchmarks/report/capacity.py browser --package ../managed --revision HEAD --timing signal --via-icon --limit-inspector --periods 6 4 --attempts 102 --samples 102 --output ../signal-rates
+python -B benchmarks/report/capacity.py browser --package ../managed --revision HEAD --timing camera --via-icon --limit-inspector --periods 12 10 --attempts 102 --samples 102 --output ../camera-rates
+python -B benchmarks/report/capacity.py tk-run --package ../standalone --revision HEAD --heights 720 --views 0 1 2 3 4 --periods 2 1 --attempts 102 --output ../stills-rates
+```
+
+These use the build folders from `benchmarks/build.py`. Each combination runs sequentially. Use `--heights` and `--views` to select fewer. Include a slower rate when the first rate fails. Try a faster one when every rate passes. The output keeps every trial with its timing and count, including failures. The shortest verified period stops at the first miss or unknown, including an inconclusive repeat. A short screen cannot establish throughput. The analysis allows 1% timer overhead for the last sample and shows the observed rate. Camera resets count as events and are excluded from the job rate. Rates include the simulated generator and local service. Only the separate eight-hour runs test a full shift.
+
+## Reading results
+
+```sh
+python -B benchmarks/report/progress.py ../managed/3-shift.json ../standalone/3-tk-shift.json
+python -B benchmarks/report/verify.py --output ../checks.json ../managed/1-launch.json ../managed/2-idle.json ../managed/3-shift.json ../managed/4-outage.json ../standalone/2-tk-idle.json ../standalone/3-tk-shift.json
+python -B -m unittest discover -s benchmarks/report
+```
+
+Keep JSON files next to their compressed sample streams and logs. The progress tool reads partial checkpoints without counting a response as a reconciled attempt. Inspect the final failures even when a stage exited normally. Leave missing counters, short samples and interrupted runs unverified. Check receiver and source timestamps, unknown work, delayed observations, memory trend, and descriptor and thread counts as well as the latency table.
+
+The comparison includes sample counts, first, median, median absolute deviation, nearest-rank p95 and p99, worst, per-pair changes and comparison issues. The direction label requires three or more paired changes all beyond 5% in the same direction and a median change larger than twice their median absolute deviation. Treat this as a noise screen. Check for mismatched inputs and failed outcomes before using it. Require at least 100 observations for each frequent latency on each side and ten independent launches for a startup claim. Keep the first observation and the warm distribution separate.
+
+For an additional Chromium endurance measurement use `--limit-inspector` on `browser`, `shift` or `outage` without a CPU profile. This optional driver uses Playwright’s browser pipe and a separate target with a 1 MiB Network inspector buffer, 64 KiB per resource and no POST preview. This only limits diagnostic copies. Capture, POST bodies, receiver comparisons, trial logs and the actual browser remain in the measurements. It retains the same fixture, real navigation clicks, HTTP error reporting and loopback request filter. A blank tab services callbacks and is included in all costs. The original Playwright driver remains the default. Run each comparison with one driver throughout and disclose the choice, including any overhead. Never subtract an estimate of the inspector’s cost.
+
+The browser meter includes the browser driver's process tree. The drawing control measures an independent synthetic stream workload. Do not subtract two unmatched samples to certify a CPU limit. The receiver is a separate process. On macOS the region sampler estimates private resident and swapped pages. RSS and physical footprint are separate metrics. Platform energy counters are raw units. GPU use, battery draw and physical device costs need separate instrumentation where unavailable.
+
+The manual `Offline packaged performance` workflow contains hosted smoke checks and isolated desktop jobs for longer tests. Dedicated runner labels are `station-performance-` followed by the chosen OS and architecture. They require a preconfigured test account, a display and the optional environment above. A label alone does not prove the hardware configuration. Verify it in the results. Keep release packaging and test builds separate.

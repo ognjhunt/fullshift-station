@@ -4,9 +4,9 @@ name: next
 on:
   push:
     branches: [main]
-    paths: ['next/**', '.github/workflows/next.yml']
+    paths: ['next/**', 'benchmarks/**', '.github/workflows/next.yml']
   pull_request:
-    paths: ['next/**', '.github/workflows/next.yml']
+    paths: ['next/**', 'benchmarks/**', '.github/workflows/next.yml']
 permissions:
   contents: read
 defaults:
@@ -31,8 +31,24 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m unittest tests.test_station tests.test_safe tests.test_managed tests.test_hardware tests.test_position tests.test_hiwonder tests.test_movement tests.test_stereo tests.test_robot_check tests.test_workcell tests.test_timing tests.test_automatic tests.test_unattended tests.test_setup_test tests.test_execution tests.test_qualification
+      - run: python -m unittest discover -s tests -t . -k tests.test_
       - run: python desktop.py --check-build
+      - name: Short offline performance check
+        if: matrix.python == '3.13'
+        working-directory: .
+        run: |
+          python -B -m unittest discover -s benchmarks/report
+          python -B benchmarks/run.py quick --profile --samples 3 --output "${{ runner.temp }}/short.json"
+          python -B benchmarks/report/gate.py "${{ runner.temp }}/short.json"
+          python -B benchmarks/run.py background --sizes 0 20 --samples 2 --output "${{ runner.temp }}/background.json"
+      - uses: actions/setup-node@v4
+        if: runner.os == 'Linux' && matrix.python == '3.11'
+        with:
+          node-version: '22'
+      - run: |
+          node --experimental-default-type=module tests/quality.mjs
+          node ../benchmarks/report/test_observer.mjs
+        if: runner.os == 'Linux' && matrix.python == '3.11'
       - name: Check camera references with synthetic images
         if: runner.os == 'Linux' && matrix.python == '3.11'
         run: |
@@ -77,6 +93,7 @@ jobs:
       - if: runner.os == 'macOS'
         run: dist/Fullshift.app/Contents/MacOS/Fullshift --check-build
       - if: runner.os == 'Windows'
+        shell: pwsh
         run: |
           $proc = Start-Process dist/Fullshift.exe -ArgumentList '--check-build' -Wait -PassThru
           exit $proc.ExitCode
