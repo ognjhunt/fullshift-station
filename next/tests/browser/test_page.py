@@ -780,6 +780,57 @@ class Shift(Browser):
         self.assertTrue(during)
         self.assertTrue(all(runs.moment(two["started"]) <= t <= runs.moment(two["ended"]) for t in during))
 
+    def test_motion_during_the_ready_photo_retries_only_before_the_next_job(self):
+        # The last fixed camera can see a tray change a frame later than the first.
+        result = self.open().evaluate("""async () => {
+          const { watch } = await import("/watch.js"), { eyes } = await import("/eyes.js");
+          const Worker = window.Worker, date = Date.now, { roles, grey, still, stills } = eyes;
+          let clock, now, frame, release;
+          try {
+            window.Worker = class { constructor() { clock = this; } terminate() {} };
+            Object.defineProperty(performance, "now", { value: () => now, configurable: true });
+            Date.now = () => now + 100000;
+            eyes.grey = () => frame;
+            eyes.roles = () => ["above", "side"];
+            eyes.still = async () => ({ ok: false });
+            const flush = () => new Promise(resolve => setTimeout(resolve));
+            async function run(motion, start, lost = false) {
+              now = 0;
+              const shots = [], starts = [], ready = 100250;
+              let sample = { until: ready + 12000, spans: [] };
+              eyes.stills = async keys => {
+                const asked = Date.now();
+                shots.push(asked);
+                if (shots.length === 1) await new Promise(done => { release = done; });
+                return keys.map(camera => ({ ok: true, camera, at: [asked, Date.now()] }));
+              };
+              const observer = watch({ roles: eyes.roles, timing: () => sample,
+                onstart: before => starts.push(before.map(p => p.at)) });
+              const tick = (at, value) => {
+                now = at; frame = [value, 0, 0, 0]; clock.onmessage();
+              };
+              tick(0, 0);
+              sample.ready = ready;
+              tick(250, 0); tick(500, motion);
+              release(); await flush();
+              if (lost) sample = null;
+              tick(750, motion); await flush();
+              tick(1000, motion); await flush();
+              sample = { until: 113000, spans: [{ id: "second", ready, start }] };
+              now = 1100; observer.receive(); observer.stop();
+              return {shots, starts};
+            }
+            return [await run(0, 101100), await run(255, 101100), await run(255, 100700), await run(255, 101100, true)];
+          } finally {
+            window.Worker = Worker; Date.now = date; delete performance.now;
+            Object.assign(eyes, { roles, grey, still, stills });
+          }
+        }""")
+        self.assertEqual(result[0], dict(shots=[100250], starts=[[[100250, 100500]] * 2]))
+        self.assertEqual(result[1], dict(shots=[100250, 100750], starts=[[[100750, 100750]] * 2]))
+        self.assertEqual(result[2], dict(shots=[100250, 100750], starts=[[]]))
+        self.assertEqual(result[3], dict(shots=[100250], starts=[[]]))
+
     def test_recovery_on_either_side_of_the_camera_pause(self):
         # A brief unreadable signal may rejoin this job. After a camera
         # finish the same signal must never open or count a second job.

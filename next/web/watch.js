@@ -38,20 +38,20 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
   let last = {}, level = 0, phase = "waiting", hot = 0, quietSince = performance.now(), began = 0, before = [], beforeAt = -1e9, taking = -1;
   let pauses = [], during = [], duringAt = 0, noise = {}, over = false, looked = Date.now(), tick = performance.now(), calm = {}, stops = [];
   let sinceOpen = looked, signal = null, lastPictures = null, movedDuring = false, previous = [], generation = 0;
-  let pending = null, missing = null, resetAt = 0, early = null;
+  let pending = null, missing = null, resetAt = 0, retryReady = false, early = null;
   const used = new Set();
   const clock = new Worker("/clock.js"), since = t => (performance.now() - t) / 1000;
 
   /** The newest pictures from while nothing moves. They are ready when something begins to. */
-  async function keepBefore(between = false) {
+  async function keepBefore(when = "quiet") {
     if (taking === generation) return;
     const mine = taking = generation, asked = performance.now();
     try {
       const list = await take(needsPixels());
-      if (!over && mine === generation && phase === "waiting" &&
-          (between ? quietSince <= asked : since(quietSince) > 0.7)) {
+      if (over || mine !== generation || phase !== "waiting") return;
+      if (when === "quiet" ? since(quietSince) > 0.7 : quietSince <= asked) {
         previous = before; before = list; beforeAt = asked; calm = { ...last };
-      }
+      } else if (when === "ready" && list.length) retryReady = true;
     } finally { if (taking === mine) taking = -1; }
   }
   /** A few small pictures on the way, from one camera, spread over the whole job however long it takes. */
@@ -166,8 +166,13 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
       else if (live && sample.ready > resetAt && taking !== generation) {
         // The program has returned to ready. Its tray can be different
         // from the still view just after the previous finish.
-        resetAt = sample.ready;
-        keepBefore(true);
+        resetAt = sample.ready; retryReady = false;
+        keepBefore("ready");
+      } else if (retryReady && live && sample.ready === resetAt && !moving && !pending && taking !== generation) {
+        // Movement invalidated the ready picture. Try once on a quiet look at
+        // this same tray. begin() still requires every view before the start.
+        retryReady = false;
+        keepBefore("retry");
       } else if (!moving && t - quietSince > 900 && t - beforeAt > 2500) keepBefore();
       if (moving) quietSince = t;
     } else if (moving) {
@@ -195,10 +200,10 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
     // never create a second run. A new start at the exact last end is valid.
     if (phase === "still") sinceOpen = Math.max(sinceOpen, signal?.end ?? Date.now() - (performance.now() - quietSince));
     generation++; pending = null; missing = null; signal = null; lastPictures = null; previous = []; phase = "waiting"; hot = 0; quietSince = performance.now();
-    resetAt = 0; early = null;
+    resetAt = 0; retryReady = false; early = null;
     // The last view is still a motion reference. It must never become another job's evidence.
     before = []; beforeAt = -1e9; calm = pictures.length ? { ...last } : {}; during = []; began = 0;
-    if (pictures.length && !over) keepBefore(true);
+    if (pictures.length && !over) keepBefore("between");
   }
 
   return {
