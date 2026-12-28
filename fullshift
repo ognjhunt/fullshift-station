@@ -1449,21 +1449,26 @@ button { font:inherit; cursor:pointer; border:0; border-radius:9px; padding:10px
 <main>
 {{STATION}}
 <section class="card"><div class="row"><h2>Attempts</h2><span class="quiet">{{SUMMARY}}</span>{{ASK_BUTTON}}</div>
-{{COUNT}}
-{{ASK_BOX}}</section>
+{{ASK_BOX}}
 <script>
 if (document.getElementById('check')) {
-  document.getElementById('check').onclick = () => document.getElementById('say').classList.toggle('open');
+  document.getElementById('check').onclick = (event) => {
+    const box = document.getElementById('say');
+    const open = box.classList.toggle('open');
+    event.currentTarget.setAttribute('aria-expanded', String(open));
+    if (open) box.scrollIntoView({block: 'nearest', inline: 'nearest'});
+  };
   document.getElementById('copy').onclick = (event) => navigator.clipboard.writeText(document.getElementById('words').textContent).then(() => { event.target.textContent = 'Copied'; });
 }
 </script>
+{{COUNT}}</section>
 {{CARDS}}
 </main>
 </body></html>
 """
 
 
-ASK_BUTTON = '<button id="check">Check an attempt</button>'
+ASK_BUTTON = '<button id="check" aria-controls="say" aria-expanded="false">Check an attempt</button>'
 ASK_BOX = ('<div id="say"><span class="quiet">Say this to your own agent:</span><code id="words">{{PROMPT}}</code>'
            '<button class="plain" id="copy">Copy</button></div>')
 PAGE = PAGE.replace("{{ASK_BUTTON}}", ASK_BUTTON).replace("{{ASK_BOX}}", ASK_BOX)

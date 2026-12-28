@@ -61,6 +61,23 @@ class Station(unittest.TestCase):
         self.assertIn("Load {{COUNT}} {{PROMPT}} {{WHEN}} {{SUMMARY}} &lt;a&gt; &amp; {{STATION}}", self.page())
         self.assertEqual(self.page().count('<table class="count">'), 1)
 
+    def test_check_prompt_and_copy_button_precede_the_links_for_earlier_days(self):
+        from common import reader
+        station = reader(self.home)
+        days = '<table class="count"><tr><td><a href="days/earlier.html">Earlier</a></td></tr></table>'
+        html = station.filled("", "", "", days, "", True)
+        button = html.index(station.ASK_BUTTON)
+        prompt = html.index('id="say"')
+        self.assertLess(button, prompt)
+        self.assertIn('aria-controls="say" aria-expanded="false"', station.ASK_BUTTON)
+        self.assertLess(prompt, html.index('id="copy"'))
+        self.assertLess(html.index('id="copy"'), html.index(days))
+        self.assertLess(html.index("document.getElementById('check').onclick"), html.index(days))
+        shared = station.filled("", "", "", days, "", False)
+        self.assertIn(days, shared)
+        self.assertNotIn('id="say"', shared)
+        self.assertNotIn('id="check"', shared)
+
     def test_long_day_remains_a_complete_static_document_in_order(self):
         from common import reader
         from html.parser import HTMLParser
