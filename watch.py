@@ -20,6 +20,7 @@ import os
 import queue
 import re
 import shutil
+import stat
 import sys
 import threading
 import time
@@ -337,10 +338,37 @@ def long_ago(at, now):
     return 1e9 if gone is None or gone < 0 else gone
 
 
+def order_revision(root, kept):
+    """Restoring an export can preserve both length and modified time. Only
+    regenerate the report for a different list or a change in readability."""
+    previous = kept.pop("orders", None)
+    path = common.order_file(root)
+    if path is None:
+        return None
+    try:
+        info = path.stat()
+        if not stat.S_ISREG(info.st_mode):
+            return "unreadable"
+        version = common.settled_version(info)
+        if version and isinstance(previous, dict) and previous.get("version") == version and previous.get("digest"):
+            kept["orders"] = previous
+            return previous["digest"]
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(256 * 1024), b""):
+                digest.update(block)
+    except OSError:
+        return "unreadable"
+    result = digest.hexdigest()
+    if version:
+        kept["orders"] = dict(version=version, digest=result)
+    return result
+
+
 def keep_page(root, io, memory):
     """Make the page again when the watch saved an answer, when other work is held than before, and when the site's list is a new one."""
-    kept, list_ = memory.setdefault("page", {}), root / "orders.csv"
-    rests = [(first, until, one["id"]) for first, until, one in incidents.held(root)], list_.stat().st_mtime_ns if list_.is_file() else None
+    kept = memory.setdefault("page", {})
+    rests = [(first, until, one["id"]) for first, until, one in incidents.held(root)], order_revision(root, kept)
     rests = hashlib.sha256(repr(rests).encode()).hexdigest()[:16]
     if kept.get("rests on") != rests:
         kept.update({"owed": True, "rests on": rests})

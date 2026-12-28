@@ -523,6 +523,22 @@ class Units(Night):
         one, = watch.records(self.root, moment("2026-03-04T00:00:00+00:00") - timedelta(minutes=1))
         self.assertEqual(stamp(one["answered"]), picture["file_time_utc"])
 
+    def test_a_restored_site_list_with_the_same_timestamp_changes_the_page(self):
+        self.begin()
+        (self.root / "records").mkdir()
+        made = []
+        path = self.root / "orders.csv"
+        path.write_text("day,order,status,attempt\n2026-03-03,first,accepted,u1\n")
+        before = path.stat()
+        for word, count in (("accepted", 1), ("rejected", 2), ("rejected", 2), ("accepted", 3)):
+            path.write_text(f"day,order,status,attempt\n2026-03-03,first,{word},u1\n")
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            self.turn(2, page=lambda root: made.append(self.now))
+            self.assertEqual(len(made), count)
+        path.unlink()
+        self.turn(2, page=lambda root: made.append(self.now))
+        self.assertEqual(len(made), 4)
+
     def test_the_page_is_made_beside_the_turns_and_only_when_something_on_it_changed(self):
         self.begin()
         made, broken = [], []

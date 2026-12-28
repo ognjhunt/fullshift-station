@@ -35,6 +35,15 @@ def reader(root):
     return SimpleNamespace(**scope)
 
 
+def settled_version(info):
+    """Identity for local export reads. A creation time, coarse clock or recent
+    write still needs a byte comparison, including the first settled read."""
+    if (os.name == "posix" and info.st_ino and info.st_ctime_ns % 1_000_000
+            and info.st_ctime_ns < time.time_ns() - 1_000_000_000):
+        return f"{info.st_dev:x}-{info.st_ino:x}-{info.st_size:x}-{info.st_ctime_ns:x}-{info.st_mtime_ns:x}"
+    return None
+
+
 def order_file(root):
     """Only a missing entry means the site supplies no list. A broken link or
     unreadable export must go through the reader so it can hold the work."""
