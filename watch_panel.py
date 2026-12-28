@@ -45,7 +45,10 @@ class Keeper:
 
 def headline(root, now):
     """(one line for the main window, does it need somebody)."""
-    seen = common.read(Path(root) / "watch" / "now.json") or {}
+    return _headline(common.read(Path(root) / "watch" / "now.json") or {}, now)
+
+
+def _headline(seen, now):
     age = common.since(seen.get("at"), now)
     if age is None or age > 180:
         return "The watch is starting." if age is None else f"The watch has not looked for {common.spoken(age)}.", age is not None
@@ -125,14 +128,18 @@ class Panel:
 
     def refresh(self):
         now = common.utcnow()
+        error = None
         try:
-            line, bad = headline(self.root, now)
+            seen = common.read(self.root / "watch" / "now.json") or {}
+            line, bad = _headline(seen, now)
             every = incidents.every(self.root)
         except (OSError, ValueError) as problem:
-            line, bad, every = str(problem), True, []
+            error = str(problem)
+            line, bad, every = error, True, []
         self.head.config(text=line, fg=RED if bad else GREEN if line.startswith("Nothing") else INK)
         self.quiet.config(text=self.app.keeper.why or "It looks every few seconds. It never moves, stops or starts the robot.")
-        self.items = [one for one in every if not one["closed"]] + [one for one in every if one["closed"]][:15]
+        open_ = [one for one in every if not one["closed"]]
+        self.items = open_ + [one for one in every if one["closed"]][:15]
         rows = ["The shift"] + [("" if one["closed"] else "● ") + one["title"] + (f", {one['part']}" if one["part"] else "") for one in self.items]
         if rows != list(self.list.get(0, "end")):
             self.list.delete(0, "end")
@@ -147,7 +154,12 @@ class Panel:
         self.list.selection_set(names.index(self.chosen) + 1 if self.chosen else 0)
         one = next((each for each in self.items if each["id"] == self.chosen), None)
         try:
-            text = actions.do(self.root, "trouble", {"incident": self.chosen})["text"] if one else actions.do(self.root, "now")
+            if error is not None:
+                text = error
+            elif one:
+                text = actions.incident_text(self.root, now, one)
+            else:
+                text = actions.current_text(now, seen, open_)
         except (OSError, ValueError) as problem:
             text = str(problem)
         # The names of incidents, and how to answer by typing, are for the command line. Here there are buttons.

@@ -68,6 +68,21 @@ class Panel(unittest.TestCase):
     def buttons(self, panel):
         return [child.cget("text") for child in panel.steps.winfo_children()]
 
+    def test_list_and_selected_incident_use_the_same_read(self):
+        name = incidents.open_incident(self.root, "jam", self.now, "First", by="Ana", who="person")
+        with patch.object(incidents, "_all", wraps=incidents._all) as reads:
+            panel = watch_panel.Panel(self.app)
+            self.assertEqual(reads.call_count, 1)
+            reads.reset_mock()
+            panel.chosen = name
+            panel.refresh()
+            self.assertEqual(reads.call_count, 1)
+            self.assertIn("First", panel.body.get("1.0", "end"))
+        incidents.add(self.root, name, "false alarm", self.now, who="person", person="Ana", why="Reflections")
+        panel.refresh()
+        self.assertIn("It is over.", panel.body.get("1.0", "end"))
+        self.assertEqual(self.buttons(panel), [])
+
     def test_rapid_reopen_reuses_only_the_watch_window_and_reloads_current_work(self):
         name = incidents.open_incident(self.root, "jam", self.now, "First", part=None, last_good=None, by="Ana", who="person")
         panel = watch_panel.Panel(self.app)

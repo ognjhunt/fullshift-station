@@ -108,7 +108,11 @@ def _due(root, now):
 @action("How things stand", "The robot, the cameras, open trouble, the shift so far and what is due, as the watch last saw them.", reads=True)
 def now_(root, now):
     seen = common.read(root / "watch" / "now.json")
-    open_ = incidents.every(root, still_open=True)
+    return current_text(now, seen, incidents.every(root, still_open=True))
+
+
+def current_text(now, seen, open_):
+    """Describe one watch reading, including the same open incidents as the list beside it."""
     if not seen:
         return "The watch has never run here. Start it with: ./fullshift watch" + ("\n" + "\n".join(incidents.line(one, now) for one in open_) if open_ else "")
     age = since(seen["at"], now)
@@ -138,15 +142,24 @@ def now_(root, now):
 @action("Open trouble, or one incident in full", "Without an id: everything that is open. With one: what was seen, who has it, what to do, what must be shown "
         "before work counts again, and the pictures.", reads=True, incident=INCIDENT)
 def trouble(root, now, incident=None):
-    open_ = incidents.every(root, still_open=True)
-    if not incident and len(open_) != 1:
-        over = [one for one in incidents.every(root) if one["closed"]][:3]
-        return "\n".join([f"[{one['id']}] {incidents.line(one, now)}" for one in open_] or ["Nothing is open."]) + (
-            "\n\nLately over:\n" + "\n".join(f"[{one['id']}] {incidents.line(one, now)}" for one in over) if over else "")
-    one = _incident(root, incident)
-    site, book = common.read(root / "watch" / "site.json", {}), _book(root)
+    if incident:
+        one = _incident(root, incident)
+    else:
+        every = incidents.every(root)
+        open_ = [one for one in every if not one["closed"]]
+        if len(open_) != 1:
+            over = [one for one in every if one["closed"]][:3]
+            return "\n".join([f"[{one['id']}] {incidents.line(one, now)}" for one in open_] or ["Nothing is open."]) + (
+                "\n\nLately over:\n" + "\n".join(f"[{one['id']}] {incidents.line(one, now)}" for one in over) if over else "")
+        one = open_[0]
     shown = [root / path for path in dict.fromkeys(one["evidence"]) if (root / path).is_file()][-6:]
-    return {"text": incidents.tell(one, now, site, book["people"]) + "\n\n" + _what_next(one, root), "pictures": [{"path": str(path), "label": f"{path.parent.name}/{path.name}"} for path in shown]}
+    return {"text": incident_text(root, now, one), "pictures": [{"path": str(path), "label": f"{path.parent.name}/{path.name}"} for path in shown]}
+
+
+def incident_text(root, now, one):
+    """The command and Watch use the same description. Only the command needs picture paths."""
+    site, book = common.read(root / "watch" / "site.json", {}), _book(root)
+    return incidents.tell(one, now, site, book["people"]) + "\n\n" + _what_next(one, root)
 
 
 def _who(by):
@@ -155,12 +168,13 @@ def _who(by):
 
 
 def _incident(root, name=None):
-    open_ = incidents.every(root, still_open=True)
     if name:
         one = incidents.load(root, name)
-        if not one:
-            raise ValueError(f"No incident is called {words(name, 60)}. Open now: {', '.join(each['id'] for each in open_) or 'none'}.")
-        return one
+        if one:
+            return one
+    open_ = incidents.every(root, still_open=True)
+    if name:
+        raise ValueError(f"No incident is called {words(name, 60)}. Open now: {', '.join(each['id'] for each in open_) or 'none'}.")
     if len(open_) != 1:
         raise ValueError("Say which incident: " + ", ".join(one["id"] for one in open_) if open_ else "Nothing is open.")
     return open_[0]
