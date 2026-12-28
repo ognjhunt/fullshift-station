@@ -163,6 +163,64 @@ class Monitoring(unittest.TestCase):
             with self.assertRaises(ValueError):
                 monitor.ai_record({**Usage().report(), **change})
 
+    @unittest.skipUnless(os.name == "posix", "Replacing an open directory")
+    def test_a_different_records_folder_cannot_inherit_a_cached_dashboard(self):
+        self.record("one", "2026-01-02T01:00:00")
+        station = common.reader(self.home)
+        versions = {}
+        with patch("time.time_ns", return_value=10**20):
+            station.everything(with_days=False, versions=versions)
+            self.assertTrue(station.same_records(versions))
+
+            def replace_after(check):
+                def checked(*args, **kwargs):
+                    mark = check(*args, **kwargs)
+                    (self.home / "records").rename(self.home / "old")
+                    self.record("one", "2026-01-02T01:00:00", verdict="cannot tell")
+                    return mark
+                return checked
+
+            with patch.dict(station.same_records.__globals__, view_stamp=replace_after(station.view_stamp),
+                            record_mark=replace_after(station.record_mark)):
+                self.assertFalse(station.same_records(versions))
+            self.assertEqual(station.tally()[0]["waiting for a person"], 1)
+
+    def test_dashboard_checks_bytes_with_and_without_directory_handles(self):
+        self.record("one", "2026-01-02T01:00:00", verdict="not delivered")
+        path = self.home / "records" / "record-one" / "record.json"
+        station = common.reader(self.home)
+        versions = {}
+        with patch.dict(station.same_records.__globals__, fine_clock=lambda info: False):
+            station.everything(with_days=False, versions=versions)
+            self.assertTrue(station.same_records(versions))
+            with patch.object(os, "supports_dir_fd", set()):
+                self.assertTrue(station.same_records(versions))
+            info = path.stat()
+            path.write_bytes(path.read_bytes().replace(b'"not delivered"', b'"cannot tell"  '))
+            os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+            self.assertEqual(path.stat().st_size, info.st_size)
+            self.assertFalse(station.same_records(versions))
+            with patch.object(os, "supports_dir_fd", set()):
+                self.assertFalse(station.same_records(versions))
+
+    @unittest.skipUnless(os.stat in os.supports_dir_fd and os.listdir in os.supports_fd and hasattr(os, "O_DIRECTORY"),
+                         "No directory handles")
+    def test_dashboard_falls_back_on_handle_pressure_but_reports_read_errors(self):
+        import errno
+        self.record("one", "2026-01-02T01:00:00")
+        station = common.reader(self.home)
+        versions = {}
+        with patch("time.time_ns", return_value=10**20):
+            station.everything(with_days=False, versions=versions)
+        with patch.object(os, "open", side_effect=OSError(errno.EMFILE, "busy")):
+            self.assertTrue(station.same_records(versions))
+        self.record("two", "2026-01-02T02:00:00")
+        with patch.object(os, "open", side_effect=OSError(errno.EMFILE, "busy")):
+            self.assertFalse(station.same_records(versions))
+        with patch.object(os, "open", side_effect=OSError(errno.EIO, "disk error")):
+            with self.assertRaisesRegex(OSError, "disk error"):
+                station.same_records(versions)
+
     def test_view_reuses_only_the_join_and_rechecks_all_records_and_station_looks(self):
         self.record("one", "2026-01-02T01:00:00", verdict="cannot tell", because=["private explanation"])
         first = self.home / "records" / "record-one" / "record.json"

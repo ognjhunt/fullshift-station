@@ -29,6 +29,7 @@
 Python standard library only. Nothing here can move, stop, start or reset a robot.
 """
 import contextlib
+import errno
 import gc
 import hashlib
 import html
@@ -539,20 +540,53 @@ def record_mark(path, stat, *, recent=False, previous=None):
     return mark, raw
 
 
+def view_stamp(info, settled=None):
+    """The open monitor needs the same identity, without formatting a persisted day marker."""
+    if settled is not None and info.st_ctime_ns >= settled:
+        return None
+    return info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns, info.st_size
+
+
 def same_records(versions):
-    """Validate the whole membership and each original before reusing an open view's joined inputs."""
-    seen = 0
-    for name in record_names():
-        filename = "station.json" if name.startswith("station-") else "record.json"
-        path = f"{RECORDS}/{name}/{filename}"
-        try:
-            info = os.stat(path)
-        except (FileNotFoundError, NotADirectoryError):
-            continue
-        if name not in versions or record_mark(path, info)[0] != versions[name]:
-            return False
-        seen += 1
-    return seen == len(versions)
+    """Validate membership and every original before reusing an open view's joined inputs."""
+    directory = None
+    try:
+        if os.stat in os.supports_dir_fd and os.listdir in os.supports_fd and hasattr(os, "O_DIRECTORY"):
+            try:
+                directory = os.open(RECORDS, os.O_RDONLY | os.O_DIRECTORY)
+                before = os.fstat(directory)
+                names = os.listdir(directory)
+            except OSError as error:
+                # Listing an open folder can need a spare handle.
+                if error.errno not in (errno.EMFILE, errno.ENFILE):
+                    raise
+                if directory is not None:
+                    os.close(directory)
+                    directory = None
+        if directory is None:
+            before = os.stat(RECORDS)
+            names = os.listdir(RECORDS)
+        seen = 0
+        for name in names:
+            filename = "station.json" if name.startswith("station-") else "record.json"
+            path = f"{name}/{filename}" if directory is not None else f"{RECORDS}/{name}/{filename}"
+            try:
+                info = os.stat(path, dir_fd=directory)
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            # Byte checks on coarse filesystems still need a full path.
+            stamp = view_stamp(info) if fine_clock(info) else record_mark(f"{RECORDS}/{name}/{filename}", info)[0]
+            if versions.get(name) != stamp:
+                return False
+            seen += 1
+        after = os.stat(RECORDS)
+        return (seen == len(versions) and os.path.samestat(before, after)
+                and before.st_mtime_ns == after.st_mtime_ns and before.st_ctime_ns == after.st_ctime_ns)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    finally:
+        if directory is not None:
+            os.close(directory)
 
 
 def answers(since="", details=None, *, briefs=None, versions=None):
@@ -602,7 +636,7 @@ def answers(since="", details=None, *, briefs=None, versions=None):
                 reliable = fine_clock(stat)
                 if versions is not None:
                     # Never extend a just-written timestamp to the next refresh.
-                    versions[name] = mark if not reliable or stat.st_ctime_ns < settled else None
+                    versions[name] = view_stamp(stat, settled) if reliable else mark
                 # Only the open monitor keeps a small set from the current shift.
                 # Recheck every file, including its bytes on coarse volumes.
                 reuse = (briefs is not None and not over and not SHARED and i >= retain_from
@@ -884,7 +918,7 @@ def all_stations(versions=None):
         raw = None
         if versions is not None:
             mark, raw = record_mark(path, info)
-            versions[name] = mark if raw is not None or info.st_ctime_ns < time.time_ns() - 1_000_000_000 else None
+            versions[name] = mark if raw is not None else view_stamp(info, time.time_ns() - 1_000_000_000)
         looks[name] = read(path, raw)
     made_again({name: one for name, one in looks.items() if one})
     return [one for one in looks.values() if one]
