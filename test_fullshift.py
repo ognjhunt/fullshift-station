@@ -530,6 +530,20 @@ class Station(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("both cameras", (self.home / "index.html").read_text(encoding="utf-8"))
 
+    def test_the_summary_keeps_quoted_and_multiline_answers_together(self):
+        path = self.home / "summary.json"
+        self.assertEqual(self.run_it("summary").returncode, 0)
+        empty = json.loads(path.read_bytes())
+        self.assertEqual((empty["attempts"], empty["count"]), ([], []))
+        note = ['Ordered “café”\nChecked "unit 1" \\ ✓', 'A brace }, { and a tab\tend']
+        self.assertEqual(self.run_it("record", said=self.finding(because=note)).returncode, 0)
+        self.assertEqual(self.run_it("summary").returncode, 0)
+        text = path.read_text(encoding="utf-8")
+        attempt, = json.loads(text)["attempts"]
+        self.assertEqual(attempt["because"], note)
+        self.assertIn(json.dumps(attempt, ensure_ascii=False), text)
+        self.assertTrue(text.endswith("\n"))
+
     def test_the_summary_for_the_site_has_the_answers_but_no_pictures_or_paths(self):
         self.setup()
         self.run_it("record", said=self.finding(attempt="run-1"))

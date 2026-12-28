@@ -1038,6 +1038,19 @@ def site_station():
     print(f"Wrote {HOME / 'site-station.json'} ({', '.join(taken)}). The operator imports it on their station page on the Fullshift website.")
 
 
+def summary_text(report):
+    """A small JSON handoff. Keep each attempt and each day's count on its own line."""
+    encode = json.JSONEncoder(ensure_ascii=False).encode
+    fields = []
+    for key, value in report.items():
+        if key in ("attempts", "count") and value:
+            text = "[\n    " + ",\n    ".join(map(encode, value)) + "\n  ]"
+        else:
+            text = json.dumps(value, indent=2, ensure_ascii=False).replace("\n", "\n  ")
+        fields.append(f"  {encode(key)}: {text}")
+    return "{\n" + ",\n".join(fields) + "\n}\n"
+
+
 def summary():
     """What the operator may choose to send to the site: answers, reasons and the count. No pictures, no paths."""
     details = OrderedDict()
@@ -1060,7 +1073,7 @@ def summary():
                          "because": one.get("because") or [], "ask": asks(one.get("ask")), "notes": one.get("notes") or [],
                          "picture_sha256": [p["sha256"] for p in one.get("pictures") or []]}
                         for one in (whole(each, details) for each in saved if each["id"] in counted)]}
-    save(HOME / "summary.json", out)
+    put(HOME / "summary.json", summary_text(out))
     print(f"Wrote {HOME / 'summary.json'}: {len(out['attempts'])} attempts, no pictures and no file paths.")
 
 
