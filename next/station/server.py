@@ -481,8 +481,36 @@ def running():
     return next((base for port in dict.fromkeys([known.get("port") if isinstance(known, dict) else None, PORT]) if isinstance(port, int) for base in [_there(port)] if base), None)
 
 
+def _unused_port(port):
+    """On Windows, a refused loopback connection can consume the entire startup probe timeout."""
+    try:
+        import ctypes
+        word32 = ctypes.c_uint32
+
+        class Row(ctypes.Structure):  # Windows MIB_TCPROW
+            _fields_ = [(name, word32) for name in ("state", "local", "local_port", "remote", "remote_port")]
+
+        class Table(ctypes.Structure):
+            _fields_ = [("count", word32), ("rows", Row * 512)]
+
+        # TCP_TABLE_BASIC_LISTENER (0), IPv4 only. Never reserve the port
+        # being opened by a simultaneous launch. No process details or logs.
+        table = Table()
+        length = word32(ctypes.sizeof(table))
+        api = ctypes.WinDLL("iphlpapi.dll", winmode=0x800)  # System32
+        status = api.GetExtendedTcpTable(ctypes.byref(table), ctypes.byref(length), 0, socket.AF_INET, 0, 0)
+        used = Table.rows.offset + ctypes.sizeof(Row) * table.count
+        if status or not used <= length.value <= ctypes.sizeof(table):
+            return False
+        return all(socket.ntohs(table.rows[i].local_port & 0xffff) != port for i in range(table.count))
+    except (AttributeError, ImportError, OSError):
+        return False
+
+
 def _there(port):
     """The address with this port when Station really is there, or None."""
+    if sys.platform == "win32" and _unused_port(port):
+        return None
     client, once = HTTPConnection("127.0.0.1", port, timeout=1.5), secrets.token_hex(16)
     try:
         client.request("GET", "/alive?n=" + once)  # another program can have that port by now: it gets no pass until it has shown that it is Station
