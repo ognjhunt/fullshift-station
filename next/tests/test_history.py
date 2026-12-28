@@ -81,6 +81,46 @@ class History(Bench):
             self.do("run.finish", run=name)
         self.assertEqual(files.read_json(record), saved)
 
+    def test_a_camera_named_side_2_does_not_replace_a_second_side_photo(self):
+        name = self.add(1, state="running", views={"side": 1, "side-2": 1})
+        originals = [JPEG + bytes([i]) for i in range(3)]
+        for camera, data in zip(("side", "side", "side-2"), originals):
+            self.do("run.photo", run=name, camera=camera, when="during", data=data)
+        shots = runs.read(self.station, name)["photos"]
+        self.assertEqual([s["camera"] for s in shots], ["side", "side", "side-2"])
+        self.assertEqual([(self.path(name).parent / s["file"]).read_bytes() for s in shots], originals)
+
+    def test_retry_does_not_overwrite_a_file_left_by_an_interrupted_save(self):
+        name = self.add(1, state="running", views={"above": 1})
+        path = self.path(name).parent
+        first = path / "after-above.jpg"
+        first.write_bytes(JPEG + b" previous")
+        self.do("run.photo", run=name, camera="above", when="after", data=JPEG)
+        shots = runs.read(self.station, name)["photos"]
+        self.assertEqual(first.read_bytes(), JPEG + b" previous")
+        self.assertEqual(len(shots), 1)
+        self.assertEqual((path / shots[0]["file"]).read_bytes(), JPEG)
+
+    def test_missing_earlier_photos_keep_their_names_and_new_photos_still_expire(self):
+        from station import retention
+        job = "FS-123456789ABC"
+        with self.station.edit() as facts:
+            facts.update(name=job, v2_retention=1)
+        name = self.add(1, state="running", views={"side": 1, "side-2": 1}, v2_job=job)
+        root = self.path(name).parent
+        for i, role in enumerate(("side", "side", "side-2")):
+            self.do("run.photo", run=name, camera=role, when="during", data=JPEG + role.encode())
+            if i == 0:
+                (root / "during-side.jpg").unlink()
+        self.assertFalse((root / "during-side.jpg").exists())
+        row = runs.edit(self.station, name, lambda data: data.update(v2_until=1))
+        self.assertEqual(len({s["file"] for s in row["photos"]}), 3)
+        self.assertEqual(len(list(root.glob("*.jpg"))), 2)
+        with patch.dict(os.environ, FULLSHIFT_MANAGED_JOB=job):
+            retention.expire(self.station)
+        self.assertTrue(runs.read(self.station, name)["v2_expired"])
+        self.assertFalse(list(root.glob("*.jpg")))
+
     def check_reopen(self):
         before, after = api.running.state(), server.App(self.station.home).state()
         for key in ("today", "recent", "fullshift", "step"):

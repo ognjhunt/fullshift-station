@@ -189,6 +189,28 @@ def start(station, body):
     return {"run": home.name}
 
 
+def _photo_path(folder, value, at, camera):
+    # An earlier picture may be missing on disk, or an interrupted save may
+    # have left a file without a record. Reserve both sets of names. A role
+    # like "side-2" can also collide with the second picture of "side".
+    used = {shot["file"] for group in (value["photos"], value.get("withheld", ())) for shot in group}
+    stem = f"{at}-{camera}"
+    number = 1
+    while True:
+        name = f"{stem}.jpg" if number == 1 else f"{stem}-{number}.jpg"
+        if name not in used:
+            target = folder / name
+            # The run folder was resolved under lock. A new picture must be
+            # its direct child, with no redirection through a link.
+            if target.parent != folder or target.resolve() != target:
+                raise Trouble("That file is not part of this run.")
+            try:
+                target.lstat()
+            except FileNotFoundError:
+                return target
+        number += 1
+
+
 @offer("run.photo")
 def photo(station, body):
     """One photo of a run: from before, during or after, and by which camera."""
@@ -202,10 +224,9 @@ def photo(station, body):
             raise Trouble("Say which camera took the photo, and whether it is from before, during or after.")
         if retention.due(value) or value["state"] != "running":
             raise Trouble("That run is over.")
-        same = sum(one["when"] == at and one["camera"] == camera for one in value["photos"])
-        file = f"{at}-{camera}{'-' + str(same + 1) if same else ''}.jpg"
-        write_bytes(inside(path, file), data)
-        value["photos"].append({"when": at, "camera": camera, "file": file, "at": body.get("at") if when(body.get("at")) else now(), "sha256": hashlib.sha256(data).hexdigest()})
+        target = _photo_path(path, value, at, camera)
+        write_bytes(target, data)
+        value["photos"].append({"when": at, "camera": camera, "file": target.name, "at": body.get("at") if when(body.get("at")) else now(), "sha256": hashlib.sha256(data).hexdigest()})
     return {}
 
 
