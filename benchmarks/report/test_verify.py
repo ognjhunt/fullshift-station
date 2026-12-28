@@ -12,6 +12,34 @@ def record(name, **data):
 
 
 class Targets(unittest.TestCase):
+    def test_half_hours_include_the_browser_but_never_the_local_receiver(self):
+        resources = dict(seconds=3605, totals={}, samples=[
+            dict(at_s=4, station=dict(handles=1000), browser=dict(handles=500)),
+            dict(at_s=5, station=dict(handles=4, private=120), browser=dict(handles=16, private=400),
+                 receiver=dict(handles=3000, private=2000)),
+            dict(at_s=90, station=dict(handles=5, private=140), browser=dict(handles=17)),
+            dict(at_s=1805, station=dict(handles=7, private=140), browser=dict(handles=21, private=430)),
+            dict(at_s=1810, station=dict(handles=9, private=140)),
+            dict(at_s=3605, station=dict(handles=2, private=110), browser=dict(handles=2, private=200)),
+        ])
+        first, last = evaluate(record("shift", resources=resources))["measurements"]["half_hours"]
+        self.assertEqual((first["start_s"], last["start_s"]), (5, 1805))
+        self.assertEqual((first["handles"]["median"], last["handles"]["median"]), (21, 28))
+        self.assertEqual((first["private_bytes"]["n"], first["private_bytes"]["median"]), (1, 520))
+        self.assertEqual((last["surveys"], last["handles"]["n"]), (2, 1))
+        self.assertEqual(last["threads"], {"n": 0})
+
+    def test_desktop_half_hours_report_mac_private_memory_separately(self):
+        resources = dict(seconds=1800, totals={}, samples=[
+            dict(at_s=1, station=dict(private=4, rss=100, threads=5)),
+        ], macos=dict(errors=1, samples=[
+            dict(at_s=1, app=dict(private_plus_swap=67)), dict(at_s=60, error="unavailable")]))
+        trial = record("tk-shift", **{"0": dict(launches=[dict(resources=resources)])})
+        window, = evaluate(trial)["measurements"]["half_hours"]
+        self.assertEqual((window["private_surveys"], window["private_bytes"]["n"]), (2, 1))
+        self.assertEqual(window["private_bytes"]["median"], 67)
+        self.assertEqual(window["threads"]["median"], 5)
+
     def test_launch_requires_independent_samples_and_includes_slow_restarts(self):
         result = evaluate(record("launch", screen_ms=[600]*9, reopen_ms=[2200]*10))
         self.assertEqual(result["checks"]["screen_ms.median"]["status"], "short sample")

@@ -8,6 +8,36 @@ from compare import describe
 MIB = 1 << 20
 
 
+def half_hours(data, managed):
+    """Show sustained growth or recovery in the raw process surveys, without assigning a pass."""
+    groups = ("station", "browser") if managed else ("station",)
+    rows = data.get("samples", [])
+    end = data.get("seconds") or 0
+    intervals = []
+    # Align with the last 30 minutes used by the steady-memory check.
+    for i in reversed(range(int(end // 1800))):
+        stop = end - 1800*i
+        start = stop - 1800
+        samples = [r for r in rows if start <= r.get("at_s", -1) < stop]
+
+        def total(name):
+            return describe(sum(r[k][name] for k in groups) for r in samples
+                            if all(name in r.get(k, {}) for k in groups))
+
+        window = dict(start_s=start, stop_s=stop, surveys=len(samples), threads=total("threads"),
+                      handles=total("handles"), processes=total("processes"))
+        if "macos" in data:
+            private = [r for r in data["macos"].get("samples", []) if start <= r.get("at_s", -1) < stop]
+            window["private_surveys"] = len(private)
+            window["private_bytes"] = describe(r["app"]["private_plus_swap"] for r in private
+                                               if "private_plus_swap" in r.get("app", {}))
+        else:
+            window["private_surveys"] = len(samples)
+            window["private_bytes"] = total("private")
+        intervals.append(window)
+    return intervals
+
+
 def evaluate(result):
     settings = result["settings"]
     kind = settings["workload"]
@@ -69,6 +99,7 @@ def evaluate(result):
         # Keep short-lived startup peaks visible. Physical footprint and RSS are never substitutes for private bytes.
         check("private_bytes.worst", mem.get("worst"), 1024*MIB, mem.get("n"), 1)
         if kind in ("shift", "tk-shift"):
+            measured["half_hours"] = half_hours(data, managed=kind == "shift")
             check("private_bytes.steady_delta", abs(mem["steady_delta"]) if "steady_delta" in mem else None, 50*MIB,
                   data.get("seconds"), 28800)
             for name in ("threads", "handles", "processes"):
