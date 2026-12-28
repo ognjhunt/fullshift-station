@@ -281,8 +281,7 @@ def iso(ms):
     return datetime.fromtimestamp(ms / 1000, timezone.utc).isoformat(timespec="milliseconds")
 
 
-def finish(station, run, key):
-    """Use the paired local times, never a browser-supplied robot time or verdict."""
+def _current(station):
     sample = state(station)
     if not sample:
         receipt = station.memory.get("timing_receipt")
@@ -290,6 +289,27 @@ def finish(station, run, key):
                 and station.memory.get("kit") == station.facts.get("equipment")
                 and time.time() * 1000 < receipt[1]["until"]):
             sample = receipt[1]
+    return sample
+
+
+def camera_window(station, started):
+    """A fresh explicit tray change still separates photos if the page missed a signal."""
+    sample = _current(station)
+    if not sample:
+        return None, None
+    previous = None
+    for edge in (*sample["spans"], sample):
+        ready = edge.get("ready")
+        if ready is not None:
+            if ready > started:
+                return previous, ready
+            previous = ready
+    return previous, None
+
+
+def finish(station, run, key):
+    """Use the paired local times, never a browser-supplied robot time or verdict."""
+    sample = _current(station)
     spans = sample["spans"] if sample else []
     for index, span in enumerate(spans):
         if span["id"] != key or "end" not in span:

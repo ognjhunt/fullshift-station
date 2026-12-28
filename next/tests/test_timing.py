@@ -154,6 +154,96 @@ class JobTiming(Bench):
                     self.assertFalse(list(here.glob("*.jpg")))
                     self.assertEqual(runs.read(self.station, name)["withheld"], blocked)
 
+    def test_camera_fallback_does_not_upload_the_next_tray_on_a_late_finish(self):
+        # While the page is stalled the program can finish and return to ready.
+        # The camera recording has no signal ID. It must stay camera-timed.
+        self.ready()
+        now = int(time.time() * 1000)
+        self.program.tick("running", "first", at=(now-2500)/1000, simulated=False)
+        self.program.tick("completed", "first", at=(now-1600)/1000, simulated=False)
+        self.program.tick("ready", None, at=(now-1000)/1000, simulated=False)
+        self.assertEqual(self.look("timing")["ready"], now-1000)
+        for phase in ("ready", "running", "disconnected"):
+            with self.subTest(phase=phase):
+                if phase == "running":
+                    self.sample("running", "second")
+                if phase == "disconnected":
+                    self.program.disconnect()
+                name = self.do("run.start", kind="work", tab="one", movement=now-2200)["run"]
+                for label, role, offset in (("before", "above", -2700), ("during", "above", -1900),
+                                            ("after", "above", -1001), ("during", "side", -1000),
+                                            ("after", "side", -900)):
+                    self.do("run.photo", run=name, when=label, camera=role, data=JPEG+(role+label).encode(),
+                            at=timing.iso(now+offset))
+                self.do("run.finish", run=name, ended=timing.iso(now-900), unseen=["above"])
+                saved = runs.read(self.station, name)
+                self.assertEqual(saved["timing"], {"source": "camera"})
+                self.assertEqual(saved["started"], timing.iso(now-2200))
+                self.assertEqual(saved["ended"], timing.iso(now-900))
+                self.assertCountEqual(saved["unseen"], ["above", "side"])
+                self.assertEqual([p["file"] for p in saved["photos"]], ["before-above.jpg", "during-above.jpg", "after-above.jpg"])
+                self.assertEqual([p["file"] for p in saved["withheld"]], ["during-side.jpg", "after-side.jpg"])
+                uploads, hashes = fullshift._photos(self.station, saved)
+                self.assertEqual(len(uploads), 3)
+                for photo in saved["withheld"]:
+                    self.assertNotIn(photo["sha256"], hashes)
+                    self.assertEqual((runs.folder(self.station, name) / photo["file"]).read_bytes(),
+                                     JPEG+("side"+photo["when"]).encode())
+
+    def test_new_camera_job_keeps_only_its_own_tray_when_a_signal_drops(self):
+        self.ready()
+        now = int(time.time()*1000)
+        self.program.tick("running", "first", at=(now-2500)/1000, simulated=False)
+        self.program.tick("completed", "first", at=(now-2000)/1000, simulated=False)
+        self.program.tick("ready", None, at=(now-1500)/1000, simulated=False)
+        self.look("timing")
+        self.program.disconnect()
+        for old_view in (False, True):
+            name = self.do("run.start", kind="work", tab="one", movement=now-1100)["run"]
+            for role in self.station.cameras():
+                for label, offset in (("before", -1500), ("during", -800), ("after", -50)):
+                    if old_view and label == "before" and role == "above":
+                        offset -= 1
+                    self.do("run.photo", run=name, when=label, camera=role, data=JPEG, at=timing.iso(now+offset))
+            self.do("run.finish", run=name, ended=timing.iso(now-200))
+            saved = runs.read(self.station, name)
+            self.assertEqual(saved["timing"], {"source": "camera"})
+            self.assertEqual(len(saved["photos"]), 5 if old_view else 6)
+            self.assertEqual(saved.get("unseen"), ["above"] if old_view else None)
+            self.assertEqual([p["file"] for p in saved.get("withheld", ())], ["before-above.jpg"] if old_view else [])
+
+    def test_camera_start_and_tray_change_in_the_same_second(self):
+        from datetime import datetime, timezone
+        self.ready()
+        base = int(time.time())*1000-1000
+        self.program.tick("running", "first", at=(base-1000)/1000, simulated=False)
+        self.program.tick("completed", "first", at=base/1000, simulated=False)
+        self.program.tick("ready", None, at=(base+100)/1000, simulated=False)
+        started = datetime.fromtimestamp((base+500)/1000, timezone.utc)
+        with patch.object(runs, "now", return_value=started.isoformat(timespec="seconds")), \
+                patch.object(runs, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = started
+            name = self.do("run.start", kind="work", tab="one")["run"]
+        for label, offset in (("before", 200), ("during", 600), ("after", 900)):
+            self.do("run.photo", run=name, when=label, camera="above", data=JPEG, at=timing.iso(base+offset))
+        self.do("run.finish", run=name, ended=timing.iso(base+800))
+        saved = runs.read(self.station, name)
+        self.assertEqual(len(saved["photos"]), 3)
+        self.assertNotIn("withheld", saved)
+
+    def test_expired_or_reassigned_tray_is_not_a_camera_boundary(self):
+        self.ready()
+        now = int(time.time()*1000)
+        self.program.tick("running", "first", at=(now-2500)/1000, simulated=False)
+        self.program.tick("completed", "first", at=(now-1500)/1000, simulated=False)
+        self.program.tick("ready", None, at=(now-1000)/1000, simulated=False)
+        self.look("timing")
+        self.program.disconnect()
+        with patch.object(time, "time", return_value=time.time()+timing.TTL+1):
+            self.assertEqual(timing.camera_window(self.station, now-2000), (None, None))
+        self.station.memory["cycle"] = self.station.memory.get("cycle", 0) + 1
+        self.assertEqual(timing.camera_window(self.station, now-2000), (None, None))
+
     def test_late_in_motion_image_is_never_evidence(self):
         self.ready()
         first = self.sample("running")["spans"][0]
