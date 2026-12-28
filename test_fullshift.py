@@ -792,6 +792,31 @@ class Station(unittest.TestCase):
         self.run_it("record", said=self.finding(attempt="run-1", ended="2026-12-10T09:00:00", because=["Tenth: one tower."], **first))
         self.run_it("record", said=self.finding(attempt="run-2", ended="2026-12-11T09:00:00", because=["Eleventh: one tower."]))
 
+    def test_report_does_not_scan_every_jobs_totals_for_each_earlier_day(self):
+        from common import reader
+
+        class Rows(list):
+            scans = 0
+
+            def __iter__(self):
+                self.scans += 1
+                return super().__iter__()
+
+        (self.home / "jobs" / "second.json").write_text(json.dumps(dict(JOB, id="second", title="Other job")), encoding="utf-8")
+        station = reader(self.home)
+        for day in range(1, 11):
+            station.record(self.finding(attempt=f"run-{day}", ended=f"2026-12-{day:02}T09:00:00"), show=False)
+        station.record(self.finding(job="second", attempt="another", ended="2026-12-04T10:00:00"), show=False)
+        rows = Rows(station.tally())
+        with mock.patch.dict(station.page.__globals__, tally=lambda **kwargs: rows):
+            station.page()
+        self.assertLessEqual(rows.scans, 6)  # one grouping pass, one table and three sums
+        self.assertEqual(self.page().count('href="days/2026-12-04.html"'), 2)
+        earlier = (self.home / "days" / "2026-12-04.html").read_text(encoding="utf-8")
+        self.assertIn("<td>Other job</td><td>1</td>", earlier)
+        self.assertIn("<td>Stack all cubes</td><td>1</td>", earlier)
+        self.assertIn("2 delivered", earlier)
+
     def test_the_front_page_keeps_the_newest_day_and_gives_each_earlier_day_its_own_page(self):
         self.two_days()
         front = self.page()

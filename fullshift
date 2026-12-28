@@ -1297,11 +1297,15 @@ def page(details=None):
     waiting = [one for day in earlier for one in by_day[day]
                if one["id"] in counted and state[one["id"]][0] not in ("delivered", "not delivered")]
     open_questions = [one for one in waiting if not one["nobody"]]
-    table = count_table(days, earlier)
+    # Index rows once, preserving the order of multiple jobs on the same day.
+    rows_by_day = {}
+    for row in days:
+        rows_by_day.setdefault(row["day"], []).append(row)
+    table = count_table(days, set(earlier))
     if len(waiting) > len(open_questions):                   # hundreds of cards with nothing to see would bury the questions
         table += (f'<p class="quiet">{len(waiting) - len(open_questions)} of the units that wait were never looked at, and no picture shows them. '
                   "Each is on the page of its day.</p>")
-    uncounted = [day for day in earlier if day not in {row["day"] for row in days}]       # rehearsals and tests only
+    uncounted = [day for day in earlier if day not in rows_by_day]       # rehearsals and tests only
     if uncounted:
         table += '<p class="quiet">Earlier days with nothing counted: ' + " \u00b7 ".join(
             f'<a href="days/{e(slug(day))}.html">{e(pretty(day))}</a>' for day in uncounted) + "</p>"
@@ -1314,7 +1318,7 @@ def page(details=None):
     shown = cards(latest) or '<p class="quiet">Nothing checked yet.</p>'
     put(HOME / "index.html", filled("", top, totals(days), table, shown, ask=not SHARED, grouped=len(latest) >= GROUP_AT))
     for day in earlier:
-        path, rows = HOME / "days" / f"{slug(day)}.html", [row for row in days if row["day"] == day]
+        path, rows = HOME / "days" / f"{slug(day)}.html", rows_by_day.get(day, [])
         # A day's page is only written when something on it is new. What it was made from stands in its last line.
         made_from = [SHAPE, rows, [(one["id"], one["mark"]) for one in by_day[day]], [state.get(one["id"]) for one in by_day[day]],
                      [one["decision"] for one in by_day[day] if one.get("decision")]]
