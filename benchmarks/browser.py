@@ -17,7 +17,7 @@ from playwright.sync_api import TimeoutError as BrowserTimeout, sync_playwright
 
 from bounded import http_failure
 from receiver import JOB, KIT, roles
-from run import HERE, MIB, ROOT, SEED, defer_interrupt, exited, room, stats
+from run import HERE, MIB, ROOT, SEED, defer_interrupt, exited, room, server_diagnostics, stats
 from telemetry import MacWebKit, Meter
 
 clock = time.monotonic
@@ -694,7 +694,9 @@ def reconcile(args, home, station, page, report, row, samples):
             record_failure(f"Attempt {n} failed checks for {', '.join(sorted(set(trouble)))}")
     if len(samples["save_at_ms"]) != args.attempts:
         record_failure("Wrong number of saved responses")
-    if (station.parent.parent / "app" / "station.log").exists():
+    diagnostics = server_diagnostics(station.parent.parent / "app" / "station.log")
+    if diagnostics:
+        row["server_diagnostics"] = diagnostics
         issues.append("Server wrote a diagnostic log")
     row["operator"] = page.evaluate("""async () => {
       const {page} = await import('/page.js');
