@@ -209,7 +209,11 @@ def parse():
     parser.add_argument("--package", type=Path, help="Launcher built from the measured source. See README for the test-only tk hook.")
     parser.add_argument("--timing", choices=("camera", "signal", "loss", "reconnect", "loss-reset"), default="camera")
     parser.add_argument("--b-frames", type=int, choices=(0, 1, 2, 3), default=0, help="Maximum B-frames between references in the RTSP fixture")
+    parser.add_argument("--renderer-slowdown", type=int, choices=(1, 2, 4, 6, 8), default=1,
+                        help="Synthetic slowdown of the disposable Chromium renderer during a short browser trial")
     args = parser.parse_args()
+    if args.renderer_slowdown != 1 and (args.workload != "browser" or not args.limit_inspector):
+        parser.error("--renderer-slowdown needs browser with --limit-inspector")
     if args.b_frames and args.workload != "rtsp":
         parser.error("--b-frames applies to rtsp only")
     if not (1 <= args.samples <= 10000 and 1 <= args.attempts <= 480 and args.period >= 1

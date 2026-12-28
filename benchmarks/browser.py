@@ -116,7 +116,7 @@ def open_page(browser, base, args, row, failures, start, ticket=None, metric="sc
         from bounded import Target, LIMITS
         page = Target(browser, base, failures)
         try:
-            page.open(ticket() if ticket else server.address(base), scripts(args))
+            page.open(ticket() if ticket else server.address(base), scripts(args), slowdown=args.renderer_slowdown)
             row["inspector"] = dict(LIMITS, foreground="Station", extra_blank_tab=True)
             row.setdefault(metric, []).append((clock()-start)*1000)
             return page

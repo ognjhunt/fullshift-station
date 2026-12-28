@@ -91,7 +91,7 @@ class Target:
             self.wait_for_timeout(25)
         raise TimeoutError("Station did not show the requested screen")
 
-    def open(self, url, fixture):
+    def open(self, url, fixture, *, slowdown=1):
         if not url.startswith(self.base+"/"):
             raise ValueError("Launch did not point to this station")
         self.send("Page.enable")
@@ -101,6 +101,8 @@ class Target:
         self.send("Network.setBypassServiceWorker", bypass=True)
         self.send("Fetch.enable", patterns=[dict(urlPattern="*", requestStage="Request")])
         self.send("Emulation.setDeviceMetricsOverride", width=1280, height=800, deviceScaleFactor=1, mobile=False)
+        if slowdown != 1:
+            self.send("Emulation.setCPUThrottlingRate", rate=slowdown)
         self.send("Page.addScriptToEvaluateOnNewDocument", source=fixture)
         if self.send("Page.navigate", url=url).get("errorText"):
             raise RuntimeError("Station could not open")
