@@ -41,10 +41,10 @@ export const saidOf = run => ({ waiting: "Waiting for Fullshift", refused: "Full
 
 /** One job opened up. What it was marked is said, not asked: the people who run the robot do not mark it. */
 export function openRun(run) {
-  const during = run.photos.filter(one => one.when === "during");
+  const formats = {}, during = run.photos.filter(one => one.when === "during");
   return ask({ title: saidOf(run), roomy: true, body: [
-    h("p.lead", {}, [run.because, `${clock(run.started)}.`].filter(Boolean).join(" ")), beside(run.photos),
-    during.length > 0 && h("div.film", {}, h("div.strip", {}, during.map(one => h("div", {}, h("img", { src: file(one.path), alt: `On the way, ${clock(one.at)}` })))))] });
+    h("p.lead", {}, [run.because, `${clock(run.started, formats)}.`].filter(Boolean).join(" ")), beside(run.photos),
+    during.length > 0 && h("div.film", {}, h("div.strip", {}, during.map(one => h("div", {}, h("img", { src: file(one.path), alt: `On the way, ${clock(one.at, formats)}` })))))] });
 }
 
 // A browser can fetch almost the entire strip even with loading="lazy".
@@ -70,7 +70,7 @@ function newStrip() {
 export function strip(list, el = newStrip()) {
   // Keep unchanged thumbnails in the document. Photos are private and are served with no-store.
   const saved = new Map(Array.from(el.children, button => [button.dataset.run, button]));
-  const focused = el.contains(document.activeElement);
+  const formats = {}, focused = el.contains(document.activeElement);
   list.forEach((run, index) => {
     const button = saved.get(run.run) || h("button", { type: "button", role: "listitem", data: { run: run.run } });
     saved.delete(run.run);
@@ -90,7 +90,7 @@ export function strip(list, el = newStrip()) {
     }
     if (button.dataset.answer !== run.answer || button.dataset.started !== run.started) {
       button.dataset.answer = run.answer; button.dataset.started = run.started;
-      button.setAttribute("aria-label", `${saidOf(run)}, ${clock(run.started)}`);
+      button.setAttribute("aria-label", `${saidOf(run)}, ${clock(run.started, formats)}`);
       button.lastChild.replaceChildren(markFor(run.answer));
     }
     button.onclick = () => openRun(run);        // A later correction can change only the explanation.

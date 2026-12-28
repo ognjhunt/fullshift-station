@@ -169,11 +169,18 @@ export function ask({ title, body = [], actions = [], roomy = false, close = "Cl
 }
 
 /** 2:14 PM today, Dec 20 at 2:14 PM before that. */
-export function clock(value) {
+export function clock(value, formats) {
   const at = value instanceof Date ? value : new Date(value);
   if (isNaN(at)) return "an unknown time";
-  const time = at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  return at.toDateString() === new Date().toDateString() ? time : at.toLocaleDateString("en-US", { month: "short", day: "numeric" }) + " at " + time;
+  // Each list shares its formatters only for the duration of one draw.
+  const local = (method, options) => {
+    if (!formats || !globalThis.Intl?.DateTimeFormat) return at[method]("en-US", options);
+    if (!formats[method]) formats[method] = new Intl.DateTimeFormat("en-US", options);
+    return formats[method].format(at);
+  };
+  const time = local("toLocaleTimeString", { hour: "numeric", minute: "2-digit" });
+  if (at.toDateString() === new Date().toDateString()) return time;
+  return local("toLocaleDateString", { month: "short", day: "numeric" }) + " at " + time;
 }
 
 export function lasting(seconds) {

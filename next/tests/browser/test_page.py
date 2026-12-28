@@ -303,6 +303,34 @@ class Shift(Browser):
         page.wait_for_timeout(2500)
         return page
 
+    def test_open_setup_history_follows_a_full_journal_without_losing_focus(self):
+        for n in range(45):
+            self.station.note(f"Fixture event {n}.")
+        page = self.open()
+        page.locator('nav a[href="#/setup"]').click()
+        details = page.locator(".screen.setup details").filter(has_text="What happened here")
+        title = details.locator("summary")
+        title.focus()
+        page.keyboard.press("Enter")
+        details.get_by_text("Fixture event 44.", exact=True).wait_for()
+        self.assertEqual(details.locator("li").count(), 25)
+        self.assertTrue(page.evaluate("""async () => {
+            const {clock} = await import('/ui.js'), formats = {};
+            return [new Date(), '2021-03-14T06:20:00Z', '2021-03-14T08:20:00Z', 'invalid']
+                .every(at => clock(at, formats) === clock(at));
+        }"""))
+        self.station.note("A new station event.")
+        page.evaluate("async () => (await import('/page.js')).refresh()")
+        details.get_by_text("A new station event.", exact=True).wait_for(timeout=10000)
+        self.assertEqual(details.locator("li").count(), 25)
+        self.assertTrue(title.evaluate("el => document.activeElement === el"))
+        page.keyboard.press("Enter")
+        self.assertFalse(details.evaluate("el => el.open"))
+        self.station.note("While the list was closed.")
+        page.evaluate("async () => (await import('/page.js')).refresh()")
+        title.click()
+        details.get_by_text("While the list was closed.", exact=True).wait_for(timeout=10000)
+
     def test_setup_warns_on_first_photo(self):
         """Show the office decision while the Shift page is already open, with no extra click."""
         from station import checkin
