@@ -1,4 +1,5 @@
 """Small safe file helpers. A power cut or a second program must never leave half a file behind."""
+import hashlib
 import json
 import os
 import re
@@ -9,6 +10,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import NamedTuple
 
 PICTURES = {".jpg": b"\xff\xd8\xff", ".jpeg": b"\xff\xd8\xff", ".png": b"\x89PNG\r\n\x1a\n", ".webp": b"RIFF"}
 
@@ -102,9 +104,22 @@ def load(text):
         raise ValueError("nested too deeply") from None
 
 
-def reliable_change(file_id, changed_ns):
-    """Creation time on Windows and coarse volume clocks can miss same-size edits."""
-    return os.name == "posix" and file_id and changed_ns % 1_000_000
+class Revision(NamedTuple):
+    stamp: tuple
+    digest: bytes
+    settled: bool
+
+
+def snapshot(path, stamp):
+    """Remember whether the clock had already moved on *before* reading these bytes."""
+    _, file_id, _, changed_ns, _ = stamp
+    # Even a nanosecond field can repeat within one kernel tick. Windows may
+    # report creation time, and some volumes have very coarse clocks.
+    settled = bool(os.name == "posix" and file_id and changed_ns % 1_000_000
+                   and changed_ns < time.time_ns() - 1_000_000_000)
+    with open(path, "rb", buffering=0) as file:
+        data = file.read()
+    return Revision(stamp, hashlib.sha256(data).digest(), settled), data
 
 
 def read_json(path, otherwise=None, *, require_read=False):

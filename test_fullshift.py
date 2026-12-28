@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from datetime import timedelta
 from pathlib import Path
@@ -966,6 +967,13 @@ class Counted(unittest.TestCase):
         self.assertEqual((self.came()["u3"][0], self.station().tally()[0]["attempts"]), ("not delivered", 2))
 
     def test_same_size_in_place_change_on_a_coarse_volume_invalidates_a_kept_day(self):
+        self.check_edited_day(0)
+
+    def test_an_edit_in_the_same_tick_invalidates_a_kept_day_and_its_details(self):
+        self.check_edited_day(1_800_000_000_002_123_456)
+
+    def check_edited_day(self, tick):
+        from collections import OrderedDict
         from types import SimpleNamespace
         path = self.old("u1", "not delivered") / "record.json"
         real, info = os.stat, path.stat()
@@ -973,12 +981,32 @@ class Counted(unittest.TestCase):
             if isinstance(item, int) or os.fspath(item) != str(path):
                 return real(item, *args, **kwargs)
             return SimpleNamespace(st_mode=info.st_mode, st_dev=info.st_dev, st_ino=info.st_ino,
-                                   st_size=info.st_size, st_mtime_ns=info.st_mtime_ns, st_ctime_ns=0)
+                                   st_size=info.st_size, st_mtime_ns=info.st_mtime_ns, st_ctime_ns=tick)
         with mock.patch.object(os, "stat", side_effect=coarse):
-            self.assertEqual(self.units(), {"u1": "not delivered"})
-            path.write_bytes(path.read_bytes().replace(b'"not delivered"', b'"cannot tell"  '))
-            self.assertEqual(self.units(), {"u1": "cannot tell"})
-            self.assertEqual(self.station().tally()[0]["waiting for a person"], 1)
+            station, details = self.station(), OrderedDict()
+            with mock.patch.object(time, "time_ns", return_value=tick + 100_000):
+                old, = station.answers(details=details).values()
+                self.assertEqual(old["verdict"], "not delivered")
+                path.write_bytes(path.read_bytes().replace(b'"not delivered"', b'"cannot tell"  '))
+            with mock.patch.object(time, "time_ns", return_value=tick + 10_000_000_000):
+                self.assertEqual(self.units(), {"u1": "cannot tell"})
+                self.assertEqual(station.whole(old, details)["verdict"], "cannot tell")
+                self.assertEqual(self.station().tally()[0]["waiting for a person"], 1)
+
+    def test_unchanged_recent_import_keeps_its_page_and_stops_reading_after_a_later_check(self):
+        path = self.old("u1") / "record.json"
+        station, info = self.station(), path.stat()
+        with mock.patch.object(time, "time_ns", return_value=info.st_ctime_ns + 1):
+            first = station.answers()[path.parent.name]
+        with mock.patch.object(time, "time_ns", return_value=info.st_ctime_ns + 2_000_000_000):
+            self.assertEqual(first["mark"], station.answers()[path.parent.name]["mark"])
+            if station.fine_clock(info):
+                ordinary = open
+                def observe(item, *args, **kwargs):
+                    self.assertNotEqual(str(item), str(path))
+                    return ordinary(item, *args, **kwargs)
+                with mock.patch("builtins.open", observe):
+                    self.assertEqual(station.answers()[path.parent.name]["mark"], first["mark"])
 
     def test_same_size_replacement_with_preserved_date_invalidates_a_kept_day(self):
         original = self.old("u1", "not delivered") / "record.json"

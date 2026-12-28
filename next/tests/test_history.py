@@ -147,6 +147,23 @@ class History(Bench):
                 decode.assert_not_called()
             self.assertEqual(api.running.mark(), unchanged)
 
+    def test_two_writes_in_one_fine_grained_clock_tick_cannot_reuse_a_number(self):
+        name = self.add(1, sent={"to": "here", "number": 3, "setup": 1})
+        path = self.path(name)
+        real, original = run_index.stamp, run_index.stamp(path)
+        tick = 1_800_000_000_002_123_456
+
+        def frozen(item):
+            return (*original[:2], tick, tick, original[-1]) if os.fspath(item) == str(path) else real(item)
+
+        with patch.object(run_index, "stamp", side_effect=frozen):
+            with patch.object(time, "time_ns", return_value=tick + 100_000):
+                self.assertEqual(fullshift._number(self.station, {"id": "here"}), 4)
+                path.write_bytes(path.read_bytes().replace(b'"number": 3', b'"number": 9'))
+            # Waiting before the next check cannot make the original snapshot safe.
+            with patch.object(time, "time_ns", return_value=tick + 10_000_000_000):
+                self.assertEqual(fullshift._number(self.station, {"id": "here"}), 10)
+
     def test_first_open_preserves_utf8_and_excludes_unreadable_values(self):
         newest = self.add(8, because="réglé")
         for i, name in enumerate(self.names):
@@ -199,6 +216,12 @@ class History(Bench):
             self.assertEqual(api.running.state()["fullshift"]["unsent"], 0)
 
     def test_a_coarse_archive_cannot_skip_a_changed_expiration(self):
+        self.check_archived_deadline(0)
+
+    def test_a_same_tick_archive_edit_is_checked_again_after_the_clock_moves_on(self):
+        self.check_archived_deadline(1_800_000_000_002_123_456)
+
+    def check_archived_deadline(self, tick):
         from station import archive
         from types import SimpleNamespace
         name = self.add(1, v2_until=900)
@@ -211,11 +234,13 @@ class History(Bench):
             if os.fspath(item) != str(path):
                 return real(item, *args, **kwargs)
             return SimpleNamespace(st_mode=original.st_mode, st_dev=original.st_dev, st_ino=original.st_ino,
-                                   st_size=original.st_size, st_mtime_ns=original.st_mtime_ns, st_ctime_ns=0)
+                                   st_size=original.st_size, st_mtime_ns=original.st_mtime_ns, st_ctime_ns=tick)
         with patch.object(archive.os, "lstat", side_effect=coarse):
-            self.assertEqual(archive.catalog(self.station)[name].expires, 900)
-            path.write_bytes(path.read_bytes().replace(b"900", b"800"))
-            self.assertEqual(archive.catalog(self.station)[name].expires, 800)
+            with patch.object(time, "time_ns", return_value=tick + 100_000):
+                self.assertEqual(archive.catalog(self.station)[name].expires, 900)
+                path.write_bytes(path.read_bytes().replace(b"900", b"800"))
+            with patch.object(time, "time_ns", return_value=tick + 10_000_000_000):
+                self.assertEqual(archive.catalog(self.station)[name].expires, 800)
 
     def test_external_replacement_same_mtime_changes_explanation_and_wakes_waiters(self):
         latest = self.add(2)

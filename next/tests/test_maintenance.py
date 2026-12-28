@@ -319,7 +319,7 @@ class Maintenance(Bench):
         path = self.archive_one()
         with patch.dict(os.environ, FULLSHIFT_MANAGED_JOB=self.job_id):
             retention.expire(self.station)
-            with patch.object(archive, "read_json", side_effect=AssertionError("reread unchanged record")):
+            with patch.object(archive, "load", side_effect=AssertionError("reparsed unchanged record")):
                 retention.expire(self.station)
             one = files.read_json(path)
             files.write_json(path, {**one, "v2_until": 1})

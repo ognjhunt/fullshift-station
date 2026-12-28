@@ -5,11 +5,11 @@ import stat
 import threading
 from typing import NamedTuple, Optional
 
-from .files import read_json, reliable_change
+from .files import Revision, load, snapshot
 
 
 class Record(NamedTuple):
-    signature: tuple
+    signature: Revision
     job: Optional[str]
     expires: Optional[int]
     to: Optional[str]
@@ -41,13 +41,21 @@ def catalog(station):
                 if not stat.S_ISREG(info.st_mode):
                     continue
                 mark = info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size
-                if name in old and old[name].signature == mark and reliable_change(info.st_ino, info.st_ctime_ns):
-                    current[name] = old[name]
+                previous = old.get(name)
+                if previous and previous.signature.stamp == mark and previous.signature.settled:
+                    current[name] = previous
                     continue
-                one = read_json(path, require_read=True)
+                signature, data = snapshot(path, mark)
+                if previous and previous.signature.stamp == mark and previous.signature.digest == signature.digest:
+                    current[name] = previous._replace(signature=signature)
+                    continue
+                try:
+                    one = load(data.decode("utf-8-sig"))
+                except ValueError:
+                    continue
                 if isinstance(one, dict):
                     sent = one.get("sent") if isinstance(one.get("sent"), dict) else {}
                     until = one.get("v2_until") if not one.get("v2_expired") else None
-                    current[name] = Record(mark, one.get("v2_job"), until, sent.get("to"), sent.get("number"))
+                    current[name] = Record(signature, one.get("v2_job"), until, sent.get("to"), sent.get("number"))
         station.memory["archives"] = current
         return current

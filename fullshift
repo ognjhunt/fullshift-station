@@ -494,14 +494,12 @@ def brief(saved):
 
 
 # A kept day of another shape is made again. Give it another number when something in it, or on a day's page, comes to mean something else.
-SHAPE = [2, *brief({})]
+SHAPE = [3, *brief({})]
 RECENT_DETAILS = 512
 
 
-def same_record(before, after):
-    """Only an unchanged small record within this command. Coarse times require a new read."""
-    return (before.st_dev == after.st_dev and before.st_ino == after.st_ino and before.st_size == after.st_size
-            and before.st_mtime_ns == after.st_mtime_ns and before.st_ctime_ns == after.st_ctime_ns)
+def fine_clock(stat):
+    return os.name == "posix" and stat.st_ino and stat.st_ctime_ns % 1_000_000
 
 
 def keep_day(path, found):
@@ -528,12 +526,12 @@ def record_names():
         return []
 
 
-def record_mark(path, stat):
-    # A timestamp can be coarse, and ctime can be creation time.
-    # Verify actual contents on those volumes, including on a dashboard recheck.
+def record_mark(path, stat, *, recent=False, previous=None):
+    # Even a precise ctime can repeat within a single kernel tick. A snapshot
+    # made then needs another byte check, however late that check happens.
     mark = f"{stat.st_dev:x}-{stat.st_ino:x}-{stat.st_ctime_ns:x}-{stat.st_mtime_ns:x}-{stat.st_size:x}"
     raw = None
-    if not (os.name == "posix" and stat.st_ino and stat.st_ctime_ns % 1_000_000):
+    if recent or not fine_clock(stat) or (previous and previous != mark and previous.startswith(mark + "-")):
         with open(path, "rb", buffering=0) as source:
             raw = source.read()
         mark += "-" + hashlib.sha256(raw).hexdigest()
@@ -565,7 +563,7 @@ def answers(since="", details=None, *, briefs=None, versions=None):
     """
     days, out, today = {}, {}, f"{now():%Y%m%d}"
     recent = {}
-    settled = time.time_ns() - 1_000_000_000 if briefs is not None or versions is not None else 0
+    settled = time.time_ns() - 1_000_000_000
     for name in sorted(record_names()):
         if name[:8] >= since and not name.startswith("station-"):
             days.setdefault(name[:8], []).append(name)
@@ -589,8 +587,13 @@ def answers(since="", details=None, *, briefs=None, versions=None):
                     continue
                 # Copy/replace can preserve both byte count and modified time. Older
                 # briefs lack file identity and must be rebuilt before counting.
-                mark, raw = record_mark(source, stat)
-                reliable = raw is None
+                prior = details.get(name) if details else None
+                one = kept.get(name)
+                previous = one.get("checked", one["mark"]) if one else (prior[0] if prior else None)
+                recent_write = stat.st_ctime_ns >= settled
+                reliable = fine_clock(stat)
+                mark, raw = record_mark(source, stat, recent=recent_write and (over or details is not None),
+                                        previous=previous)
                 if versions is not None:
                     # Never extend a just-written timestamp to the next refresh.
                     versions[name] = mark if not reliable or stat.st_ctime_ns < settled else None
@@ -598,14 +601,18 @@ def answers(since="", details=None, *, briefs=None, versions=None):
                 # Recheck every file, including its bytes on coarse volumes.
                 reuse = (briefs is not None and not over and not SHARED and i >= retain_from
                          and stat.st_size <= 8192 and (not reliable or stat.st_ctime_ns < settled))
-                one = briefs.get(name) if reuse else kept.get(name)
-                if not one or one["mark"] != mark:
+                if reuse:
+                    one = briefs.get(name)
+                if one and one["mark"] == mark and reliable and raw is not None and not recent_write:
+                    # Verified after the tick. Keep the page marker unchanged
+                    # and use the file metadata alone on subsequent checks.
+                    one = dict(one, checked=mark.rsplit("-", 1)[0])
+                elif not one or mark not in (one["mark"], one.get("checked")):
                     # A record command already checked recent answers for duplicate photos.
-                    prior = details.get(name) if details else None
-                    one = prior[1] if prior and reliable and same_record(prior[0], stat) else read(RECORDS / name / "record.json", raw)
+                    one = prior[1] if prior and prior[0] == mark else read(RECORDS / name / "record.json", raw)
                     # Keep this invocation's recent small records, never the pictures.
                     if details is not None and i >= retain_from and one and stat.st_size <= 32768 and reliable:
-                        details[name] = (stat, one)
+                        details[name] = (mark, one)
                         if len(details) > RECENT_DETAILS:
                             details.popitem(last=False)
                     one = one and dict(brief(one), mark=mark)
@@ -634,13 +641,14 @@ def answers(since="", details=None, *, briefs=None, versions=None):
 def whole(one, details=None):
     """An answer with its words and its pictures, and the person's word that stands for it."""
     path = RECORDS / one["id"] / "record.json"
+    raw = None
     if details and one["id"] in details:
         before, full = details[one["id"]]
         with contextlib.suppress(OSError):
-            after = path.stat()
-            if same_record(before, after):
+            mark, raw = record_mark(path, path.stat(), previous=before)
+            if mark == before:
                 return {**full, "decision": one.get("decision")}
-    return {**(read(path) or one), "decision": one.get("decision")}
+    return {**(read(path, raw) or one), "decision": one.get("decision")}
 
 
 def everything(since="", details=None, *, with_days=True, briefs=None, versions=None):

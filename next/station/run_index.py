@@ -4,14 +4,13 @@ Station writers name a changed run. A .changed notice from another writer
 invalidates the file signatures. Directory metadata detects added and removed
 folders. A rolling check catches writes inside old folders without a notice.
 """
-import hashlib
 import os
 import threading
 import time
 from bisect import bisect_left, bisect_right, insort
 from collections import Counter, defaultdict
 
-from .files import load, reliable_change
+from .files import load, snapshot
 
 
 def stamp(path):
@@ -122,20 +121,19 @@ class Index:
         known = self.entries.get(name)
         if not known and mark is None:
             return
-        if known and known[0][0] == mark and known[1] is not None and name not in self.written and not rebuild:
+        if known and known[0].stamp == mark and known[1] is not None and name not in self.written and not rebuild:
             # Do not turn an unchanged page poll into a full scan. Recheck ambiguous
             # files on the rolling sweep, before a reservation and on every setup use.
-            if (not verify and known[1][2]["kind"] == "work") or reliable_change(mark[1], mark[3]):
+            if (not verify and known[1][2]["kind"] == "work") or known[0].settled:
                 return
         row = None
         if mark is not None:
             # Preserve the distinction between JSON numbers and booleans, and
             # between ints and floats (only an int can be an expiry). Checking
             # the bytes also avoids revalidating every file on coarse volumes.
-            with open(path, "rb", buffering=0) as file:
-                data = file.read()
-            signature = mark, hashlib.sha256(data).digest()
-            if known and known[0] == signature:
+            signature, data = snapshot(path, mark)
+            if known and known[0].stamp == mark and known[0].digest == signature.digest:
+                self.entries[name] = signature, known[1]
                 return
             try:
                 value = load(data.removeprefix(b"\xef\xbb\xbf").decode("utf-8"))
