@@ -2,6 +2,7 @@
 import { eyes } from "./eyes.js";
 
 const W = 96, H = 54;                              // small grey looks, four a second
+const QUIET = 900;                                // ordinary wait before a settled photo, in ms
 const ASLEEP = 10000;                              // so many ms without a look: the computer slept, and what the last look showed is old
 
 /** How much of the picture changed between two looks, leaving out light that changed everywhere at once. */
@@ -14,7 +15,7 @@ export function moved(a, b, noise = 9) {
 }
 
 /** One picture from every camera. A camera that gives none is left out, and so are all of them when the computer slept meanwhile. */
-export function take(pixels = true) { return fresh({ quality: 0.86, pixels }); }
+export function take(pixels = true, onFrame) { return fresh({ quality: 0.86, pixels, onFrame }); }
 
 /** A view check only. These pictures never enter a recording. */
 export function inspectViews() { return fresh({ inspectOnly: true }); }
@@ -40,17 +41,47 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
   let pauses = [], during = [], duringAt = 0, noise = {}, over = false, looked = Date.now(), tick = performance.now(), calm = {}, stops = [];
   let sinceOpen = looked, signal = null, lastPictures = null, movedDuring = false, previous = [], generation = 0;
   let pending = null, missing = null, tray = 0, resetAt = 0, retryReady = false, early = null;
-  let trayMotion = null;
-  const used = new Set();
+  let trayMotion = null, finished = null, finalLook = null;
+  const used = new Set(), validity = new WeakMap(), arriving = new Set();
+  const changed = (role, a, b) => moved(a, b, 11) - Math.min(noise[role] * 1.6, 0.012) > start;
   const clock = new Worker("/clock.js"), since = t => (performance.now() - t) / 1000;
+
+  // Sample the exact video frame being saved, using the same small grey
+  // image as the observer. Never let the extra look advance its clock.
+  function remember(frames) {
+    const mine = generation;
+    return role => {
+      if (!over && mine === generation && last[role]) frames[role] = eyes.grey(role, W, H);
+    };
+  }
+  function finalPicture() {
+    finalLook = {};
+    return take(true, remember(finalLook));
+  }
 
   /** The newest pictures from while nothing moves. They are ready when something begins to. */
   async function keepBefore(when = "quiet") {
     if (taking === generation) return;
     const mine = taking = generation, asked = performance.now();
     try {
-      const list = await take(needsPixels());
+      // Ready can arrive late, after an ordinary photo was already taken.
+      const readyShot = when === "ready" || when === "retry";
+      const frames = readyShot || (finished && !resetAt && timing()?.until > looked) ? {} : null;
+      const list = await take(needsPixels(), frames && remember(frames));
       if (over || mine !== generation || phase !== "waiting") return;
+      if (frames) {
+        const fixed = roles(), seen = fixed.filter(role => arriving.has(role) || changed(role, last[role], frames[role]));
+        // Both views may still show the finished job when ready arrives.
+        // Hold a quick start unless every view has caught up. A view that
+        // genuinely stays the same can use a later, settled picture.
+        const partial = seen.length > 0 && seen.length < fixed.length;
+        const uncertain = partial || (!!finished && fixed.some(role => !changed(role, finished[role], frames[role])));
+        if (readyShot && (partial || (uncertain && list.some(p => p.at[0] - resetAt <= QUIET)))) {
+          retryReady = true;
+          return;
+        }
+        validity.set(list, { frames, uncertain });
+      }
       if (when === "quiet" ? since(quietSince) > 0.7 : quietSince <= asked) {
         previous = before; before = list; beforeAt = asked; calm = { ...last };
       } else if (when === "ready" && list.length) retryReady = true;
@@ -71,10 +102,13 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
     // might still have been changing when the first photos came back.
     // Earlier queued starts and a possible camera-only job keep their
     // own preceding pictures.
-    const changed = ready && trayMotion?.ready === ready && started >= trayMotion.at;
-    const boundary = Math.max(tray, ready || 0, changed ? trayMotion.at : 0);
-    return [before, previous].find(group => group.length && group.every(p =>
-      p.at[0] >= boundary && p.at[1] <= started && started - p.at[1] <= ASLEEP)) || [];
+    const boundary = Math.max(tray, ready || 0);
+    return [before, previous].find(group => {
+      const info = ready && validity.get(group);
+      if (!group.length || info?.until <= started) return false;
+      return group.every(p => p.at[0] >= boundary && (!info?.uncertain || p.at[0] - ready > QUIET) &&
+        p.at[1] <= started && started - p.at[1] <= ASLEEP);
+    }) || [];
   }
 
   function begin(t, edge, buffered, now) {
@@ -136,7 +170,7 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
         }).catch(() => {});   // the ordinary samples still run
       }
     }
-    if (signal?.closing && !lastPictures) lastPictures = take().catch(() => []);
+    if (signal?.closing && !lastPictures) lastPictures = finalPicture().catch(() => []);
     if (signal?.end !== undefined) {
       phase = "still"; onstill();
       return true;
@@ -166,8 +200,9 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
     if (slept) { sinceOpen = looked; const lost = phase !== "waiting"; last = {}; again(); if (lost) onlost(); }
     const sample = timing(), live = sample && sample.until > looked;
     confirmTray(sample, looked);
+    const fixed = roles();
     let blind = true; level = 0;
-    for (const role of roles()) {
+    for (const role of fixed) {
       const grey = eyes.grey(role, W, H); if (!grey) { delete last[role]; continue; }
       blind = false;
       if (last[role]) {
@@ -175,7 +210,9 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
         // What this camera shows when nothing happens: grain and flicker. It is learned slowly while waiting and never while working.
         noise[role] = noise[role] === undefined ? change : change < noise[role] ? noise[role] * 0.8 + change * 0.2 : noise[role] * 0.985 + Math.min(change, 0.01) * 0.015;
         const all = phase === "waiting" && !live && !pending && calm[role] ? Math.max(change, moved(calm[role], grey, 11)) : change;          // also what came between two looks, or too slowly for one
-        level = Math.max(level, all - Math.min(noise[role] * 1.6, 0.012));
+        const motion = all - Math.min(noise[role] * 1.6, 0.012);
+        if (phase === "waiting" && live && motion > start) arriving.add(role);
+        level = Math.max(level, motion);
       }
       last[role] = grey;
     }
@@ -185,6 +222,21 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
     if (closing || blind) { quietSince = t; return ontick({ phase, blind, before, seconds: began ? since(began) : 0 }); }           // no picture is not a still picture
     hot = moving ? Math.min(hot + 1, 4) : Math.max(hot - 1, 0);
     if (phase === "waiting") {
+      // A tray can change between two ticks on one camera and take another
+      // few frames to reach the other. Allow an unchanged view once the
+      // whole scene has been still for the normal quiet period.
+      if (arriving.size && (fixed.every(role => arriving.has(role)) || (!moving && t - quietSince > QUIET))) arriving.clear();
+      if (moving) {
+        // Keep the first change after each set. A later look can be after
+        // a queued start, even though the first change preceded it.
+        for (const group of [before, previous]) {
+          if (!group.length) continue;
+          const info = validity.get(group);
+          if (!info?.until && (!info || fixed.some(role => !info.frames[role] || changed(role, info.frames[role], last[role])))) {
+            validity.set(group, { ...info, until: looked });
+          }
+        }
+      }
       // Keep one possible start in memory while waiting for a heartbeat.
       // A fresh idle report rules out a job (e.g. the tray was replaced).
       // On silence keep the original views, even for a short job that has
@@ -213,7 +265,7 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
         // this same tray. A pending camera job has its own before set.
         retryReady = false;
         keepBefore("retry");
-      } else if (!moving && t - quietSince > 900 && t - beforeAt > 2500) keepBefore();
+      } else if (!moving && t - quietSince > QUIET && t - beforeAt > 2500) keepBefore();
       if (moving) quietSince = t;
     } else if (moving) {
       movedDuring = true;
@@ -241,7 +293,10 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
     // A delayed status update for a job already closed by the cameras must
     // never create a second run. A new start at the exact last end is valid.
     if (phase === "still") sinceOpen = Math.max(sinceOpen, signal?.end ?? Date.now() - (performance.now() - quietSince));
+    finished = signal?.end && pictures.length ? finalLook : null;
+    finalLook = null;
     generation++; pending = null; missing = null; signal = null; lastPictures = null; previous = []; phase = "waiting"; hot = 0; quietSince = performance.now();
+    arriving.clear();
     tray = resetAt = 0; trayMotion = null; retryReady = false; early = null;
     // The last view is still a motion reference. It must never become another job's evidence.
     before = []; beforeAt = -1e9; calm = pictures.length ? { ...last } : {}; during = []; began = 0;
@@ -261,7 +316,7 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
       }
     },
     async after() {
-      const edge = signal, photos = await (lastPictures || take());
+      const edge = signal, photos = await (lastPictures || (edge ? finalPicture() : take()));
       if (!edge) return photos;
       // An end frame can arrive after a tray reset even before the next
       // start. Do not let it enter this recording or the drift reference.

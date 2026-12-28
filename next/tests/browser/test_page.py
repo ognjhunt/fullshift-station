@@ -899,8 +899,9 @@ class Shift(Browser):
             }));
             async function run(start, stagger) {
               now = 0;
-              const ready = 100200, starts = [], available = [], resets = [];
-              let sample = { until: 112200, seen: ready, spans: [], stream: "one" };
+              const batched = stagger === "batched", ready = batched ? 100970 : 100200;
+              const starts = [], available = [], resets = [];
+              let sample = { until: 112200, spans: [], stream: "one" };
               const observer = watch({ roles: eyes.roles, timing: () => sample,
                 onreset: () => resets.push(now),
                 ontick: ({before}) => available.push(before.length),
@@ -910,20 +911,32 @@ class Shift(Browser):
                 await new Promise(resolve => setTimeout(resolve));
               };
               await tick(0, 0);
-              sample.ready = ready;
-              now = 215; observer.receive();
-              await tick(250, 255, stagger === true ? 0 : 255);
-              await tick(500, 255);
-              await tick(750, stagger === "late" ? 0 : 255);
-              await tick(1000, stagger === "late" ? 0 : 255);
+              if (batched) {
+                // The status with ready and start arrives together. The
+                // previous status has no ready timestamp or idle heartbeat.
+                await tick(1000, 0);
+                await tick(1250, 255, 0);
+                await tick(1500, 0, 255);
+              } else {
+                sample.ready = sample.seen = ready;
+                now = 215; observer.receive();
+                const slow = stagger === "slow", twice = stagger === "twice";
+                await tick(250, twice ? 0 : 255, stagger === true || slow || twice ? 0 : 255);
+                await tick(500, 255, slow ? 0 : 255);
+                const final = stagger === "late" || twice ? 0 : 255;
+                await tick(750, final);
+                await tick(1000, final);
+              }
               sample = start ? { until: 113000, spans: [{ id: "next", ready, start }] } : null;
-              now = 1100; observer.receive();
+              now = batched ? 1600 : 1100; observer.receive();
               if (!start) await tick(1250, 255);
               observer.stop();
               return { starts, available, resets };
             }
             return [await run(100980, true), await run(100600, true), await run(100440, false),
-                    await run(100980, false), await run(null, true), await run(100690, "late")];
+                    await run(100980, false), await run(null, true), await run(100690, "late"),
+                    await run(100440, true), await run(100690, "slow"), await run(100690, "twice"),
+                    await run(101300, "batched")];
           } finally {
             window.Worker = Worker; Date.now = date; delete performance.now;
             Object.assign(eyes, { roles, grey, still, stills });
@@ -937,6 +950,68 @@ class Shift(Browser):
         self.assertEqual(result[3]["starts"], [[[100250, 255]] * 2])
         self.assertEqual(result[4]["starts"], [[]])  # no new photo can backfill a silent job
         self.assertEqual(result[5]["starts"], [[[100250, 255]] * 2])  # queued start before later motion
+        self.assertEqual(result[6]["starts"], [[]])  # only one camera had caught up
+        self.assertEqual(result[7]["starts"], [[]])  # a quiet look between the two changes
+        self.assertEqual(result[8]["starts"], [[]])  # first change before start, second after it
+        self.assertEqual(result[9]["starts"], [[]])  # ready and start delivered together
+
+    def test_a_ready_signal_can_reach_the_observer_before_either_new_picture(self):
+        # The 250 ms detector and the two cameras do not share a clock.
+        # A tray can finish arriving between a motion sample and the still.
+        result = self.open(new=True, allowed=False).evaluate("""async () => {
+          const { watch } = await import("/watch.js"), { eyes } = await import("/eyes.js");
+          const Worker = window.Worker, date = Date.now, { roles, grey, still, stills } = eyes;
+          let clock, now, frame;
+          try {
+            window.Worker = class { constructor() { clock = this; } terminate() {} };
+            Object.defineProperty(performance, "now", { value: () => now, configurable: true });
+            Date.now = () => 100000 + now;
+            eyes.roles = () => ["above", "side"];
+            eyes.grey = role => [frame[role], 0, 0, 0];
+            eyes.still = async () => ({ ok: false });
+            async function run(mode) {
+              now = 0;
+              const starts = [], first = {id: "one", start: 100300, end: 100500}, ready = 100800;
+              let sample = {stream: "s", spans: [], until: 112000};
+              eyes.stills = async (keys, options) => keys.map(camera => {
+                if (mode === "caught" && now === 810 && camera === "side") frame.side = 255;
+                options.onFrame?.(camera);
+                return {ok: true, camera, tag: frame[camera], at: [Date.now(), Date.now()+25]};
+              });
+              const watcher = watch({roles: eyes.roles, timing: () => sample,
+                onstart: before => starts.push(before.map(v => [v.at[0], v.tag])),
+                onstill: async () => watcher.again(await watcher.after())});
+              async function tick(t, above = 0, side = above) {
+                now = t; frame = {above, side}; clock.onmessage();
+                await new Promise(done => setTimeout(done));
+              }
+              await tick(0); await tick(250);
+              sample.spans = [first];
+              await tick(500); await tick(750);
+              sample.ready = sample.seen = ready;
+              await tick(810, mode === "caught" ? 255 : 0, 0);
+              let start = 100950;
+              if (mode === "caught") {
+                await tick(1060, 255); await tick(1310, 0);
+                start = 101100;
+              } else if (mode === "same") {
+                for (const t of [1060, 1310, 1560, 1810, 2060]) await tick(t);
+                start = 102200;
+              }
+              sample = {stream: "s", spans: [first, {id: "two", ready, start}], until: 113000};
+              now = Math.max(now, start - 100000) + 10;
+              watcher.receive(); watcher.stop();
+              return starts;
+            }
+            return [await run("old"), await run("caught"), await run("same")];
+          } finally {
+            window.Worker = Worker; Date.now = date; delete performance.now;
+            Object.assign(eyes, { roles, grey, still, stills });
+          }
+        }""")
+        self.assertEqual(result[0], [[], []])
+        self.assertEqual(result[1], [[], [[100810, 255]] * 2])
+        self.assertEqual(result[2], [[], [[101810, 0]] * 2])
 
     def test_a_confirmed_tray_change_is_not_work_after_disconnect(self):
         # The ready photo can finish while one camera still sees the old

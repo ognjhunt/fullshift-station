@@ -425,7 +425,7 @@ export const eyes = {
   },
 
   /** One picture with its capture interval, or {ok: false, say}. Only a view check can request just the canvas. */
-  async still(key, { settle = 200, limit = document.hidden ? 12000 : 5000, quality = 0.9, wide = Infinity, pixels = true, inspectOnly = false } = {}) {
+  async still(key, { settle = 200, limit = document.hidden ? 12000 : 5000, quality = 0.9, wide = Infinity, pixels = true, inspectOnly = false, onFrame } = {}) {
     const cam = cams.get(key); if (!cam) return { ok: false, camera: key, say: "This camera is not on." };
     if (cam.track.readyState !== "live") { set(cam, "lost"); return { ok: false, camera: key, say: "This camera was unplugged." }; }
     const asked = now();
@@ -441,6 +441,7 @@ export const eyes = {
       const g = canvas.getContext("2d");
       g.clearRect(0, 0, w, h);
       g.drawImage(v, 0, 0, w, h);
+      onFrame?.(key);
     });
     if (!frame) return { ok: false, camera: key, say: "This camera has stopped sending pictures. Unplug it and plug it in again." };
     if (inspectOnly && pixels) return { ok: true, camera: key, canvas, at: [epoch(frame.lo), epoch(frame.hi)] };
