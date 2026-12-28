@@ -3,11 +3,11 @@ import json
 import os
 import time
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from .bench import Bench, JPEG, api
 from .test_workcell import JOB, PLAN, packet, xarm
-from station import fullshift, hardware, runs, timing, workcell
+from station import fullshift, hardware, runs, server, timing, workcell
 from station.files import Trouble, read_json, write_json
 
 
@@ -373,6 +373,77 @@ class JobTiming(Bench):
         self.assertEqual(calls.call_count, 2)
         self.assertEqual(waits, [.1, .1])
         self.assertEqual(app.state(changed)["timing"]["spans"], self.look("timing")["spans"])
+
+    def test_directory_wakeups_are_bounded_and_never_a_signal(self):
+        app = api.running
+        self.station.memory["shift_end"] = time.time()+60
+        self.do("watch.look", tab="one")
+        turn = app.turn
+        events = Mock()
+        events.control.return_value = [SimpleNamespace(flags=0)]
+        ops = SimpleNamespace(kqueue=lambda: events, kevent=Mock(), KQ_FILTER_VNODE=1, KQ_EV_ADD=2,
+                              KQ_EV_CLEAR=4, KQ_NOTE_WRITE=8, KQ_EV_EOF=16, KQ_EV_ERROR=32)
+        files = SimpleNamespace(open=Mock(return_value=17), close=Mock(), O_DIRECTORY=2, O_RDONLY=1)
+        with patch.object(server, "os", files), patch.object(server, "select", ops), \
+                patch.object(app.done, "wait", return_value=False) as wait, \
+                patch.object(app.changed, "notify_all") as notice:
+            server._watch_pause(app, 5)
+            wait.assert_called_once()
+            self.assertGreater(wait.call_args[0][0], 0)
+            self.assertEqual(notice.call_count, 250)
+            events.close.assert_called_once()
+            files.close.assert_called_once_with(17)
+        self.assertEqual(app.turn, turn)
+        self.assertIsNone(self.look("timing"))
+
+    def test_no_listener_when_idle_or_when_notifications_fail(self):
+        app = api.running
+        self.station.memory["shift_end"] = time.time()+60
+        queue = Mock()
+        queue.control.side_effect = OSError("unavailable")
+        ops = SimpleNamespace(kqueue=Mock(return_value=queue), kevent=Mock(), KQ_FILTER_VNODE=1,
+                              KQ_EV_ADD=2, KQ_EV_CLEAR=4, KQ_NOTE_WRITE=8)
+        files = SimpleNamespace(open=Mock(return_value=17), close=Mock(), O_DIRECTORY=2, O_RDONLY=1)
+        with patch.object(server, "os", files), patch.object(server, "select", ops), \
+                patch.object(app.done, "wait", return_value=False) as wait:
+            server._watch_pause(app, 5)
+            ops.kqueue.assert_not_called()
+            self.do("watch.look", tab="one")
+            app.pages.clear()
+            server._watch_pause(app, 5)
+            ops.kqueue.assert_not_called()
+            app.pages["one"] = time.monotonic()
+            server._watch_pause(app, 5)
+            queue.control.assert_called_once()
+            queue.close.assert_called_once()
+            files.close.assert_called_once_with(17)
+            self.assertEqual(wait.call_count, 3)
+            self.assertTrue(all(0 < call[0][0] <= 5 for call in wait.call_args_list))
+
+    def test_a_folder_notice_can_prompt_an_earlier_check_of_the_real_program_file(self):
+        if not hasattr(server.select, "kqueue") or not hasattr(os, "O_DIRECTORY"):
+            self.skipTest("no directory notifications")
+        app = api.running
+        self.station.memory["shift_end"] = time.time()+60
+        self.do("watch.look", tab="one")
+        before = app.mark()
+        queue = server.select.kqueue()
+        self.addCleanup(queue.close)
+
+        def register_or_listen(changes, count, timeout):
+            result = queue.control(changes, count, timeout)
+            if changes:
+                self.program.tick("running", "one", at=time.time(), simulated=False)
+            return result
+
+        listener = SimpleNamespace(control=register_or_listen, close=queue.close)
+        with patch.object(server.select, "kqueue", return_value=listener), \
+                patch.object(app.changed, "notify_all", side_effect=app.done.set) as notice:
+            self.assertTrue(server._watch_pause(app, 2))
+            notice.assert_called_once()
+        self.assertTrue(queue.closed)
+        self.assertNotEqual(before, app.mark())
+        self.assertEqual(len(self.look("timing")["spans"]), 1)
 
     def test_the_page_hears_idle_confirmation_after_a_tray_change(self):
         # A ready tray and its next heartbeat can land in the same

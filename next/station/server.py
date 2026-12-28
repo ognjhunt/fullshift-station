@@ -1,4 +1,5 @@
 """The page's own small web server. It answers this computer only, and only the browser Station opened."""
+from contextlib import closing
 import hmac
 from html import escape
 import json
@@ -634,12 +635,53 @@ def _again(app, seconds, function):
             last = text
 
 
+def _watch_pause(app, seconds):
+    """Use a folder change to prompt a fresh check, never as evidence of a job.
+
+    The existing periodic checks still handle in-place changes, in-memory
+    signals, unsupported filesystems and platforms without kqueue.
+    """
+    station = app.station
+    if (not hasattr(select, "kqueue") or not hasattr(os, "O_DIRECTORY")
+            or app.done.is_set() or not station or not app.watched()):
+        return app.done.wait(seconds)
+    deadline = time.monotonic() + seconds
+    try:
+        if timing.change_hint(station) is None:
+            return app.done.wait(seconds)
+        with closing(select.kqueue()) as queue:
+            folder = os.open(station.home, getattr(os, "O_EVTONLY", os.O_RDONLY) | os.O_DIRECTORY)
+            try:
+                event = select.kevent(folder, filter=select.KQ_FILTER_VNODE,
+                                      flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR, fflags=select.KQ_NOTE_WRITE)
+                queue.control([event], 0, 0)
+                # A busy directory mustn't turn this shortcut into a busy loop.
+                # After 50 notices per second on average, use the normal checks.
+                for _ in range(int(50 * seconds)):
+                    left = deadline - time.monotonic()
+                    if left <= 0 or app.done.is_set() or app.station is not station:
+                        break
+                    notices = queue.control([], 1, min(left, 1))
+                    if notices:
+                        if notices[0].flags & (select.KQ_EV_EOF | select.KQ_EV_ERROR):
+                            break
+                        with app.changed:
+                            app.changed.notify_all()
+            finally:
+                os.close(folder)
+    except (OSError, AttributeError, TypeError, NotImplementedError):
+        # A platform may expose only some events, the station can
+        # close, or a filesystem can decline the subscription.
+        pass
+    return app.done.wait(max(0, deadline - time.monotonic()))
+
+
 def _housekeeping(app):
     """Leave when nobody needs it: no page open, and nothing left to send."""
     from .fullshift import link, unsent
     from .unattended import background
     quiet = 0                                      # seconds, counted here: some computers count the hours they sleep, and then a window has no time to say that it is there
-    while not app.done.wait(5):
+    while not _watch_pause(app, 5):
         app.forget_closed_tabs()
         try:
             busy = app.watched() or bool(app.station and link(app.station)
