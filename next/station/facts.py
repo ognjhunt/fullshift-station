@@ -4,6 +4,7 @@ import os
 from contextlib import contextmanager
 from pathlib import Path
 
+from .run_index import Index
 from .files import Trouble, add_line, inside, lock, now, read_json, read_lines, write_json
 
 VIEWS = {"above": "camera above", "side": "side camera", "main": "camera", "robot": "camera on the robot",
@@ -24,6 +25,7 @@ class Station:
 
     def __init__(self, home):
         self.home = Path(home).resolve()
+        self.runs = Index(self.home)
         self.live, self.memory = {}, {}                  # what the cameras do right now, and things worth keeping only while the program runs
         self._mark, self._facts = None, None
         if os.environ.get("FULLSHIFT_MANAGED_JOB") and self.path.is_file():

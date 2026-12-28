@@ -2,6 +2,7 @@
 Only camera framing is measured here. No arm commands or pose corrections.
 """
 import base64
+from functools import lru_cache
 import json
 import os
 import sys
@@ -22,8 +23,8 @@ def decode(jpeg):
     return frame
 
 
-def corners(jpeg):
-    frame = decode(jpeg)
+def corners(jpeg, frame_of=decode):
+    frame = frame_of(jpeg)
     h, w = frame.shape
     ok, xy = cv2.findChessboardCornersSB(frame, (8, 6), cv2.CALIB_CB_NORMALIZE_IMAGE)
     if not ok:
@@ -49,8 +50,8 @@ def lens(samples, size):
 
 # Locations and descriptors stay on the installation computer. Station compares
 # two independent frames before accepting a new reference, never a frame to itself.
-def features(jpeg):
-    frame = decode(jpeg)
+def features(jpeg, frame_of=decode):
+    frame = frame_of(jpeg)
     h, w = frame.shape
     if min(h, w) < 200:
         raise ValueError
@@ -229,14 +230,14 @@ def _jaw_pairs(image, width, height, edges, cut):
     return pairs
 
 
-def scene_check(request):
+def scene_check(request, frame_of=decode):
     try:
         prior = request.get("prior")
         if prior is None:
             if request["first"] == request["jpeg"]:
                 return {"error": "The same frame arrived twice. Check the live camera and retry."}
-            prior = features(request["first"])
-        current = features(request["jpeg"])
+            prior = features(request["first"], frame_of)
+        current = features(request["jpeg"], frame_of)
         recover = request.get("wrist_recheck") and request.get("prior") is not None
         try:
             result = compare(prior, current)
@@ -248,13 +249,13 @@ def scene_check(request):
             if request["first"] == request["jpeg"]:
                 return {"error": "The same frame arrived twice. Check the live camera and retry."}
             try:
-                result["correction"] = register_wrist(prior, features(request["first"]), current)
+                result["correction"] = register_wrist(prior, features(request["first"], frame_of), current)
                 result["ok"] = True
             except ValueError:
                 if result["change"] is None:
                     raise
         if request.get("nexarm_above") and result["ok"]:
-            result["jaws"] = nexarm_jaws(decode(request["jpeg"]))
+            result["jaws"] = nexarm_jaws(frame_of(request["jpeg"]))
         if result["ok"] and request.get("prior") is None:
             result["features"] = prior
         return result
@@ -262,31 +263,34 @@ def scene_check(request):
         return {"error": "Cannot match enough detail across the view. Check lighting, focus, the camera position and the work area, then retry."}
 
 
-def check(request):
+def check(request, frame_of=decode):
     if request.get("pair"):
         # A later good image cannot erase an earlier mismatch. The bounded
         # wrist algorithm itself already compares both frames when correcting.
         if not request.get("first") or request["first"] == request.get("jpeg"):
             return {"error": "Two different live images are required."}
+        # Decode each frame once for resolution, features and any jaw check.
+        # Keep both independent checks. Nothing is shared with the next request.
+        frame_of = lru_cache(maxsize=2)(frame_of)
         if "size" in request:
             try:
-                if any(list(decode(request[k]).shape[::-1]) != request["size"] for k in ("first", "jpeg")):
+                if any(list(frame_of(request[k]).shape[::-1]) != request["size"] for k in ("first", "jpeg")):
                     return {"error": "The camera resolution changed."}
             except (TypeError, ValueError, cv2.error):
                 return {"error": "Check the two work camera images."}
         request = dict(request, pair=False)
-        current = check(request)
+        current = check(request, frame_of)
         if current.get("ok") and not current.get("correction"):
-            first = check(dict(request, jpeg=request["first"], wrist_recheck=False))
+            first = check(dict(request, jpeg=request["first"], wrist_recheck=False), frame_of)
             if not first.get("ok"):
                 return first
         return current
     if request.get("method") == "scene":
-        return scene_check(request)
+        return scene_check(request, frame_of)
     if "samples" in request:
         return lens(request["samples"], request["size"])
     try:
-        xy, size = corners(request["jpeg"])
+        xy, size = corners(request["jpeg"], frame_of)
     except (TypeError, KeyError, ValueError, cv2.error):
         return {"error": "Show the full printed grid with a white border. Make sure it is sharp and well lit."}
     if request.get("prior") is None:

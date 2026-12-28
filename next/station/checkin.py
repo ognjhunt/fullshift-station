@@ -1,9 +1,9 @@
 """Report camera health only to the paired receiver that requests shift monitoring."""
 import time
 
-from . import fullshift, runs, hardware
+from . import archive, fullshift, runs, hardware
 from .api import every, offer
-from .files import Trouble
+from .files import Trouble, lock, read_json, write_json
 
 
 def setup_test(station, there):
@@ -83,24 +83,62 @@ def start_test(station, body):
 
 
 
+def _correct(station, there, entry, folder):
+    """A number names a job only within one pairing. Confirm its evidence after taking the lock."""
+    path = folder / "run.json"
+    with lock(station.home):
+        if folder.parent.is_symlink() or folder.is_symlink() or path.is_symlink() or fullshift.link(station) != there:
+            return
+        # A disappeared or unreadable file may be moving to the archive.
+        # Leave the cursor in place and look it up again on the next heartbeat.
+        one = read_json(path, require_read=True)
+        if not runs.sound(one, folder.name) or one["kind"] != "work" or one["state"] != "finished":
+            return
+        sent = one.get("sent") or {}
+        if (not one.get("kept") or one.get("refused") or sent.get("to") != there["id"]
+                or sent.get("number") != entry["number"] or one.get("v2_job") and one["v2_job"] != there.get("job")):
+            return
+        hashes = [p.get("sha256") for p in one["photos"]]
+        if not hashes or not all(isinstance(h, str) and h for h in hashes) or set(hashes) != set(entry["kept"]):
+            return
+        if (one.get("answer"), one.get("because")) != (entry["answer"], entry["because"]):
+            one.update(answer=entry["answer"], because=entry["because"])
+            write_json(path, one)
+            if folder.parent.name == "runs":
+                runs.news(station, folder.name)
+
+
 def apply_answers(station, there, changes):
     """Apply later corrections to this station's acknowledged work only. Do not replay photo uploads."""
-    if not isinstance(changes, list) or not changes:
+    if not isinstance(changes, list) or not changes or fullshift.link(station) != there:
         return
     position = station.facts.get("decisions") or {}
     last = position.get("sequence", 0) if position.get("to") == there["id"] else 0
-    by_number = {one["sent"]["number"]: one for one in runs.work(station)
-                 if one.get("kept") and (one.get("sent") or {}).get("to") == there["id"]}
+    active, archived = None, None
     for entry in changes:
-        if not isinstance(entry, dict) or not isinstance(entry.get("sequence"), int):
+        if not isinstance(entry, dict) or type(entry.get("sequence")) is not int:
             break
         if entry["sequence"] <= last:
             continue
-        one = by_number.get(entry.get("number"))
-        if one and entry.get("answer") in runs.ANSWERS[:4] and isinstance(entry.get("because"), str):
-            hashes = {p.get("sha256") for p in one["photos"]}
-            if hashes and hashes == set(entry.get("kept") or []):
-                runs.edit(station, one["run"], lambda saved: saved.update(answer=entry["answer"], because=entry["because"]))
+        number = entry.get("number")
+        if (type(number) is int and entry.get("answer") in runs.ANSWERS[:4] and isinstance(entry.get("because"), str)
+                and isinstance(entry.get("kept"), list) and all(isinstance(h, str) for h in entry["kept"])):
+            if active is None:
+                active = {one["sent"]["number"]: one["run"] for one in runs.work(station)
+                          if one.get("kept") and (one.get("sent") or {}).get("to") == there["id"]}
+            if number in active:
+                _correct(station, there, entry, station.home / "runs" / active[number])
+            else:
+                if archived is None:
+                    # Keep just this reply's candidate names. Recheck each file
+                    # and its exact evidence under the lock, in correction order.
+                    wanted = {e["number"] for e in changes if isinstance(e, dict) and type(e.get("number")) is int}
+                    archived = {}
+                    for name, row in archive.catalog(station).items():
+                        if row.to == there["id"] and type(row.number) is int and row.number in wanted:
+                            archived.setdefault(row.number, []).append(name)
+                for name in archived.get(number, ()):
+                    _correct(station, there, entry, station.home / "older" / name)
         last = entry["sequence"]
     if last and fullshift.link(station) == there:
         with station.edit() as facts:
@@ -144,7 +182,7 @@ def check_in(station):
               "cursor": position.get("sequence", 0) if position.get("to") == there["id"] else 0,
               "hidden": watch.get("hidden", []) if watching else [],
               "fault": bool(watch.get("fault")) if watching else False,
-              "queued": len(fullshift.unsent(station)), "last": fullshift._number(station, there) - 1}
+              **fullshift.progress(station, there)}
     local = station.memory.get("local_shift") or {}
     if local.get("start") and local.get("link") == there["id"]:
         s = station.memory.get("production") or {}

@@ -440,6 +440,9 @@ def poll(station, retry=False):
     if station.memory.get("robot_file"):
         station.memory.pop("confirmed", None)
     robot_check.finish(station.memory, p, arm)
+    # A new read is not a new observation. Remember the timestamp that
+    # inspect_report checked so even a delayed background task cannot renew it.
+    station.memory["arm_sample_at"] = sample.get("at") if arm == "online" and station.memory.get("robot_file") else None
     station.memory["arm_status"] = arm
     station.memory["arm_at"] = time.monotonic()
     if p.get("unattended") or "protection" in sample:
@@ -488,6 +491,9 @@ def state(station):
         return None
     pos = positions(station)
     arm = station.memory.get("arm_status", "offline") if time.monotonic()-station.memory.get("arm_at", -100) < 35 else "offline"
+    observed = station.memory.get("arm_sample_at")
+    if observed is not None and not 0 <= time.time() - observed <= robot_check.TTL:
+        arm = "offline"
     absent = ((api.running and api.running.station is station and not api.running.watched())
               or (station.memory.get("auto_check") or {}).get("native"))
     views = station.views()
@@ -619,13 +625,10 @@ def check_reply(station):
             or mem["kit"].get("movement")
             or run.get("interrupted") or time.monotonic()-run["started"] > robot_check.TTL):
         return
-    try:
-        stamp = (station.home / "robot-status.json").stat().st_mtime_ns
-    except FileNotFoundError:
-        stamp = None
-    if stamp != run.get("file_at"):
-        run["file_at"] = stamp
-        poll(station)
+    # These drivers only read a local status file. During the bounded reply
+    # window, check its contents once per tick. Even a same-size fault report
+    # can share the preceding timestamp. An unreadable report must fail closed.
+    poll(station)
 
 
 def installation(station, body):

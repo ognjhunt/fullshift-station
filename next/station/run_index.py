@@ -1,0 +1,214 @@
+"""A disposable index for one open station. Only run.json files are authoritative.
+
+Station writers name a changed run. A .changed notice from another writer
+invalidates the file signatures. Directory metadata detects added and removed
+folders. A rolling check catches writes inside old folders without a notice.
+"""
+import hashlib
+import os
+import threading
+import time
+from bisect import bisect_left, bisect_right, insort
+from collections import Counter, defaultdict
+
+from .files import load, reliable_change
+
+
+def stamp(path):
+    try:
+        stat = os.stat(path)
+        return stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
+class Index:
+    def __init__(self, home):
+        self.top = home / "runs"
+        self.notice = self.top / ".changed"
+        self.guard = threading.Lock()
+        self.names = {}
+        self.order = []
+        self.directory = self.changed = self.zone = None
+        self.dirty, self.written = set(), set()
+        self.version = self.cursor = self.sweeps = 0
+        self.rebuild = True
+        self._clear()
+
+    def _clear(self):
+        self.entries = {}
+        self.days = defaultdict(Counter)
+        self.examples = defaultdict(list)
+        self.work, self.pending, self.running, self.awaiting = [], [], [], []
+        self.expiries, self.pending_expiries = [], []
+        self.damaged = set()
+        self.numbers = defaultdict(list)
+
+    def notify(self, name):
+        # Called after the atomic write, under the existing station lock.
+        # Even if touching the notice fails we must not keep the old entry.
+        with self.guard:
+            if name is not None:
+                self.written.add(name)
+            if name is None or stamp(self.notice) != self.changed:
+                self.rebuild = True
+            self.notice.touch()
+            self.changed = stamp(self.notice)
+
+    def _folders(self, directory):
+        if directory is None:
+            return {}
+        try:
+            with os.scandir(self.top) as stream:
+                # Reuse the path string, never the membership or the file stamp.
+                known = self.names.get
+                return {entry.name: known(entry.name) or os.path.join(entry.path, "run.json")
+                        for entry in stream if entry.is_dir()}
+        except OSError:
+            # An inaccessible folder is not an empty inventory. Retry before
+            # reporting counts, assigning a job number or updating an answer.
+            self.rebuild = True
+            raise
+
+    def _change(self, row, delta):
+        """Maintain only the affected totals and sorted lists. Time and name together are unique."""
+        def update(group, item):
+            if delta > 0:
+                if group and item < group[-1]:
+                    insort(group, item)
+                else:
+                    group.append(item)
+            else:
+                group.pop(bisect_left(group, item))
+
+        _, _, one, day, verdict = row
+        expiry = one.get("v2_until")
+        expires = type(expiry) is int and not one.get("v2_expired")
+        if expires:
+            update(self.expiries, expiry)
+        if one["state"] == "running":
+            update(self.running, row)
+        if one["kind"] != "work":
+            update(self.examples[one["kind"]], row)
+        elif one["state"] == "finished":
+            update(self.work, row)
+            counts = self.days[day]
+            counts[verdict] += delta
+            if not counts[verdict]:
+                del counts[verdict]
+            if not counts:
+                del self.days[day]
+            sent = one.get("sent") or {}
+            if isinstance(sent.get("to"), str):
+                update(self.numbers[sent["to"]], sent["number"])
+                if not self.numbers[sent["to"]]:
+                    del self.numbers[sent["to"]]
+            if one.get("answer") == "waiting" and sent:
+                update(self.awaiting, row)
+            if not (one.get("kept") or one.get("refused") or one.get("v2_expired")):
+                update(self.pending, row)
+                if expires:
+                    update(self.pending_expiries, expiry)
+
+    def pending_count(self):
+        return len(self.pending) - bisect_right(self.pending_expiries, time.time())
+
+    def mark(self, day):
+        return self.version, day, bisect_right(self.expiries, time.time())
+
+    def _read(self, name, valid, answer, rebuild, verify):
+        path = self.names.get(name)
+        mark = stamp(path) if path else None
+        known = self.entries.get(name)
+        if not known and mark is None:
+            return
+        if known and known[0][0] == mark and known[1] is not None and name not in self.written and not rebuild:
+            # Do not turn an unchanged page poll into a full scan. Recheck ambiguous
+            # files on the rolling sweep, before a reservation and on every setup use.
+            if (not verify and known[1][2]["kind"] == "work") or reliable_change(mark[1], mark[3]):
+                return
+        row = None
+        if mark is not None:
+            # Preserve the distinction between JSON numbers and booleans, and
+            # between ints and floats (only an int can be an expiry). Checking
+            # the bytes also avoids revalidating every file on coarse volumes.
+            with open(path, "rb", buffering=0) as file:
+                data = file.read()
+            signature = mark, hashlib.sha256(data).digest()
+            if known and known[0] == signature:
+                return
+            try:
+                value = load(data.removeprefix(b"\xef\xbb\xbf").decode("utf-8"))
+            except ValueError:
+                value = None
+            dates = valid(value, name)
+            if dates:
+                end, day = dates
+                row = (end, name, value, day, answer(value))
+        # Running photos have no page representation. Their actual record and
+        # expiry are still tracked, and finish, damage or removal always wakes.
+        if not (known and known[1] and row and known[1][2]["state"] == row[2]["state"] == "running"):
+            self.version += 1
+        if known:
+            del self.entries[name]
+            if known[1] is None:
+                self.damaged.discard(name)
+            else:
+                self._change(known[1], -1)
+        if mark is not None:
+            self.entries[name] = signature, row
+            if row is None:
+                self.damaged.add(name)
+            else:
+                self._change(row, 1)
+
+    def read(self, valid, answer, select, check=None):
+        """Selectors copy the requested range under the lock. Replaced records remain safe to read."""
+        with self.guard:
+            directory, changed = stamp(self.top), stamp(self.notice)
+            zone = (time.tzname, time.timezone, os.environ.get("TZ"))
+            if self.zone != zone:
+                self._clear()
+                self.zone, self.rebuild = zone, True
+                self.version += 1
+            rebuild = self.rebuild or self.changed != changed
+            if check == "sweep":
+                self.sweeps += 1
+            # Also reconcile membership once per background cycle. Imports may not
+            # touch .changed and some volumes report only coarse directory times.
+            inventory = check == "all" or (check == "sweep" and self.sweeps % 10 == 0)
+            # A new local folder and its neighbour can share a directory timestamp.
+            # Discover the name from the directory even on coarse file systems.
+            if rebuild or inventory or directory != self.directory or any(name not in self.names for name in self.written):
+                # An interrupted forced refresh must also retry files whose
+                # metadata could not distinguish two different contents.
+                self.rebuild = rebuild
+                names = self._folders(directory)
+                if rebuild or directory is None or not self.directory or directory[:2] != self.directory[:2]:
+                    self.dirty.update(names)
+                else:
+                    self.dirty.update(names.keys() - self.names.keys())
+                self.dirty.update(self.names.keys() - names.keys())
+                self.directory, self.changed, self.names = directory, changed, names
+                self.order = list(names)
+            if check == "sweep" and self.order:
+                # Cover every known file in ten turns, independently of the number of windows.
+                start, n = self.cursor % len(self.order), (len(self.order)+9)//10
+                self.cursor = start+n
+                self.dirty.update(self.order[start:self.cursor])
+                if self.cursor > len(self.order):
+                    self.dirty.update(self.order[:self.cursor-len(self.order)])
+            elif check == "all":
+                self.dirty.update(self.names)
+            elif callable(check):
+                self.dirty.update(row[1] for row in check(self))
+            self.dirty.update(self.written)
+            # Run names begin with the timestamp. Sequential reads let a
+            # cold index append almost every row instead of shifting lists.
+            verify = check in ("sweep", "all")
+            for name in sorted(self.dirty) if rebuild else self.dirty:
+                self._read(name, valid, answer, rebuild, verify)
+            self.rebuild = False
+            self.dirty.clear()
+            self.written.clear()
+            return select(self)

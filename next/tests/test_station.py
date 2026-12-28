@@ -316,6 +316,19 @@ class Watched(Bench):
         self.send()
         return [tuple(round(runs.moment(one[end]) - self.clock.began) for end in ("from", "to")) for one in self.fullshift.jobs[max(self.fullshift.jobs)].get("unwatched", [])]
 
+    def test_only_the_watching_tab_reports_delayed_samples(self):
+        def delays():
+            return [r["intervals"] for r in self.station.history() if r.get("what") == "Camera sampling was delayed."]
+
+        for invalid in (True, -1, "3", 3.5):
+            self.do("watch.look", tab="one", delayed={"worst": 880, "count": invalid})
+        self.do("watch.look", tab="two", delayed={"worst": 980, "count": 7})
+        self.do("watch.look", tab="one", delayed={"worst": 880, "count": 2})
+        self.assertEqual(delays(), [2])
+        self.assertEqual(self.told(), [])
+        self.do("page.bye", tab="one", delayed={"worst": 720, "count": 1})
+        self.assertEqual(delays(), [2, 1])
+
     def test_nothing_is_said_when_somebody_always_watched(self):
         self.watch(100)
         self.assertEqual(self.told(), [])
@@ -495,6 +508,22 @@ class Watched(Bench):
         self.do("page.bye", tab="one")
         self.assertTrue(self.do("watch.look", tab="two")["mine"])
         self.assertEqual((self.look("watch"), self.told("two")), ({"tab": "two"}, []))
+
+    def test_reload_without_goodbye_reports_from_the_last_confirmed_look(self):
+        """A browser can discard both the old long poll and its final pagehide request."""
+        self.watch(10)                                      # last confirmed look at 20
+        self.clock.at += 7
+        api.running.pages.pop("one")
+        self.watch(0, "two")                                # takeover before the 40 s watch timeout
+        self.assertEqual(self.told("two"), [(20, 27)])
+        self.do("page.bye", tab="one")                       # the late close cannot affect the new owner
+        self.assertEqual(self.look("watch"), {"tab": "two"})
+        self.assertEqual(self.told("two"), [])
+
+    def test_replacing_a_dead_tab_within_the_same_second_adds_no_empty_gap(self):
+        api.running.pages.pop("one")
+        self.watch(0, "two")
+        self.assertEqual(self.told("two"), [])
 
     def test_a_window_that_said_goodbye_does_not_come_back(self):
         """Its last question is still open when it closes. The answer to that must not count as a sign of life."""

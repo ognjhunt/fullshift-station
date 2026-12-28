@@ -43,6 +43,26 @@ class Hardware(Bench):
             self.assertIsNone(self.station.memory["kit"])
 
     @skipUnless(importlib.util.find_spec("cv2"), "OpenCV required")
+    def test_pair_reuses_only_decoded_pixels_and_checks_both_frames(self):
+        import cv2
+        import numpy as np
+        from station import alignment
+        image = np.random.default_rng(53).integers(0, 220, (360, 640), dtype=np.uint8)
+        def photo(dx):
+            return base64.b64encode(cv2.imencode(".jpg", np.roll(image, dx, axis=1))[1]).decode()
+        first, last = photo(0), photo(1)
+        request = dict(method="scene", first=first, jpeg=last, size=[640, 360],
+                       pair=True, prior=alignment.features(first))
+        with patch.object(cv2, "imdecode", wraps=cv2.imdecode) as decode:
+            self.assertTrue(alignment.check(request)["ok"])
+            self.assertEqual(decode.call_count, 2)
+            self.assertFalse(alignment.check(dict(request, first=photo(70)))["ok"])
+            self.assertEqual(decode.call_count, 4)
+            self.assertIn("error", alignment.check(dict(request, size=[640, 361])))
+            self.assertIn("error", alignment.check(dict(request, first=last)))
+            self.assertIn("error", alignment.check(dict(request, jpeg="broken")))
+
+    @skipUnless(importlib.util.find_spec("cv2"), "OpenCV required")
     def test_nexarm_tip_spacing_is_optional_and_ambiguous_pairs_are_ignored(self):
         import numpy as np
         from station.alignment import nexarm_jaws

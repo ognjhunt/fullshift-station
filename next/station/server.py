@@ -19,7 +19,7 @@ from socketserver import TCPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import VERSION, api, place, retention, runs
+from . import VERSION, api, place, retention, runs, timing
 from .facts import Station
 from .files import Trouble, hold, inside, let_go, now, read_json, write_json
 
@@ -44,6 +44,7 @@ class App:
         self.used = set()                          # the passes that opened the door already
         self.guard = threading.RLock()
         self.changed = threading.Condition()
+        self.done = threading.Event()
         self.turn = 0
         self.pages = {}                            # tab → when it last asked
         self.station = None
@@ -73,27 +74,36 @@ class App:
             self.turn += 1
             self.changed.notify_all()
 
+    def close(self):
+        with self.changed:
+            self.done.set()
+            self.changed.notify_all()
+
     def mark(self):
         """A short text that is different whenever the page could show something different."""
         station = self.station
         if station is None:
             return f"{self.turn}-none"
         times = []
-        for name in ("station.json", "journal.jsonl", "runs/.changed", "jobs", ".fullshift.json"):
+        for name in ("station.json", "journal.jsonl", "jobs", ".fullshift.json"):
             try:
                 times.append(str((station.home / name).stat().st_mtime_ns))
             except OSError:
                 times.append("-")
-        for name in ("watch", "today", "hardware"):            # a window that died, and midnight, are news that no file shows
+        for name in ("watch", "hardware"):            # a window that died is news that no file shows
             try:
                 times.append(str(api.PIECES[name](station)) if name in api.PIECES else "")
             except Exception:                      # view() says what is wrong with it
                 times.append("-")
+        try:
+            times.append(str(runs.revision(station)))
+        except runs.HistoryUnavailable:
+            times.append("history unavailable")   # wake the page on both loss and recovery
         # Wake on job edges and loss of the feed, never for every high-rate
         # heartbeat. Refresh the browser's independent expiry while it is live.
         timing = api.PIECES["timing"](station)
         if timing:
-            times.append(str((timing["stream"], timing["spans"], timing["until"] // 3000)))
+            times.append(str((timing["stream"], timing["spans"], timing.get("ready"), timing["until"] // 3000)))
         times.append(str(station.memory.get("setup_test")))
         if (station.memory.get("kit") or {}).get("workcell"):
             times.append(str(api.PIECES["execution"](station)))
@@ -109,17 +119,37 @@ class App:
         """Return once there is something newer than `after`, or when time is up. None when nobody waits for the answer any more."""
         until = time.monotonic() + seconds
         while True:
-            if gone():
+            if self.done.is_set() or gone():
                 return None
+            turn = self.turn
+            hint = timing.change_hint(self.station) if after else None
             mark = self.mark()
-            left = until - time.monotonic()
-            if mark != after or left <= 0:
-                return mark
-            with self.changed:
-                self.changed.wait(min(0.4, left))
+            if mark != after or time.monotonic() >= until:
+                return None if self.done.is_set() else mark
+            # Do the complete recheck on its usual schedule. During a live
+            # managed watch, a changed program file can wake it sooner.
+            refresh = min(until, time.monotonic() + 0.4)
+            while True:
+                with self.changed:
+                    left = refresh - time.monotonic()
+                    if left <= 0 or turn != self.turn or self.done.is_set():
+                        break
+                    self.changed.wait(left if hint is None else min(0.1, left))
+                if (hint is None or time.monotonic() >= refresh or self.done.is_set()
+                        or turn != self.turn or timing.change_hint(self.station) != hint):
+                    break
 
     def watched(self, seconds=40):
-        return any(time.monotonic() - seen < seconds for seen in self.pages.values())
+        at = time.monotonic()
+        return any(at - seen < seconds for seen in tuple(self.pages.values()))
+
+    def forget_closed_tabs(self):
+        # A crashed page never sends page.bye. Only forget tabs after their watch lease expired.
+        cutoff = time.monotonic() - runs.LOST
+        with self.guard:
+            for tab, seen in list(self.pages.items()):
+                if seen < cutoff:
+                    self.pages.pop(tab, None)
 
     def full(self):
         """Whether the disk has no room for more photos."""
@@ -157,6 +187,8 @@ def view(station):
     for name, piece in api.PIECES.items():
         try:
             out[name] = piece(station)
+        except runs.HistoryUnavailable:
+            raise
         except Trouble as trouble:
             out[name] = {"trouble": str(trouble)}
         except Exception:                          # one broken piece must not take the page down
@@ -222,7 +254,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def send(self, code, body=b"", kind="application/json", extra=()):
         if isinstance(body, (dict, list)):
-            body = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            body = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         elif isinstance(body, str):
             body = body.encode("utf-8")
         self.send_response(code)
@@ -326,11 +358,12 @@ class Handler(BaseHTTPRequestHandler):
         file = station and inside(station.home, unquote(name))
         if not file or file.suffix != ".jpg" or not file.is_file():
             raise Trouble("That picture is not here.")
-        if os.environ.get("FULLSHIFT_MANAGED_JOB"):
-            if file.relative_to(station.home).parts[0] in ("runs", "older"):
-                run = read_json(file.parent / "run.json")
-                if not isinstance(run, dict) or retention.due(run):
-                    raise Trouble("That picture is not here.")
+        if file.relative_to(station.home).parts[0] in ("runs", "older"):
+            run = read_json(file.parent / "run.json")
+            if (not isinstance(run, dict) or retention.due(run)
+                    or not isinstance(run.get("withheld", []), list)
+                    or any(not isinstance(p, dict) or p.get("file") == file.name for p in run.get("withheld", ()))):
+                raise Trouble("That picture is not here.")
         self.send(200, file.read_bytes(), TYPES[".jpg"])
 
     def gone(self):
@@ -342,15 +375,20 @@ class Handler(BaseHTTPRequestHandler):
 
     def state(self, query):
         tab = query.get("tab", "page")[:40]
-        seen = self.app.pages[tab] = time.monotonic()
-        mark = self.app.wait(query.get("after"), 25 if query.get("after") else 0, self.gone)
-        if mark is None:                           # the window died, or it asks anew: five more seconds for that
-            if self.app.pages.get(tab) == seen:
-                self.app.pages[tab] = time.monotonic() - 35
-            self.close_connection = True
-            return
-        if tab in self.app.pages:                  # it may have said goodbye while it waited
-            self.app.pages[tab] = time.monotonic()
+        with self.app.guard:
+            seen = self.app.pages[tab] = time.monotonic()
+        after = query.get("after")
+        mark = self.app.wait(after, 25 if after else 0, self.gone)
+        with self.app.guard:
+            if mark is None:                       # the window died, or it asks anew: five more seconds for that
+                if self.app.pages.get(tab) == seen:
+                    self.app.pages[tab] = time.monotonic() - 35
+                self.close_connection = True
+                return
+            if tab in self.app.pages:              # it may have said goodbye while it waited
+                self.app.pages[tab] = time.monotonic()
+        if after == mark and query.get("unchanged") == "1":
+            return self.send(200, {"unchanged": True, "n": mark})
         self.send(200, self.app.state(mark))
 
     # ------------------------------------------------------------------ POST
@@ -376,7 +414,10 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 body = json.loads(data.decode("utf-8")) if data else {}
             answer = api.call(name, self.app.station, body)
-            self.app.touch()
+            # An in-progress photo isn't shown until the run finishes. Calling
+            # touch for each one makes every tab reload the entire history.
+            if name != "run.photo":
+                self.app.touch()
             self.send(200, {"ok": True, **answer})
         except Trouble as trouble:
             self.send(400, {"error": str(trouble)})
@@ -535,6 +576,7 @@ def serve(home=None, port=None, ready=None):
     except KeyboardInterrupt:
         pass
     finally:
+        app.close()
         server.server_close()
         if (read_json(place.app_home() / "app.json") or {}).get("pid") == os.getpid():
             try:
@@ -548,10 +590,7 @@ def serve(home=None, port=None, ready=None):
 def _again(app, seconds, function):
     """One background job. It sees whichever station is open, and a failure waits for its next turn."""
     last = None
-    while True:
-        time.sleep(seconds)
-        if app.server.socket.fileno() == -1:       # the program has ended. Only a test lives on after that
-            return
+    while not app.done.wait(seconds):
         station = app.station
         if station is None:
             continue
@@ -570,8 +609,8 @@ def _housekeeping(app):
     from .fullshift import link, unsent
     from .unattended import background
     quiet = 0                                      # seconds, counted here: some computers count the hours they sleep, and then a window has no time to say that it is there
-    while True:
-        time.sleep(5)
+    while not app.done.wait(5):
+        app.forget_closed_tabs()
         try:
             busy = app.watched() or bool(app.station and link(app.station)
                                          and (unsent(app.station) or background(app.station)))
@@ -617,9 +656,10 @@ def name_station(station, body):
 def page_bye(station, body):
     """A window of the page was closed."""
     if api.running:
-        api.running.pages.pop(str(body.get("tab")), None)
+        with api.running.guard:
+            api.running.pages.pop(str(body.get("tab")), None)
     if station:
-        runs.closed(station, str(body.get("tab")), body.get("since"))
+        runs.closed(station, str(body.get("tab")), body.get("since"), body.get("delayed"))
     return {}
 
 

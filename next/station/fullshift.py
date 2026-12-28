@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from . import retention, runs
 from .api import every, offer, part_of_state
-from .files import Trouble, now, picture_in, read_json, write_json
+from .files import Trouble, lock, now, picture_in, read_json, write_json
 
 # The trial on this computer. Later it will be https://tryblueprint.io/api/fleet, which cannot take these photos yet.
 ADDRESS = (os.environ.get("FULLSHIFT_ADDRESS") or "http://127.0.0.1:8750/api/fleet").rstrip("/")
@@ -32,7 +32,7 @@ class Busy(Away):
         self.status = status
 
 
-def ask(method, path, key, body=None, timeout=90):
+def ask(method, path, key, body=None, timeout=90, *, batch=None):
     """One call. → (status, answer) when Fullshift itself says something about the call.
 
     A server in between, another program or an older website says other things, and then nothing here is given up for good:
@@ -41,15 +41,25 @@ def ask(method, path, key, body=None, timeout=90):
     target = urlsplit(ADDRESS)
     if target.scheme != "https" and target.hostname != "127.0.0.1":
         raise Trouble("Fullshift's address has to begin with https.")
-    client = (http.client.HTTPSConnection if target.scheme == "https" else http.client.HTTPConnection)(target.hostname, target.port, timeout=timeout)
+    # Only consecutive calls in one outbox turn can share a connection.
+    # Always bind it to this address, credential and timeout.
+    peer = target, key, timeout
+    client = batch.pop(peer, None) if batch is not None else None
+    if client is None:
+        connect = http.client.HTTPSConnection if target.scheme == "https" else http.client.HTTPConnection
+        client = connect(target.hostname, target.port, timeout=timeout)
     try:
         client.request(method, target.path + path, None if body is None else json.dumps(body), {"Authorization": "Bearer " + key, "Content-Type": "application/json"})
         reply = client.getresponse()
         status, data = reply.status, reply.read()
+        if batch is not None and status == 200 and not reply.will_close:
+            batch[peer] = client
+            client = None
     except (OSError, http.client.HTTPException) as problem:
         raise Away(type(problem).__name__) from None
     finally:
-        client.close()
+        if client is not None:
+            client.close()
     try:
         answer = json.loads(data)
     except ValueError:
@@ -161,18 +171,22 @@ def _remember(station, sent):
 
 def _photos(station, one, when=None):
     """A run's photos as the calls want them. A file that is gone, or that nobody can read, is left out, and Fullshift will say it is missing."""
+    out, digests = [], set()
     if retention.due(one):
-        return []
-    out = []
+        return out, digests
     for shot in one["photos"]:
         path = when in (None, shot["when"]) and picture_in(station.home / "runs" / one["run"], shot["file"])
         try:
-            jpeg = path and base64.b64encode(path.read_bytes()).decode()
+            data = path and path.read_bytes()
         except OSError:
-            jpeg = None
-        if jpeg:
+            data = None
+        if data:
+            if when is None:
+                # Check the bytes actually sent, even if the file has changed since capture.
+                digests.add(hashlib.sha256(data).hexdigest())
+            jpeg = base64.b64encode(data).decode("ascii")
             out.append({**({"when": shot["when"]} if when is None else {}), "camera": shot["camera"], "at": shot["at"], "jpeg": jpeg})
-    return out
+    return out, digests
 
 
 def _send_setup(station, key):
@@ -190,10 +204,14 @@ def _send_setup(station, key):
     if sent["there"]:
         status, answer = ask("GET", f"/setups/{sent['number']}", key)
     else:
+        def shots(moment):
+            photos, _ = _photos(station, here["practice"], moment)
+            return photos
+
         status, answer = ask("PUT", f"/setups/{sent['number']}", key, {
             "job": {"title": job["title"], "finished": job["proof"], **({"not_counted": job["reject"]} if job.get("reject") else {})},
-            "before": _photos(station, here["practice"], "before"),
-            "finished": _photos(station, here["practice"], "after"), "unfinished": []})
+            "before": shots("before"),
+            "finished": shots("after"), "unfinished": []})
     if status == 401:
         _disconnected(station)
     elif status == 409 and answer.get("next"):
@@ -215,36 +233,71 @@ def _send_setup(station, key):
 # ---------------------------------------------------------------- the jobs
 
 def unsent(station):
-    return [one for one in runs.work(station) if not one.get("kept") and not one.get("refused") and not retention.due(one)]
+    return runs.indexed(station, lambda rows: [row[2] for row in rows.pending if not retention.due(row[2])], lambda rows: rows.pending)
+
+
+def queued(station):
+    return runs.indexed(station, lambda rows: rows.pending_count())
+
+
+def progress(station, there):
+    """A heartbeat reports both counts from one snapshot without walking the history."""
+    return runs.indexed(station, lambda rows: {"queued": rows.pending_count(), "last": rows.numbers.get(there["id"], (0,))[-1]})
 
 
 def _number(station, there):
-    return max([one["sent"]["number"] for one in runs.work(station) if (one.get("sent") or {}).get("to") == there["id"]], default=0) + 1
+    # A permanent reservation under the station lock cannot wait for the next
+    # background sweep to notice an import or a correction in an older folder.
+    return runs.indexed(station, lambda rows: rows.numbers.get(there["id"], (0,))[-1] + 1, "all")
 
 
-def _send_job(station, there, one):
+def _unchanged(station, there, one):
+    """Under the station lock, check the recording and its destination across a slow operation."""
+    if link(station) != there:
+        raise Away("the connection changed")
+    # Dict equality treats 1, 1.0 and True alike. Only integer expiry
+    # times and job numbers count. Compare the actual JSON types as well.
+    current = runs.read(station, one["run"])
+    return json.dumps(current, sort_keys=True) == json.dumps(one, sort_keys=True)
+
+
+def _send_job(station, there, one, batch=None):
     """One job. Its number is written down before it goes, so that it never counts twice."""
-    sent = one.get("sent")
-    if not sent or sent["to"] != there["id"]:
-        with_ = one["setup"] if one["setup"]["to"] == there["id"] else passed(station)
-        sent = {"to": there["id"], "number": _number(station, there), "setup": with_["number"]}
-        runs.edit(station, one["run"], lambda value: value.update(sent=sent))
-    photos = _photos(station, one)
-    # Freeze the extension on first upload. A retry must be byte-for-byte
-    # compatible even if the office has upgraded or restarted since then.
-    if one.get("timing") and "with_timing" not in one and one.get("v2_job"):
-        share = station.memory.get("send_timing") == there["id"]
-        one = runs.edit(station, one["run"], lambda value: value.update(with_timing=share))
-    if (one.get("timing") or {}).get("source") == "stopped" and not one.get("with_timing"):
-        # Older receivers have no interrupted outcome. Never send a failed
-        # job to one as a candidate success.
-        runs.untell(station, one)
-        runs.edit(station, one["run"], lambda value: value.update(refused="The program stopped this job."))
-        return
+    with lock(station.home):
+        # An earlier item in the queue may have taken minutes to send.
+        if not _unchanged(station, there, one) or one.get("kept") or one.get("refused") or retention.due(one):
+            return
+        sent = one.get("sent")
+        changes = {}
+        if not sent or sent["to"] != there["id"]:
+            with_ = one["setup"] if one["setup"]["to"] == there["id"] else passed(station)
+            sent = {"to": there["id"], "number": _number(station, there), "setup": with_["number"]}
+            changes["sent"] = sent
+        # Freeze both the number and timing extension in one durable write before the first upload.
+        if one.get("timing") and "with_timing" not in one and one.get("v2_job"):
+            changes["with_timing"] = station.memory.get("send_timing") == there["id"]
+        if changes:
+            one = runs.edit(station, one["run"], lambda value: value.update(changes))
+        if (one.get("timing") or {}).get("source") == "stopped" and not one.get("with_timing"):
+            # Older receivers have no interrupted outcome. Never send a failed
+            # job to one as a candidate success.
+            runs.untell(station, one)
+            runs.edit(station, one["run"], lambda value: value.update(refused="The program stopped this job."))
+            return
+    photos, digests = _photos(station, one)
+    with lock(station.home):
+        if not _unchanged(station, there, one) or retention.due(one):
+            return
     status, answer = ask("PUT", f"/jobs/{sent['number']}", there["key"], {
         **({"timing": one["timing"]} if one.get("with_timing") else {}),
         "setup": sent["setup"], "started": one["started"], "ended": one["ended"], "photos": photos,
-        **{key: one[key] for key in ("unwatched", "unseen") if one.get(key)}})
+        **{key: one[key] for key in ("unwatched", "unseen") if one.get(key)}}, batch=batch)
+    with lock(station.home):
+        if _unchanged(station, there, one):
+            _receipt(station, one, sent, status, answer, digests)
+
+
+def _receipt(station, one, sent, status, answer, digests):
     if status == 401:
         _disconnected(station)
     elif status == 409 and answer.get("next"):                              # the number was used for something else, by an earlier copy of this folder
@@ -260,26 +313,34 @@ def _send_job(station, there, one):
     elif status != 200:                                                     # it would be refused again. Its number stays empty there, so the shift shows it
         runs.untell(station, one)                                           # nor do the times that go with it arrive
         runs.edit(station, one["run"], lambda value: value.update(refused=str(answer.get("error") or "Fullshift did not take this job.")))
-    elif {hashlib.sha256(base64.b64decode(shot["jpeg"])).hexdigest() for shot in photos} - set(answer.get("kept") or []):
+    elif digests - set(answer.get("kept") or []):
         raise Busy("Fullshift does not have every photo yet")
     else:
         runs.edit(station, one["run"], lambda value: value.update(kept=now(), answer=answer["answer"], because=answer["because"]))
 
 
-def _ask_again(station, there):
+def _ask_again(station, there, batch=None):
     """The jobs Fullshift has, but has not marked yet. A few at a time, and each in its turn: the oldest may wait for long."""
     memory = station.memory
     if time.monotonic() < memory.get("ask_at", 0):
         return
     memory["ask_at"], last = time.monotonic() + 15, memory.get("asked", "")
-    waiting = [one for one in runs.work(station) if one.get("answer") == "waiting" and one["sent"]["to"] == there["id"]]
+    # Most turns have no work. Check files for pending answers directly. The independent
+    # history sweep and change notices also discover newly pending records.
+    waiting = runs.indexed(station, lambda rows: [row[2] for row in rows.awaiting if row[2]["sent"]["to"] == there["id"]],
+                           lambda rows: rows.awaiting)
     for one in sorted(waiting, key=lambda one: (one["run"] <= last, one["run"]))[:5]:
         memory["asked"] = one["run"]
-        status, answer = ask("GET", f"/jobs/{one['sent']['number']}", there["key"])
+        status, answer = ask("GET", f"/jobs/{one['sent']['number']}", there["key"], batch=batch)
         if status == 200 and (answer["answer"], answer["because"]) != (one["answer"], one["because"]):
-            runs.edit(station, one["run"], lambda value: value.update(answer=answer["answer"], because=answer["because"]))
-        elif status == 404:                                                 # it is not there after all: it goes once more
-            runs.edit(station, one["run"], lambda value: value.update(kept=None, answer=None))
+            change = {"answer": answer["answer"], "because": answer["because"]}
+        elif status == 404:                  # only a still-waiting job may need a retry
+            change = {"kept": None, "answer": None}
+        else:
+            continue
+        with lock(station.home):
+            if _unchanged(station, there, one):
+                runs.edit(station, one["run"], lambda value: value.update(change))
 
 
 @every(2)
@@ -291,13 +352,14 @@ def outbox(station):
     there, memory = link(station), station.memory
     if not there or time.monotonic() < memory.get("later", 0):
         return
+    batch = {}
     went, row, problem = False, 0, None
     try:
         ready = _send_setup(station, there["key"])
         for one in unsent(station):
             if ready or one["setup"]["to"] == there["id"]:
                 try:
-                    _send_job(station, there, one)
+                    _send_job(station, there, one, batch)
                     went, row = True, 0
                 except Exception as trouble:
                     if isinstance(trouble, Away) and not isinstance(trouble, Busy):
@@ -308,12 +370,15 @@ def outbox(station):
                     if not isinstance(trouble, Busy):                       # nobody thought of this one
                         from .server import log                             # here, because that part is made of this one
                         log(traceback.format_exc())
-        _ask_again(station, there)
+        _ask_again(station, there, batch)
     except Away as trouble:
         went, problem = False, trouble
+    finally:
+        for connection in batch.values():
+            connection.close()
     if problem:
         memory["tries"] = memory.get("tries", 0) + 1
-        memory["later"] = time.monotonic() + min(60, 2 ** memory["tries"])
+        memory["later"] = time.monotonic() + min(60, 2 ** min(memory["tries"], 6))
     else:
         memory["tries"] = 0
     memory["away"] = memory.get("away") or now() if problem and not went else None
@@ -336,7 +401,7 @@ def state(station):
     if os.environ.get("FULLSHIFT_MANAGED_JOB"):
         from .enrollment import waiting
         status.update(installing=waiting(station), managed=True, onsite=target.scheme == "https", retention=station.facts.get("v2_retention"))
-    return {**status, "connected": bool(there), "unsent": len(unsent(station)), "away": away if there and station.memory.get("tries", 0) > 1 else None,
+    return {**status, "connected": bool(there), "unsent": queued(station), "away": away if there and station.memory.get("tries", 0) > 1 else None,
             "page": f"{target.scheme}://{target.netloc}/" + (f"jobs#/jobs/{there['job']}/station" if private else f"?cell={there['id']}" if there else ""),
             "setup": {"number": sent.get("number"), "ready": sent.get("ready"), "because": sent.get("because", ""), "longest_pause_s": (here["practice"] or {}).get("longest_pause_s", 0),
                       "took_s": round(runs.moment(here["practice"]["ended"]) - runs.moment(here["practice"]["started"])) if here["practice"] else 0,

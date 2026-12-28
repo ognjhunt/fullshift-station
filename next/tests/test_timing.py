@@ -5,7 +5,7 @@ import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from .bench import Bench, api
+from .bench import Bench, JPEG, api
 from .test_workcell import JOB, PLAN, packet, xarm
 from station import fullshift, hardware, runs, timing, workcell
 from station.files import Trouble, read_json, write_json
@@ -29,6 +29,40 @@ class JobTiming(Bench):
     def sample(self, phase, attempt="order-17"):
         self.program.tick(phase, attempt, at=time.time(), simulated=False)
         return self.look("timing")
+
+    def test_one_fresh_view_request_per_return_to_ready(self):
+        self.assertIsNone(self.sample("ready"))
+        self.sample("running")
+        self.assertNotIn("ready", self.sample("completed"))
+        seen = self.sample("ready")
+        self.assertGreaterEqual(seen["ready"], seen["spans"][-1]["end"])
+        self.assertEqual(self.sample("ready")["ready"], seen["ready"])
+        started = self.sample("running", "second")
+        self.assertNotIn("ready", started)
+        self.assertEqual(started["spans"][-1]["ready"], seen["ready"])
+        self.assertEqual(self.sample("completed", "second")["spans"][-1]["ready"], seen["ready"])
+        # On disk spans still parse with readers that strictly match keys.
+        self.assertNotIn("ready", read_json(self.program.path)["timing"]["spans"][-1])
+        self.program.disconnect()
+        self.assertIsNone(self.look("timing"))
+
+    def test_a_coalesced_reset_cannot_use_the_previous_tray(self):
+        self.ready()
+        at = time.time()
+        self.sample("running")
+        self.sample("completed")
+        with patch.object(time, "time", return_value=at + 1):
+            self.sample("ready")
+            self.sample("running", "second")
+            end = self.sample("completed", "second")["spans"][-1]
+            number = self.do("run.start", kind="work", tab="one")["run"]
+            for role in self.station.cameras():
+                for moment in ("before", "after"):
+                    # Only the side view was taken before the tray reset.
+                    stamp = end["ready"]-100 if (role, moment) == ("side", "before") else end["start"]
+                    self.do("run.photo", run=number, when=moment, camera=role, data=JPEG, at=timing.iso(stamp))
+            self.do("run.finish", run=number, signal=end["id"])
+        self.assertEqual(runs.read(self.station, number)["unseen"], ["side"])
 
     def test_camera_default_until_a_new_start_and_no_customer_ids_or_replay(self):
         self.assertIsNone(self.look("timing"))
@@ -77,6 +111,61 @@ class JobTiming(Bench):
         self.assertEqual(saved["timing"], dict(source="robot", id=first["id"]))
         self.assertTrue(saved["unseen"])
         self.assertNotIn("answer", saved)
+
+    def test_a_return_to_ready_ends_the_photo_window_even_before_the_next_start(self):
+        from station import retention
+        self.ready()
+        with self.station.edit() as facts:
+            facts.update(v2_retention=1)
+        now = time.time()
+        with patch.object(time, "time", return_value=now-2):
+            first = self.sample("running")["spans"][0]
+        with patch.object(time, "time", return_value=now-1):
+            end = self.sample("completed")["spans"][0]["end"]
+        with patch.dict(os.environ, FULLSHIFT_MANAGED_JOB=JOB):
+            reset = self.sample("ready")["ready"]
+            for stage in ("ready", "running", "disconnected"):
+                with self.subTest(stage=stage):
+                    if stage == "running":
+                        self.sample("running", "second")
+                    if stage == "disconnected":
+                        self.program.disconnect()
+                    name = self.do("run.start", kind="work", tab="one")["run"]
+                    for role in self.station.cameras():
+                        # The two cameras straddle the tray change by one millisecond.
+                        for label, stamp in (("before", first["start"]-5), ("during", end-10),
+                                             ("after", reset-1 if role == "above" else reset)):
+                            self.do("run.photo", run=name, when=label, camera=role,
+                                    data=JPEG+(role+label).encode(), at=timing.iso(stamp))
+                    self.do("run.finish", run=name, signal=first["id"])
+                    row = runs.read(self.station, name)
+                    self.assertEqual(row.get("unseen"), ["side"])
+                    saved, blocked = row["photos"], row["withheld"]
+                    self.assertEqual(len(saved), 5)
+                    self.assertEqual([shot["file"] for shot in blocked], ["after-side.jpg"])
+                    self.assertEqual(len(runs.pictures(row)), 5)
+                    sent, hashes = fullshift._photos(self.station, row)
+                    self.assertEqual(len(sent), 5)
+                    self.assertNotIn(blocked[0]["sha256"], hashes)
+                    here = runs.folder(self.station, name)
+                    self.assertEqual((here / blocked[0]["file"]).read_bytes(), JPEG+b"sideafter")
+                    runs.edit(self.station, name, lambda v: v.update(v2_until=1))
+                    retention.expire(self.station)
+                    self.assertFalse(list(here.glob("*.jpg")))
+                    self.assertEqual(runs.read(self.station, name)["withheld"], blocked)
+
+    def test_late_in_motion_image_is_never_evidence(self):
+        self.ready()
+        first = self.sample("running")["spans"][0]
+        end = self.sample("completed")["spans"][0]
+        name = self.do("run.start", kind="work", tab="one")["run"]
+        for label, stamp in (("before", first["start"]-10), ("during", end["end"]+1),
+                             ("after", end["end"]+5)):
+            self.do("run.photo", run=name, when=label, camera="above", data=JPEG, at=timing.iso(stamp))
+        self.do("run.finish", run=name, signal=first["id"])
+        row = runs.read(self.station, name)
+        self.assertIn("above", row.get("unseen", []))
+        self.assertEqual([p["when"] for p in row["photos"]], ["before", "after"])
 
     def test_invalid_stale_future_reconfigured_and_simulated(self):
         self.sample("running")
@@ -252,6 +341,38 @@ class JobTiming(Bench):
             fullshift._send_job(self.station, there, failed)
             self.assertIn("refused", runs.read(self.station, failed["run"]))
             self.assertEqual(ask.call_count, 3)
+
+    def test_fast_hint_only_during_a_managed_watch_and_never_a_signal_by_itself(self):
+        app = api.running
+        self.station.memory["shift_end"] = time.time()+60
+        self.assertIsNone(timing.change_hint(self.station))
+        self.do("watch.look", tab="one")
+        initial = timing.change_hint(self.station)
+        self.assertIsNotNone(initial)
+        write_json(self.program.path, {"unexpected": "unrelated"})
+        self.assertNotEqual(initial, timing.change_hint(self.station))
+        self.assertIsNone(self.look("timing"))
+        self.station.memory["shift_end"] = time.time()-1
+        self.assertIsNone(timing.change_hint(app.station))
+
+    def test_unchanged_hint_skips_the_expensive_check_but_an_edge_wakes_it(self):
+        app = api.running
+        self.station.memory["shift_end"] = time.time()+60
+        self.do("watch.look", tab="one")
+        prior = app.mark()
+        waits = []
+        def wait(seconds):
+            waits.append(seconds)
+            if len(waits) == 2:
+                self.sample("running")
+            elif len(waits) > 2:
+                self.fail("missed the start")
+        with patch.object(app.changed, "wait", wait), patch.object(app, "mark", wraps=app.mark) as calls:
+            changed = app.wait(prior, 25)
+        self.assertNotEqual(changed, prior)
+        self.assertEqual(calls.call_count, 2)
+        self.assertEqual(waits, [.1, .1])
+        self.assertEqual(app.state(changed)["timing"]["spans"], self.look("timing")["spans"])
 
     def test_mark_changes_on_both_edges_and_feed_loss(self):
         app = api.running

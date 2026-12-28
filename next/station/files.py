@@ -85,19 +85,38 @@ def _never(text):
     raise ValueError(f"{text} is not JSON")        # Python reads and writes NaN and Infinity; a browser refuses the whole page's state for one of them
 
 
+_reader = threading.local()
+
+
 def load(text):
     """json.loads for a file that may come from anywhere: whatever is wrong with it is a ValueError."""
     try:
-        return json.loads(text, parse_int=_whole, parse_constant=_never)
+        if not isinstance(text, str):
+            return json.loads(text, parse_int=_whole, parse_constant=_never)
+        # A history scan reads many small records. Reuse the strict parser
+        # in this thread only, with the same bounds on numbers and nesting.
+        if not hasattr(_reader, "decode"):
+            _reader.decode = json.JSONDecoder(parse_int=_whole, parse_constant=_never).decode
+        return _reader.decode(text)
     except RecursionError:
         raise ValueError("nested too deeply") from None
 
 
-def read_json(path, otherwise=None):
-    """The value, or `otherwise` when the file is missing or damaged."""
+def reliable_change(file_id, changed_ns):
+    """Creation time on Windows and coarse volume clocks can miss same-size edits."""
+    return os.name == "posix" and file_id and changed_ns % 1_000_000
+
+
+def read_json(path, otherwise=None, *, require_read=False):
+    """Return the fallback for bad JSON. Writers can require a successful disk read before acting on that result."""
     try:
-        return load(Path(path).read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
+        with open(os.fspath(path), "rb") as file:
+            return load(file.read().decode("utf-8-sig"))
+    except OSError:
+        if require_read:
+            raise
+        return otherwise
+    except ValueError:
         return otherwise
 
 
@@ -117,21 +136,48 @@ def add_line(path, value):
         file.write(("\n" if cut_short else "") + data)
 
 
+def _backwards(file):
+    """Read complete lines from the end, even across UTF-8, CRLF or long-line boundaries."""
+    at, tail = file.seek(0, os.SEEK_END), []
+    while at:
+        size = min(8192, at)
+        at -= size
+        file.seek(at)
+        lines = re.split(br"[\r\n]", file.read(size))
+        if len(lines) > 1:
+            yield lines[-1] + b"".join(reversed(tail))
+            yield from reversed(lines[1:-1])
+            tail.clear()
+        tail.append(lines[0])
+    if tail:
+        yield b"".join(reversed(tail))
+
+
 def read_lines(path, last=None):
     """The objects of a .jsonl file, oldest first, skipping a damaged line."""
-    out = []
+    def records(lines):
+        for line in lines:
+            try:
+                value = load(line)
+            except ValueError:
+                continue
+            if isinstance(value, dict):
+                yield value
+
     try:
-        with Path(path).open(encoding="utf-8", errors="replace") as file:
-            for line in file:
-                try:
-                    value = load(line)
-                except ValueError:
-                    continue
-                if isinstance(value, dict):
+        if last and last > 0:
+            out = []
+            with Path(path).open("rb") as file:
+                for value in records(line.decode("utf-8", errors="replace") for line in _backwards(file)):
                     out.append(value)
+                    if len(out) == last:
+                        break
+            return out[::-1]
+        with Path(path).open(encoding="utf-8", errors="replace") as file:
+            out = list(records(file))
+        return out[-last:] if last else out
     except OSError:
         return []
-    return out[-last:] if last else out
 
 
 _threads = {}

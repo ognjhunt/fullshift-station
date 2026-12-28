@@ -31,7 +31,7 @@ class Clock:
     def __init__(self):
         self.latest = None
 
-    def sample(self, source, phase, attempt, at):
+    def sample(self, source, phase, attempt, at, *, explicit_ready=True):
         if (phase not in ("ready", "running", "ending", "completed", "failed")
                 or (phase != "ready" and not valid_id(attempt))
                 or type(at) not in (float, int) or not math.isfinite(at) or not 0 <= time.time() - at <= 3):
@@ -49,7 +49,12 @@ class Clock:
             # Lost the finish. Never close one attempt with another one's stop.
             spans.pop()
             live = None
+        # Retain the tray boundary across a coalesced ready -> running
+        # notification. Keep it outside spans on disk for older readers.
+        resets = previous.get("resets", {}) if spans else {}
         if phase == "running" and not any(s["id"] == key for s in spans):
+            if spans and "ready" in previous:
+                resets = {**resets, key: previous["ready"]}
             spans.append(dict(id=key, start=stamp))
         elif phase == "ending" and live:
             # A bench can start resetting before it finishes reporting the
@@ -58,6 +63,12 @@ class Clock:
         elif phase in ("completed", "failed") and live:
             spans[-1] = dict(id=key, start=live["start"], end=live.get("closing", stamp), failed=phase == "failed")
         self.latest = dict(stream=stream, seen=stamp, spans=spans[-HISTORY:])
+        if resets:
+            self.latest["resets"] = {s["id"]: resets[s["id"]] for s in self.latest["spans"] if s["id"] in resets}
+        if explicit_ready and phase == "ready" and spans and "end" in spans[-1]:
+            # Request a fresh photograph after a tray reset, once per return
+            # to ready. Repeated heartbeats are not new jobs or new evidence.
+            self.latest["ready"] = previous.get("ready", stamp)
         return self.latest
 
 
@@ -121,7 +132,7 @@ def bench(station, data, connection, measured):
         if mem.get("private_trial"):
             return  # The private driver has a separate terminal notification.
         phase = "ready"
-    clock.sample(source, phase, attempt, time.time())
+    clock.sample(source, phase, attempt, time.time(), explicit_ready=trial.get("phase") == "ready")
 
 
 def _previous_reader(station, source, row):
@@ -150,15 +161,39 @@ def _previous_reader(station, source, row):
             local.pop("phase_attempt", None)
         if not attempt and phase != "running":
             phase = "ready"
-        return clock.sample(source, phase, attempt, at)
+        # An old reader can repeat a completed report. Treat that as
+        # idle for matching, without implying the tray was replaced.
+        return clock.sample(source, phase, attempt, at, explicit_ready=row["phase"] == "ready")
+
+
+def _status(p):
+    from . import workcell
+    return "robot-status.json" if p.get("driver") in workcell.NETWORK else "work-status.json"
+
+
+def change_hint(station):
+    """A cheap reason to recheck a running station sooner. Never a signal or permission."""
+    if not station:
+        return None
+    memory = station.memory
+    kit = memory.get("kit")
+    if not isinstance(kit, dict) or not memory.get("watch") or memory.get("shift_end", 0) <= time.time():
+        return None
+    path = station.home / (_status(kit) if kit.get("workcell") else PROGRAM)
+    try:
+        info = path.stat()
+        version = info.st_mtime_ns, info.st_ino, info.st_size
+    except OSError:
+        version = None
+    clock = memory.get("bench_clock") if kit.get("driver") == "nexarm" else memory.get("program_clock")
+    return version, getattr(clock, "latest", None)
 
 
 def _read(station, p):
     from . import workcell
     name = station.facts["name"]
     if p.get("workcell"):
-        path = "robot-status.json" if p["driver"] in workcell.NETWORK else "work-status.json"
-        row = read_json(station.home / path)
+        row = read_json(station.home / _status(p))
         if not isinstance(row, dict) or row.get("actual") != p["workcell"]:
             return
         # A failed phase is a negative boundary, never permission to count or operate.
@@ -204,6 +239,8 @@ def state(station):
         if not isinstance(spans, list) or not 0 < len(spans) <= HISTORY:
             return None
         last, keys = 0, set()
+        resets = clock.get("resets")
+        spans = list(spans)
         for i, span in enumerate(spans):
             if (not isinstance(span, dict) or set(span) not in (
                     {"id", "start"}, {"id", "start", "closing"}, {"id", "start", "end", "failed"})
@@ -215,9 +252,16 @@ def state(station):
                     or ("end" in span and (type(span["end"]) is not int or not span["start"] <= span["end"] <= stamp
                                             or type(span["failed"]) is not bool))):
                 return None
+            if isinstance(resets, dict):
+                boundary = resets.get(span["id"])
+                if type(boundary) is int and last <= boundary <= span["start"]:
+                    spans[i] = dict(span, ready=boundary)
             last = span.get("end", stamp)
             keys.add(span["id"])
         sample = dict(stream=clock["stream"], until=stamp + TTL*1000, spans=spans)
+        ready = clock.get("ready")
+        if type(ready) is int and "end" in spans[-1] and spans[-1]["end"] <= ready <= stamp:
+            sample["ready"] = ready
         # A final photo may still be saving when the program disconnects.
         # Only completed, already observed pairs may finish an open recording.
         if any("end" in span for span in spans):
@@ -250,8 +294,13 @@ def finish(station, run, key):
         if span["id"] != key or "end" not in span:
             continue
         start, end = span["start"], span["end"]
-        following = spans[index+1]["start"] if index + 1 < len(spans) else None
+        # A ready tray can already belong to the next job before it starts.
+        # A coalesced update carries that boundary on the following span.
+        following = sample.get("ready")
+        if index + 1 < len(spans):
+            later = spans[index+1]
+            following = later.get("ready", later["start"])
         run.update(started=iso(start), ended=iso(end),
                    timing=dict(source="stopped" if span["failed"] else "robot", id=key))
-        return following
+        return span.get("ready"), following
     raise Trouble("The job signal changed before the photos were saved.")

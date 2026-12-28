@@ -9,6 +9,7 @@ import threading
 import time
 import unittest
 from collections import namedtuple
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
@@ -119,6 +120,17 @@ class OtherPrograms(Served):
         self.assertEqual(self.ask(f"{base}/files/{look}/../../station.json")[0], 404)
         self.assertEqual(self.ask(f"{base}/api/state", X_Station=page, Host="example.com")[0], 403)
         self.assertEqual(self.station.facts["name"], "Bench")
+
+    def test_withheld_frame_is_not_served_with_an_otherwise_valid_picture_address(self):
+        from station import runs
+        self.ready()
+        name = self.run_once("work")
+        one = runs.edit(self.station, name, lambda r: r.update(withheld=[r["photos"].pop()]))
+        app, base = self.serve()
+        token = server.word(app.key, "files", app.run, int(base.rsplit(":", 1)[1]))
+        root = f"{base}/files/{token}/runs/{name}/"
+        self.assertEqual(self.ask(root+one["withheld"][0]["file"])[0], 404)
+        self.assertEqual(self.ask(root+one["photos"][0]["file"])[0], 200)
 
     def test_the_words_the_browser_gets_are_not_the_key(self):
         app, base = self.serve()
@@ -405,6 +417,61 @@ class Answers(Served):
         self.assertEqual(first[0], second[0])
         self.assertLess(first[1], second[1])
         self.assertNotEqual(server.App().run, app.run, "another start of the program begins to count anew")
+
+    def test_background_work_and_waiters_leave_immediately_on_shutdown(self):
+        app = api.running
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            workers = (pool.submit(server._housekeeping, app), pool.submit(server._again, app, 600, lambda station: None),
+                       pool.submit(app.wait, app.mark(), 25))
+            app.close()
+            for future in workers:
+                self.assertIsNone(future.result(timeout=3))
+        live, _ = self.serve()
+        live.server.shutdown()
+        self.assertTrue(live.done.wait(3))
+
+    def test_closed_tab_expires_after_its_watch_lease(self):
+        app = api.running
+        app.pages.update(old=time.monotonic()-41, active=time.monotonic()-31)
+        app.forget_closed_tabs()
+        self.assertIn("active", app.pages)
+        self.assertNotIn("old", app.pages)
+
+    def test_change_between_check_and_wait_is_not_missed(self):
+        app = api.running
+        mark = app.mark()
+        def update():
+            result = original()
+            app.touch()
+            return result
+        original = app.mark
+        with mock.patch.object(app, "mark", side_effect=update), mock.patch.object(app.changed, "wait", side_effect=AssertionError("missed wakeup")):
+            self.assertNotEqual(app.wait(mark, 5), mark)
+
+    def test_old_clients_get_the_full_state_and_new_clients_skip_unchanged_history(self):
+        app, base = self.serve()
+        page = server.word(app.key, "page", app.run, int(base.rsplit(":", 1)[1]))
+        mark = app.mark()
+        with mock.patch.object(app, "wait", return_value=mark):
+            route = f"{base}/api/state?after={mark}"
+            self.assertIn("today", json.loads(self.ask(route, X_Station=page)[1]))
+            with mock.patch.object(app, "state", side_effect=AssertionError("unnecessary history")):
+                self.assertEqual(json.loads(self.ask(route+"&unchanged=1", X_Station=page)[1]), {"unchanged": True, "n": mark})
+
+    def test_photo_is_saved_before_reply_but_only_finished_work_wakes_the_page(self):
+        self.ready()
+        app, base = self.serve()
+        app.pages["one"] = time.monotonic()
+        headers = dict(X_Station=server.word(app.key, "page", app.run, int(base.rsplit(":", 1)[1])))
+        name = api.call("run.start", app.station, {"kind": "work", "tab": "one"})["run"]
+        mark = app.mark()
+        url = f"{base}/api/run.photo?run={name}&camera=side&when=after"
+        self.assertEqual(self.ask(url, JPEG, **headers, Content_Type="application/octet-stream")[0], 200)
+        self.assertEqual((app.station.home / "runs" / name / "after-side.jpg").read_bytes(), JPEG)
+        self.assertEqual(app.mark(), mark)
+        self.assertEqual(self.ask(base+"/api/run.finish", json.dumps({"run": name}).encode(), **headers)[0], 200)
+        self.assertNotEqual(app.mark(), mark)
+        self.assertEqual(app.state()["recent"][0]["run"], name)
 
     def test_nothing_goes_on_after_the_program_has_ended(self):
         before = threading.active_count()

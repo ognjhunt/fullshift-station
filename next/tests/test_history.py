@@ -1,0 +1,410 @@
+"""The index is disposable. A station opened again must always tell the same story."""
+import json
+import os
+import shutil
+import time
+from datetime import datetime, timedelta
+from unittest.mock import patch
+
+from .bench import Bench
+from station import api, files, fullshift, run_index, runs, server
+
+
+class History(Bench):
+    def setUp(self):
+        super().setUp()
+        self.top = self.station.home / "runs"
+        self.start = datetime.now().astimezone().replace(hour=6, minute=0, second=0, microsecond=0)
+        self.names = []
+
+    def add(self, count, **changes):
+        for _ in range(count):
+            when = self.start + timedelta(seconds=len(self.names))
+            run = when.strftime("%Y%m%d-%H%M%S")
+            data = dict(run=run, kind="work", state="finished", started=when.isoformat(),
+                        ended=when.isoformat(), finished_at=when.isoformat(), setup={"to": "here"},
+                        views={}, photos=[], job={"id": "fixture"}, because="one")
+            data.update(changes)
+            (self.top / run).mkdir(parents=True)
+            self.path(run).write_text(json.dumps(data), encoding="utf-8")
+            self.names.append(run)
+        return self.names[-1]
+
+    def path(self, name):
+        return self.top / name / "run.json"
+
+    def check_reopen(self):
+        before, after = api.running.state(), server.App(self.station.home).state()
+        for key in ("today", "recent", "fullshift", "step"):
+            self.assertEqual(before[key], after[key])
+        self.assertEqual(len(fullshift.unsent(self.station)), before["fullshift"]["unsent"])
+
+    def test_unchanged_polls_read_no_runs_and_one_edit_updates_only_one(self):
+        latest = self.add(180)
+        runs.news(self.station)
+        app = api.running
+        first = app.state()
+        self.assertEqual(first["today"]["waiting"], 180)
+        self.assertEqual(first["fullshift"]["unsent"], 180)
+        with patch.object(run_index, "load", wraps=run_index.load) as read, \
+                patch.object(run_index, "stamp", wraps=run_index.stamp) as stamp, \
+                patch.object(self.station.runs, "_folders", side_effect=AssertionError("rescanned")):
+            for _ in range(4):
+                stamp.reset_mock()
+                self.assertEqual(app.wait(first["n"], 0), first["n"])
+                self.assertLessEqual(stamp.call_count, runs.SHOWN + 2)
+            self.assertEqual(app.state()["recent"], first["recent"])
+            self.assertEqual(read.call_count, 0)
+            runs.edit(self.station, latest, lambda row: row.update(because="two", answer="finished", kept="yes"))
+            self.assertNotEqual(app.wait(first["n"], 0), first["n"])
+            after = app.state()
+            self.assertEqual(read.call_count, 1)
+            self.assertEqual(after["today"]["finished"], 1)
+            self.assertEqual(after["recent"][0]["because"], "two")
+            self.assertEqual(after["fullshift"]["unsent"], 179)
+        self.check_reopen()
+
+    def test_a_named_write_is_visible_even_with_coarse_directory_timestamps(self):
+        first = self.add(1)
+        runs.news(self.station)
+        self.assertEqual(self.look("today")["waiting"], 1)
+        stamp = run_index.stamp
+        directory = stamp(self.top)
+        known = stamp(str(self.path(first)))
+        def coarse(path):
+            if path == self.top:
+                return directory
+            return known if str(path) == str(self.path(first)) else stamp(path)
+        with patch.object(run_index, "stamp", side_effect=coarse):
+            other = self.add(1)
+            runs.news(self.station, other)
+            self.assertEqual(self.look("today")["waiting"], 2)
+            self.path(first).write_text("}")
+            runs.news(self.station, first)
+            self.assertEqual(self.look("today")["waiting"], 1)
+            self.assertIn(first, self.station.runs.damaged)
+        self.check_reopen()
+
+    def test_asking_for_pending_answers_only_rechecks_those_files(self):
+        latest = self.add(240, kept="yes", answer="finished")
+        station = self.station
+        runs.news(station)
+        self.look("today")
+        there = {"id": "test", "key": "offline"}
+        def ask():
+            station.memory.pop("ask_at", None)
+            fullshift._ask_again(station, there)
+        with patch.object(fullshift, "ask", return_value=(200, {"answer": "waiting", "because": "Review"})) as get:
+            with patch.object(run_index, "stamp", wraps=run_index.stamp) as stamps:
+                ask()
+                self.assertLessEqual(stamps.call_count, 3)
+                get.assert_not_called()
+            runs.edit(station, latest, lambda one: one.update(
+                answer="waiting", because="Review", sent={"number": 20, "setup": 1, "to": "test"}))
+            with patch.object(run_index, "stamp", wraps=run_index.stamp) as stamps:
+                ask()
+                self.assertLessEqual(stamps.call_count, 4)
+            get.assert_called_once_with("GET", "/jobs/20", "offline", batch=None)
+            get.reset_mock()
+            other = runs.read(station, latest)
+            files.write_json(self.path(latest), {**other, "answer": "finished"})
+            ask()
+            get.assert_not_called()
+            files.write_json(self.path(latest), other)
+            for _ in range(10):
+                runs.reconcile(station)
+            ask()
+            get.assert_called_once_with("GET", "/jobs/20", "offline", batch=None)
+            self.path(latest).unlink()
+            get.reset_mock()
+            ask()
+            get.assert_not_called()
+
+    def test_same_size_in_place_edit_on_a_coarse_volume_reaches_counts_and_numbers(self):
+        latest = self.add(2, sent={"to": "here", "number": 3, "setup": 1})
+        path = self.path(latest)
+        regular = run_index.stamp
+        info = regular(path)
+        def coarse(item):
+            return (*info[:3], 0, info[-1]) if os.fspath(item) == str(path) else regular(item)
+
+        with patch.object(run_index, "stamp", side_effect=coarse):
+            before = api.running.mark()
+            with patch.object(run_index, "load", wraps=run_index.load) as read:
+                self.assertEqual(api.running.mark(), before)
+                read.assert_not_called()  # idle polls do not parse on every request
+            path.write_bytes(path.read_bytes().replace(b'"one"', b'"two"'))
+            for _ in range(10):
+                runs.reconcile(self.station)
+            self.assertEqual(api.running.state()["recent"][0]["because"], "two")
+            path.write_bytes(path.read_bytes().replace(b'"number": 3', b'"number": 9'))
+            self.assertEqual(fullshift._number(self.station, {"id": "here"}), 10)
+            unchanged = api.running.mark()
+            with patch.object(run_index, "load", wraps=run_index.load) as decode:
+                for _ in range(10):
+                    runs.reconcile(self.station)
+                self.assertEqual(fullshift._number(self.station, {"id": "here"}), 10)
+                decode.assert_not_called()
+            self.assertEqual(api.running.mark(), unchanged)
+
+    def test_first_open_preserves_utf8_and_excludes_unreadable_values(self):
+        newest = self.add(8, because="réglé")
+        for i, name in enumerate(self.names):
+            path = self.path(name)
+            data = path.read_bytes()
+            if i < 5:
+                broken = (b'NaN', b'1e500', b'"\\ud800"', b'8'*301, b'"\xff"')[i]
+                data = data[:-1] + b', "bad":' + broken + b'}'
+            elif i == 5:
+                data = json.dumps({**json.loads(data), "finished_at": "broken"}).encode()
+            elif i == 7:
+                data = b"\xef\xbb\xbf" + json.dumps(json.loads(data), ensure_ascii=False).encode()
+            path.write_bytes(data)
+        self.assertEqual(api.running.state()["today"]["waiting"], 2)
+        self.assertEqual(api.running.state()["recent"][0]["run"], newest)
+        self.assertEqual(api.running.state()["recent"][0]["because"], "réglé")
+        self.check_reopen()
+
+    def test_parallel_readers_keep_json_validation_after_malformed_input(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        def read(number):
+            text = json.dumps({"id": number, "note": "ok", "data": {"x": [number, True, None]}})
+            for _ in range(3):
+                with self.assertRaises(ValueError):
+                    files.load('{"bad": Infinity}')
+                self.assertEqual(files.load(text), json.loads(text))
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(read, range(80)))
+        self.assertEqual(files.load(b'{"id": 2}'), {"id": 2})
+
+    def test_equal_numbers_of_different_json_types_can_change_expiry(self):
+        name = self.add(1, v2_until=100)
+        path = self.path(name)
+        before = path.read_bytes()
+        earlier = before.replace(b'"v2_until": 100', b'"v2_until": 1e2')
+        self.assertNotEqual(before, earlier)
+        path.write_bytes(earlier)
+        regular = run_index.stamp
+        info = regular(path)
+
+        def coarse(item):
+            return (*info[:3], 0, info[-1]) if os.fspath(item) == str(path) else regular(item)
+
+        with patch.object(run_index, "stamp", side_effect=coarse):
+            self.assertEqual(api.running.state()["fullshift"]["unsent"], 1)
+            path.write_bytes(before)
+            runs.reconcile(self.station)
+            self.assertEqual(api.running.state()["fullshift"]["unsent"], 0)
+
+    def test_a_coarse_archive_cannot_skip_a_changed_expiration(self):
+        from station import archive
+        from types import SimpleNamespace
+        name = self.add(1, v2_until=900)
+        top = self.station.home / "older"
+        self.top.rename(top)
+        path = top / name / "run.json"
+        real = os.lstat
+        original = real(path)
+        def coarse(item, *args, **kwargs):
+            if os.fspath(item) != str(path):
+                return real(item, *args, **kwargs)
+            return SimpleNamespace(st_mode=original.st_mode, st_dev=original.st_dev, st_ino=original.st_ino,
+                                   st_size=original.st_size, st_mtime_ns=original.st_mtime_ns, st_ctime_ns=0)
+        with patch.object(archive.os, "lstat", side_effect=coarse):
+            self.assertEqual(archive.catalog(self.station)[name].expires, 900)
+            path.write_bytes(path.read_bytes().replace(b"900", b"800"))
+            self.assertEqual(archive.catalog(self.station)[name].expires, 800)
+
+    def test_external_replacement_same_mtime_changes_explanation_and_wakes_waiters(self):
+        latest = self.add(2)
+        mark = api.running.mark()
+        path = self.path(latest)
+        original = path.stat()
+        other = path.with_suffix(".new")
+        other.write_bytes(path.read_bytes().replace(b'"one"', b'"two"'))
+        os.utime(other, ns=(original.st_atime_ns, original.st_mtime_ns))
+        os.replace(other, path)
+        self.assertEqual(path.stat().st_size, original.st_size)
+        self.assertNotEqual(mark, api.running.wait(mark, 0))
+        self.assertEqual(api.running.state()["recent"][0]["because"], "two")
+        self.check_reopen()
+
+    def test_another_process_and_unannounced_change_outside_the_latest_page(self):
+        self.add(111)
+        other = server.App(self.station.home)
+        api.running.state()
+        runs.edit(other.station, self.names[0], lambda one: one.update(refused="not accepted"))
+        self.assertEqual(api.running.state()["today"]["refused"], 1)
+        old = self.names[1]
+        files.write_json(self.path(old), {**runs.read(self.station, old), "answer": "not finished"})
+        mark = api.running.mark()
+        for _ in range(10):
+            runs.reconcile(self.station)
+        self.assertNotEqual(api.running.mark(), mark)
+        self.assertEqual(self.look("today")["not finished"], 1)
+        self.check_reopen()
+        extra = self.add(2)
+        self.assertEqual(api.running.state()["recent"][0]["run"], extra)
+        shutil.rmtree(self.path(extra).parent)
+        self.assertEqual(sum(api.running.state()["today"].values()), 112)
+        self.check_reopen()
+
+    def test_midnight_and_photo_expiry_change_marks_without_writing(self):
+        until = int(time.time()) + 110
+        latest = self.add(3, v2_until=until, photos=[dict(when="after", camera="side", at="now", file="end.jpg")])
+        with patch.object(time, "time", return_value=until-1):
+            before = api.running.state()
+            self.assertTrue(before["recent"][0]["photos"])
+            self.assertEqual(before["fullshift"]["unsent"], 3)
+        with patch.object(time, "time", return_value=until):
+            expired = api.running.state()
+            self.assertNotEqual(before["n"], expired["n"])
+            self.assertFalse(expired["recent"][0]["photos"])
+            self.assertEqual(expired["fullshift"]["unsent"], 0)
+            self.check_reopen()
+            tomorrow = self.start + timedelta(days=1)
+            with patch.object(runs, "now", return_value=tomorrow.isoformat()):
+                fresh = api.running.state()
+                self.assertNotEqual(expired["n"], fresh["n"])
+                self.assertEqual(sum(fresh["today"].values()), 0)
+                self.assertEqual(fresh["recent"][0]["run"], latest)
+                self.check_reopen()
+
+    def test_unannounced_change_cannot_reserve_the_same_receiver_number(self):
+        old = self.add(1, sent={"to": "here", "number": 7, "setup": 1})
+        self.add(60, kept="yes", answer="finished")
+        self.assertEqual(fullshift._number(self.station, {"id": "here"}), 8)
+        with patch.object(run_index.Index, "_folders", side_effect=AssertionError("heartbeat did an inventory")):
+            self.assertEqual(fullshift.progress(self.station, {"id": "here"}), {"queued": 1, "last": 7})
+        path = self.path(old)
+        corrected = json.loads(path.read_bytes())
+        corrected["sent"]["number"] = 8
+        files.write_json(path, corrected)
+        self.assertEqual(fullshift._number(self.station, {"id": "here"}), 9)
+
+    def test_background_discovers_new_folders_with_a_coarse_directory_stamp(self):
+        self.add(2)
+        self.assertEqual(self.look("today")["waiting"], 2)
+        stamp, original = run_index.stamp, run_index.stamp(self.top)
+        with patch.object(run_index, "stamp", side_effect=lambda p: original if p == self.top else stamp(p)):
+            self.add(1)
+            for _ in range(10):
+                runs.reconcile(self.station)
+            self.assertEqual(self.look("today")["waiting"], 3)
+
+    def test_unspecified_change_notice_also_invalidates_identical_file_stamps(self):
+        old = self.add(1)
+        self.assertEqual(self.look("today")["waiting"], 1)
+        stamp, before = run_index.stamp, run_index.stamp(self.path(old))
+        def weak(path):
+            return before if str(path) == str(self.path(old)) else stamp(path)
+        with patch.object(run_index, "stamp", side_effect=weak):
+            self.path(old).write_text("{")
+            runs.news(self.station)
+            self.assertEqual(self.look("today")["waiting"], 0)
+
+    def test_temporary_disk_errors_cannot_empty_history_or_reserve_an_old_number(self):
+        name = self.add(1, sent={"to": "here", "number": 19, "setup": 1})
+        there = {"id": "here"}
+        before = api.running.state()
+        self.assertEqual(fullshift._number(self.station, there), 20)
+        for operation, target in (("scandir", self.top), ("stat", self.path(name))):
+            original = getattr(os, operation)
+
+            def unavailable(path, *args, **kwargs):
+                if str(path) == str(target):
+                    raise PermissionError("temporarily inaccessible")
+                return original(path, *args, **kwargs)
+
+            with self.subTest(operation=operation), patch.object(os, operation, unavailable):
+                with self.assertRaises(files.Trouble):
+                    fullshift._number(self.station, there)
+                unavailable_page = api.running.state()
+                self.assertIn("history", unavailable_page["trouble"]["why"])
+                self.assertNotEqual(unavailable_page["n"], before["n"])
+            self.assertEqual(fullshift._number(self.station, there), 20)
+            self.assertEqual(api.running.state()["recent"], before["recent"])
+
+    def test_read_error_does_not_archive_intact_evidence(self):
+        name = self.add(1)
+        path = self.path(name)
+        good = path.read_bytes()
+        ordinary = open
+
+        def unavailable(where, *args, **kwargs):
+            if str(where) == str(path):
+                raise OSError("temporary input error")
+            return ordinary(where, *args, **kwargs)
+
+        with patch("builtins.open", unavailable):
+            self.assertRaises(files.Trouble, runs.work, self.station)
+            self.assertRaises(OSError, runs.put_away, self.station, name)
+        self.assertEqual(path.read_bytes(), good)
+        self.assertEqual(len(runs.work(self.station)), 1)
+        self.assertFalse(runs.untold(self.station))
+        self.check_reopen()
+
+    def test_reusing_a_folder_name_never_reuses_its_number_or_contents(self):
+        name = self.add(1, sent={"to": "here", "number": 7, "setup": 1})
+        there, path = {"id": "here"}, self.path(name)
+        self.assertEqual(fullshift._number(self.station, there), 8)
+        old = self.station.home / "previous"
+        path.parent.rename(old)
+        path.parent.mkdir()
+        value = json.loads((old / "run.json").read_bytes())
+        value["sent"]["number"] = 12
+        files.write_json(path, value)
+        self.assertEqual(fullshift._number(self.station, there), 13)
+        shutil.rmtree(path.parent)
+        path.parent.touch()
+        self.assertEqual(fullshift._number(self.station, there), 1)
+        self.assertFalse(runs.work(self.station))
+        path.parent.unlink()
+        old.rename(path.parent)
+        self.assertEqual(fullshift._number(self.station, there), 8)
+        self.check_reopen()
+
+    def test_damaged_setup_cannot_stall_a_later_queued_job(self):
+        broken = [self.add(1, setup=value) for value in ("to", ["to"], ["to", "number"])]
+        good = self.add(1)
+        self.assertEqual([r["run"] for r in fullshift.unsent(self.station)], [good])
+        self.assertEqual(self.station.runs.damaged, set(broken))
+        self.assertEqual(self.look("today")["waiting"], 1)
+
+    def test_damaged_timing_or_boolean_receipt_cannot_break_or_steal_the_next_count(self):
+        good = self.add(1, answer="finished", kept="yes")
+        legacy = self.add(1, timing=None)
+        broken = self.add(1, timing=["stopped"], answer="finished", kept="yes")
+        boolean = self.add(1, sent={"to": "here", "number": True, "setup": 1}, kept="yes", answer="finished")
+        runs.news(self.station)
+        state = api.running.state()
+        self.assertEqual(state["today"]["finished"], 1)
+        self.assertEqual(state["today"]["waiting"], 1)
+        self.assertEqual([row["run"] for row in state["recent"]], [legacy, good])
+        self.assertEqual(self.station.runs.damaged, {broken, boolean})
+        self.assertTrue(self.path(broken).exists() and self.path(boolean).exists())
+        self.check_reopen()
+
+    def test_sequence_numbers_and_queue_follow_moves_and_broken_records(self):
+        self.add(42, sent={"to": "here", "number": 7, "setup": 1})
+        latest = self.add(1, sent={"to": "here", "number": 8, "setup": 1})
+        self.assertEqual(fullshift._number(self.station, {"id": "here"}), 9)
+        self.path(self.names[0]).write_text("{", encoding="utf-8")
+        self.assertEqual(len(fullshift.unsent(self.station)), 42)
+        runs.edit(self.station, latest, lambda row: row.update(sent={"to": "there", "number": 2, "setup": 1}))
+        self.assertEqual(fullshift._number(self.station, {"id": "here"}), 8)
+        self.assertEqual(fullshift._number(self.station, {"id": "there"}), 3)
+        runs.settle(self.station)
+        self.assertTrue((self.station.home / "older" / self.names[0]).is_dir())
+        self.check_reopen()
+
+    def test_changes_to_example_files_cannot_authorize_recording(self):
+        self.ready()
+        example = runs.example(self.station, "practice", self.station.facts)
+        self.path(example["run"]).write_bytes(b"invalid")
+        with self.assertRaises(files.Trouble):
+            self.do("run.start", kind="work", tab="one")
+        self.assertFalse(runs.work(self.station))
+        self.assertEqual(self.look("step"), "practice")
