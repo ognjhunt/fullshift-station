@@ -31,10 +31,11 @@ async function fresh(options) {
  *   onagain()         it moved again after onstill
  *   onlost()          the computer slept in the middle of it, so nobody saw what happened. The next one may begin
  *   ondelay({ms, from, slept, phase})  more than two ordinary intervals passed between looks
+ *   onreset()                  a new ready signal invalidated the previous pictures
  *   ontick({phase, seconds, blind, before})   after every look
  * The camera on the robot is never used to decide, because its whole picture moves.
  */
-export function watch({ roles, timing = () => null, needsPixels = () => false, still = 4, start = 0.004, onstart = () => {}, onstill = () => {}, onagain = () => {}, onlost = () => {}, ondelay = () => {}, ontick = () => {} }) {
+export function watch({ roles, timing = () => null, needsPixels = () => false, still = 4, start = 0.004, onstart = () => {}, onstill = () => {}, onagain = () => {}, onlost = () => {}, onreset = () => {}, ondelay = () => {}, ontick = () => {} }) {
   let last = {}, level = 0, phase = "waiting", hot = 0, quietSince = performance.now(), began = 0, before = [], beforeAt = -1e9, taking = -1;
   let pauses = [], during = [], duringAt = 0, noise = {}, over = false, looked = Date.now(), tick = performance.now(), calm = {}, stops = [];
   let sinceOpen = looked, signal = null, lastPictures = null, movedDuring = false, previous = [], generation = 0;
@@ -66,7 +67,12 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
 
   // Keep one whole pre-start sample. Never fill in a view from another tray.
   function beforeStart(started, ready) {
-    const boundary = Math.max(tray, ready || 0);
+    // A new start can arrive before the next ready heartbeat. Its tray
+    // might still have been changing when the first photos came back.
+    // Earlier queued starts and a possible camera-only job keep their
+    // own preceding pictures.
+    const changed = ready && trayMotion?.ready === ready && started >= trayMotion.at;
+    const boundary = Math.max(tray, ready || 0, changed ? trayMotion.at : 0);
     return [before, previous].find(group => group.length && group.every(p =>
       p.at[0] >= boundary && p.at[1] <= started && started - p.at[1] <= ASLEEP)) || [];
   }
@@ -95,7 +101,10 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
     const next = spans.find(s => s.start >= sinceOpen && !used.has(s.id));
     // A new tray is a boundary even if a camera is still taking a picture.
     // A queued job has its own boundary, before the latest return to ready.
-    if (!next && phase === "waiting" && sample?.until > now && sample.ready > tray) tray = sample.ready;
+    if (!next && phase === "waiting" && sample?.until > now && sample.ready > tray) {
+      tray = sample.ready;
+      if (!beforeStart(now, tray).length) onreset();
+    }
     const expected = signal || (phase === "moving" && missing);
     if (expected) {
       // A temporary read failure can clear while the cameras are still
@@ -183,6 +192,9 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
       if (live && !trayMotion && pending && pending.until !== sample.until) pending = null;
       if (live && moving && sample.seen !== undefined) {
         trayMotion = { stream: sample.stream, ready: sample.ready, at: looked };
+        // One view can still show the old tray after a different camera
+        // already shows the new one. Refresh the whole set on a quiet look.
+        if (sample.ready && sample.ready === resetAt) retryReady = true;
       }
       if (live && moving && hot >= 2 && !pending) {
         // Use the actual preceding look. A ready photo can arrive between
@@ -196,9 +208,9 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
         // from the still view just after the previous finish.
         resetAt = sample.ready; retryReady = false;
         keepBefore("ready");
-      } else if (retryReady && live && sample.ready === resetAt && !moving && !pending && taking !== generation) {
+      } else if (retryReady && live && sample.ready === resetAt && !moving && taking !== generation) {
         // Movement invalidated the ready picture. Try once on a quiet look at
-        // this same tray. begin() still requires every view before the start.
+        // this same tray. A pending camera job has its own before set.
         retryReady = false;
         keepBefore("retry");
       } else if (!moving && t - quietSince > 900 && t - beforeAt > 2500) keepBefore();
@@ -219,7 +231,9 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
       if (as) { pauses.length = as.pauses; quietSince = as.since; } else stops.push({ looks: { ...last }, pauses: pauses.length, since: quietSince });
       phase = "still"; onstill();
     }
-    if (!over) ontick({ phase, blind, before, seconds: began ? since(began) : 0 });                  // asking for a picture can be what finds out that the camera is gone, and then the watching has ended
+    // The local start control must only offer the set a new job can use.
+    const available = tray && phase === "waiting" ? beforeStart(looked, tray) : before;
+    if (!over) ontick({ phase, blind, before: available, seconds: began ? since(began) : 0 });                  // asking for a picture can be what finds out that the camera is gone, and then the watching has ended
   };
 
   /** Ready for the next one. `pictures` were taken just now, while nothing moved. */

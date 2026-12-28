@@ -118,6 +118,7 @@ function begin(key, state) {
       delayed = combine(delayed, one);
       tell({ delays: combine(shift.delays, one) });
     },
+    onreset() { if (shift.captured) tell({ captured: false }); },
     ontick({ phase, blind, before }) {
       if (phase === "waiting") {
         const captured = !blind && before.length > 0 && rolesOf(page.state).every(role =>

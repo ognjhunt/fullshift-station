@@ -844,6 +844,64 @@ class Shift(Browser):
         self.assertEqual(result[2], dict(shots=[100250, 100750], starts=[[]]))
         self.assertEqual(result[3], dict(shots=[100250], starts=[[]]))
 
+    def test_a_staggered_tray_is_refreshed_before_the_next_signal(self):
+        # The side camera is a frame behind. The first photo finishes before
+        # this is visible on the motion sample. No further idle heartbeat.
+        result = self.open(new=True, allowed=False).evaluate("""async () => {
+          const { watch } = await import("/watch.js"), { eyes } = await import("/eyes.js");
+          const Worker = window.Worker, date = Date.now, { roles, grey, still, stills } = eyes;
+          let clock, now, frame;
+          try {
+            window.Worker = class { constructor() { clock = this; } terminate() {} };
+            Object.defineProperty(performance, "now", { value: () => now, configurable: true });
+            Date.now = () => now + 100000;
+            eyes.roles = () => ["above", "side"];
+            eyes.grey = role => [frame[role], 0, 0, 0];
+            eyes.still = async () => ({ ok: false });
+            eyes.stills = async keys => keys.map(camera => ({
+              ok: true, camera, tag: frame[camera], at: [Date.now(), Date.now() + 25]
+            }));
+            async function run(start, stagger) {
+              now = 0;
+              const ready = 100200, starts = [], available = [], resets = [];
+              let sample = { until: 112200, seen: ready, spans: [], stream: "one" };
+              const observer = watch({ roles: eyes.roles, timing: () => sample,
+                onreset: () => resets.push(now),
+                ontick: ({before}) => available.push(before.length),
+                onstart: before => starts.push(before.map(p => [p.at[0], p.tag])) });
+              const tick = async (at, above, side = above) => {
+                now = at; frame = {above, side}; clock.onmessage();
+                await new Promise(resolve => setTimeout(resolve));
+              };
+              await tick(0, 0);
+              sample.ready = ready;
+              now = 215; observer.receive();
+              await tick(250, 255, stagger === true ? 0 : 255);
+              await tick(500, 255);
+              await tick(750, stagger === "late" ? 0 : 255);
+              await tick(1000, stagger === "late" ? 0 : 255);
+              sample = start ? { until: 113000, spans: [{ id: "next", ready, start }] } : null;
+              now = 1100; observer.receive();
+              if (!start) await tick(1250, 255);
+              observer.stop();
+              return { starts, available, resets };
+            }
+            return [await run(100980, true), await run(100600, true), await run(100440, false),
+                    await run(100980, false), await run(null, true), await run(100690, "late")];
+          } finally {
+            window.Worker = Worker; Date.now = date; delete performance.now;
+            Object.assign(eyes, { roles, grey, still, stills });
+          }
+        }""")
+        self.assertEqual(result[0]["starts"], [[[100750, 255]] * 2])
+        self.assertEqual(result[0]["available"], [0, 0, 0, 0, 2])
+        self.assertEqual(result[0]["resets"], [215])  # before the next camera tick
+        self.assertEqual(result[1]["starts"], [[]])  # started before a whole new picture
+        self.assertEqual(result[2]["starts"], [[[100250, 255]] * 2])
+        self.assertEqual(result[3]["starts"], [[[100250, 255]] * 2])
+        self.assertEqual(result[4]["starts"], [[]])  # no new photo can backfill a silent job
+        self.assertEqual(result[5]["starts"], [[[100250, 255]] * 2])  # queued start before later motion
+
     def test_a_confirmed_tray_change_is_not_work_after_disconnect(self):
         # The ready photo can finish while one camera still sees the old
         # tray. Only a later idle confirmation covers that movement.
