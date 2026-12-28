@@ -11,7 +11,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from run import HERE, MIB, room, stats
+from run import HERE, MIB, native_home, room, stats
 from stills import evidence, storage
 from workloads import records
 
@@ -56,7 +56,7 @@ def exercise(args, src, home, report, save):
                     # station and settings but never restore windows from an earlier run.
                     native = folder / f"native-{len(row['launches'])}"
                     native.mkdir()
-                    env["CFFIXED_USER_HOME"] = str(native)
+                    env["CFFIXED_USER_HOME"] = native_home(native)
                     event["isolated_native_home"] = True
                 row["launches"].append(event)
                 if hooked:

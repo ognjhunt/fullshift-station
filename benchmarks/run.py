@@ -93,6 +93,14 @@ def room(path, extra=0):
         raise RuntimeError("Insufficient space for isolated scratch and 1.5 GiB reserve")
 
 
+def native_home(folder):
+    # Create regular private scratch directories first. Otherwise macOS can
+    # assign its special home-folder ACLs when a browser first asks for them.
+    for name in ("Library/Application Support", "Downloads"):
+        (folder/name).mkdir(mode=0o700, parents=True, exist_ok=True)
+    return str(folder)
+
+
 def isolate(home):
     for key in list(os.environ):
         if key.upper().startswith(("FULLSHIFT_", "FLEET_", "STATION_", "AWS_", "GOOGLE_", "OPENAI_", "GEMINI_")):
@@ -100,7 +108,7 @@ def isolate(home):
     if sys.platform == "darwin":
         cache = Path.home() / "Library" / "Caches"
         # AppKit can resolve the account home independently of HOME.
-        os.environ["CFFIXED_USER_HOME"] = str(home)
+        os.environ["CFFIXED_USER_HOME"] = native_home(home)
     elif sys.platform == "win32":
         cache = Path(os.environ["LOCALAPPDATA"])
     else:

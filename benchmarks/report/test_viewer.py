@@ -34,7 +34,11 @@ import subprocess, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from run import isolate
-isolate(Path(sys.argv[2]))
+home = Path(sys.argv[2])
+isolate(home)
+for folder in ("Library/Application Support", "Downloads"):
+    if not (home / folder).is_dir():
+        raise RuntimeError("Missing temporary browser directories")
 subprocess.run([sys.executable, "-IB", "-c", sys.argv[3]], check=True)
 """
             environment = dict(os.environ)
