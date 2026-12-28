@@ -18,6 +18,14 @@ class DiagnosticOptions(unittest.TestCase):
             with patch.object(sys, "argv", command), patch.object(sys, "stderr", io.StringIO()):
                 return parse()
 
+    def test_native_browser_home_starts_with_private_scratch_directories(self):
+        from run import native_home
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            self.assertEqual(native_home(home), str(home))
+            for path in ("Documents", "Downloads", "Library/Application Support"):
+                self.assertTrue((home/path).is_dir())
+
     def test_standard_workloads_keep_their_original_inputs(self):
         for name in ("browser", "shift", "outage", "tk-shift", "edges"):
             options = self.options(name)

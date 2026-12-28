@@ -130,7 +130,7 @@ def room(path, extra=0):
 def native_home(folder):
     # Create regular private scratch directories first. Otherwise macOS can
     # assign its special home-folder ACLs when a browser first asks for them.
-    for name in ("Library/Application Support", "Downloads"):
+    for name in ("Library/Application Support", "Downloads", "Documents"):
         (folder/name).mkdir(mode=0o700, parents=True, exist_ok=True)
     return str(folder)
 
