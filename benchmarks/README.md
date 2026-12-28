@@ -42,6 +42,7 @@ python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../
 python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../signals edges --samples 102
 python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../pictures state --samples 34 --images --profile
 python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../backlog drain --attempts 8 --samples 34 --images
+python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../retries retry --samples 34 --images
 python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../signals browser --timing signal --views 2 --height 720 --period 12 --attempts 34 --samples 34
 python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../readers interfaces --samples 34 --profile --height 1080
 python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../pairing tk --attempts 1 --samples 34 --sizes 0 --pair-delay 0.25
@@ -52,6 +53,8 @@ python -B benchmarks/report/history.py --before BASE --after CANDIDATE --tasks r
 python -B benchmarks/report/open_report.py --before BASE --after CANDIDATE --browser chrome --same-day --samples 102 --size 10000 --output ../pages.json
 python -B benchmarks/report/history.py --before BASE --after CANDIDATE --tasks record --images --size 378 --same-day --samples 102 --through UTC_TIME --output ../save-cost.json
 ```
+
+The retry trial advances the outbox clock through a ten-minute HTTP 503 outage. One job a minute, six photos per job, a check-in every ten seconds and real loopback requests reproduce the retry schedule. Every successful body must match its local photos. Rejected bytes count job bodies alone. Drain time is virtual. The separate packaged outage test measures real recovery.
 
 The drain trial times groups of queued jobs through the actual upload path, verifies each numbered acceptance and counts TCP connections. Repeat with `--close-each` for receivers that close after every response. Caller CPU excludes receiver threads. The process total includes the local fake. Neither measurement simulates WAN delays or TLS.
 

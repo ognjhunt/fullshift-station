@@ -68,3 +68,70 @@ def exercise(args, src, home, report, save):
         save()
     finally:
         bench.doCleanups()
+
+
+def retry(args, src, home, report, save):
+    """Ten jobs over 600 virtual seconds. Real HTTP and writes. Advance only the outbox timer."""
+    from types import SimpleNamespace
+    from tests import bench as fixture
+    from station import checkin, files, fullshift, runs
+
+    item = jpeg(2026) if args.images else fixture.JPEG
+    trials = []
+    report["measurements"]["retry"] = dict(trials=trials, status=503, virtual_seconds=600,
+                                           jobs_per_trial=10, receiver="loopback HTTP/1.0")
+    for _ in range(args.samples):
+        room(home, 64*MIB+len(item)*60)
+        bench = fixture.Bench()
+        bench.setUp()
+        try:
+            bodies = []
+
+            class Receiver(fixture.BaseHTTPRequestHandler):
+                def parse_request(self):
+                    if not super().parse_request():
+                        return False
+                    if self.command == "PUT" and "/jobs/" in self.path:
+                        bodies.append((tick, int(self.headers["Content-Length"])))
+                    return True
+
+            with patch.object(fixture, "BaseHTTPRequestHandler", Receiver):
+                bench.ready()
+            station = bench.station
+            files.write_json(fullshift._file(station), dict(key=bench.fullshift.token, shifts=True, job="FS-123456789ABC"), private=True)
+            station.memory["shift_end"] = time.time()+3600
+            bench.fullshift.refuse = (503, {})
+            start = time.monotonic()
+            clock = SimpleNamespace(monotonic=lambda: start+tick, time=time.time)
+            names = []
+            cpu = 0
+            with patch.object(fullshift, "time", clock), patch.object(fixture, "JPEG", item):
+                for tick in range(0, 902, 2):
+                    if tick == 600:
+                        assert len(fullshift.unsent(station)) == 10 and not bench.fullshift.jobs
+                        bench.fullshift.refuse = lambda method, path: (200, {}) if path.endswith("/live") else None
+                    if tick < 600 and tick % 60 == 8:
+                        names.append(bench.run_once("work", when=("before", "during", "after")))
+                    if tick % 10 == 0:
+                        checkin.check_in(station)
+                    began = time.thread_time_ns()
+                    fullshift.outbox(station)
+                    cpu += time.thread_time_ns()-began
+                    if tick >= 600 and not fullshift.unsent(station):
+                        break
+            assert len(names) == len(bench.fullshift.jobs) == 10
+            assert sorted(bench.fullshift.jobs) == list(range(1, 11))
+            for name in names:
+                saved = runs.read(station, name)
+                job = bench.fullshift.jobs[saved["sent"]["number"]]
+                assert saved["kept"] and saved["answer"] == "finished"
+                assert saved["started"] == job["started"] and len(job["photos"]) == 6
+                assert fullshift._photos(station, saved)[0] == job["photos"]
+            failed = [size for at, size in bodies if at < 600]
+            assert len(bodies)-len(failed) == 10
+            trials.append(dict(calls=bodies, rejected_bytes=sum(failed), failed_requests=len(failed),
+                               accepted_bytes=sum(size for at, size in bodies if at >= 600),
+                               drain_virtual_s=tick-600, outbox_cpu_ms=cpu/1e6))
+            save()
+        finally:
+            bench.doCleanups()
