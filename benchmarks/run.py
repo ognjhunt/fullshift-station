@@ -205,6 +205,8 @@ def parse():
     parser.add_argument("--attempts", type=int, default=3)
     parser.add_argument("--period", type=float, default=12)
     parser.add_argument("--seconds", type=int, default=300)
+    parser.add_argument("--identical", action="store_true",
+                        help="On watch or control, send identical pictures at 30 fps to exercise the full freeze check")
     parser.add_argument("--close-each", action="store_true", help="Use an HTTP/1.0 receiver in drain")
     parser.add_argument("--pair-delay", type=float, default=0, help="Time a simulated failed connection instead of Watch in tk (seconds)")
     parser.add_argument("--through", help="Fix the last standalone or imported record (ISO 8601 with UTC offset)")
@@ -281,6 +283,8 @@ def parse():
         parser.error("--incident-age supports incidents and tk-incidents only")
     if args.after_import and args.workload != "sequence":
         parser.error("--after-import supports sequence only")
+    if args.identical and (args.workload not in ("control", "watch") or args.texture != "fixed" or args.seconds < 8):
+        parser.error("--identical needs watch or control, a fixed texture and at least 8 seconds")
     if args.coarse and args.workload not in ("state", "overlap", "sequence"):
         parser.error("--coarse supports state, overlap and sequence only")
     if args.limit_inspector and (args.workload not in ("browser", "shift", "outage") or args.profile

@@ -23,6 +23,8 @@ clock = time.monotonic
 
 def scripts(args):
     config = dict(height=args.height, rate=30, seed=SEED, views=args.views, texture=getattr(args, "texture", "fixed"))
+    if getattr(args, "identical", False):
+        config["identical"] = True
     if getattr(args, "side_lag_ms", 0):
         config["sideLagMs"] = args.side_lag_ms
     setup = (ROOT / "next/tests/browser/cameras.js").read_text(encoding="utf-8")
@@ -290,12 +292,20 @@ def exercise(args, src, home, report, save):
                                 if args.workload == "watch":
                                     page.evaluate("observeStation()")
                                     page.get_by_text("Starting views captured.", exact=False).first.wait_for(timeout=60000)
+                                if args.identical:
+                                    row["before_watch"] = page.evaluate("measurements()")
                                 quiet(args, page, row, Meter(regions=True, station=proc.pid, browser=driver_pid), save, check)
                                 if args.workload == "watch":
                                     row["rates"] = page.evaluate("cameraRates()")
                                     row["visibility"] = page.evaluate("cameraHistory()")
                                     row["summary"] = {k: stats(v) for k, v in row["page"]["batch"].items()}
                                     assert len(row["rates"]) == args.views
+                                    if args.identical:
+                                        checks = row["page"]["batch"].get("full_frame_ms", [])
+                                        if len(checks) < args.seconds // 2 - 3:
+                                            report["failures"].append("Too few complete full-frame camera checks")
+                                        if any(cam["state"] != "on" for cam in row["rates"]):
+                                            report["failures"].append("A steady camera did not remain available")
                                     assert not any(r.get("number") for r in receiver_log(home))
                                     assert not row["page"]["batch"].get("working_at_ms")
                                 else:

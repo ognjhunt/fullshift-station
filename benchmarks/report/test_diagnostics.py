@@ -25,6 +25,13 @@ class DiagnosticOptions(unittest.TestCase):
             self.assertIsNone(options.signal_tail)
             self.assertFalse(options.with_housekeeping)
 
+    def test_identical_frame_control_matches_watch_and_never_changes_a_shift(self):
+        for case in ("watch", "control"):
+            self.assertTrue(self.options(case, "--identical").identical)
+        for args in [("shift",), ("watch", "--seconds", "5"), ("control", "--texture", "scheduled")]:
+            with self.subTest(args=args), self.assertRaises(SystemExit):
+                self.options(*args, "--identical")
+
     def test_signal_diagnostics_are_explicit_and_bounded(self):
         replay = ("browser", "--timing", "signal")
         for condition in ("cut", "ready"):

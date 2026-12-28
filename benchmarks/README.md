@@ -47,6 +47,7 @@ python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../
 python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../readers interfaces --samples 34 --profile --height 1080
 python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../stream rtsp --samples 34 --height 720
 python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../save photos --samples 34 --profile --height 720 --views 2
+python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../steady watch --identical --views 4 --height 1080 --seconds 76
 python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../local local-http --samples 34 --images --height 720 --views 2
 python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../pairing tk --attempts 1 --samples 34 --sizes 0 --pair-delay 0.25
 python -B benchmarks/report/history.py --before BASE --after CANDIDATE --samples 102 --size 10000 --output ../alternating.json
@@ -87,7 +88,7 @@ Use `python -B benchmarks/run.py WORKLOAD --revision HEAD --output ../trial.json
 | setup, launch, idle | Can an operator go from an empty home to a counted job? How quickly does it reopen? What is the five-minute camera-off cost? |
 | gallery | How much data does revisiting a shift with 40 jobs load? Does keyboard review reach the oldest job and open the right images? |
 | edges | How long from signal file change until a waiting window is notified and can read the new state? This excludes camera and screen latency. |
-| control, watch | How much of the process-tree cost belongs to drawing simulated streams alone, and how much to live monitoring? Use a matched duration. Keep inclusive usage visible. |
+| control, watch | How much of the process-tree cost belongs to drawing simulated streams alone, and how much to live monitoring? Use a matched duration. For steady views use `--identical` with both commands. Frames still arrive at 30 fps. The `watch` test times the two-second camera check when all incoming views match their previous samples (`full_frame_ms`). Keep inclusive usage visible. |
 | vision, drift, look, worker | Separate view comparison, fresh sampling and optional calibration worker startup and computation. Use `--profile` for call counts or renderer hotspots. Run worker in environments with and without OpenCV. |
 | browser, shift, outage | Time actions, camera cadence, photographs, queueing and receipt. Compare stored files and uploads, view identities, image tags, timing, local results and screen totals. |
 | local-http | Reuse one local connection for a short reply, the authenticated state and an entire JavaScript file. With `--images`, upload the same practice photos as in `photos` and verify saved bytes, roles and timing labels. Times include the client and local service. Header time runs from sending the request to receiving the headers. Body time covers the remaining wait and read. |

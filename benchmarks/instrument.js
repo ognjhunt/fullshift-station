@@ -6,6 +6,22 @@
   const counts = { opened: {}, first: {}, settings: {} };
   const samples = Object.create(null);
   const record = (name, n) => (samples[name] ||= []).push(Math.round(n * 1000) / 1000);
+  // The duplicate-frame path runs every two seconds, only on unchanged views.
+  // Bracket the existing timer without changing its cadence.
+  let allChecked;
+  if (window.stationFixture?.identical) {
+    const schedule = window.setInterval;
+    window.setInterval = function(callback, period, ...args) {
+      if (period !== 2000 || callback.name !== "watch")
+        return schedule.call(this, callback, period, ...args);
+      return schedule.call(this, function(...values) {
+        const t = start();
+        const result = callback.apply(this, values), elapsed = start() - t;
+        if (allChecked?.(t)) record("full_frame_ms", elapsed);
+        return result;
+      }, period, ...args);
+    };
+  }
   window.measurements = () => {
     const batch = { ...samples };
     for (const name of Object.keys(samples)) delete samples[name];
@@ -96,6 +112,15 @@
   };
   window.observeStation = async (profile = false) => {
     const { eyes } = await import("/eyes.js"), { onShift, shift } = await import("/shift.js");
+    if (window.stationFixture?.identical) {
+      allChecked = t => {
+        const keys = eyes.keys();
+        return keys.length === window.stationFixture.views && keys.every(key => {
+          const { seen } = eyes.get(key);
+          return seen.t >= t && Number.isInteger(seen.sum);
+        });
+      };
+    }
     const grey = eyes.grey;
     let sampling = false;
     if (profile) {

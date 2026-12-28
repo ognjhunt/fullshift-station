@@ -63,6 +63,7 @@
     if (bench.dark.has(id)) { g.fillStyle = "#020202"; g.fillRect(0, 0, 1280, 720); return; }
     if (bench.covered.has(id)) { g.fillStyle = "#7d6a58"; g.fillRect(0, 0, 1280, 720); }          // a box right in front of it
     if (profile) grain(g, id, attempt);
+    if (profile?.identical) return;  // Repeated pictures, but a new frame at every tick.
     for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(${random() > .5 ? "255,255,255" : "0,0,0"},.035)`; g.fillRect(random() * 1280, random() * 720, 3, 3); }
     g.fillStyle = `rgb(${random() * 40 | 0},20,20)`; g.fillRect(638, 358, 2, 2); g.fillRect(255, 143, 2, 2);          // a real sensor is never quite still
   }
