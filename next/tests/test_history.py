@@ -6,7 +6,7 @@ import time
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
-from .bench import Bench
+from .bench import Bench, JPEG
 from station import api, files, fullshift, run_index, runs, server
 
 
@@ -32,6 +32,54 @@ class History(Bench):
 
     def path(self, name):
         return self.top / name / "run.json"
+
+    def test_photo_checks_the_locked_folder_and_rechecks_it_at_commit(self):
+        name = self.add(1, state="running", views={"above": 1})
+        with patch.object(runs, "inside", wraps=files.inside) as paths:
+            self.do("run.photo", run=name, camera="above", when="before", data=JPEG)
+        self.assertEqual([c.args[1] for c in paths.call_args_list if c.args[0] == self.top], [name, name])
+        self.assertEqual((self.path(name).parent / "before-above.jpg").read_bytes(), JPEG)
+
+    def test_photo_must_not_overwrite_a_concurrent_correction(self):
+        name = self.add(1, state="running", views={"above": 1})
+        record = self.path(name)
+        saved = record.stat()
+        corrected = record.read_bytes().replace(b'"one"', b'"two"')
+
+        def during_write(path, data):
+            files.write_bytes(path, data)
+            record.write_bytes(corrected)
+            os.utime(record, ns=(saved.st_atime_ns, saved.st_mtime_ns))
+
+        with patch.object(runs, "write_bytes", during_write), self.assertRaises(files.Trouble):
+            self.do("run.photo", run=name, camera="above", when="before", data=JPEG)
+        self.assertEqual(record.read_bytes(), corrected)
+
+    def test_photos_and_drop_reject_another_runs_record(self):
+        other = self.add(1)
+        name = self.add(1, run=other, state="running", views={"above": 1})
+        with self.assertRaises(files.Trouble):
+            self.do("run.photo", run=name, camera="above", when="before", data=JPEG)
+        with self.assertRaises(files.Trouble):
+            self.do("run.drop", run=name)
+        self.assertFalse(list(self.path(name).parent.glob("*.jpg")))
+        self.assertTrue(self.path(other).is_file())
+
+    def test_finish_checks_the_photos_present_when_it_gets_the_lock(self):
+        shot = {"camera": "above", "when": "after", "file": "after-above.jpg", "at": files.now()}
+        name = self.add(1, kind="practice", state="running", views={"above": 1}, photos=[shot])
+        record = self.path(name)
+        saved = files.read_json(record)
+        saved["photos"] = []
+
+        def take_lock(home):
+            if files.read_json(record)["photos"]:
+                files.write_json(record, saved)
+            return files.lock(home)
+
+        with patch.object(runs, "lock", take_lock), self.assertRaisesRegex(files.Trouble, "no photo"):
+            self.do("run.finish", run=name)
+        self.assertEqual(files.read_json(record), saved)
 
     def check_reopen(self):
         before, after = api.running.state(), server.App(self.station.home).state()

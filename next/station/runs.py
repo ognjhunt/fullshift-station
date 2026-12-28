@@ -7,11 +7,12 @@ import json
 import os
 import shutil
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from . import api, retention, timing
 from .api import every, offer, part_of_state
-from .files import Trouble, fresh, inside, is_picture, lock, now, read_json, when, write_bytes, write_json
+from .files import Trouble, fresh, inside, is_picture, load, lock, now, read_json, when, write_bytes, write_json
 
 KINDS, MOMENTS = ("practice", "mistake", "work"), ("before", "during", "after")
 MOST = 2_900_000                                   # bytes in one photo, which is what Fullshift takes; a camera's picture is about a tenth of that
@@ -28,20 +29,41 @@ def folder(station, run):
     return path
 
 
-def read(station, run):
-    value = read_json(folder(station, run) / "run.json")
-    if not isinstance(value, dict):
+def _record(path, run):
+    try:
+        data = path.read_bytes()
+        value = load(data.decode("utf-8-sig"))
+    except (OSError, ValueError):
+        value = None
+    if not isinstance(value, dict) or value.get("run") != run:
         raise Trouble("That run's file is damaged. Its photos are still in the folder.")
-    return value
+    return value, data
+
+
+def read(station, run):
+    return _record(folder(station, run) / "run.json", run)[0]
+
+
+@contextmanager
+def _editing(station, run):
+    """Use the same locked folder for a photo and its record. Recheck both before replacing the record."""
+    with lock(station.home):
+        path = folder(station, run)
+        record = path / "run.json"
+        value, original = _record(record, run)
+        yield path, value
+        # A different application may have made a correction during a slow
+        # write. Even the file size and modification time can be identical.
+        if folder(station, run) != path or record.read_bytes() != original:
+            raise Trouble("That run changed while Station was saving it. Check the run before continuing.")
+        write_json(record, value)
+        news(station, run)
 
 
 def edit(station, run, change):
     """Change one run's file: `edit(station, run, lambda one: one.update(state="finished"))`."""
-    with lock(station.home):
-        value = read(station, run)
+    with _editing(station, run) as (_, value):
         change(value)
-        write_json(folder(station, run) / "run.json", value)
-        news(station, run)
     return value
 
 
@@ -170,20 +192,20 @@ def start(station, body):
 @offer("run.photo")
 def photo(station, body):
     """One photo of a run: from before, during or after, and by which camera."""
-    data, at, camera, path = body.get("data"), body.get("when"), str(body.get("camera") or ""), folder(station, body.get("run", ""))
+    data, at, camera = body.get("data"), body.get("when"), str(body.get("camera") or "")
     if not isinstance(data, (bytes, bytearray)) or len(data) > MOST or is_picture(data) != ".jpg":
         raise Trouble("Station takes JPEG photos of up to 3 MB.")
 
-    def add(value):
+    data = bytes(data)
+    with _editing(station, body.get("run", "")) as (path, value):
         if at not in MOMENTS or camera not in value["views"]:
             raise Trouble("Say which camera took the photo, and whether it is from before, during or after.")
         if retention.due(value) or value["state"] != "running":
             raise Trouble("That run is over.")
         same = sum(one["when"] == at and one["camera"] == camera for one in value["photos"])
         file = f"{at}-{camera}{'-' + str(same + 1) if same else ''}.jpg"
-        write_bytes(inside(path, file), bytes(data))
+        write_bytes(inside(path, file), data)
         value["photos"].append({"when": at, "camera": camera, "file": file, "at": body.get("at") if when(body.get("at")) else now(), "sha256": hashlib.sha256(data).hexdigest()})
-    edit(station, body["run"], add)
     return {}
 
 
@@ -216,13 +238,12 @@ def finish(station, body):
     `kind`: a practice run that did not finish may be stored separately.
     `unseen`: the cameras that did not show the whole job any more.
     """
-    value, kind = read(station, body.get("run", "")), body.get("kind")
-    if kind and (value["kind"] == "work" or kind not in ("practice", "mistake")):
-        raise Trouble("Only a practice run can turn out to be a mistake.")
-    if value["kind"] != "work" and not {one["camera"] for one in value["photos"] if one["when"] == "after"} >= set(value["views"]):
-        raise Trouble("A camera gave no photo. Check that all of them are on, then try again.")
-
     def end(one):
+        kind = body.get("kind")
+        if kind and (one["kind"] == "work" or kind not in ("practice", "mistake")):
+            raise Trouble("Only a practice run can turn out to be a mistake.")
+        if one["kind"] != "work" and not {shot["camera"] for shot in one["photos"] if shot["when"] == "after"} >= set(one["views"]):
+            raise Trouble("A camera gave no photo. Check that all of them are on, then try again.")
         if one["kind"] == "work" and one["state"] != "running":
             raise Trouble("The page was away for a while in the middle of it.")
         ended = body.get("ended") if when(body.get("ended")) else now()
@@ -246,7 +267,7 @@ def finish(station, body):
                 to = one["setup"]["to"]
                 one["sent"] = {"to": to, "number": _number(station, {"id": to}), "setup": one["setup"]["number"]}
     with lock(station.home):
-        value = edit(station, value["run"], end)
+        value = edit(station, body.get("run", ""), end)
         if value.get("unwatched"):
             write_json(station.home / "runs" / ".unwatched.json", [])      # after the job has them: told twice does no harm
     if value["kind"] != "work":
