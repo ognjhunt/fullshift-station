@@ -782,7 +782,7 @@ class Shift(Browser):
 
     def test_motion_during_the_ready_photo_retries_only_before_the_next_job(self):
         # The last fixed camera can see a tray change a frame later than the first.
-        result = self.open().evaluate("""async () => {
+        result = self.open(new=True, allowed=False).evaluate("""async () => {
           const { watch } = await import("/watch.js"), { eyes } = await import("/eyes.js");
           const Worker = window.Worker, date = Date.now, { roles, grey, still, stills } = eyes;
           let clock, now, frame, release;
@@ -831,10 +831,66 @@ class Shift(Browser):
         self.assertEqual(result[2], dict(shots=[100250, 100750], starts=[[]]))
         self.assertEqual(result[3], dict(shots=[100250], starts=[[]]))
 
+    def test_a_silent_program_keeps_the_last_whole_tray_before_movement(self):
+        # A ready picture can land between the two ticks that confirm
+        # motion. Keep the possible job, never pass that off as its start.
+        result = self.open(new=True, allowed=False).evaluate("""async () => {
+          const { watch } = await import("/watch.js"), { eyes } = await import("/eyes.js");
+          const Worker = window.Worker, date = Date.now, { roles, grey, stills } = eyes;
+          let clock, now, frame;
+          try {
+            window.Worker = class { constructor() { clock = this; } terminate() {} };
+            Object.defineProperty(performance, "now", { value: () => now, configurable: true });
+            Date.now = () => now + 100000;
+            eyes.roles = () => ["above", "side"];
+            eyes.grey = () => frame;
+            eyes.stills = async keys => keys.map(camera => ({
+              ok: true, camera, at: [Date.now(), Date.now() + (camera === "above" ? 55 : 25)]
+            }));
+            async function run(change, live) {
+              now = 0;
+              let sample = { until: 112000, spans: [] };
+              const seen = [];
+              const observer = watch({ roles: eyes.roles, timing: () => sample,
+                onstart: (before, pending) => seen.push([pending?.at ?? null, before.map(p => p.at[1])]) });
+              const tick = async (at, value) => {
+                now = at; frame = [value, 0, 0, 0]; clock.onmessage();
+                await new Promise(resolve => setTimeout(resolve));
+              };
+              await tick(0, 0);
+              sample.ready = 100200;
+              await tick(250, 0);
+              if (change === "batch") {
+                // The latest ready belongs after this job. Its own ready is earlier.
+                sample.spans = [{ id: "one", ready: sample.ready, start: 100450, end: 100750 }];
+                sample.ready = 100810;
+                now = 850; observer.receive(); observer.stop();
+                return seen;
+              }
+              if (change === "late" || change === "drop") sample.ready = 100490;
+              await tick(500, 255);
+              if (change === "new") sample.ready = 100650;
+              if (change === "drop") sample = null;
+              await tick(765, 0);
+              sample = live ? { ...sample, until: 113000 } : null;
+              await tick(1020, 0);
+              await tick(1275, 0);
+              observer.stop();
+              return seen;
+            }
+            return [await run("same"), await run("late"), await run("new"), await run("late", true), await run("drop"), await run("batch")];
+          } finally {
+            window.Worker = Worker; Date.now = date; delete performance.now;
+            Object.assign(eyes, { roles, grey, stills });
+          }
+        }""")
+        self.assertEqual(result, [[[100500, [100305, 100275]]], [[100500, []]], [[100500, []]],
+                                  [], [[None, []]], [[None, [100305, 100275]]]])
+
     def test_recovery_on_either_side_of_the_camera_pause(self):
         # A brief unreadable signal may rejoin this job. After a camera
         # finish the same signal must never open or count a second job.
-        result = self.open().evaluate("""async () => {
+        result = self.open(new=True, allowed=False).evaluate("""async () => {
           const { watch } = await import("/watch.js"), { eyes } = await import("/eyes.js");
           const Worker = window.Worker, date = Date.now, { grey, still } = eyes;
           let clock, now, frame;

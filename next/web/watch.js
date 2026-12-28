@@ -38,7 +38,7 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
   let last = {}, level = 0, phase = "waiting", hot = 0, quietSince = performance.now(), began = 0, before = [], beforeAt = -1e9, taking = -1;
   let pauses = [], during = [], duringAt = 0, noise = {}, over = false, looked = Date.now(), tick = performance.now(), calm = {}, stops = [];
   let sinceOpen = looked, signal = null, lastPictures = null, movedDuring = false, previous = [], generation = 0;
-  let pending = null, missing = null, resetAt = 0, retryReady = false, early = null;
+  let pending = null, missing = null, tray = 0, resetAt = 0, retryReady = false, early = null;
   const used = new Set();
   const clock = new Worker("/clock.js"), since = t => (performance.now() - t) / 1000;
 
@@ -63,13 +63,17 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
     try { const one = await inMotion(); if (mine === generation && phase !== "waiting" && one.ok) { during.push(one); if (during.length > 8) during = during.filter((_, i) => i % 2); } } finally { if (taking === mine) taking = -1; }
   }
 
-  function begin(t, edge, buffered = null, now = looked) {
+  // Keep one whole pre-start sample. Never fill in a view from another tray.
+  function beforeStart(started, ready) {
+    const boundary = Math.max(tray, ready || 0);
+    return [before, previous].find(group => group.length && group.every(p =>
+      p.at[0] >= boundary && p.at[1] <= started && started - p.at[1] <= ASLEEP)) || [];
+  }
+
+  function begin(t, edge, buffered, now) {
     generation++; phase = "moving"; began = edge ? t - (now - edge.start) : t - 500;
     quietSince = t; pauses = []; stops = []; during = []; duringAt = t; movedDuring = !edge;
-    // Keep the entire last pre-start sample. Never patch in a later view from another moment.
-    const ready = Math.max(resetAt, edge?.ready || 0);
-    const pictures = !edge ? before : [before, previous].find(group =>
-      group.length && group.every(p => p.at[0] >= ready && p.at[1] <= edge.start && edge.start - p.at[1] <= ASLEEP)) || [];
+    const pictures = buffered?.before ?? beforeStart(edge?.start ?? now, edge?.ready);
     if (buffered) {
       began = t - (looked - buffered.at); quietSince = buffered.quiet;
       const mine = generation;
@@ -78,7 +82,7 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
       });
     }
     pending = null;
-    onstart(buffered?.before || pictures, buffered);
+    onstart(pictures, buffered);
   }
 
   // The page can receive several transitions in a single update. Consume them
@@ -88,6 +92,9 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
     const sample = timing();
     const spans = sample && sample.until > now ? sample.spans : [];
     const next = spans.find(s => s.start >= sinceOpen && !used.has(s.id));
+    // A new tray is a boundary even if a camera is still taking a picture.
+    // A queued job has its own boundary, before the latest return to ready.
+    if (!next && phase === "waiting" && sample?.until > now && sample.ready > tray) tray = sample.ready;
     const expected = signal || (phase === "moving" && missing);
     if (expected) {
       // A temporary read failure can clear while the cameras are still
@@ -159,10 +166,13 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
       // On silence keep the original views, even for a short job that has
       // already stopped moving before the heartbeat times out.
       if (live && pending && pending.until !== sample.until) pending = null;
-      if (live && moving && hot >= 2 && !pending)
-        pending = { until: sample.until, at: looked - 250, quiet: t, before, early: take(false).catch(() => []) };
+      if (live && moving && hot >= 2 && !pending) {
+        // Use the actual preceding look. A ready photo can arrive between
+        // these two looks, or still belong to the tray that just left.
+        pending = { until: sample.until, at: from, quiet: t, before: beforeStart(from), early: take(false).catch(() => []) };
+      }
       if (pending && moving) pending.quiet = t;
-      if (!live && (hot >= 2 || pending)) begin(t, null, pending);
+      if (!live && (hot >= 2 || pending)) begin(t, null, pending, from);
       else if (live && sample.ready > resetAt && taking !== generation) {
         // The program has returned to ready. Its tray can be different
         // from the still view just after the previous finish.
@@ -200,7 +210,7 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
     // never create a second run. A new start at the exact last end is valid.
     if (phase === "still") sinceOpen = Math.max(sinceOpen, signal?.end ?? Date.now() - (performance.now() - quietSince));
     generation++; pending = null; missing = null; signal = null; lastPictures = null; previous = []; phase = "waiting"; hot = 0; quietSince = performance.now();
-    resetAt = 0; retryReady = false; early = null;
+    tray = resetAt = 0; retryReady = false; early = null;
     // The last view is still a motion reference. It must never become another job's evidence.
     before = []; beforeAt = -1e9; calm = pictures.length ? { ...last } : {}; during = []; began = 0;
     if (pictures.length && !over) keepBefore("between");
