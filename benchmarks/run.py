@@ -148,7 +148,7 @@ def revision(ref, home):
 
 def parse():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("workload", choices=("quick", "state", "open", "background", "overlap", "sequence", "maintenance", "standalone", "incidents", "tk-incidents", "record", "imports", "interfaces", "uploads", "drain", "retry", "edges", "setup", "gallery", "browser", "shift", "idle", "look",
+    parser.add_argument("workload", choices=("quick", "state", "open", "background", "overlap", "sequence", "maintenance", "standalone", "incidents", "tk-incidents", "record", "imports", "receipts", "interfaces", "uploads", "drain", "retry", "edges", "setup", "gallery", "browser", "shift", "idle", "look",
                                              "control", "watch", "launch", "outage", "vision", "drift", "worker", "tk", "tk-open", "tk-idle", "tk-shift", "tk-run"))
     parser.add_argument("--revision", help="Trusted local commit to test with this version of the harness")
     parser.add_argument("--output", type=Path, required=True, help="New JSON file outside the application")
@@ -178,8 +178,8 @@ def parse():
     if not (1 <= args.samples <= 10000 and 1 <= args.attempts <= 480 and args.period >= 1
             and 1 <= args.seconds <= 28800 and all(0 <= n <= 10000 for n in args.sizes)):
         parser.error("Out of range for the bounded fixtures")
-    if args.workload in ("incidents", "tk-incidents") and args.package:
-        parser.error("Incident reader measurements use a source revision")
+    if args.workload in ("incidents", "tk-incidents", "receipts") and args.package:
+        parser.error("These reader measurements use a source revision")
     if args.close_each and args.workload != "drain":
         parser.error("--close-each applies to drain")
     if args.workload == "retry" and args.samples > 48:
@@ -195,8 +195,8 @@ def parse():
     if args.workload == "record" and args.samples > 480:
         parser.error("At most 480 CLI attempts in one batch")
     if args.through is not None:
-        if args.workload not in ("standalone", "record", "imports", "tk", "tk-open"):
-            parser.error("--through applies to standalone, record, imports, tk and tk-open")
+        if args.workload not in ("standalone", "record", "imports", "receipts", "tk", "tk-open"):
+            parser.error("--through applies to standalone, record, imports, receipts, tk and tk-open")
         try:
             through = datetime.fromisoformat(args.through)
         except ValueError:
@@ -280,6 +280,8 @@ def main():
                     from record_cli import exercise
                 elif args.workload == "interfaces":
                     from interfaces import exercise
+                elif args.workload == "receipts":
+                    from imports import receipts as exercise
                 elif args.workload == "imports":
                     from imports import exercise
                 elif args.workload.startswith("tk"):

@@ -86,3 +86,62 @@ def exercise(args, src, home, report, save):
             print(kind, n, row["unchanged"]["summary"], flush=True)
             save()
             shutil.rmtree(root)
+
+
+def receipts(args, src, home, report, save):
+    """One open dashboard and Watch read repeated site files, then a preserved-time correction."""
+    import monitor
+    import watch
+    from types import SimpleNamespace
+
+    now = datetime.now(timezone.utc)
+    end = datetime.fromisoformat(args.through) if args.through else now-timedelta(minutes=1)
+    results = report["measurements"]["receipts"] = {}
+    for n in sorted(set(args.sizes)):
+        room(home, 64*MIB + n*1024)
+        root = home / f"receipts-{n}"
+        expected = populate(root, "csv", n, end)
+        config = dict(root=str(root), format="fullshift-setup-1", mode="site", job="stack", hours="00:00-00:00")
+        kwargs = {k: {} for k in ("exports", "briefs", "recent") if k in inspect.signature(monitor.collect).parameters}
+        row = results[str(n)] = dict(expected=list(expected))
+        # No live watch, camera checks, page writes, pairing, or background thread.
+        read = watch.real(root).receipts
+
+        def dashboard():
+            snapshot, _ = monitor.collect(config, now, **kwargs)
+            assert totals(snapshot) == expected
+
+        def check():
+            said = read()
+            assert len(said) == n-expected[2]
+            if n:
+                assert said["test-0"] == "accepted"
+
+        for key, fn in (("dashboard", dashboard), ("watch", check)):
+            _, row[key+"_first"] = measure(fn)
+            _, row[key] = measure(fn, args.samples)
+            if args.profile:
+                row[key]["profile"] = profile(fn)
+
+        if n:
+            (root / "records").mkdir()
+            page, requested = {}, []
+            io = SimpleNamespace(page=None, later=lambda *args: requested.append(args[0]) or True)
+            watch.keep_page(root, io, page)
+            page["page"]["making"] = False
+            watch.keep_page(root, io, page)
+            assert requested == ["page"]
+            path = root / "orders.csv"
+            info = path.stat()
+            path.write_bytes(path.read_bytes().replace(b",accepted,", b",rejected,", 1))
+            os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+            expected[0] -= 1
+            expected[1] += 1
+            dashboard()
+            assert read()["test-0"] == "rejected"
+            watch.keep_page(root, io, page)
+            row["corrected"] = expected
+            row["page_requested_after_correction"] = requested == ["page", "page"]
+            if not row["page_requested_after_correction"]:
+                report["failures"].append(f"Stale page after a same-size change to {n} receipts")
+        save()
