@@ -230,6 +230,32 @@ class History(Bench):
                 self.assertEqual(fullshift.progress(self.station, {"id": "here"})["last"], 9)
                 self.check_reopen()
 
+    @patch.object(time, "time_ns", lambda: 0)  # both checks use the same unsettled-file path
+    def test_a_second_reader_cannot_make_an_old_check_cover_newer_bytes(self):
+        name = self.add(1, sent={"to": "here", "number": 2, "setup": 1})
+        # Create the notice before the check. Neither subsequent edit changes
+        # folder membership and the second edit is an external correction.
+        runs.news(self.station)
+        here = {"id": "here"}
+        def number():
+            return fullshift._number(self.station, here)
+        self.assertEqual(number(), 3)
+        index = self.station.runs
+        verify = index._verified
+
+        def between(check):
+            unchanged = verify(check)
+            self.assertIn(name, unchanged)
+            runs.edit(self.station, name, lambda one: one["sent"].update(number=6))
+            self.assertEqual(fullshift.progress(self.station, here)["last"], 6)  # consumes the notice
+            current = json.loads(self.path(name).read_bytes())
+            current["sent"]["number"] = 9
+            self.path(name).write_text(json.dumps(current), encoding="utf-8")
+            return unchanged
+
+        with patch.object(index, "_verified", between):
+            self.assertEqual(number(), 10)
+
     def test_an_open_record_supplies_its_own_file_details(self):
         self.add(32)
         original = os.stat
