@@ -1,4 +1,5 @@
 """Package measurements stay inside each launch's isolated temporary folder."""
+import signal
 import subprocess
 import sys
 import tempfile
@@ -8,11 +9,37 @@ from pathlib import Path
 
 from pair import BENCH
 sys.path.insert(0, str(BENCH))
-from run import exited
+from run import defer_interrupt, exited
 from tkbench import temporary_bytes
 
 
 class DesktopMeasures(unittest.TestCase):
+    def test_stop_between_browser_calls_and_restore_handler(self):
+        previous = signal.getsignal(signal.SIGINT)
+        with self.assertRaises(KeyboardInterrupt):
+            with defer_interrupt() as check:
+                check()
+                signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
+                # The driver must return to its caller before throwing.
+                ready = True
+                check()
+                self.fail("interrupt was lost")
+        self.assertTrue(ready)
+        self.assertIs(signal.getsignal(signal.SIGINT), previous)
+
+    def test_late_stop_cannot_be_recorded_as_a_pass(self):
+        with self.assertRaises(KeyboardInterrupt):
+            with defer_interrupt():
+                signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
+
+    def test_interrupted_failure_preserves_the_original_exception(self):
+        previous = signal.getsignal(signal.SIGINT)
+        with self.assertRaisesRegex(ValueError, "bad reply"):
+            with defer_interrupt():
+                signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
+                raise ValueError("bad reply")
+        self.assertIs(signal.getsignal(signal.SIGINT), previous)
+
     def test_forced_cleanup_keeps_the_missed_exit_deadline(self):
         app, failures = Mock(), []
         app.wait.side_effect = [0, subprocess.TimeoutExpired("synthetic", 8), TimeoutError()]

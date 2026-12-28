@@ -15,7 +15,7 @@ import psutil
 from playwright.sync_api import TimeoutError as BrowserTimeout, sync_playwright
 
 from receiver import JOB, KIT, roles
-from run import HERE, MIB, ROOT, SEED, exited, room, stats
+from run import HERE, MIB, ROOT, SEED, defer_interrupt, exited, room, stats
 from telemetry import Meter
 
 clock = time.monotonic
@@ -168,10 +168,11 @@ def open_page(browser, base, args, row, failures, start, ticket=None, metric="sc
         raise
 
 
-def launch(args, src, bench, browser, report, row, save):
+def launch(args, src, bench, browser, report, row, save, check):
     kind = "Packaged no-argument launches, test browser handoff" if args.via_icon else "Independent --serve processes"
     row["conditions"] = kind+", already-running browser, new isolated contexts, OS caches left intact"
     for _ in range(args.samples):
+        check()
         with server_process(src, args, bench, row, report["failures"]) as (_, base, start, ticket):
             page = open_page(browser, base, args, row, report["failures"], start, ticket)
             try:
@@ -198,7 +199,7 @@ def exercise(args, src, home, report, save):
     try:
         with service(src, home, args, report["failures"]) as (office, code):
             before = set(psutil.Process().children())
-            with sync_playwright() as driver:
+            with defer_interrupt() as check, sync_playwright() as driver:
                 driver_pid, = {p.pid for p in psutil.Process().children() if p not in before}
                 channel = args.browser in ("chrome", "msedge")
                 engine = driver.chromium if channel else getattr(driver, args.browser)
@@ -210,8 +211,9 @@ def exercise(args, src, home, report, save):
                 report["engine"] = browser.version
                 row = report["measurements"][args.workload] = {}
                 try:
+                    check()
                     if args.workload == "launch":
-                        return launch(args, src, bench, browser, report, row, save)
+                        return launch(args, src, bench, browser, report, row, save, check)
                     if args.workload == "control":
                         page = browser.new_page()
                         page.evaluate("() => {"+scripts(args)+"}")
@@ -222,7 +224,7 @@ def exercise(args, src, home, report, save):
                             el.width = 400; document.body.append(el); await el.play();
                           }
                         }""", [dev for _, dev in roles(args.views)])
-                        return quiet(args, page, row, Meter(regions=True, browser=driver_pid), save)
+                        return quiet(args, page, row, Meter(regions=True, browser=driver_pid), save, check)
                     if args.workload == "setup":
                         os.environ.update(FULLSHIFT_APP_HOME=str(bench.temp/"first-app"),
                                           FULLSHIFT_STATIONS=str(bench.temp/"first-stations"))
@@ -234,6 +236,7 @@ def exercise(args, src, home, report, save):
                     with server_process(src, args, bench, row, report["failures"]) as (proc, base, start, ticket):
                         page = open_page(browser, base, args, row, report["failures"], start, ticket)
                         try:
+                            check()
                             if args.workload == "setup":
                                 from onboard import setup
                                 setup(args, page, home, row, code, save)
@@ -285,7 +288,7 @@ def exercise(args, src, home, report, save):
                                 if args.workload == "watch":
                                     page.evaluate("observeStation()")
                                     page.get_by_text("Starting views captured.", exact=False).first.wait_for(timeout=60000)
-                                quiet(args, page, row, Meter(regions=True, station=proc.pid, browser=driver_pid), save)
+                                quiet(args, page, row, Meter(regions=True, station=proc.pid, browser=driver_pid), save, check)
                                 if args.workload == "watch":
                                     row["rates"] = page.evaluate("cameraRates()")
                                     row["visibility"] = page.evaluate("cameraHistory()")
@@ -298,7 +301,7 @@ def exercise(args, src, home, report, save):
                             else:
                                 with renderer_profile(page, args, row):
                                     monitor(args, home, page, bench, report, row, save,
-                                            dict(station=proc.pid, browser=driver_pid, receiver=office.pid))
+                                            dict(station=proc.pid, browser=driver_pid, receiver=office.pid), check)
                         except BaseException:
                             if not args.limit_inspector and not page.is_closed():
                                 with contextlib.suppress(Exception):
@@ -315,9 +318,10 @@ def exercise(args, src, home, report, save):
         bench.doCleanups()
 
 
-def quiet(args, page, row, meter, save):
+def quiet(args, page, row, meter, save, check):
     while clock()-meter.t0 < args.seconds:
         page.wait_for_timeout(max(1, min(5000, (meter.t0+args.seconds-clock())*1000)))
+        check()
         room(os.environ["HOME"], 16*MIB)
         meter.sample()
     row["resources"] = meter.finish()
@@ -350,7 +354,7 @@ def renderer_profile(page, args, row):
         connection.detach()
 
 
-def monitor(args, home, page, bench, report, row, save, roots):
+def monitor(args, home, page, bench, report, row, save, roots, check):
     from station import timing
     page.evaluate("profile => observeStation(profile)", args.profile and args.workload == "browser")
     if args.limit_inspector:
@@ -379,6 +383,7 @@ def monitor(args, home, page, bench, report, row, save, roots):
 
     def wait(until):
         while clock() < until:
+            check()
             if source and phase and clock()-beat >= .95:
                 tick()
             if clock()-meter.t0-meter.rows[-1]["at_s"] >= 5:
@@ -419,6 +424,7 @@ def monitor(args, home, page, bench, report, row, save, roots):
 
     def interact():
         for name in ("setup", "shift"):
+            check()
             start = clock()
             try:
                 if args.limit_inspector:
@@ -503,6 +509,7 @@ def monitor(args, home, page, bench, report, row, save, roots):
         source.disconnect()
     target = clock()+30
     while clock() < target:
+        check()
         successful = [one for one in receiver_log(home) if one.get("shots")]
         if len(successful) >= args.attempts:
             break

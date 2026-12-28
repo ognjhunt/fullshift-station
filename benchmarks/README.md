@@ -124,6 +124,8 @@ python -B benchmarks/report/verify.py --output ../checks.json ../managed/1-launc
 python -B -m unittest discover -s benchmarks/report
 ```
 
+If a browser trial must be stopped early, interrupt the Python driver. It checks for a stop between browser calls so the driver can close the test page, server and receiver. Let cleanup finish. An interrupted result counts as a failed trial. Start a new run with a fresh output path.
+
 Keep JSON files next to their compressed sample streams and logs. The progress tool reads partial checkpoints without counting a response as a reconciled attempt. Inspect the final failures even when a stage exited normally. Leave missing counters, short samples and interrupted runs unverified. Check receiver and source timestamps, unknown work, delayed observations, memory trend, and descriptor and thread counts as well as the latency table.
 
 The comparison includes sample counts, first, median, median absolute deviation, nearest-rank p95 and p99, worst, per-pair changes and comparison issues. The direction label requires three or more paired changes all beyond 5% in the same direction and a median change larger than twice their median absolute deviation. Treat this as a noise screen. Check for mismatched inputs and failed outcomes before using it. Require at least 100 observations for each frequent latency on each side and ten independent launches for a startup claim. Keep the first observation and the warm distribution separate.

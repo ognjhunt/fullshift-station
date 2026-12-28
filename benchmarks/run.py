@@ -8,6 +8,7 @@ import math
 import os
 import platform
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -22,6 +23,27 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 SEED = 7255362
 MIB = 1024 ** 2
+
+
+@contextlib.contextmanager
+def defer_interrupt():
+    """Let the synchronous browser driver return from its event loop before unwinding."""
+    requested = False
+
+    def request(signum, frame):
+        nonlocal requested
+        requested = True
+
+    def check():
+        if requested:
+            raise KeyboardInterrupt
+
+    previous = signal.signal(signal.SIGINT, request)
+    try:
+        yield check
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    check()
 
 
 def exited(process, seconds, failures, role, timeout_error=subprocess.TimeoutExpired):
