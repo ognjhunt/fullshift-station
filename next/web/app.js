@@ -59,10 +59,20 @@ function show() {
 /** Someone who is still setting up sees one question at a time and no menu. */
 const settled = state => !!state.station && (state.step === "watch" || state.recent.length > 0);
 
+function navigate(event) {
+  // Paint on the first available frame. Keep native modified clicks and
+  // same-link navigation. Back and Forward still arrive via hashchange.
+  const { hash } = event.currentTarget;
+  if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || hash === location.hash) return;
+  event.preventDefault();
+  location.hash = hash;
+  show(); // The later hashchange sees the same screen key and keeps it.
+}
+
 function drawTop() {
   const state = page.state, here = showing && showing.name, menu = settled(state), name = state.station && state.station.name;
   const seen = JSON.stringify([here, menu, name, state.hardware?.id, state.job?.title, state.fullshift?.managed]); if (drawTop.seen === seen) return; drawTop.seen = seen;
-  const link = (to, text) => h("a", { href: "#/" + to, "aria-current": here === to ? "page" : null }, text);
+  const link = (to, text) => h("a", { href: "#/" + to, onclick: navigate, "aria-current": here === to ? "page" : null }, text);
   put(top, h("a.brand", { href: "#/", "aria-label": "Fullshift Station" }, h("img", { src: "/mark.svg", alt: "" }), "Fullshift"),
     name && (state.fullshift.managed ? h("span.where", { title: name }, state.job?.title || name) : h("button.where", { type: "button", onclick: stations, title: "Change station" }, name)),
     (menu || state.hardware) && h("nav", { "aria-label": "Station" }, state.hardware && link("hardware", "Hardware"), menu && link("shift", "Shift"), menu && link("setup", "Setup")));

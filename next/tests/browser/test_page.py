@@ -532,6 +532,39 @@ class Shift(Browser):
         page.locator(".strip button .no-picture").wait_for()
         self.assertFalse(page.evaluate("keptImage.isConnected"))
 
+    def test_navigation_shows_the_screen_on_activation_and_keeps_history(self):
+        page = self.open()
+        page.locator(".screen.shift").wait_for()
+        link = page.locator('nav a[href="#/setup"]')
+        self.assertTrue(link.evaluate("""link => {
+            for (const opts of [{ctrlKey:true}, {metaKey:true}, {shiftKey:true}, {altKey:true}, {button:1}]) {
+                let native;
+                link.addEventListener("click", e => { native = !e.defaultPrevented; e.preventDefault(); }, {once:true});
+                link.dispatchEvent(new MouseEvent("click", {...opts, bubbles:true, cancelable:true}));
+                if (!native || !link.isConnected) return false;
+            }
+            const cancelled = new MouseEvent("click", {bubbles:true, cancelable:true});
+            cancelled.preventDefault();
+            link.dispatchEvent(cancelled);
+            return link.isConnected;
+        }"""))
+        page.evaluate("""() => {
+            window.activated = false;
+            document.addEventListener("click", () => {
+                activated = !!document.querySelector(".screen.setup") &&
+                    document.querySelector('nav [aria-current="page"]')?.hash === "#/setup";
+            }, {once:true});
+        }""")
+        link.focus()
+        page.keyboard.press("Enter")
+        page.locator(".screen.setup").wait_for()
+        self.assertTrue(page.evaluate("activated"))
+        self.assertTrue(page.evaluate("document.activeElement.matches('main h1, main h2')"))
+        page.go_back()
+        page.locator(".screen.shift").wait_for()
+        page.go_forward()
+        page.locator(".screen.setup").wait_for()
+
     def test_navigating_releases_the_discarded_previews_only(self):
         page = self.start()
         self.assertTrue(page.evaluate("""() => {
