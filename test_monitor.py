@@ -1,5 +1,6 @@
 import collections
 import contextlib
+import gc
 import io
 import json
 import os
@@ -162,6 +163,202 @@ class Monitoring(unittest.TestCase):
             with self.assertRaises(ValueError):
                 monitor.ai_record({**Usage().report(), **change})
 
+    def test_view_reuses_only_the_join_and_rechecks_all_records_and_station_looks(self):
+        self.record("one", "2026-01-02T01:00:00", verdict="cannot tell", because=["private explanation"])
+        first = self.home / "records" / "record-one" / "record.json"
+        look = self.home / "records" / "station-A" / "station.json"
+        monitor.write(look, dict(id="station-A", ready=True, arm_check=dict(passed=False),
+                                recorded_utc=NOW.isoformat(), job=dict(id=SETTINGS["job"])))
+        recent = {}
+        def scan(job=SETTINGS["job"], now=NOW):
+            data, _ = monitor.snapshot(self.home, dict(SETTINGS, job=job), now, recent=recent)
+            return data
+        with patch("time.time_ns", return_value=10**20):
+            report = scan()
+            self.assertEqual(report["current"]["pending"], 1)
+            self.assertNotIn("private explanation", repr(recent))
+            # Changing what is displayed must not affect another check.
+            report["current"]["checks"]["arm check"] = True
+            with patch.object(fleet, "timestamp", side_effect=AssertionError("rebuilt an unchanged join")):
+                self.assertFalse(scan()["current"]["checks"]["arm check"])
+                self.assertEqual(scan(now=NOW+timedelta(days=1))["history"][0]["pending"], 1)
+            monitor.write(look, {**monitor.read(look), "arm_check": {"passed": True}})
+            self.assertTrue(scan()["current"]["checks"]["arm check"])
+            look.unlink()
+            self.assertIsNone(scan()["current"]["checks"])
+            self.record("two", "2026-01-02T01:30:00")
+            self.assertEqual(scan()["current"]["delivered"], 1)
+            original = first.read_bytes()
+            monitor.write(first, {**monitor.read(first), "decision": {"decision": "delivered", "note": "private review"}})
+            self.assertEqual(scan()["current"]["delivered"], 2)
+            self.assertNotIn("private review", repr(recent))
+            first.write_bytes(original)
+            self.assertEqual(scan()["current"]["pending"], 1)
+            self.assertEqual(scan(job="different")["current"]["delivered"], 0)
+            first.write_bytes(b"{")
+            with self.assertRaisesRegex(ValueError, "damaged"):
+                scan()
+            first.unlink()
+            self.assertEqual(scan()["current"]["pending"], 0)
+
+    def test_receipts_and_hold_decisions_are_always_reapplied_to_a_view(self):
+        self.record("one", "2026-01-02T01:00:00")
+        recent = {}
+        def scan():
+            return monitor.snapshot(self.home, SETTINGS, NOW, recent=recent)[0]["current"]
+        with patch("time.time_ns", return_value=10**20):
+            self.assertEqual(scan()["delivered"], 1)
+            with patch.object(monitor, "holds", return_value={"one": "Held locally"}):
+                for _ in range(2):
+                    self.assertEqual(scan()["pending"], 1)
+            self.assertEqual(scan()["delivered"], 1)
+            receipts = self.home / "orders.csv"
+            receipts.write_text("day,order,status,attempt\n2026-01-01,one,rejected,one\n")
+            self.assertEqual(scan()["pending"], 1)
+            receipts.unlink()
+            self.assertEqual(scan()["delivered"], 1)
+
+    def test_recheck_discards_lookups_after_error_or_time_zone_change(self):
+        self.record("one", "2026-01-02T01:00:00")
+        recent = {}
+        def read():
+            return monitor.inputs(self.home, SETTINGS["job"], recent=recent)[0]
+        with patch("time.time_ns", return_value=10**20):
+            self.assertIn("one", read())
+            self.assertTrue(recent)
+            with patch.dict(os.environ, TZ="Etc/UTC" if os.environ.get("TZ") != "Etc/UTC" else "UTC"), patch.object(fleet, "timestamp", wraps=fleet.timestamp) as parsed:
+                read()
+                self.assertGreater(parsed.call_count, 0)
+            read()
+            with patch.object(os, "listdir", side_effect=OSError("cannot check")), self.assertRaises(OSError):
+                read()
+            self.assertFalse(recent)
+            self.assertIn("one", read())
+
+    def test_rechecking_a_shift_reuses_only_unchanged_record_summaries(self):
+        cache = {}
+        def check():
+            return monitor.inputs(self.home, SETTINGS["job"], briefs=cache)[2]
+
+        self.record("one", "2026-01-02T01:00:00", verdict="not delivered", because=["private notes"],
+                    pictures=[dict(path="private.jpeg", when="end")])
+        path = self.home / "records" / "record-one" / "record.json"
+        with patch("time.time_ns", return_value=10**20):
+            self.assertEqual(check()["one"].result, "not delivered")
+            self.assertNotIn("private notes", repr(cache))
+            self.assertNotIn("private.jpeg", repr(cache))
+            self.assertEqual(len(cache), 1)
+            before = path.stat()
+            with patch("json.loads", wraps=json.loads) as decode:
+                self.assertEqual(check()["one"].result, "not delivered")
+                self.assertFalse(any("private notes" in str(c) for c in decode.call_args_list))
+            replacement = path.with_name("update.json")
+            replacement.write_bytes(path.read_bytes().replace(b'"not delivered"', b'"cannot tell"  '))
+            self.assertEqual(replacement.stat().st_size, before.st_size)
+            os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
+            replacement.replace(path)
+            self.assertEqual(check()["one"].result, "cannot tell")
+            path.write_text("{")
+            with self.assertRaisesRegex(ValueError, "damaged"):
+                check()
+            self.record("one", "2026-01-02T01:00:00", verdict="not delivered")
+            self.assertEqual(check()["one"].result, "not delivered")
+            path.unlink()
+            self.assertFalse(check())
+            self.assertFalse(cache)
+
+    def test_a_review_is_applied_again_only_while_its_record_exists(self):
+        cache = {}
+        def check():
+            return monitor.inputs(self.home, SETTINGS["job"], briefs=cache)[2]["one"]
+
+        self.record("one", "2026-01-02T01:00:00", verdict="cannot tell")
+        self.record("another", "2026-01-02T01:00:00", answered="2026-01-02T00:00:00")
+        path = self.home / "records" / "record-another" / "record.json"
+        monitor.write(path, {**monitor.read(path), "attempt": "one",
+                             "decision": {"decision": "delivered", "utc": "2026-01-02T02:00:00", "why": "private review"}})
+        with patch("time.time_ns", return_value=10**20):
+            for _ in range(2):
+                self.assertEqual(check().result, "delivered")
+                self.assertNotIn("private review", repr(cache))
+            path.unlink()
+            self.assertEqual(check().result, "cannot tell")
+            self.assertFalse(check().decided)
+
+    def test_an_unchanged_clock_cannot_hide_a_changed_result_from_the_dashboard(self):
+        from types import SimpleNamespace
+        self.record("one", "2026-01-02T01:00:00", verdict="not delivered")
+        path = self.home / "records" / "record-one" / "record.json"
+        info, stat = path.stat(), os.stat
+        def coarse(item, *args, **kwargs):
+            if isinstance(item, int) or os.fspath(item) != str(path):
+                return stat(item, *args, **kwargs)
+            return SimpleNamespace(st_mode=info.st_mode, st_dev=info.st_dev, st_ino=info.st_ino,
+                                   st_size=info.st_size, st_mtime_ns=info.st_mtime_ns, st_ctime_ns=0)
+
+        briefs, recent = {}, {}
+        def result():
+            return monitor.inputs(self.home, SETTINGS["job"], briefs=briefs, recent=recent)[2]["one"].result
+        with patch.object(os, "stat", side_effect=coarse):
+            self.assertEqual(result(), "not delivered")
+            path.write_bytes(path.read_bytes().replace(b'"not delivered"', b'"cannot tell"  '))
+            self.assertEqual(result(), "cannot tell")
+
+    def test_the_open_monitor_bounds_its_recent_summaries(self):
+        for i in range(525):
+            self.record(str(i), "2026-01-02T01:00:00")
+        cache = {}
+        with patch("time.time_ns", return_value=10**20):
+            for _ in range(2):
+                self.assertEqual(len(monitor.inputs(self.home, SETTINGS["job"], briefs=cache)[2]), 525)
+                self.assertEqual(len(cache), 512)
+
+    def test_recheck_external_runs_without_retaining_their_contents(self):
+        path = self.home/"runs"/"first"/"run.json"
+        row = dict(run="a1", order="o1", ended=self.at("2026-01-02T01:00:00").isoformat(),
+                   state="finished", notes="private text", photos=["must stay on disk"])
+        monitor.write(path, row)
+        (path.parent/"extra.jpg").write_bytes(b"no need to read")
+        (path.parent.parent/"empty").mkdir()
+        (path.parent.parent/"not_a_job").write_text("not a directory")
+        saved = {}
+        def read():
+            return monitor.inputs(self.home, SETTINGS["job"], exports=saved)[0]
+        with patch.object(monitor.time, "time_ns", return_value=10**20):
+            self.assertIn("a1", read())
+            self.assertNotIn("private text", repr(saved))
+            self.assertNotIn("must stay on disk", repr(saved))
+            before = path.stat()
+            if os.name == "posix" and monitor._version(before):
+                self.assertEqual(len(saved), 1)
+                with patch.object(monitor.common, "parse", side_effect=AssertionError):
+                    self.assertIn("a1", read())
+            monitor.write(path, dict(row, run="a2"))
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            self.assertEqual(list(read()), ["a2"])
+            path.write_text("{")
+            with self.assertRaises(ValueError):
+                read()
+            path.unlink()
+            self.assertEqual(read(), {})
+            self.assertFalse(saved)
+            monitor.write(path, dict(row, state="running"))
+            self.assertEqual(read(), {})
+            monitor.write(path, dict(row, state="unexpected"))
+            with self.assertRaisesRegex(ValueError, "first"):
+                read()
+
+    def test_only_the_daily_report_needs_calendar_dates_for_each_answer(self):
+        self.record("before", "2026-01-01T23:00:00")
+        self.record("after", "2026-01-02T01:00:00")
+        station = monitor.common.reader(self.home)
+        expected, review = self.scan()
+        self.assertEqual(expected["current"]["day"], "2026-01-01")
+        with patch.object(monitor.common, "reader", return_value=station), \
+                patch.dict(station.everything.__globals__, day_of=lambda _: self.fail("unused calendar date")):
+            self.assertEqual(self.scan(), (expected, review))
+        self.assertEqual({item["day"] for item in station.everything()[0]}, {"2026-01-01", "2026-01-02"})
+
     def test_no_receipt_is_not_success(self):
         monitor.write(self.home/"runs"/"private"/"run.json",dict(run="private",state="finished",
                       ended="2026-01-02T02:30:00",result="DONE"))
@@ -172,6 +369,20 @@ class Monitoring(unittest.TestCase):
         self.assertEqual((r["delivered"], r["pending"], r["coverage"]), (0,1,None))
         self.assertNotIn("private", json.dumps(data))
         self.assertIn("private",str(review))
+
+    def test_receipts_quoted_order_and_every_conflicting_acceptance(self):
+        lines = ['2026-01-01,"#1, red",accepted,' + key for key in ("first", "second", "third", "third")]
+        lines.extend(["", '2026-01-01,"#2, blue",accepted,fourth', '2026-01-01,"#2, blue",accepted,fourth'])
+        self.source(orders="\n".join(lines))
+        said = monitor.site_list(self.home)
+        self.assertEqual(said, dict(first="unclear", second="unclear", third="unclear", fourth="accepted"))
+        self.assertEqual(said.orders["#1, red"][1:], ("assigned", ""))
+        self.assertEqual(said.orders["#2, blue"][1:], ("accepted", "fourth"))
+        for bad in ('extra,field,accepted,x,too many', 'short,accepted,x', '"unclosed'):
+            self.source(orders=lines[0] + "\n" + bad)
+            said = monitor.site_list(self.home)
+            self.assertFalse(said.whole)
+            self.assertFalse(said)
 
     def test_retry_duplicate_missing_unlisted_orders_and_correction(self):
         attempts="a,A,2026-01-02T02:00:00\nb,A,2026-01-02T02:15:00\nc,C,2026-01-02T02:30:00\n"
@@ -613,15 +824,101 @@ class Monitoring(unittest.TestCase):
                 startup.install(False,self.home,platform)
                 self.assertFalse(path.exists())
 
+    def test_failed_preferences_and_shift_updates_leave_no_credentials_or_partial_reports(self):
+        path = self.home/"reports"/"settings.json"
+        monitor.write(path, {"saved": True, "_private": "excluded"})
+        before = path.read_bytes()
+        self.assertEqual(json.loads(before), {"saved": True})
+        for error in (PermissionError("locked"), OSError(28, "disk full")):
+            with patch.object(os, "replace", side_effect=error):
+                for _ in range(3):
+                    with self.assertRaises(OSError):
+                        monitor.write(path, {"token": "temporary"})
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(list(path.parent.iterdir()), [path])
+        with self.assertRaises(TypeError):
+            monitor.write(path, {"token": "temporary", "broken": object()})
+        self.assertEqual(list(path.parent.iterdir()), [path])
+
     def test_template_drops_secrets_paths_and_commands(self):
         self.assertEqual(monitor.setup(dict(SETTINGS,token="abc",root="/",login=True)),SETTINGS)
         with self.assertRaises(ValueError):
             monitor.setup(dict(SETTINGS,job="../secrets"))
 
+    def wait_for_read(self, window, app):
+        limit = window.after(6000, window.quit)
+        window.after(10, self.check_read, window, app)
+        window.mainloop()
+        window.after_cancel(limit)
+        self.assertFalse(app.busy)
+
+    def check_read(self, window, app):
+        if app.busy:
+            window.after(20, self.check_read, window, app)
+        else:
+            window.quit()
+
+    @unittest.skipUnless(os.environ.get("DISPLAY") and os.name=="posix","needs a desktop")
+    def test_slow_setup_leaves_window_alive_and_does_not_commit_a_bad_folder(self):
+        import threading
+        import tkinter as tk
+        import desktop
+        self.addCleanup(gc.collect)  # Tk interpreters must be released on the main thread
+        resumed = threading.Event()
+        def read(config, now):
+            if not resumed.wait(4):
+                raise AssertionError("The main loop did not get a turn")
+            raise ValueError("bad folder")
+        with patch.object(desktop, "PREFS", self.home/"settings.json"), patch.object(startup, "install") as login, \
+                patch.object(monitor, "collect", side_effect=read) as collect:
+            window = tk.Tk()
+            window.withdraw()
+            self.addCleanup(window.destroy)
+            app = desktop.Monitor(window)
+            app.folder.set(str(self.home))
+            app.start()
+            app.start()
+            self.assertIn("Checking", app.status.get())
+            self.assertFalse(desktop.PREFS.exists())
+            window.after(10, resumed.set)
+            self.wait_for_read(window, app)
+            self.assertEqual(app.error.get(), "bad folder")
+            self.assertFalse(app.status.get())
+            self.assertFalse(desktop.PREFS.exists())
+            self.assertFalse(app.keeper)
+            collect.assert_called_once()
+            login.assert_not_called()
+
+    @unittest.skipUnless(os.environ.get("DISPLAY") and os.name=="posix","needs a desktop")
+    def test_closing_during_setup_discards_late_success(self):
+        import threading
+        import tkinter as tk
+        import desktop
+        self.addCleanup(gc.collect)
+        resume, finished = threading.Event(), threading.Event()
+        def read(config, now):
+            resume.wait(4)
+            finished.set()
+            return {"sources": ["records"]}, []
+        with patch.object(desktop, "PREFS", self.home/"settings.json"), patch.object(startup, "install") as login, \
+                patch.object(monitor, "collect", side_effect=read):
+            window = tk.Tk()
+            window.withdraw()
+            app = desktop.Monitor(window)
+            app.folder.set(str(self.home))
+            app.start()
+            app.quit()
+            resume.set()
+            self.assertTrue(finished.wait(4))
+            self.assertFalse(desktop.PREFS.exists())
+            self.assertFalse(app.keeper)
+            login.assert_not_called()
+
     @unittest.skipUnless(os.environ.get("DISPLAY") and os.name=="posix","needs a desktop")
     def test_desktop_first_setup_and_reopen(self):
         import tkinter as tk
         import desktop
+        self.addCleanup(gc.collect)  # Tk interpreters must be released on the main thread
         now=datetime.now().astimezone()
         self.source("r,A,"+now.isoformat()+"\n",str(now.date())+",A,accepted,r\n")
         with patch.object(desktop,"PREFS",self.home/"settings.json"), patch.object(desktop,"REPORT",self.home/"shift.json"), patch.object(startup,"install"):
@@ -632,18 +929,140 @@ class Monitoring(unittest.TestCase):
                 if i==0:
                     app.folder.set(str(self.home))
                     app.start()
-                window.after(800,window.quit)
-                window.mainloop()
+                self.wait_for_read(window, app)
                 self.assertIn("1 of 1 orders accepted",app.body.get("1.0","end"))
                 self.assertFalse(app.error.get())
                 self.assertNotIn("jobLink", app.config)
                 self.assertTrue(desktop.REPORT.exists())
+                app.show_watch()
+                panel = app.watching
+                panel.close()
+                app.show_watch()
+                self.assertIs(panel, app.watching)
+                self.assertFalse(panel.closed)
+                app.stop_watch()
+                self.assertIsNone(app.watching)
+                self.assertFalse(panel.window.winfo_exists())
                 window.destroy()
+
+    @unittest.skipUnless(os.environ.get("DISPLAY") or os.name == "nt", "needs a desktop")
+    def test_message_rows_keep_their_width_and_wrap_at_minimum_window_size(self):
+        import desktop
+        import tkinter as tk
+        from tkinter import ttk
+
+        self.addCleanup(gc.collect)
+        with patch.object(desktop, "PREFS", self.home/"new-settings.json"), \
+                patch.object(desktop.watch_panel, "Keeper"), patch.object(desktop.Monitor, "refresh"), \
+                patch.object(desktop.Monitor, "look_at_watch"):
+            window = tk.Tk()
+            self.addCleanup(window.destroy)
+            app = desktop.Monitor(window)
+            window.geometry("525x580")
+            window.lower()
+            for stage in ("setup", "dashboard"):
+                if stage == "dashboard":
+                    app.config = dict(SETTINGS, root=str(self.home))
+                    app.dashboard()
+                for text in (app.status, app.error):
+                    label = next(w for w in app.frame.winfo_children() if isinstance(w, ttk.Label)
+                                 and str(w.cget("textvariable")) == str(text))
+                    text.set("Waiting")
+                    window.update_idletasks()
+                    width, height = label.winfo_width(), label.winfo_reqheight()
+                    text.set("This connection could not be reached. " * 5)
+                    window.update_idletasks()
+                    self.assertEqual(label.winfo_width(), width)
+                    self.assertGreater(label.winfo_reqheight(), height)
+                    self.assertGreaterEqual(label.winfo_width(), 470)
+                    text.set("")
+
+    @unittest.skipUnless(os.environ.get("DISPLAY") or os.name == "nt", "needs a desktop")
+    def test_slow_connection_keeps_tk_live_and_updates_only_after_permission(self):
+        import threading
+        import tkinter as tk
+        import desktop
+
+        self.addCleanup(gc.collect)
+        self.source()
+        answered, agreed = threading.Event(), []
+        def pair(code, purpose):
+            self.assertEqual((code, purpose), ("synthetic", "fleet"))
+            if not answered.wait(2):
+                raise AssertionError("pairing blocked Tk")
+            return "local-test"
+        def consent(*args):
+            self.assertIs(threading.current_thread(), threading.main_thread())
+            self.assertNotIn("fleet", monitor.read(desktop.PREFS))
+            agreed.append(True)
+            return False
+        with patch.object(desktop, "PREFS", self.home/"settings.json"), patch.object(fleet, "pair", side_effect=pair) as remote, \
+                patch.object(desktop.simpledialog, "askstring", return_value="synthetic") as ask, \
+                patch.object(desktop.messagebox, "askyesno", side_effect=consent), patch.object(desktop.Monitor, "dashboard"):
+            monitor.write(desktop.PREFS, dict(SETTINGS, root=str(self.home), stopped=1))
+            window = tk.Tk()
+            window.withdraw()
+            self.addCleanup(window.destroy)
+            app = desktop.Monitor(window)
+            app.connect("fleet")
+            self.assertIn("Connecting", app.status.get())
+            self.assertEqual(app.pairing(), {})
+            app.connect("fleet")
+            app.edit()
+            ask.assert_called_once()
+            def turn():
+                self.assertNotIn("fleet", app.config)
+                app.remember("who", "local operator")
+                answered.set()
+            window.after(5, turn)
+            window.after(2000, window.quit)
+            def complete():
+                if app.connecting:
+                    window.after(20, complete)
+                else:
+                    window.quit()
+            window.after(10, complete)
+            window.mainloop()
+            remote.assert_called_once()
+            self.assertTrue(answered.is_set())
+            self.assertEqual(agreed, [True])
+            self.assertNotIn("stopped", app.config)
+            self.assertFalse(app.config["fleet"]["cameraAlerts"])
+            self.assertFalse(app.config["fleet"]["watch"])
+            self.assertEqual(app.config["fleet"]["token"], "local-test")
+            self.assertEqual(app.config["who"], "local operator")
+            self.assertEqual(app.config, monitor.read(desktop.PREFS))
+
+    @unittest.skipUnless(os.environ.get("DISPLAY") or os.name == "nt", "needs a desktop")
+    def test_close_during_pairing_discards_late_result(self):
+        import threading
+        import tkinter as tk
+        import desktop
+        self.addCleanup(gc.collect)
+        resume, finished = threading.Event(), threading.Event()
+        def pair(code, purpose):
+            resume.wait(3)
+            finished.set()
+            return "synthetic-token"
+        with patch.object(desktop, "PREFS", self.home/"settings.json"), patch.object(fleet, "pair", side_effect=pair) as link, \
+                patch.object(desktop.simpledialog, "askstring", return_value="synthetic"), patch.object(desktop.Monitor, "dashboard"):
+            monitor.write(desktop.PREFS, dict(SETTINGS, root=str(self.home)))
+            window = tk.Tk()
+            window.withdraw()
+            app = desktop.Monitor(window)
+            app.connect("jobLink")
+            app.quit()
+            resume.set()
+            self.assertTrue(finished.wait(4))
+            link.assert_called_once_with("synthetic", purpose="job")
+            self.assertNotIn("jobLink", monitor.read(desktop.PREFS))
+            self.assertFalse(app.connecting)
 
     @unittest.skipUnless(os.environ.get("DISPLAY") and os.name=="posix","needs a desktop")
     def test_after_stop_nothing_leaves_until_somebody_connects_again(self):
         import tkinter as tk
         import desktop
+        self.addCleanup(gc.collect)  # Tk interpreters must be released on the main thread
         other = self.home/".fleet.json"
         other.write_text('{"watch": true, "token": "old"}')              # ./fullshift connect was used in this folder once
         os.utime(other, (1, 1))
@@ -667,6 +1086,7 @@ class Monitoring(unittest.TestCase):
     def test_desktop_settings_reach_the_watch_and_never_stop_it(self):
         import tkinter as tk
         import desktop
+        self.addCleanup(gc.collect)  # Tk interpreters must be released on the main thread
         site,asked,says=self.home/"watch"/"site.json",[],[True]
         with patch.object(desktop,"PREFS",self.home/"settings.json"), patch.object(desktop,"REPORT",self.home/"shift.json"), \
                 patch.object(startup,"install"), \
@@ -677,10 +1097,9 @@ class Monitoring(unittest.TestCase):
             def save(hours):
                 app.hours.set(hours)
                 app.start()
+                self.wait_for_read(window, app)
                 self.assertFalse(app.error.get())
                 self.assertTrue(app.keeper)
-                window.after(800,window.quit)
-                window.mainloop()
                 app.edit()
                 self.assertTrue(app.keeper and app.keeper.thread.is_alive())        # a form left open does not end the watch
                 return common.read(site)["hours"]

@@ -1,11 +1,25 @@
 """Optional login startup for the current desktop user. No admin or robot permissions."""
 import json
 import os
-import plistlib
 import subprocess
 import sys
 from pathlib import Path
 
+
+def _plist(settings):
+    """Only the Mac login option needs a property list. Some Python builds cannot load the XML library."""
+    try:
+        from plistlib import dumps
+    except ImportError:
+        if sys.platform != "darwin":
+            raise ValueError("This Python cannot load its property list library.") from None
+        try:
+            # Convert our own settings via stdin. Keep the job path and environment off the command line.
+            return subprocess.run(["/usr/bin/plutil", "-convert", "xml1", "-o", "-", "--", "-"],
+                                  input=json.dumps(settings).encode(), capture_output=True, timeout=5, check=True).stdout
+        except (OSError, subprocess.SubprocessError):
+            raise ValueError("This Mac could not prepare the sign-in settings. Check the Python installation.") from None
+    return dumps(settings)
 
 
 def install(enable, home, platform=sys.platform):
@@ -17,7 +31,8 @@ def install(enable, home, platform=sys.platform):
     command.append("--login")
     if platform == "darwin":
         path = home / "Library/LaunchAgents/io.fullshift.monitor.plist"
-        content = plistlib.dumps(dict(Label="io.fullshift.monitor", ProgramArguments=command, RunAtLoad=True))
+        if enable:
+            content = _plist(dict(Label="io.fullshift.monitor", ProgramArguments=command, RunAtLoad=True))
     elif platform == "win32":
         import winreg
         if not frozen:
@@ -80,15 +95,17 @@ def keep(on, root, station, platform=sys.platform, home=None, run=subprocess.run
             "whether the agent runs: ./fullshift doctor") if (Path(root) / "watch" / "agent.json").is_file() else ""
     if platform == "darwin":
         path = home / "Library/LaunchAgents" / f"io.fullshift.{name}.plist"
+        if on:
+            content = _plist(dict(Label=f"io.fullshift.{name}", ProgramArguments=command, RunAtLoad=True,
+                                  KeepAlive=True, ThrottleInterval=30, StandardErrorPath=str(Path(root) / "watch" / "watch.log"),
+                                  EnvironmentVariables={"FULLSHIFT_HOME": str(root), "PATH": os.environ.get("PATH", ""), **own}))
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.is_file():
             run(["launchctl", "unload", str(path)], capture_output=True, timeout=20)
             path.unlink()
         if not on:
             return "This Mac no longer keeps the watch by itself."
-        path.write_bytes(plistlib.dumps(dict(Label=f"io.fullshift.{name}", ProgramArguments=command, RunAtLoad=True, KeepAlive=True, ThrottleInterval=30,
-                                             EnvironmentVariables={"FULLSHIFT_HOME": str(root), "PATH": os.environ.get("PATH", ""), **own},
-                                             StandardErrorPath=str(Path(root) / "watch" / "watch.log"))))
+        path.write_bytes(content)
         done = run(["launchctl", "load", str(path)], capture_output=True, timeout=20).returncode == 0
         return ("The watch runs now and starts again by itself. " if done else f"Written to {path}. It starts at the next sign-in. ") + "This Mac has to be signed in and set never to sleep." + also
     if platform == "win32":

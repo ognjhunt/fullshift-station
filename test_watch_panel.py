@@ -68,6 +68,76 @@ class Panel(unittest.TestCase):
     def buttons(self, panel):
         return [child.cget("text") for child in panel.steps.winfo_children()]
 
+    def test_rapid_reopen_reuses_only_the_watch_window_and_reloads_current_work(self):
+        name = incidents.open_incident(self.root, "jam", self.now, "First", part=None, last_good=None, by="Ana", who="person")
+        panel = watch_panel.Panel(self.app)
+        panel.chosen = name
+        panel.refresh()
+        dialog = tk.Toplevel(panel.window)
+        panel.close()
+        self.assertFalse(dialog.winfo_exists())
+        self.assertTrue(panel.closed)
+        self.assertEqual(panel.window.state(), "withdrawn")
+        next_id = incidents.open_incident(self.root, "jam", self.now, "Second", part=None, last_good=None, by="Ana", who="person")
+        for _ in range(16):
+            panel.show()
+            self.window.update_idletasks()
+            self.assertTrue(panel.window.winfo_ismapped())
+            self.assertFalse(panel.closed)
+            self.assertIsNone(panel.chosen)
+            self.assertIn(next_id, [one["id"] for one in panel.items])
+            self.assertEqual(panel.list.size(), 3)
+            panel.close()
+        self.assertEqual(self.window.winfo_children(), [panel.window])
+
+    def test_a_dismissed_watch_is_still_an_independent_window_on_reopen(self):
+        self.window.deiconify()
+        panel = watch_panel.Panel(self.app)
+        self.window.update_idletasks()
+        self.assertTrue(self.window.winfo_viewable())
+        panel.close()
+        panel.show()
+        self.window.update_idletasks()
+        self.assertFalse(str(panel.window.transient()))
+        self.window.withdraw()
+        self.window.update_idletasks()
+        self.assertTrue(panel.window.winfo_viewable())
+
+    def test_a_late_action_cannot_open_a_dialog_after_reopening(self):
+        panel = watch_panel.Panel(self.app)
+        received, handlers = [], []
+        def finish():
+            handlers.pop()()
+        with patch.object(panel.window, "after", side_effect=lambda delay, call: handlers.append(call)), \
+                patch.object(watch_panel.actions, "do", return_value="outdated"), \
+                patch.object(watch_panel.threading.Thread, "start", lambda thread: thread.run()):
+            panel.slow("Testing", "doctor", then=received.append)
+        panel.close()
+        panel.show()
+        finish()
+        self.assertFalse(received)
+        self.assertFalse(handlers)
+
+    def test_refresh_reuses_commands_and_identical_choices_still_address_the_right_incident(self):
+        def jam(title):
+            return incidents.open_incident(self.root, "jam", self.now, title, part=None, last_good=None, by="Ana", who="person")
+        first, second = jam("One"), jam("Two")
+        self.assertNotEqual(first, second)
+        panel = watch_panel.Panel(self.app)
+        panel.chosen = first
+        panel.refresh()
+        def commands():
+            return len(self.window.tk.call("info", "commands"))
+        before = commands()
+        for _ in range(100):
+            panel.refresh()
+        self.assertEqual(commands(), before)
+        panel.chosen = second
+        panel.refresh()
+        with patch.object(panel, "say") as say:
+            panel.steps.winfo_children()[0].invoke()
+            self.assertEqual(say.call_args.args[0]["id"], second)
+
     def test_only_the_steps_that_make_sense_are_offered_and_they_are_written_down(self):
         name = incidents.open_incident(self.root, "jam", self.now, "Two cups stuck", part=None, last_good=None, by="Ana", who="person")
         panel = watch_panel.Panel(self.app)

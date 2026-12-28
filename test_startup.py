@@ -85,6 +85,28 @@ class Keep(unittest.TestCase):
         self.keep(False, "darwin")
         self.assertFalse(path.exists())
 
+    def test_an_unavailable_serializer_cannot_remove_an_existing_watch(self):
+        self.keep(True, "darwin")
+        path = self.home / "Library/LaunchAgents/io.fullshift.fullshift-watch.plist"
+        original = path.read_bytes()
+        with patch.dict(sys.modules, {"plistlib": None}), patch("startup.subprocess.run", side_effect=OSError("unavailable")):
+            with self.assertRaises((ValueError, OSError)):
+                self.keep(True, "darwin")
+            self.assertEqual([call[1] for call in self.ran], ["load"])
+            self.assertEqual(path.read_bytes(), original)
+            self.keep(False, "darwin")
+            self.assertFalse(path.exists())
+
+    @unittest.skipUnless(sys.platform == "darwin", "Uses the macOS property list converter")
+    def test_mac_login_plist_when_python_cannot_load_expat(self):
+        with patch.dict(sys.modules, {"plistlib": None}):
+            path = startup.install(True, self.home, "darwin")
+            self.keep(True, "darwin")
+        settings = plistlib.loads(path.read_bytes())
+        self.assertEqual(settings["ProgramArguments"][-1], "--login")
+        watch = self.home / "Library/LaunchAgents/io.fullshift.fullshift-watch.plist"
+        self.assertEqual(plistlib.loads(watch.read_bytes())["EnvironmentVariables"]["FULLSHIFT_HOME"], str(self.root))
+
     def test_windows_gets_a_line_for_this_user_and_never_the_wrong_folder(self):
         kept = {}
 

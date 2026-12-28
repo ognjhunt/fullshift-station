@@ -60,6 +60,7 @@ def headline(root, now):
 class Panel:
     def __init__(self, app):
         self.app, self.root, self.chosen, self.shown = app, Path(app.config["root"]), None, None
+        self.closed, self.session = False, 0
         self.window = window = tk.Toplevel(app.window)
         window.title("Fullshift Station · Watch")
         window.geometry("820x640")
@@ -93,8 +94,32 @@ class Panel:
         self.refresh()
 
     def close(self):
-        self.app.watching = None
-        self.window.destroy()
+        # Retire dialogs and pending UI completions. Keep a single native window
+        # until this watch stops, even when someone reopens it immediately.
+        self.session += 1
+        self.closed = True
+        # Return focus to the dashboard during dismissal. Leaving the watch
+        # permanently transient would prevent minimizing the two independently.
+        owner = self.app.window if self.app.window.winfo_viewable() else None
+        if owner:
+            self.window.transient(owner)
+        try:
+            self.window.withdraw()
+        finally:
+            if owner:
+                self.window.transient("")
+        for child in self.window.winfo_children():
+            if isinstance(child, tk.Toplevel):
+                child.destroy()
+
+    def show(self):
+        if self.closed:
+            self.chosen = self.shown = None
+            self.list.yview_moveto(0)
+        self.refresh()
+        self.closed = False
+        self.window.deiconify()
+        self.window.lift()
 
     # -------------------------------------------------------------------------------------------- what it shows
 
@@ -151,11 +176,12 @@ class Panel:
                 wanted.append(("Work may count again", lambda: self.say(one, "release", sure="Everything on the list is shown. Do you say that work counts again? This does not start the robot.")))
             wanted.append(("It was nothing", lambda: self.say(one, "false_alarm", "How do you know that there was no trouble?", "why")))
         wanted = [each for each in wanted if each]
-        if [label for label, _ in wanted] == getattr(self, "offered", None):
-            for button, (_, do) in zip(self.steps.winfo_children(), wanted):
-                button.config(command=do)
+        # Tk retains every replacement command until the button is destroyed.
+        # The callbacks use the title and ID, even if two incidents offer identical steps.
+        offered = (one and one["id"], one and one["title"], [label for label, _ in wanted])
+        if offered == getattr(self, "offered", None):
             return
-        self.offered = [label for label, _ in wanted]
+        self.offered = offered
         for child in self.steps.winfo_children():
             child.destroy()
         for label, do in wanted:
@@ -256,16 +282,16 @@ class Panel:
         """A look at a camera or a robot can take twenty seconds. The window stays alive meanwhile."""
         self.chosen = None
         self.write(meanwhile)
-        out = []
+        out, root, session = [], self.root, self.session
 
         def work():
             try:
-                out.append(actions.do(self.root, action, fields))
+                out.append(actions.do(root, action, fields))
             except Exception as problem:
                 out.append(ValueError(common.words(problem) or type(problem).__name__))
 
         def wait():
-            if not self.window.winfo_exists():
+            if session != self.session or not self.window.winfo_exists():
                 return
             if not out:
                 self.window.after(200, wait)
