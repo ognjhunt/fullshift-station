@@ -186,13 +186,19 @@ def snapshot(file, stamp):
     if isinstance(file, int):
         # The index already has a descriptor and a size. Always check
         # for EOF, even if the first read returned the reported size.
-        data = os.read(file, min(65536, stamp[4] + 1))
-        if data and (rest := os.read(file, 4096)):
-            with open(file, "rb", buffering=0, closefd=False) as tail:
-                data = b"".join((data, rest, tail.read()))
+        data = read_bytes(file, stamp[4])
     else:
         data = file.read()
     return Revision(stamp, hashlib.sha256(data).digest(), settled), data
+
+
+def read_bytes(fd, size):
+    """The last known size is only a hint. A short read need not be the end of a file."""
+    data = os.read(fd, min(65536, size + 1))
+    if data and (rest := os.read(fd, 4096)):
+        with open(fd, "rb", buffering=0, closefd=False) as tail:
+            data = b"".join((data, rest, tail.read()))
+    return data
 
 
 def read_json(path, otherwise=None, *, require_read=False):

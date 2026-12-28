@@ -323,6 +323,31 @@ class History(Bench):
                 decode.assert_not_called()
             self.assertEqual(api.running.mark(), unchanged)
 
+    @patch.object(time, "time_ns", lambda: 0)
+    def test_byte_checks_cover_every_record_without_relying_on_the_file_dates(self):
+        here = {"id": "here"}
+        latest = self.add(8, sent={"to": "here", "number": 4, "setup": 1})
+        with patch.object(run_index, "BYTE_CHECKS", True):
+            self.assertEqual(fullshift._number(self.station, here), 5)
+            with patch.object(os, "fstat", wraps=os.fstat) as stats, patch.object(os, "open", wraps=os.open) as opened:
+                self.assertEqual(fullshift._number(self.station, here), 5)
+                self.assertEqual(sum(str(c.args[0]).endswith("run.json") for c in opened.call_args_list), 8)
+                stats.assert_not_called()
+            path = self.path(latest)
+            old = path.stat()
+            path.write_bytes(path.read_bytes().replace(b'"number": 4', b'"number": 9'))
+            os.utime(path, ns=(old.st_atime_ns, old.st_mtime_ns))
+            self.assertEqual(path.stat().st_size, old.st_size)
+            with patch.object(os, "read", side_effect=OSError("interrupted")), self.assertRaises(runs.HistoryUnavailable):
+                fullshift._number(self.station, here)
+            read = os.read
+            with patch.object(os, "read", lambda handle, size: read(handle, min(11, size))):
+                self.assertEqual(fullshift._number(self.station, here), 10)
+            path.unlink()
+            self.assertEqual(fullshift._number(self.station, here), 5)
+            self.check_reopen()
+
+    @patch.object(run_index, "BYTE_CHECKS", False)  # Simulate a volume that can age into precise checks.
     def test_an_import_that_has_just_settled_only_needs_one_byte_check(self):
         here = {"id": "here"}
         self.add(16, sent={"to": "here", "number": 4, "setup": 1})
@@ -456,7 +481,7 @@ class History(Bench):
         idx = self.station.runs
         app = api.running
         self.assertEqual(app.state()["today"]["waiting"], 90)
-        real = run_index.stamp
+        real = run_index.same_bytes if run_index.BYTE_CHECKS else run_index.stamp
         for check in ("sweep", "all"):
             with self.subTest(check=check):
                 visits = []
@@ -476,7 +501,7 @@ class History(Bench):
 
                 runs.edit(self.station, latest, lambda one: one["sent"].update(number=3))
                 self.assertEqual(fullshift._number(self.station, {"id": "here"}), 4)
-                with patch.object(run_index, "stamp", delayed):
+                with patch.object(run_index, real.__name__, delayed):
                     if check == "sweep":
                         runs.reconcile(self.station)
                     else:
@@ -772,7 +797,12 @@ class History(Bench):
         there = {"id": "here"}
         before = api.running.state()
         self.assertEqual(fullshift._number(self.station, there), 20)
-        for module, operation, target in ((os, "scandir", self.top), (run_index, "stamp", self.path(name))):
+        checks = [(os, "scandir", self.top), (run_index, "stamp", self.path(name))]
+        if run_index.BYTE_CHECKS:
+            checks.append((os, "open", self.path(name)))
+        for module, operation, target in checks:
+            if operation == "stamp" and run_index.BYTE_CHECKS:
+                runs.news(self.station)  # A rebuild still needs the open file identity.
             original = getattr(module, operation)
 
             def unavailable(path, *args, **kwargs):

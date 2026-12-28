@@ -5,6 +5,7 @@ invalidates the file signatures. Directory metadata detects added and removed
 folders. A rolling check catches writes inside old folders without a notice.
 """
 import errno
+import hashlib
 import os
 import threading
 import time
@@ -12,7 +13,9 @@ from bisect import bisect_left, bisect_right, insort
 from collections import Counter, defaultdict
 from typing import NamedTuple
 
-from .files import Revision, load_for_page, metadata, snapshot
+from .files import Revision, load_for_page, metadata, read_bytes, snapshot
+
+BYTE_CHECKS = os.name == "nt"
 
 
 class _Settled(NamedTuple):
@@ -39,6 +42,18 @@ def read_record(path):
         return None, None
     try:
         return snapshot(fd, stamp(path, fd))
+    finally:
+        os.close(fd)
+
+
+def same_bytes(path, previous):
+    """A Windows creation time never ages into proof that a file is unchanged."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    except (FileNotFoundError, NotADirectoryError):
+        return False  # Check the path again while holding the index lock.
+    try:
+        return hashlib.sha256(read_bytes(fd, previous.stamp[4])).digest() == previous.digest
     finally:
         os.close(fd)
 
@@ -227,6 +242,12 @@ class Index:
             if row is None or not path:
                 continue
             try:
+                if BYTE_CHECKS and not signature.settled:
+                    # The correction can have exactly the same dates and size.
+                    # Always check all bytes. Keep the old stamp with that row.
+                    if same_bytes(path, signature):
+                        unchanged[name] = entry
+                    continue
                 if not signature.settled:
                     # A file can age out of the ambiguous time window. Only
                     # reuse the row after checking both the stamp and the bytes.
