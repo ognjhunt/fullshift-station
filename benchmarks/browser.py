@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 import psutil
 from playwright.sync_api import TimeoutError as BrowserTimeout, sync_playwright
 
+from bounded import http_failure
 from receiver import JOB, KIT, roles
 from run import HERE, MIB, ROOT, SEED, defer_interrupt, exited, room, stats
 from telemetry import MacWebKit, Meter
@@ -141,7 +142,7 @@ def open_page(browser, base, args, row, failures, start, ticket=None, metric="sc
         context.add_init_script(script=scripts(args) + ("\nbench.allowed='denied'; bench.plugged.clear();" if args.workload == "idle" else ""))
         page = context.new_page()
         page.on("pageerror", lambda exc: failures.append(str(exc)[:250]))
-        page.on("response", lambda r: failures.append(f"HTTP {r.status}") if r.status >= 400 else None)
+        page.on("response", lambda r: failures.append(http_failure(base, r.status, r.url)) if r.status >= 400 else None)
         created = clock()
         address = ticket() if ticket else server.address(base)
         navigating = clock()
