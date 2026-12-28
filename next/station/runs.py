@@ -351,14 +351,25 @@ def watched_until(station, at=None):
 
 def untold(station):
     """The times nobody watched that no finished job has told yet. The next one to finish takes them all."""
-    found = read_json(station.home / "runs" / ".unwatched.json")
+    try:
+        found = read_json(station.home / "runs" / ".unwatched.json", require_read=True)
+    except FileNotFoundError:
+        return []
     return [{"from": one["from"], "to": one["to"]} for one in (found if isinstance(found, list) else []) if isinstance(one, dict) and when(one.get("from")) and when(one.get("to"))]
 
 
 def tell(station, *times):
     """Leave these for the next job that finishes. Fullshift makes one of two that overlap."""
     with lock(station.home):
-        write_json(station.home / "runs" / ".unwatched.json", [*untold(station), *times][-1000:])
+        # The first heartbeat after sleep and the camera recovering can
+        # describe the very same interval. Preserve every distinct range.
+        waiting = untold(station)
+        before = len(waiting)
+        for interval in times:
+            if not waiting or waiting[-1] != interval:
+                waiting.append(interval)
+        if len(waiting) != before:
+            write_json(station.home / "runs" / ".unwatched.json", waiting[-1000:])
 
 
 def untell(station, one):

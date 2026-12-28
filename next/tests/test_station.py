@@ -372,6 +372,33 @@ class Watched(Bench):
         self.send()
         return [tuple(round(runs.moment(one[end]) - self.clock.began) for end in ("from", "to")) for one in self.fullshift.jobs[max(self.fullshift.jobs)].get("unwatched", [])]
 
+    def test_waking_and_the_camera_reporting_the_same_gap_saves_it_once(self):
+        start = runs.stamp(self.clock.began)
+        self.clock.at += 3810
+        self.watch(0)
+        with mock.patch.object(runs, "write_json", wraps=runs.write_json) as write:
+            self.assertTrue(self.do("watch.look", tab="one", since=start,
+                                    delayed={"count": 1, "worst": 3810000})["mine"])
+        self.assertEqual(self.told(), [(0, 3810)])
+        self.assertFalse(any(call.args[0].name == ".unwatched.json" for call in write.call_args_list))
+        self.assertEqual(self.told(), [])
+
+    def test_an_unreadable_gap_list_is_not_replaced_with_only_the_latest_interval(self):
+        first = {"from": runs.stamp(self.clock.began+1), "to": runs.stamp(self.clock.began+15)}
+        other = dict(first, to=runs.stamp(self.clock.began+17))
+        runs.tell(self.station, first)
+        with mock.patch("builtins.open", side_effect=OSError(errno.EIO, "temporary read problem")):
+            with self.assertRaises(OSError):
+                runs.tell(self.station, other)
+        self.assertEqual(runs.untold(self.station), [first])
+
+    def test_distinct_unwatched_intervals_survive_duplicate_notifications(self):
+        first = {"from": runs.stamp(self.clock.began+1), "to": runs.stamp(self.clock.began+15)}
+        other = dict(first, to=runs.stamp(self.clock.began+17))
+        runs.tell(self.station, first)
+        runs.tell(self.station, first, other)
+        self.assertEqual(self.told(), [(1, 15), (1, 17)])
+
     def test_only_the_watching_tab_reports_delayed_samples(self):
         def delays():
             return [r["intervals"] for r in self.station.history() if r.get("what") == "Camera sampling was delayed."]
