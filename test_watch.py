@@ -209,6 +209,23 @@ class NothingStopsIt(Night):
         got = watch.look_at(self.root, [{"id": name} for name in "abc"], START, None, SimpleNamespace(beside=True, look=look))
         self.assertEqual([(camera["id"], bool(seen), problem) for camera, seen, problem in got], [("a", True, None), ("b", False, "no picture"), ("c", True, None)])
 
+    def test_only_a_running_watch_can_promise_an_in_memory_incident(self):
+        self.begin()
+        self.turn(1)
+        with mock.patch.object(common, "append", side_effect=OSError(28, "full")):
+            for other in (self.root, self.root / "other"):
+                with self.assertRaises(OSError):
+                    incidents.open_incident(other, "jam", self.now, "Cannot be saved.")
+            with incidents.watching(self.root):
+                with self.assertRaises(OSError):
+                    incidents.open_incident(self.root / "other", "jam", self.now, "Different folder.")
+                name = incidents.open_incident(self.root, "jam", self.now, "This one waits for space.")
+                self.assertEqual(incidents.load(self.root, name)["kind"], "jam")
+            with self.assertRaises(OSError):
+                incidents.open_incident(self.root, "jam", self.now, "No watch is running now.")
+        self.turn(1)
+        self.assertFalse(incidents._unwritten)
+
     def test_a_full_disk_does_not_stop_a_call_for_help(self):
         self.begin()
         self.turn(2)

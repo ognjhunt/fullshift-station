@@ -10,10 +10,29 @@ import tempfile
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+@lru_cache(maxsize=1)
+def _reader_code(version):
+    # The executable has no .py suffix. Only compile our bundled copy, never one in a data folder.
+    script = Path(__file__).with_name("fullshift")
+    return compile(script.read_bytes(), str(script), "exec", dont_inherit=True)
+
+
+def reader(root):
+    """The bundled CLI with fresh globals per request. No shared records, argv or temporary modules."""
+    script = Path(__file__).with_name("fullshift")
+    info = script.stat()
+    code = _reader_code((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+    scope = {"__name__": "<run_path>", "__file__": str(script), "STATION_DATA_ROOT": Path(root)}
+    exec(code, scope)
+    return SimpleNamespace(**scope)
 
 
 def utcnow():
@@ -136,16 +155,20 @@ def write(path, data, indent=1):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(data, ensure_ascii=False, indent=indent) + "\n"
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as tmp:
-        try:
+    replace_text(path, text)
+
+
+def replace_text(path, text, prefix="tmp"):
+    """One private, same-directory file. Clean it up even if flushing or closing failed."""
+    tmp = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=prefix, delete=False)
+    try:
+        with tmp:
             tmp.write(text)
-            tmp.close()
-            os.replace(tmp.name, path)
-        except BaseException:                                # a full disk, or somebody is reading it: leave nothing behind
-            tmp.close()
-            with contextlib.suppress(OSError):
-                os.unlink(tmp.name)
-            raise
+        os.replace(tmp.name, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp.name)
+        raise
 
 
 NOBODY = set("""agent agents ai llm model assistant bot robot station system watch computer program app software cli sdk code api claude anthropic opus

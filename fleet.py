@@ -3,7 +3,6 @@ import argparse
 import csv
 import getpass
 import re
-import tempfile
 import hashlib
 import http.client
 import json
@@ -251,9 +250,7 @@ def connect(station, resume=False):
             share = input("Include trouble, camera state and check results? [y/N] ").strip().lower() == "y"
             token = pair(getpass.getpass("Fleet pairing code: "))
             config = dict(cameraAlerts=share, watch=share, token=token, job=default, since=str(day), hours=f"{start:%H:%M}-{end:%H:%M}")
-            with tempfile.NamedTemporaryFile(mode="w", dir=station.HOME, prefix=".fleet-", delete=False) as f:
-                json.dump(config, f)
-            os.replace(f.name, path)
+            common.replace_text(path, json.dumps(config), prefix=".fleet-")
         os.environ.update(FLEET_URL=HOSTED, FLEET_TOKEN=config["token"])
         print("Starting reports. Keep this open. Restart with ./fullshift sync.", flush=True)
         run(station, ["live", config["job"], config["since"], config["hours"]], camera_alerts=config.get("cameraAlerts", False),
@@ -288,7 +285,7 @@ def run(station, words, camera_alerts=False, trouble=False):
     import share
     sent, outside, pairing = {}, [], {"watch": trouble}
     hosted = args.mode == "live" and os.environ["FLEET_URL"] == HOSTED
-    config = None
+    config, exports = None, {}
 
     def with_watch(report, now):
         """The same report, with what the watch knows of that shift when it may be told."""
@@ -317,7 +314,7 @@ def run(station, words, camera_alerts=False, trouble=False):
                     config["cameraAlerts"] = True
                     watch = monitor.camera_watch.scan(station.HOME, args.job, now)
                     try:
-                        data, _ = monitor.collect(config, now)
+                        data, _ = monitor.collect(config, now, exports=exports)
                     except Exception:
                         monitor.upload_camera(config, config, watch)
                         raise
@@ -326,7 +323,7 @@ def run(station, words, camera_alerts=False, trouble=False):
                     except (ValueError, OSError, http.client.HTTPException) as error:
                         print(f"Camera update failed, will retry: {error}", file=sys.stderr, flush=True)
                 else:
-                    data, _ = monitor.collect(config, now)
+                    data, _ = monitor.collect(config, now, exports=exports)
                 config["sources"] = sorted(set(config.get("sources", [])) | set(data["sources"]))
                 if data.get("_outside", []) != outside:
                     outside = data.get("_outside", [])

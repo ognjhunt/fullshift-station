@@ -42,6 +42,7 @@ import tempfile
 import threading
 import time
 import zipfile
+from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -104,6 +105,17 @@ def said(words):
     return value
 
 
+def replace(part, path):
+    for tries in range(5):
+        try:
+            os.replace(part, path)
+            break
+        except PermissionError:                          # Windows, while somebody is reading it
+            if tries == 4:
+                raise
+            time.sleep(0.1)
+
+
 def put(path, text):
     """All of it or nothing. A power cut or a full disk in the middle costs this save, and never what was there before."""
     part = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.part")
@@ -112,14 +124,7 @@ def put(path, text):
             file.write(text)
             file.flush()
             os.fsync(file.fileno())
-        for tries in range(5):
-            try:
-                os.replace(part, path)
-                break
-            except PermissionError:                          # Windows, while somebody is reading it
-                if tries == 4:
-                    raise
-                time.sleep(0.1)
+        replace(part, path)
     except BaseException:
         with contextlib.suppress(OSError):
             part.unlink()
@@ -155,10 +160,13 @@ def misshapen(value):
     return None
 
 
-def read(path):
+def read(path, data=None):
     """A saved record or look, or None when the file is damaged. A power cut in the middle of a save can leave one cut short."""
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        if data is None:
+            with path.open("rb", buffering=0) as record:
+                data = record.read()
+        value = json.loads(data.decode("utf-8"))
         for key in ("because", "notes", "missing", "seen", "inferred") if isinstance(value, dict) else ():
             if value.get(key) and not isinstance(value[key], (list, str)):
                 value[key] = [str(value[key])]               # an older Station took it like this, and the answer beside it still stands
@@ -184,13 +192,16 @@ def made_again(readable):
     """A damaged answer or look is not missed any more once that attempt was checked, or the station looked at, again: the newer one stands.
     A folder's name holds only the letters and digits of the attempt's name. Where two names share them, only the file itself can say
     whose it was: no unit is ever lost without a word."""
+    missing = damaged()
+    if not missing:
+        return
     newest, names = {}, {}
     for name, one in readable.items():
         when, _, what = name.removeprefix("station-").partition("-")
         what = "a look" if name.startswith("station-") else what
         newest[what] = max(when, newest.get(what, ""))
         names.setdefault(what, set()).add(one.get("attempt"))
-    for path in damaged():
+    for path in missing:
         name = path.partition("/")[0]
         when, _, what = name.removeprefix("station-").partition("-")
         what = "a look" if name.startswith("station-") else what
@@ -305,23 +316,25 @@ MONTH = timedelta(days=31)
 OTHER = timedelta(minutes=30)    # two ends of one name further apart than this are two units, or a time that was written down wrong
 
 
-def answers_of(attempt):
+def answers_of(attempt, writing=None):
     """Every saved answer about this attempt, whatever its job and kind."""
     mine = re.compile(rf"\w+-{re.escape(slug(attempt))}(-\d+)?")
     for name in (os.listdir(RECORDS) if attempt and RECORDS.is_dir() else ()):
+        if name == writing:                                  # our new folder, before its record has been saved
+            continue
         one = read(RECORDS / name / "record.json") if mine.fullmatch(name) else None
         if one and one.get("attempt") == attempt:
             yield one
 
 
-def used_before(job, attempt, kind, new):
+def used_before(job, attempt, kind, new, writing=None):
     """Refuse a name that another unit had: saved as one unit, the earlier of the two would vanish from the count. Where one of them has
     no time, whoever saves it is asked too: only they can say whether it is the same unit."""
     def when(one):
         with contextlib.suppress(ValueError):
             return moment(happened(one)).astimezone(), len(happened(one).strip()) <= 10        # and is that only a day
         return moment(one["recorded_utc"]).astimezone(), False
-    for one in answers_of(attempt):
+    for one in answers_of(attempt, writing):
         if ((one.get("job") or {}).get("id"), kind_of(one)) == (job, kind):
             (then, whole_day), (at, day_too) = when(one), when(new)
             far = then.date() != at.date() if whole_day or day_too else abs(at - then) > OTHER
@@ -367,13 +380,15 @@ def record(finding, show=True):
             stop(f'"ended" is when the attempt ended, written like 2026-12-19T10:15:38, or "unknown" when the station\'s own '
                  f'records do not say. This was given: {ended!r}')
 
-    ends = {end: one.get("attempt") for one in answers(f"{now() - MONTH:%Y%m%d}").values() if one.get("attempt") != attempt
+    details = OrderedDict() if show else None
+    ends = {end: one.get("attempt") for one in answers(f"{now() - MONTH:%Y%m%d}", details).values() if one.get("attempt") != attempt
             for end in one["ends"]}                          # the end pictures already saved for other attempts
     folder = new_folder(RECORDS / f"{now():%Y%m%dT%H%M%SZ}-{slug(attempt)}")
     with saving(folder):
         kept, notes = keep(folder, pictures)
         if not finding.get("same_attempt"):
-            used_before(job["id"], attempt, kind, {"ended": ended, "pictures": kept, "recorded_utc": now().isoformat(timespec="seconds")})
+            used_before(job["id"], attempt, kind, {"ended": ended, "pictures": kept, "recorded_utc": now().isoformat(timespec="seconds")},
+                        writing=folder.name)
         for picture in kept:                                 # one picture cannot show the end of two attempts
             if picture.get("when") == "end" and picture["sha256"][:16] in ends:
                 notes.append(f"The end {picture.get('view') or ''} picture is the same picture as one saved as the end of attempt "
@@ -388,7 +403,7 @@ def record(finding, show=True):
             "pictures": kept, "notes": notes, "decision": None})
     if not show:                                             # nor does it print: the watch has threads, and one window
         return
-    page()
+    page(details)
     print(f"Saved {folder.name}: {verdict}.")
     for note in notes:
         print("Note:", note)
@@ -480,9 +495,68 @@ def brief(saved):
 
 # A kept day of another shape is made again. Give it another number when something in it, or on a day's page, comes to mean something else.
 SHAPE = [2, *brief({})]
+RECENT_DETAILS = 512
 
 
-def answers(since=""):
+def same_record(before, after):
+    """Only an unchanged small record within this command. Coarse times require a new read."""
+    return (before.st_dev == after.st_dev and before.st_ino == after.st_ino and before.st_size == after.st_size
+            and before.st_mtime_ns == after.st_mtime_ns and before.st_ctime_ns == after.st_ctime_ns)
+
+
+def keep_day(path, found):
+    # Cover exactly what we wrote. A valid JSON edit can still change a verdict.
+    text = json.dumps({"shape": SHAPE, "answers": found}, ensure_ascii=False, separators=(",", ":"))[:-1]
+    checksum = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    put(path, text + ',"sha256":"' + checksum + '"}')
+
+
+def kept_day(path):
+    """Discard an older or damaged copy. Its checksum detects damage, not authorship."""
+    text, marker, tail = path.read_bytes().rpartition(b',"sha256":"')
+    if marker and tail == hashlib.sha256(text).hexdigest().encode("ascii") + b'"}':
+        copy = common.parse((text + b"}").decode("utf-8"))
+        if copy["shape"] == SHAPE:
+            return copy["answers"]
+    return {}
+
+
+def record_names():
+    try:
+        return os.listdir(RECORDS)
+    except FileNotFoundError:
+        return []
+
+
+def record_mark(path, stat):
+    # A timestamp can be coarse, and ctime can be creation time.
+    # Verify actual contents on those volumes, including on a dashboard recheck.
+    mark = f"{stat.st_dev:x}-{stat.st_ino:x}-{stat.st_ctime_ns:x}-{stat.st_mtime_ns:x}-{stat.st_size:x}"
+    raw = None
+    if not (os.name == "posix" and stat.st_ino and stat.st_ctime_ns % 1_000_000):
+        with open(path, "rb", buffering=0) as source:
+            raw = source.read()
+        mark += "-" + hashlib.sha256(raw).hexdigest()
+    return mark, raw
+
+
+def same_records(versions):
+    """Validate the whole membership and each original before reusing an open view's joined inputs."""
+    seen = 0
+    for name in record_names():
+        filename = "station.json" if name.startswith("station-") else "record.json"
+        path = f"{RECORDS}/{name}/{filename}"
+        try:
+            info = os.stat(path)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        if name not in versions or record_mark(path, info)[0] != versions[name]:
+            return False
+        seen += 1
+    return seen == len(versions)
+
+
+def answers(since="", details=None, *, briefs=None, versions=None):
     """{record: its answer in brief}, always as the records are now. `since` (20261224) leaves out what was saved on earlier days.
 
     Reading a year of them takes a minute, so what counting needs of a day that is over is kept in days/20261224.json. It is only a
@@ -490,9 +564,12 @@ def answers(since=""):
     be deleted at any time.
     """
     days, out, today = {}, {}, f"{now():%Y%m%d}"
-    for name in sorted(os.listdir(RECORDS)) if RECORDS.is_dir() else ():
+    recent = {}
+    settled = time.time_ns() - 1_000_000_000 if briefs is not None or versions is not None else 0
+    for name in sorted(record_names()):
         if name[:8] >= since and not name.startswith("station-"):
             days.setdefault(name[:8], []).append(name)
+    collecting = gc.isenabled()
     gc.disable()                                             # it would go through a year of answers again and again while they are read
     try:
         for day, names in days.items():
@@ -500,46 +577,86 @@ def answers(since=""):
             over = day.isdigit() and day < today and not SHARED
             if over:
                 with contextlib.suppress(OSError, ValueError, AttributeError, KeyError, TypeError):
-                    copy = common.read(path, {})
-                    kept = {name: one for name, one in copy["answers"].items() if one["mark"]} if copy.get("shape") == SHAPE else {}
-            for name in names:
+                    kept = kept_day(path)
+            # Earlier entries would displace the details the record command just
+            # validated, before this second pass could check and use them.
+            retain_from = len(names) - RECENT_DETAILS
+            for i, name in enumerate(names):
+                source = f"{RECORDS}/{name}/record.json"
                 try:
-                    stat = os.stat(f"{RECORDS}/{name}/record.json")
-                except OSError:                              # its pictures are being put there this moment, or it is no answer at all
+                    stat = os.stat(source)
+                except (FileNotFoundError, NotADirectoryError):  # unfinished folder or unrelated file, never swallow I/O errors
                     continue
-                mark, one = f"{stat.st_mtime_ns}-{stat.st_size}", kept.get(name)
+                # Copy/replace can preserve both byte count and modified time. Older
+                # briefs lack file identity and must be rebuilt before counting.
+                mark, raw = record_mark(source, stat)
+                reliable = raw is None
+                if versions is not None:
+                    # Never extend a just-written timestamp to the next refresh.
+                    versions[name] = mark if not reliable or stat.st_ctime_ns < settled else None
+                # Only the open monitor keeps a small set from the current shift.
+                # Recheck every file, including its bytes on coarse volumes.
+                reuse = (briefs is not None and not over and not SHARED and i >= retain_from
+                         and stat.st_size <= 8192 and (not reliable or stat.st_ctime_ns < settled))
+                one = briefs.get(name) if reuse else kept.get(name)
                 if not one or one["mark"] != mark:
-                    one = read(RECORDS / name / "record.json")
+                    # A record command already checked recent answers for duplicate photos.
+                    prior = details.get(name) if details else None
+                    one = prior[1] if prior and reliable and same_record(prior[0], stat) else read(RECORDS / name / "record.json", raw)
+                    # Keep this invocation's recent small records, never the pictures.
+                    if details is not None and i >= retain_from and one and stat.st_size <= 32768 and reliable:
+                        details[name] = (stat, one)
+                        if len(details) > RECENT_DETAILS:
+                            details.popitem(last=False)
                     one = one and dict(brief(one), mark=mark)
                 if one:
+                    if reuse and not one.get("decision"):
+                        # Counting may attach a decision from a different answer.
+                        # Keep the original only, without review notes or images.
+                        if len(recent) < RECENT_DETAILS:
+                            recent[name] = one
+                        one = one.copy()
                     found[name] = one
             if over and found != kept:
                 with contextlib.suppress(OSError):           # without it everything is only slower
                     path.parent.mkdir(exist_ok=True)
-                    put(path, json.dumps({"shape": SHAPE, "answers": found}, ensure_ascii=False, separators=(",", ":")))
+                    keep_day(path, found)
             out.update(found)
     finally:
-        gc.enable()
+        if collecting:
+            gc.enable()
+    if briefs is not None:
+        briefs.clear()
+        briefs.update(recent)
     return out
 
 
-def whole(one):
+def whole(one, details=None):
     """An answer with its words and its pictures, and the person's word that stands for it."""
-    return {**(read(RECORDS / one["id"] / "record.json") or one), "decision": one.get("decision")}
+    path = RECORDS / one["id"] / "record.json"
+    if details and one["id"] in details:
+        before, full = details[one["id"]]
+        with contextlib.suppress(OSError):
+            after = path.stat()
+            if same_record(before, after):
+                return {**full, "decision": one.get("decision")}
+    return {**(read(path) or one), "decision": one.get("decision")}
 
 
-def everything(since=""):
+def everything(since="", details=None, *, with_days=True, briefs=None, versions=None):
     """All answers in brief, newest first, and the names of the ones that stand: the newest answer per attempt, job and kind.
     One attempt is one kind of thing. When it was saved as work and as a rehearsal, with the same end, the newest word for it stands.
-    `since` (20261224T0400) leaves out older ones, for a watch that looks every few seconds."""
-    found = answers(since[:8])
+    `since` (20261224T0400) leaves out older ones, for a watch that looks every few seconds.
+    A watch works by instant or shift. It can skip converting every timestamp to a calendar day for the page."""
+    found = answers(since[:8], details, briefs=briefs, versions=versions)
     made_again(found)
     saved = sorted((one for name, one in found.items() if name >= since),
                    key=lambda one: (one.get("recorded_utc", ""), one["id"]), reverse=True)
     counts, decided, kinds = {}, {}, {}
     looked = {one.get("attempt") for one in saved if not one["nobody"]}
     for one in saved:
-        one["day"] = day_of(one)
+        if with_days:
+            one["day"] = day_of(one)
         if one["nobody"] and one.get("attempt") in looked:   # "nobody has looked" is true until somebody has, whatever job they said it was
             continue
         key = (one["job"]["id"], one.get("attempt"), one["kind"])
@@ -608,9 +725,9 @@ def states(saved, counted):
     return out
 
 
-def standing():
+def standing(details=None):
     """Everything that is counted, looked at once: all answers, the ones that stand, and what each of those counts as."""
-    saved, counted = everything()
+    saved, counted = everything(details=details)
     return saved, counted, states(saved, counted)
 
 
@@ -623,10 +740,12 @@ def tally(only=None, under=None, found=None):
         if one["id"] not in counted or kind_of(one) != "work" or (only and not only(one)):
             continue
         day, job, came = under or day_of(one), one["job"], state[one["id"]][0]
-        row = days.setdefault((day, job.get("id")), {"day": day, "job": job.get("id"), "title": job.get("title"),
-                                                    "attempts": 0, "delivered": 0, "not delivered": 0,
-                                                    "waiting for a person": 0,
-                                                    "checked from pictures": 0, "of those delivered": 0})
+        key = day, job.get("id")
+        row = days.get(key)
+        if row is None:
+            row = days[key] = {"day": day, "job": key[1], "title": job.get("title"),
+                               "attempts": 0, "delivered": 0, "not delivered": 0, "waiting for a person": 0,
+                               "checked from pictures": 0, "of those delivered": 0}
         row["attempts"] += 1
         row[came if came in ("delivered", "not delivered") else "waiting for a person"] += 1
         if came in ("delivered", "not delivered"):           # what the agent itself could answer, whatever a person said after
@@ -727,36 +846,50 @@ def asks(value):
     return [str(one) for one in (value if isinstance(value, list) else [value]) if one]
 
 
-def all_stations():
-    names = sorted(name for name in os.listdir(RECORDS) if name.startswith("station-")) if RECORDS.is_dir() else ()
-    looks = {name: read(RECORDS / name / "station.json") for name in names if (RECORDS / name / "station.json").exists()}
+def all_stations(versions=None):
+    names = sorted(name for name in record_names() if name.startswith("station-"))
+    looks = {}
+    for name in names:
+        path = RECORDS / name / "station.json"
+        try:
+            info = path.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        raw = None
+        if versions is not None:
+            mark, raw = record_mark(path, info)
+            versions[name] = mark if raw is not None or info.st_ctime_ns < time.time_ns() - 1_000_000_000 else None
+        looks[name] = read(path, raw)
     made_again({name: one for name, one in looks.items() if one})
     return [one for one in looks.values() if one]
 
 
-def latest_station():
-    looks = all_stations()
+def latest_station(looks=None):
+    if looks is None:
+        looks = all_stations()
     return max(looks, key=lambda one: (one.get("recorded_utc", ""), one.get("id", ""))) if looks else None
 
 
 STEPS = (("set up", "Set up"), ("arm check", "Arm check"), ("rehearsal", "Rehearsal"))
 
 
-def steps(look, camera=True, found=None):
+def steps(look, camera=True, found=None, looks=None):
     """The four things a station does once before real work. Each is "done", "not yet", or what went wrong.
 
     Set up: the latest look says an attempt could start and be checked. Arm check: the latest one passed.
     Rehearsal: the newest rehearsal of this job was delivered.
     """
     job = ((look or {}).get("job") or {}).get("id")
-    saved, counted = found or everything()
+    saved, counted = found or everything(with_days=False)
 
     def newest(kind):
         mine = [one for one in saved if one["id"] in counted and kind_of(one) == kind and (one.get("job") or {}).get("id") == job]
         # The bad case tests the check itself. A person who puts its answer right has not made it catch anything.
         return (mine[0].get("verdict") if kind == "test" else outcome(mine[0])) if mine else None
 
-    checks = sorted((one for one in all_stations() if isinstance(one.get("arm_check"), dict)),
+    if looks is None:
+        looks = all_stations()
+    checks = sorted((one for one in looks if isinstance(one.get("arm_check"), dict)),
                     key=lambda one: one.get("recorded_utc", ""))
     arm = checks[-1]["arm_check"].get("passed") if checks else None
     setup = "done" if (look or {}).get("ready") else "not yet"
@@ -806,7 +939,8 @@ def site_station():
 
 def summary():
     """What the operator may choose to send to the site: answers, reasons and the count. No pictures, no paths."""
-    saved, counted, state = standing()
+    details = OrderedDict()
+    saved, counted, state = standing(details)
     look = latest_station() or {}
     progress = steps(look, found=(saved, counted))
     out = {"made_utc": now().isoformat(timespec="seconds"),
@@ -824,7 +958,7 @@ def summary():
                          "checked_utc": one.get("recorded_utc"),
                          "because": one.get("because") or [], "ask": asks(one.get("ask")), "notes": one.get("notes") or [],
                          "picture_sha256": [p["sha256"] for p in one.get("pictures") or []]}
-                        for one in (whole(each) for each in saved if each["id"] in counted)]}
+                        for one in (whole(each, details) for each in saved if each["id"] in counted)]}
     save(HOME / "summary.json", out)
     print(f"Wrote {HOME / 'summary.json'}: {len(out['attempts'])} attempts, no pictures and no file paths.")
 
@@ -997,18 +1131,80 @@ def totals(days):
             + (f' \u00b7 {total["waiting for a person"]} waiting for you' if total["waiting for a person"] else ""))
 
 
-def filled(up, top, summary, table, cards, ask):
+# Keep each answer in the file, in order. Let a browser lay out just the
+# visible groups. The first records and all controls precede the groups.
+GROUP_AT = 256
+GROUP_STYLE = """
+@media screen {
+  main { grid-template-columns:minmax(0,1fr); }
+  .batch { display:grid; gap:18px; grid-template-columns:minmax(0,1fr); content-visibility:auto;
+           contain-intrinsic-height:auto calc(212px * var(--rows)); }
+  .opening .batch:not(.ready) { display:none; }
+  .opening::after { content:"Opening earlier attempts…"; color:var(--muted); }
+}
+@media print { .batch { display:contents; } }
+"""
+
+
+# On very large days some engines lay out even the offscreen records
+# before painting the first one. Show the rest over successive frames.
+# The markup itself is never hidden unless the scheduler has started.
+STAGE_AT = 1024
+SHOW_MORE = """<script>
+(() => {
+  const main = document.currentScript.parentElement;
+  function finish() {
+    main.classList.remove("opening");
+    removeEventListener("keydown", reveal);
+  }
+  const reveal = event => {
+    if (event.metaKey || event.ctrlKey || event.key === "End" || event.key === "Tab") finish();
+  };
+  addEventListener("keydown", reveal);
+  addEventListener("beforeprint", finish, { once:true });
+  addEventListener("DOMContentLoaded", () => {
+    const groups = main.querySelectorAll(".batch");
+    let i = 0;
+    function paint() {
+      if (i === groups.length || !main.classList.contains("opening")) return finish();
+      groups[i++].classList.add("ready");
+      requestAnimationFrame(paint);
+    }
+    requestAnimationFrame(paint);
+  });
+  setTimeout(finish, 5000);
+  main.classList.add("opening");
+})();
+</script>"""
+
+
+def grouped_cards(cards):
+    if len(cards) < GROUP_AT:
+        return "".join(cards)
+    parts = cards[:32]
+    if len(cards) >= STAGE_AT:
+        parts.append(SHOW_MORE)
+    for offset in range(32, len(cards), 64):
+        group = cards[offset:offset+64]
+        parts.extend([f'<div class="batch" style="--rows:{len(group)}">', *group, "</div>"])
+    return "".join(parts)
+
+
+def filled(up, top, summary, table, cards, ask, grouped=False):
     prompt = f'Use the Fullshift Station folder at {HOME}. Check my latest attempt against the job I am doing.' if ask else ""
     body = PAGE if ask else PAGE.replace(ASK_BUTTON, "").replace(ASK_BOX, "")
-    return (body.replace("{{UP}}", up).replace("{{STATION}}", top).replace("{{CARDS}}", cards)
-            .replace("{{SUMMARY}}", e(summary)).replace("{{COUNT}}", table).replace("{{PROMPT}}", e(prompt))
-            .replace("{{WHEN}}", e(clock(now().astimezone()))))
+    # Only the template has slots. Never scan an operator's words or the entire history for more.
+    slots = dict(UP=up, STATION=top, CARDS=cards, SUMMARY=e(summary), COUNT=table, LAYOUT=GROUP_STYLE if grouped else "",
+                 PROMPT=e(prompt), WHEN=e(clock(now().astimezone())))
+    return re.sub(r"\{\{([A-Z]+)\}\}", lambda match: slots[match[1]], body)
 
 
-def page():
+def page(details=None):
     """index.html: the station, the count of every day, and the newest day's answers. Each earlier day gets a page of
     its own under days/, so that months of work stay quick to open. A question nobody has answered stays in front."""
-    saved, counted, state = found = standing()
+    if details is None:
+        details = OrderedDict()
+    saved, counted, state = found = standing(details)
     top = station_card((saved, counted))
     days = tally(found=found)
     by_day = {}
@@ -1031,21 +1227,27 @@ def page():
         table += f'<p class="note">{e(left_out())}</p>'
 
     def cards(answers_, up=""):
-        return "".join(attempt_card(whole(one), state.get(one["id"]), up) for one in answers_)
-    shown = cards(open_questions + by_day.get(front, [])) or '<p class="quiet">Nothing checked yet.</p>'
-    put(HOME / "index.html", filled("", top, totals(days), table, shown, ask=not SHARED))
+        return grouped_cards([attempt_card(whole(one, details), state.get(one["id"]), up) for one in answers_])
+    latest = open_questions + by_day.get(front, [])
+    shown = cards(latest) or '<p class="quiet">Nothing checked yet.</p>'
+    put(HOME / "index.html", filled("", top, totals(days), table, shown, ask=not SHARED, grouped=len(latest) >= GROUP_AT))
     for day in earlier:
         path, rows = HOME / "days" / f"{slug(day)}.html", [row for row in days if row["day"] == day]
         # A day's page is only written when something on it is new. What it was made from stands in its last line.
         made_from = [SHAPE, rows, [(one["id"], one["mark"]) for one in by_day[day]], [state.get(one["id"]) for one in by_day[day]],
                      [one["decision"] for one in by_day[day] if one.get("decision")]]
+        grouped = len(by_day[day]) >= GROUP_AT
+        if grouped:
+            made_from.append(GROUP_STYLE)
+            if len(by_day[day]) >= STAGE_AT:
+                made_from.append(SHOW_MORE)
         last = f"<!-- {hashlib.sha256(repr(made_from).encode()).hexdigest()} -->"          # no line end: Windows writes another one
         if ends_with(path, last):
             continue
         path.parent.mkdir(exist_ok=True)
         back = (f'<section class="card"><div class="row"><h2>{e(pretty(day))}</h2>'
                 '<a href="../index.html">Back to the station</a></div></section>')
-        put(path, filled("../", back, totals(rows), count_table(rows), cards(by_day[day], "../"), ask=False) + last)
+        put(path, filled("../", back, totals(rows), count_table(rows), cards(by_day[day], "../"), ask=False, grouped=grouped) + last)
 
 
 def ends_with(path, text):
@@ -1086,7 +1288,7 @@ blockquote { border-left:3px solid var(--line); padding-left:12px; font-size:14p
 button { font:inherit; cursor:pointer; border:0; border-radius:9px; padding:10px 18px; font-weight:600; background:var(--accent); color:#fff; } button.plain { background:var(--tint); color:var(--ink); }
 .count th { text-align:left; font-weight:600; color:var(--muted); font-size:12px; padding:3px 10px 3px 0; } .older { opacity:.55; }
 #say { display:none; gap:8px; align-items:center; flex-wrap:wrap; } #say.open { display:flex; } #say code { background:var(--tint); padding:8px 10px; border-radius:8px; flex:1 1 300px; }
-</style></head>
+{{LAYOUT}}</style></head>
 <body>
 <header><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -2 385 79" role="img" aria-label="Fullshift"><g fill="#181A19"><path fill-rule="evenodd" d="M0 76V0H57V16H19V31H51V47H19V76Z"/><path transform="translate(62 0) rotate(180 27 47)" fill-rule="evenodd" d="M0 76V18H18V25Q23 17 35 17Q54 17 54 40V76H36V43Q36 32 28 32Q18 32 18 44V76Z"/><path transform="translate(122 0)" fill-rule="evenodd" d="M0 0H18V76H0Z"/><path transform="translate(146 0)" fill-rule="evenodd" d="M0 0H18V76H0Z"/><path transform="translate(168.5 0)" fill-rule="evenodd" d="M51 36H34Q33 29 25 29Q18 29 18 34Q18 38 30 40Q52 43 52 58Q52 77 26 77Q1 77 0 57H17Q18 65 27 65Q35 65 35 60Q35 56 23 54Q1 51 1 36Q1 17 26 17Q49 17 51 36Z"/><path transform="translate(225 0)" fill-rule="evenodd" d="M0 76V0H18V25Q23 17 35 17Q54 17 54 40V76H36V43Q36 32 28 32Q18 32 18 44V76Z"/><path transform="translate(285 0)" fill-rule="evenodd" d="M0 18H18V76H0Z"/><path transform="translate(285 0)" fill="#FF572E" fill-rule="evenodd" d="M0 0H18V9L14 13H0Z"/><path transform="translate(307 0)" fill-rule="evenodd" d="M7 76V32H0V18H7Q7 -2 37 0V14Q25 13 25 18H38V32H25V76Z"/><path transform="translate(348 0)" fill-rule="evenodd" d="M7 6L25 2V18H37V32H25V55Q25 62 32 62H37V76H25Q7 76 7 58V32H0V18H7Z"/></g></svg>
 <span class="tag">Station</span><span class="quiet">Updated {{WHEN}}</span></header>
@@ -1095,14 +1297,14 @@ button { font:inherit; cursor:pointer; border:0; border-radius:9px; padding:10px
 <section class="card"><div class="row"><h2>Attempts</h2><span class="quiet">{{SUMMARY}}</span>{{ASK_BUTTON}}</div>
 {{COUNT}}
 {{ASK_BOX}}</section>
-{{CARDS}}
-</main>
 <script>
 if (document.getElementById('check')) {
   document.getElementById('check').onclick = () => document.getElementById('say').classList.toggle('open');
   document.getElementById('copy').onclick = (event) => navigator.clipboard.writeText(document.getElementById('words').textContent).then(() => { event.target.textContent = 'Copied'; });
 }
 </script>
+{{CARDS}}
+</main>
 </body></html>
 """
 
@@ -1117,26 +1319,56 @@ def links(folder, names):
     return [name for name in names if (Path(folder) / name).is_symlink()]
 
 
-def pack():
-    """One file to hand to the site: the page, the summary, and every answer with its pictures.
+@contextlib.contextmanager
+def packing():
+    """Close and sync the new archive before replacing a previous handoff, even on a full disk."""
+    with tempfile.TemporaryDirectory(dir=HOME, prefix=".pack-") as staging:
+        part = Path(staging) / "pack.zip"
+        with part.open("w+b") as file:
+            with zipfile.ZipFile(file, "w", zipfile.ZIP_DEFLATED) as out:
+                yield out
+            file.flush()
+            os.fsync(file.fileno())
+        replace(part, HOME / "pack.zip")
 
-    It is built from a copy that leaves out where the pictures came from on this computer.
-    """
+
+def include(out, path, name):
+    """Stream the evidence once. Store already-compressed images at their original quality."""
+    import zlib
+    with path.open("rb") as file:
+        info = zipfile.ZipInfo(name, time.localtime()[:6])
+        before = os.fstat(file.fileno())
+        info.file_size = before.st_size
+        head = file.read(16384)
+        compressed = (head.startswith((b"\xff\xd8", b"\x89PNG\r\n\x1a\n")) or head[4:8] == b"ftyp" or head[8:12] == b"WEBP")
+        if not (compressed and len(head) == 16384 and len(zlib.compress(head, 1)) >= len(head) * .98):
+            info.compress_type = zipfile.ZIP_DEFLATED
+        with out.open(info, "w") as target:
+            target.write(head)
+            shutil.copyfileobj(file, target)
+        after = path.lstat()
+        if (file.tell() != before.st_size or not os.path.samestat(before, after) or before.st_size != after.st_size
+                or before.st_mtime_ns != after.st_mtime_ns or path.parent.is_symlink()):
+            raise OSError("An evidence file changed while making the archive. Try again.")
+
+
+def pack():
+    """One file to hand to the site. Only the sanitized records and presentation need a staging copy."""
     summary()
-    with tempfile.TemporaryDirectory() as folder:
+    with tempfile.TemporaryDirectory() as folder, packing() as out:
         copy = Path(folder)
         for path in sorted(RECORDS.glob("*/*")):
             if path.is_symlink() or path.parent.is_symlink() or not path.is_file() or path.suffix == ".part":
                 continue                                     # a link could carry any file of this computer out with the page
             target = copy / "records" / path.parent.name / path.name
-            target.parent.mkdir(parents=True, exist_ok=True)
             if path.suffix == ".json":
+                target.parent.mkdir(parents=True, exist_ok=True)
                 value = read(path)
                 for picture in (value or {}).get("pictures") or []:
                     picture.pop("from", None)
                 save(target, value) if value else target.write_text("", encoding="utf-8")
             else:
-                shutil.copy(path, target)
+                include(out, path, target.relative_to(copy).as_posix())
         if (HOME / "assets").is_dir():
             shutil.copytree(HOME / "assets", copy / "assets", ignore=links)
         if (HOME / "jobs").is_dir():
@@ -1144,11 +1376,10 @@ def pack():
         shutil.copy(HOME / "summary.json", copy / "summary.json")
         subprocess.run([sys.executable, str(Path(__file__).resolve()), "page"], check=True, capture_output=True,
                        env={**os.environ, "FULLSHIFT_HOME": str(copy), "FULLSHIFT_SHARED": "1"})
-        with zipfile.ZipFile(HOME / "pack.zip", "w", zipfile.ZIP_DEFLATED) as out:
-            for path in sorted(copy.rglob("*")):
-                if path.is_file():
-                    out.write(path, path.relative_to(copy).as_posix())
-            count = len(out.namelist())
+        for path in sorted(copy.rglob("*")):
+            if path.is_file():
+                out.write(path, path.relative_to(copy).as_posix())
+        count = len(out.namelist())
     print(f"Wrote {HOME / 'pack.zip'}: {count} files, the page with every answer and its pictures.")
 
 

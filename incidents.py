@@ -13,6 +13,8 @@ None of them starts, stops or resets a robot. That stays with its own controls a
 import copy
 import contextlib
 import re
+import threading
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -83,33 +85,55 @@ def _mine(place):
     except FileExistsError:
         return False
     except OSError:                                          # a full disk. Then the watch keeps the record in memory
-        if not in_the_watch:
+        if not _watching[place.parent.absolute()]:
             raise
     return True
 
 
-in_the_watch = False                                         # the watch sets this for its own program, which is the one that calls people
+_guard = threading.RLock()
+_watching = Counter()                                        # only a watch still running here can retry and call people
 _unwritten = {}                                              # path: lines that the disk would not take
+
+
+@contextlib.contextmanager
+def watching(root):
+    """A standalone turn or a running watch, including the time between its turns."""
+    folder = (Path(root) / "incidents").absolute()
+    with _guard:
+        _watching[folder] += 1
+    try:
+        yield
+    finally:
+        with _guard:
+            _watching[folder] -= 1
+            if not _watching[folder]:
+                del _watching[folder]
 
 
 def _append(path, line):
     """Write one line. In the watch a line that the disk refuses is kept in memory, counts like any other, and is written as soon as
     there is room: a full disk must never be the reason that nobody hears of a fire. Any other program is told that it failed."""
-    if not in_the_watch:
-        common.append(path, line)
-        return
-    _unwritten.setdefault(path, []).append(line)
-    catch_up(path)
+    with _guard:
+        if not _watching[path.parent.parent.absolute()]:
+            if path in _unwritten:
+                catch_up(path)
+                if path in _unwritten:
+                    raise OSError("Earlier changes still cannot be saved.")
+            common.append(path, line)
+            return
+        _unwritten.setdefault(path, []).append(line)
+        catch_up(path)
 
 
 def catch_up(*paths):
     """Write what the disk would not take before. The watch does it at every turn. What it still will not take stays for the next."""
-    for path in paths or list(_unwritten):
-        with contextlib.suppress(OSError):
-            while _unwritten[path]:
-                common.append(path, _unwritten[path][0])
-                _unwritten[path].pop(0)
-            del _unwritten[path]
+    with _guard:
+        for path in paths or list(_unwritten):
+            with contextlib.suppress(OSError):
+                while _unwritten[path]:
+                    common.append(path, _unwritten[path][0])
+                    _unwritten[path].pop(0)
+                del _unwritten[path]
 
 
 def add(root, incident, event, now, who="station", by="Station", **fields):
@@ -352,7 +376,8 @@ def every(root, still_open=False):
 def _all(root):
     base = Path(root) / "incidents"
     names = {path.name for path in base.iterdir() if common.NAME.fullmatch(path.name) and path.is_dir()} if base.is_dir() else set()
-    names |= {path.parent.name for path in _unwritten if path.parent.parent == base}
+    with _guard:
+        names |= {path.parent.name for path in _unwritten if path.parent.parent == base}
     return sorted(filter(None, (_stands(root, name) for name in names)), key=lambda one: (one["opened"], one["id"]), reverse=True)
 
 

@@ -177,6 +177,22 @@ class Fleet(unittest.TestCase):
         self.assertEqual(post.call_args.args[2]["ai"], usage)
         self.assertNotIn("private-id", str(post.call_args_list))
 
+    def test_failed_pairing_save_does_not_leave_a_token_in_scratch(self):
+        from datetime import datetime
+        from unittest.mock import Mock, patch
+        station = Mock(HOME=self.home)
+        station.latest_station.return_value = {"job": {"id": self.args[0]}}
+        station.jobs.return_value = [self.args[0]]
+        station.now.return_value = datetime(2020, 1, 2, 3).astimezone()
+        before = set(self.home.iterdir())
+        with patch.object(fleet, "pair", return_value="local-test"), patch("fleet.getpass.getpass", return_value="synthetic"), \
+                patch("builtins.input", return_value="22:00-06:00"), patch("fleet.run") as run, \
+                patch.object(os, "replace", side_effect=PermissionError("locked")):
+            fleet.connect(station)
+        station.stop.assert_called_once()
+        run.assert_not_called()
+        self.assertEqual(set(self.home.iterdir()), before)
+
     def test_connect_and_resume_without_cloud_keys_in_exports(self):
         from datetime import datetime
         from unittest.mock import Mock, patch

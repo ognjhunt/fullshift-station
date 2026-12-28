@@ -13,12 +13,10 @@ import io
 import json
 import os
 import re
-import runpy
 import sys
 import threading
 from datetime import timedelta, timezone
 from pathlib import Path
-from types import SimpleNamespace
 
 import cameras
 import channels
@@ -64,7 +62,7 @@ def action(title, description, reads=False, decides=False, **fields):
 
 def station(root):
     """The older half of Station: jobs, setups, answers and the count."""
-    return SimpleNamespace(**runpy.run_path(str(HERE / "fullshift"), init_globals={"STATION_DATA_ROOT": Path(root)}))
+    return common.reader(root)
 
 
 BY = text("The name of the person who says or does this. Never your own name when you are an agent.", True)
@@ -736,7 +734,7 @@ def checked(root, now):
     old = station(root)
     with contextlib.redirect_stdout(out):
         old.checked()
-    answered, ended = {str(one.get("attempt")) for one in old.everything()[0]}, {}
+    answered, ended = {str(one.get("attempt")) for one in old.everything(with_days=False)[0]}, {}
     with contextlib.suppress(ValueError, OSError):           # a damaged setting is told by `now` and `doctor`; the answers are still there
         memory = (common.read(root / "watch" / "state.json", {}) or {}).get("sources") or {}
         ended = {name: one for name, one in sources.attempts(root, memory).items() if one.get("ended") and name not in answered}

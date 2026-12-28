@@ -19,7 +19,6 @@ import json
 import os
 import queue
 import re
-import runpy
 import shutil
 import sys
 import threading
@@ -98,7 +97,7 @@ class Later:
 
 def older(root):
     """The older half of Station: jobs, setups, answers and the count."""
-    return SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("fullshift")), init_globals={"STATION_DATA_ROOT": Path(root)}))
+    return common.reader(root)
 
 
 def ready(root):
@@ -125,7 +124,7 @@ def page(root):
 def records(root, since_):
     """The answers that stand, from the station's own records: [{"attempt","result","ended","answered","by_person","person","kind"}]."""
     station = older(root)
-    saved, counted = station.everything(f"{since_:%Y%m%dT%H%M%SZ}")
+    saved, counted = station.everything(f"{since_:%Y%m%dT%H%M%SZ}", with_days=False)
     out = []
     for one in saved:
         ended = station.instant(one)
@@ -181,7 +180,11 @@ def online(root):
 
 def tick(root, now, io, memory):
     """One turn. `memory` is a dict that is saved between turns. Returns what the page and the desktop app show (watch/now.json)."""
-    root, incidents.in_the_watch = Path(root), True
+    with incidents.watching(root):
+        return _tick(Path(root), now, io, memory)
+
+
+def _tick(root, now, io, memory):
     incidents.catch_up()
     last = memory.get("last")
     back = _set_back(memory, now)
@@ -813,7 +816,7 @@ def remembered(root):
 def run(root, every=10, turns=None, say=print, io=None, stop=None):
     """Keep the watch until it is stopped. A turn that fails is written down, and the next one comes all the same."""
     root = Path(root)
-    with only_one(root):
+    with only_one(root), incidents.watching(root):
         io, memory, failed = io or real(root), remembered(root), 0
         while turns is None or turns > 0:
             began = time.monotonic()

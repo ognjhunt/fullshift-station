@@ -47,10 +47,10 @@ class Record(unittest.TestCase):
 
     def test_a_full_disk_never_silences_danger(self):
         full = mock.patch.object(common, "append", side_effect=OSError(28, "No space left on device"))
-        with mock.patch.object(incidents, "in_the_watch", False), full, self.assertRaises(OSError):      # any other program is told, so that somebody calls
+        with full, self.assertRaises(OSError):      # any other program is told, so that somebody calls
             self.open("someone_hurt")
         self.assertEqual(incidents.every(self.root), [])
-        with mock.patch.object(incidents, "in_the_watch", True):
+        with incidents.watching(self.root):
             with full:
                 name = self.open("someone_hurt")
                 self.assertNotEqual(self.open("someone_hurt"), name)
