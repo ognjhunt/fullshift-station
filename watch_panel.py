@@ -63,7 +63,7 @@ def _headline(seen, now):
 class Panel:
     def __init__(self, app):
         self.app, self.root, self.chosen, self.shown = app, Path(app.config["root"]), None, None
-        self.closed, self.session = False, 0
+        self.closed, self.session, self.heading = False, 0, None
         self.window = window = tk.Toplevel(app.window)
         window.title("Fullshift Station · Watch")
         window.geometry("820x640")
@@ -136,8 +136,12 @@ class Panel:
         except (OSError, ValueError) as problem:
             error = str(problem)
             line, bad, every = error, True, []
-        self.head.config(text=line, fg=RED if bad else GREEN if line.startswith("Nothing") else INK)
-        self.quiet.config(text=self.app.keeper.why or "It looks every few seconds. It never moves, stops or starts the robot.")
+        if self.heading != (line, bad):
+            self.head.config(text=line, fg=RED if bad else GREEN if line.startswith("Nothing") else INK)
+            self.heading = line, bad
+        message = self.app.keeper.why or "It looks every few seconds. It never moves, stops or starts the robot."
+        if self.quiet.cget("text") != message:
+            self.quiet.config(text=message)
         open_ = [one for one in every if not one["closed"]]
         self.items = open_ + [one for one in every if one["closed"]][:15]
         rows = ["The shift"] + [("" if one["closed"] else "● ") + one["title"] + (f", {one['part']}" if one["part"] else "") for one in self.items]
@@ -150,9 +154,11 @@ class Panel:
         names = [one["id"] for one in self.items]
         if self.chosen and self.chosen not in names:
             self.chosen = None
-        self.list.selection_clear(0, "end")
-        self.list.selection_set(names.index(self.chosen) + 1 if self.chosen else 0)
-        one = next((each for each in self.items if each["id"] == self.chosen), None)
+        place = names.index(self.chosen) + 1 if self.chosen else 0
+        if self.list.curselection() != (place,):
+            self.list.selection_clear(0, "end")
+            self.list.selection_set(place)
+        one = self.items[place - 1] if place else None
         try:
             if error is not None:
                 text = error

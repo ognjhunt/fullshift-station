@@ -68,6 +68,22 @@ class Panel(unittest.TestCase):
     def buttons(self, panel):
         return [child.cget("text") for child in panel.steps.winfo_children()]
 
+    def test_refresh_does_not_repaint_an_unchanged_header_or_selection(self):
+        panel = watch_panel.Panel(self.app)
+        with patch.object(panel.head, "config", wraps=panel.head.config) as head, \
+                patch.object(panel.quiet, "config", wraps=panel.quiet.config) as message, \
+                patch.object(panel.list, "selection_clear", wraps=panel.list.selection_clear) as clear:
+            panel.refresh()
+            head.assert_not_called()
+            message.assert_not_called()
+            clear.assert_not_called()
+            self.app.keeper.why = "Check the connection."
+            (self.root / "watch" / "now.json").unlink()
+            panel.refresh()
+            self.assertIn("starting", panel.head.cget("text"))
+            self.assertEqual(panel.quiet.cget("text"), self.app.keeper.why)
+            self.assertEqual(panel.list.curselection(), (0,))
+
     def test_list_and_selected_incident_use_the_same_read(self):
         name = incidents.open_incident(self.root, "jam", self.now, "First", by="Ana", who="person")
         with patch.object(incidents, "_all", wraps=incidents._all) as reads:
