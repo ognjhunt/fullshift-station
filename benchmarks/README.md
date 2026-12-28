@@ -70,6 +70,8 @@ To compare clean build time and package sizes, use `python -B benchmarks/report/
 
 For a packaged comparison, build both launchers from the same driver. Pass both build directories so the driver can verify their manifests. Use `standalone` and `tk-open --attempts 4 --sizes 0 480` for a stock desktop check. Each packaged `tk-open` launch also records `running_tmp_bytes` and `left_tmp_bytes` in a private temporary directory after the first report and after the injected exit. They measure logical sizes at two points, excluding links. Report these separately from installed files, download size, peak allocation and total bytes written. For Tk button measurements only, add `--tk-probe` to both standalone builds and use `tk --attempts 4 --samples 9 --sizes 0 480`. Never release the instrumented build.
 
+The release build also extracts its own archive into a new folder outside the source tree. It checks all packaged file bytes and link targets, verifies the macOS signature and runs the extracted launcher’s `--check-build`. On Windows the download is the executable, so this test measures a local copy. `install_seconds` covers extraction or copying. `installed_check_seconds` is a separate build check. Download time, operating-system security prompts, dispatch and real device installation remain separate field checks.
+
 ```sh
 python -B benchmarks/build.py managed --revision BASE --output ../base-app
 python -B benchmarks/build.py managed --revision CANDIDATE --output ../candidate-app

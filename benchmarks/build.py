@@ -72,6 +72,32 @@ def contents(launcher, layout):
     return dict(files=count, installed_bytes=size, content_sha256=fingerprint)
 
 
+def check_install(record, run, launcher, home, archive):
+    """Reopen only this build's download in a new folder outside the source export."""
+    folder = home/"Installed Station"
+    folder.mkdir()
+    if sys.platform == "darwin":
+        run("install", ["/usr/bin/ditto", "-x", "-k", str(archive), str(folder)], home)
+    elif sys.platform.startswith("linux"):
+        run("install", ["tar", "-xzf", str(archive), "-C", str(folder)], home)
+    elif sys.platform == "win32":
+        # The Windows download is already the application. Time a local file copy.
+        start = time.monotonic()
+        shutil.copy2(launcher, folder/launcher.name)
+        record["install_seconds"] = time.monotonic()-start
+    else:
+        return
+    installed = executable(folder, False, sys.platform)
+    if (not installed.is_file() or installed.is_symlink() or folder not in installed.resolve().parents
+            or not os.access(installed, os.X_OK)
+            or contents(installed, "release")["content_sha256"] != record["content_sha256"]):
+        raise ValueError("Installed application differs from the tested build")
+    if sys.platform == "darwin":
+        run("installed_verify", ["/usr/bin/codesign", "--verify", "--deep", "--strict",
+                                 str(installed.parents[2])], folder)
+    run("installed_check", [str(installed), "--check-build"], folder)
+
+
 def build(args):
     if not args.revision:
         raise ValueError("Build a trusted commit in a disposable source export")
@@ -103,6 +129,7 @@ def build(args):
                           "--workpath", str(home/"work"), *flags], directory)
             exe = executable(out, args.layout == "folder")
             run("check", [str(exe), "--check-build"], directory)
+            archive = None
             if sys.platform == "darwin":
                 bundle = out/"Fullshift.app"
                 run("verify", ["/usr/bin/codesign", "--verify", "--deep", "--strict", str(bundle)], directory)
@@ -118,6 +145,8 @@ def build(args):
                     run("compress", ["tar", "-czf", str(archive), "-C", str(out), bundle.name], directory)
                     record["download_bytes"] = archive.stat().st_size
             record.update(**contents(exe, args.layout), executable=exe.relative_to(out).as_posix(), sha256=digest(exe))
+            if args.layout == "release":
+                check_install(record, run, exe, home, archive)
             # PyInstaller also creates an intermediate non-bundle copy on macOS.
             if sys.platform == "darwin":
                 intermediate = out/"Fullshift"

@@ -13,6 +13,45 @@ from pair import BENCH, build_trial, plan
 
 
 class Analysis(unittest.TestCase):
+    def test_extracted_package_must_match_before_it_runs(self):
+        import sys
+        with patch.object(sys, "path", [str(BENCH), *sys.path]):
+            from build import check_install, contents
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            exe = root/"Fullshift"
+            exe.write_bytes(b"release")
+            calls = []
+
+            def extract(stage, command, cwd):
+                calls.append(stage)
+                if stage == "install":
+                    app = Path(command[-1])/exe.name
+                    app.write_bytes(b"different")
+                    app.chmod(0o755)
+
+            with patch.object(sys, "platform", "linux"):
+                with self.assertRaisesRegex(ValueError, "differs"):
+                    check_install(contents(exe, "release"), extract, exe, root, root/"trial.tar.gz")
+            self.assertEqual(calls, ["install"])
+
+    def test_windows_delivery_is_a_local_copy_checked_from_the_new_folder(self):
+        import sys
+        with patch.object(sys, "path", [str(BENCH), *sys.path]):
+            from build import check_install, contents
+        with tempfile.TemporaryDirectory() as name, patch.object(sys, "platform", "win32"):
+            root = Path(name).resolve()
+            exe = root/"Fullshift.exe"
+            exe.write_bytes(b"example")
+            exe.chmod(0o755)
+            calls = []
+            record = contents(exe, "release")
+            check_install(record, lambda *a: calls.append(a), exe, root, None)
+            folder = root/"Installed Station"
+            self.assertEqual(calls, [("installed_check", [str(folder/exe.name), "--check-build"], folder)])
+            self.assertGreaterEqual(record["install_seconds"], 0)
+            self.assertEqual((folder/exe.name).read_bytes(), b"example")
+
     def test_mac_button_probe_uses_packaged_layout_without_changing_the_release(self):
         import sys
         with patch.object(sys, "path", [str(BENCH), *sys.path]):
