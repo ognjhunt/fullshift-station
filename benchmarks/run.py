@@ -180,7 +180,7 @@ def revision(ref, home):
 
 def parse():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("workload", choices=("quick", "state", "open", "background", "overlap", "sequence", "maintenance", "standalone", "incidents", "tk-incidents", "record", "imports", "receipts", "interfaces", "photos", "uploads", "drain", "retry", "edges", "setup", "gallery", "browser", "shift", "idle", "look",
+    parser.add_argument("workload", choices=("quick", "state", "open", "background", "overlap", "sequence", "maintenance", "standalone", "incidents", "tk-incidents", "record", "imports", "receipts", "interfaces", "photos", "local-http", "uploads", "drain", "retry", "edges", "setup", "gallery", "browser", "shift", "idle", "look",
                                              "control", "watch", "launch", "outage", "vision", "drift", "worker", "tk", "tk-open", "tk-idle", "tk-shift", "tk-run"))
     parser.add_argument("--revision", help="Trusted local commit to test with this version of the harness")
     parser.add_argument("--output", type=Path, required=True, help="New JSON file outside the application")
@@ -216,8 +216,8 @@ def parse():
         parser.error("These reader measurements use a source revision")
     if args.close_each and args.workload != "drain":
         parser.error("--close-each applies to drain")
-    if args.workload == "photos" and (args.samples > 120 or args.package):
-        parser.error("Use a source build and up to 120 practice runs per batch for photos")
+    if args.workload in ("photos", "local-http") and (args.samples > 120 or args.package):
+        parser.error("Use a source build and up to 120 practice runs per batch for photos or local-http")
     if args.workload == "retry" and args.samples > 48:
         parser.error("Use up to 48 ten-job outages per batch")
     if args.workload == "drain" and args.samples*args.attempts > 480:
@@ -310,6 +310,8 @@ def main():
                     from incident_history import exercise
                 elif args.workload == "photos":
                     from photos import exercise
+                elif args.workload == "local-http":
+                    from transport import exercise
                 elif args.workload == "edges":
                     from edges import exercise
                 elif args.workload == "retry":
