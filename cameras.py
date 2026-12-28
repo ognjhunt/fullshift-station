@@ -554,8 +554,10 @@ def _rtsp(address, login, run):
     if login:
         address = address.replace("://", "://" + ":".join(quote(part, safe="") for part in login) + "@", 1)
     feed = f"ffconcat version 1.0\nfile '{address}'\n".encode() + RTSP_OPTIONS
-    return _ffmpeg(["-protocol_whitelist", "pipe,rtsp,rtp,tcp,udp", "-safe", "0", "-skip_frame", "nokey", "-f", "concat", "-i", "pipe:0"],
-                   feed, run)
+    # Decode slices of this picture in parallel without queuing later frames
+    # for other decoder threads. Leave the JPEG encoder and quality unchanged.
+    return _ffmpeg(["-protocol_whitelist", "pipe,rtsp,rtp,tcp,udp", "-safe", "0", "-thread_type:v", "slice",
+                    "-skip_frame", "nokey", "-f", "concat", "-i", "pipe:0"], feed, run)
 
 
 def _device(name, run, system):

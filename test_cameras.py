@@ -304,6 +304,8 @@ class TakeTest(Cell):
             self.assertIn(b"option fpsprobesize 0\n", input)
             self.assertIn(b"option rtsp_transport tcp\n", input)
             self.assertEqual(line[line.index("-skip_frame") + 1], "nokey")
+            self.assertLess(line.index("-thread_type:v"), line.index("-i"))  # Input only. The encoder stays unchanged.
+            self.assertEqual(line[line.index("-thread_type:v") + 1], "slice")
             self.assertEqual(line[line.index("-frames:v") + 1], "1")
             self.assertEqual(line[line.index("-q:v") + 1], "3")
             self.assertEqual(how["timeout"], 15)
