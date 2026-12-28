@@ -127,7 +127,7 @@ class Station(unittest.TestCase):
             station.page()
         reads = [call for call in read.call_args_list if call.args[0].name == "record.json"]
         stat = reads[0].args[0].stat()
-        self.assertEqual(len(reads), 1 if os.name == "posix" and stat.st_ino and stat.st_ctime_ns % 1_000_000 else 2)
+        self.assertEqual(len(reads), 1 if station.BYTE_RECORDS or station.fine_clock(stat) else 2)
         details = OrderedDict()
         saved, _, _ = station.standing(details)
         one, = saved
@@ -161,6 +161,29 @@ class Station(unittest.TestCase):
         self.assertIn("same picture", self.page())
         self.assertFalse(station.damaged())
 
+    def test_the_byte_check_reuses_only_the_parse_and_reads_again_before_rendering(self):
+        from collections import OrderedDict
+        from common import reader
+        station = reader(self.home)
+        station.record(self.finding(attempt="earlier"), show=False)
+        path, = (self.home / "records").glob("*/record.json")
+        reads, decoded = mock.Mock(wraps=station.byte_record), mock.Mock(wraps=station.read)
+        details = OrderedDict()
+        with mock.patch.dict(station.standing.__globals__, BYTE_RECORDS=True, byte_record=reads, read=decoded):
+            saved, _, _ = station.standing(details)
+            one, = saved
+            self.assertIn("Five cubes", station.whole(one, details)["because"][0])
+            self.assertEqual(sum(Path(call.args[0]) == path for call in reads.call_args_list), 2)
+            self.assertEqual(sum(call.args[0] == path for call in decoded.call_args_list), 1)
+            original = path.stat()
+            path.write_bytes(path.read_bytes().replace(b"Five cubes", b"Four cubes"))
+            os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
+            self.assertEqual(path.stat().st_size, original.st_size)
+            self.assertIn("Four cubes", station.whole(one, details)["because"][0])
+            path.write_bytes(b"{")
+            self.assertNotIn("because", station.whole(one, details))
+            self.assertTrue(station.damaged())
+
     def test_unchanged_small_answer_is_reused_only_with_a_reliable_signature(self):
         from common import reader
         station = reader(self.home)
@@ -170,7 +193,7 @@ class Station(unittest.TestCase):
         with mock.patch.dict(station.record.__globals__, read=read), contextlib.redirect_stdout(io.StringIO()):
             station.record(self.finding(attempt="later"))
         stamp = path.stat()
-        if os.name == "posix" and stamp.st_ino and stamp.st_ctime_ns % 1_000_000:
+        if station.BYTE_RECORDS or station.fine_clock(stamp):
             self.assertEqual(sum(call.args[0] == path for call in read.call_args_list), 1)
         self.assertIn("earlier", self.page())
         self.assertIn("same picture", self.page())
@@ -1311,16 +1334,61 @@ class Counted(unittest.TestCase):
         self.assertEqual(self.day_file().read_bytes(), good)
         self.assertEqual(original.read_bytes(), record)
 
+    def test_byte_only_reader_keeps_every_byte_across_short_and_large_reads(self):
+        path = self.old("u1") / "record.json"
+        station = self.station()
+        original = os.read
+        for data in (b"", b"\x00", b"a" * 16384, b"b" * 65537, b"end\x1a\r\n\xff"):
+            path.write_bytes(data)
+            with mock.patch("os.read", side_effect=lambda fd, size: original(fd, min(5, size))):
+                self.assertEqual(station.byte_record(path), (hashlib.sha256(data).hexdigest(), data))
+            self.assertEqual(station.byte_record(path)[1], data)
+        path.unlink()
+        self.assertEqual(station.byte_record(path), (None, None))
+
+    def test_byte_only_count_sees_same_size_rewrites_and_rechecks_the_dashboard(self):
+        path = self.old("u1", "cannot tell") / "record.json"
+        status = path.stat()
+        self.assertEqual(self.units(), {"u1": "cannot tell"})
+        station, versions = self.station(), {}
+        with mock.patch.dict(station.answers.__globals__, BYTE_RECORDS=True):
+            station.everything(versions=versions)
+            self.assertTrue(station.same_records(versions))
+            self.assertEqual(station.tally()[0]["waiting for a person"], 1)
+            path.write_bytes(path.read_bytes().replace(b'"cannot tell"', b'"delivered"  '))
+            os.utime(path, ns=(status.st_atime_ns, status.st_mtime_ns))
+            self.assertEqual(path.stat().st_size, status.st_size)
+            self.assertFalse(station.same_records(versions))
+            self.assertEqual(station.tally()[0]["delivered"], 1)
+            path.write_bytes(b"{")
+            self.assertEqual(station.answers(), {})
+            self.assertTrue(station.damaged())
+
+    def test_a_failed_byte_read_keeps_the_day_and_closes_the_descriptor(self):
+        self.old("u1")
+        station = self.station()
+        with mock.patch.dict(station.answers.__globals__, BYTE_RECORDS=True):
+            station.answers()
+            saved = self.day_file().read_bytes()
+            for error in (OSError("disk read"), FileNotFoundError("disappeared during read")):
+                with mock.patch("os.read", side_effect=error) as read, mock.patch("os.close", wraps=os.close) as close, \
+                        self.assertRaises(type(error)):
+                    station.answers()
+                close.assert_any_call(read.call_args.args[0])
+                self.assertEqual(self.day_file().read_bytes(), saved)
+
     def test_an_io_error_cannot_remove_a_job_from_a_day_or_its_summary(self):
         path = self.old("u1") / "record.json"
         self.assertEqual(self.units(), {"u1": "delivered"})
         saved = self.day_file().read_bytes()
-        stat = os.stat
-        def unavailable(name, *args, **kwargs):
-            if not isinstance(name, int) and Path(name) == path:
-                raise OSError("interrupted read")
-            return stat(name, *args, **kwargs)
-        with mock.patch("os.stat", side_effect=unavailable), self.assertRaisesRegex(OSError, "interrupted read"):
+        def unavailable(real):
+            def access(name, *args, **kwargs):
+                if not isinstance(name, int) and Path(name) == path:
+                    raise OSError("interrupted read")
+                return real(name, *args, **kwargs)
+            return access
+        with mock.patch("os.stat", side_effect=unavailable(os.stat)), mock.patch("os.open", side_effect=unavailable(os.open)), \
+                self.assertRaisesRegex(OSError, "interrupted read"):
             self.units()
         self.assertEqual(self.day_file().read_bytes(), saved)
         self.assertEqual(self.units(), {"u1": "delivered"})
