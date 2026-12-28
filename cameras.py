@@ -6,6 +6,7 @@ It never aims, sets or restarts a camera, and it says "cannot tell" for whatever
 A camera that rides on the robot sees the room go by, so its picture is not compared as a whole. Station uses the parts of
 the gripper or the bracket that stay put in the picture, or compares only at one named pose, or says that it cannot tell.
 """
+import errno
 import fnmatch
 import hashlib
 import heapq
@@ -22,6 +23,7 @@ import time
 import urllib.error
 import urllib.request
 import zlib
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from itertools import combinations
 from pathlib import Path, PurePath
@@ -330,18 +332,45 @@ def _newest(place, match):
                      "Check the drive or network it is on.") from None
 
 
+@contextmanager
+def _listing(place):
+    """Check each frame relative to the same open folder where the OS supports it."""
+    if os.scandir in os.supports_fd and hasattr(os, "O_DIRECTORY"):
+        directory = os.open(place, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            try:
+                stream = os.scandir(directory)
+            except OSError as error:
+                # Scanning a handle can require a second one. Fall back to
+                # the ordinary one-handle scan only when no spare is available.
+                if error.errno not in (errno.EMFILE, errno.ENFILE):
+                    raise
+            else:
+                with stream:
+                    # entry.path is just a basename when scanning a handle.
+                    yield stream, os.path.join(place, "")
+                if not os.path.samestat(os.fstat(directory), os.stat(place)):
+                    raise Unseen("The picture folder changed while Station was checking it. Try again.")
+                return
+        finally:
+            os.close(directory)
+
+    with os.scandir(place) as entries:
+        yield entries, ""
+
+
 def _latest(places, name, wanted):
     # As in fnmatch, normalize case on the local OS. Keep just the three fallbacks across all folders.
     matches = re.compile(fnmatch.translate(os.path.normcase(name))).match
     found = []
     for place in places:
-        with os.scandir(place) as entries:
+        with _listing(place) as (entries, prefix):
             for entry in entries:
                 if entry.name.startswith(".") or not matches(os.path.normcase(entry.name)):
                     continue
                 try:
                     if wanted(entry):
-                        choice = (entry.stat().st_mtime, entry.path)
+                        choice = (entry.stat().st_mtime, prefix + entry.path)
                         if len(found) < 3:
                             heapq.heappush(found, choice)
                         elif choice > found[0]:

@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import random
@@ -186,6 +187,53 @@ class TakeTest(Cell):
                           if not p.name.startswith(".") and fnmatch.fnmatch(p.name, pattern)]
             expected = sorted(candidates, key=lambda p: (p.stat().st_mtime, str(p)), reverse=True)[:3]
             self.assertEqual(cameras._newest(self.folder, "*/"+pattern), expected)
+
+    def test_folder_lookup_also_works_without_descriptor_support(self):
+        self.put("frames/a.jpg", JPEG, ago=1)
+        self.put("frames/b.jpg", JPEG)
+        self.put("frames/.ignored.jpg", JPEG)
+        with mock.patch.object(os, "supports_fd", set()), mock.patch("os.open", side_effect=AssertionError):
+            paths = cameras._newest(self.folder, "f*/*.jpg")
+        self.assertEqual(paths, [self.folder / "frames" / name for name in ("b.jpg", "a.jpg")])
+
+    @unittest.skipUnless(os.scandir in os.supports_fd and hasattr(os, "O_DIRECTORY"), "No folder handles")
+    def test_switching_the_picture_folder_mid_search_must_not_mix_views(self):
+        self.put("above/a.jpg", JPEG)
+        above = self.folder / "above"
+        def swapped(entry):
+            above.rename(self.folder / "old")
+            self.put("above/a.jpg", b"another scene")
+            return entry.is_file()
+        with self.assertRaisesRegex(Unseen, "folder changed"):
+            cameras._latest([above], "*.jpg", swapped)
+
+    @unittest.skipUnless(os.scandir in os.supports_fd and hasattr(os, "O_DIRECTORY"), "No folder handles")
+    def test_broken_folder_search_closes_its_handle(self):
+        self.put("test.jpg", JPEG)
+        opened = []
+        original = os.open
+        def remember(*args, **kwargs):
+            opened.append(original(*args, **kwargs))
+            return opened[-1]
+        with mock.patch("os.open", remember), self.assertRaises(PermissionError):
+            cameras._latest([self.folder], "*", mock.Mock(side_effect=PermissionError))
+        self.assertEqual(len(opened), 1)
+        with self.assertRaises(OSError):
+            os.fstat(opened[0])
+
+    @unittest.skipUnless(os.scandir in os.supports_fd and hasattr(os, "O_DIRECTORY"), "No folder handles")
+    def test_one_available_handle_is_still_enough(self):
+        self.put("test.jpg", JPEG)
+        original, paths = os.scandir, []
+        def limited(path):
+            paths.append(path)
+            if isinstance(path, int):
+                raise OSError(errno.EMFILE, "No spare file handles")
+            return original(path)
+        with mock.patch("os.scandir", limited), mock.patch.object(os, "supports_fd", {limited}):
+            self.assertEqual(cameras._newest(self.folder, "*.jpg"), [self.folder / "test.jpg"])
+        self.assertIsInstance(paths[0], int)
+        self.assertEqual(paths[1:], [self.folder])
 
     def test_what_to_look_at_when_there_is_no_file(self):
         with self.assertRaisesRegex(Unseen, "still saving"):
