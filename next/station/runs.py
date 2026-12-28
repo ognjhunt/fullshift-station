@@ -293,6 +293,12 @@ def finish(station, body):
             write_json(station.home / "runs" / ".unwatched.json", [])      # after the job has them: told twice does no harm
     if value["kind"] != "work":
         station.note("The photos of a finished one were taken." if value["kind"] == "practice" else "The photos of one with a mistake were taken.")
+    else:
+        # Wake only after the durable commit and outside the station lock.
+        # The periodic turn still handles recovery, setup and pending answers.
+        app = api.running
+        if app and app.station is station and time.monotonic() >= station.memory.get("later", 0):
+            app.upload.set()
     return {}
 
 

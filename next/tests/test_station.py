@@ -6,7 +6,7 @@ import time
 import unittest
 from unittest import mock
 
-from station import api, files, runs, server
+from station import api, files, fullshift, runs, server
 from station.files import Trouble
 from tests.bench import Bench, Fullshift
 
@@ -154,6 +154,54 @@ class Shift(Bench):
 
     def job_done(self, **more):
         return self.run_once("work", **more)
+
+    def test_finished_work_wakes_the_single_sender_even_during_a_slow_receipt(self):
+        app = api.running
+        started, release, received = threading.Event(), threading.Event(), threading.Event()
+        original = fullshift._send_job
+
+        def send(station, link, one, batch):
+            if not started.is_set():
+                started.set()
+                if not release.wait(10):
+                    raise AssertionError("The second run could not finish during an upload")
+            original(station, link, one, batch)
+            if len(self.fullshift.jobs) == 2:
+                received.set()
+
+        with mock.patch.object(fullshift, "_send_job", send):
+            worker = threading.Thread(target=server._again, args=(app, 600, fullshift.outbox), daemon=True)
+            worker.start()
+            try:
+                self.job_done()
+                self.assertTrue(started.wait(3), "The saved job is still waiting for the polling timer")
+                self.job_done()
+                release.set()
+                self.assertTrue(received.wait(3))
+            finally:
+                release.set()
+                app.close()
+                worker.join(3)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(self.look("today")["finished"], 2)
+        self.assertEqual([path for method, path in self.fullshift.calls if method == "PUT" and "/jobs/" in path],
+                         ["/api/fleet/jobs/1", "/api/fleet/jobs/2"])
+
+    def test_work_does_not_cut_short_the_retry_wait_or_wake_before_commit(self):
+        app = api.running
+        self.assertFalse(app.upload.is_set())  # practice and setup are not finished work
+        run = self.do("run.start", kind="work", tab="one")["run"]
+        with mock.patch.object(runs, "write_json", side_effect=OSError("interrupted")):
+            with self.assertRaises(OSError):
+                self.do("run.finish", run=run)
+        self.assertFalse(app.upload.is_set())
+        self.station.memory["later"] = time.monotonic() + 60
+        self.do("run.finish", run=run)
+        self.assertFalse(app.upload.is_set())
+        fullshift.outbox(self.station)
+        self.assertEqual(self.fullshift.jobs, {})
+        self.send()
+        self.assertEqual(self.look("today")["finished"], 1)
 
     def test_a_job_goes_with_its_photos_and_comes_back_with_an_answer(self):
         self.job_done(when=("before", "during", "after"))

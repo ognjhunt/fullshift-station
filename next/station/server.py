@@ -45,6 +45,7 @@ class App:
         self.guard = threading.RLock()
         self.changed = threading.Condition()
         self.done = threading.Event()
+        self.upload = threading.Event()
         self.turn = 0
         self.pages = {}                            # tab → when it last asked
         self.station = None
@@ -77,6 +78,7 @@ class App:
     def close(self):
         with self.changed:
             self.done.set()
+            self.upload.set()
             self.changed.notify_all()
 
     def mark(self):
@@ -600,8 +602,17 @@ def serve(home=None, port=None, ready=None):
 
 def _again(app, seconds, function):
     """One background job. It sees whichever station is open, and a failure waits for its next turn."""
+    from .fullshift import outbox
+    wake = app.upload if function is outbox else app.done
     last = None
-    while not app.done.wait(seconds):
+    while True:
+        wake.wait(seconds)
+        if app.done.is_set():
+            return
+        if wake is app.upload:
+            # Read the queue after clearing. A finish during this batch
+            # leaves the event set for the next turn of this same worker.
+            wake.clear()
         station = app.station
         if station is None:
             continue
