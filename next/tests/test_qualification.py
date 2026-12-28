@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import time
 
 from . import test_workcell as fixtures
-from station import hardware, production, qualification, checkin, fullshift
+from station import files, hardware, production, qualification, checkin, fullshift
 from station.files import Trouble, read_json, write_json
 
 
@@ -83,6 +83,39 @@ class Qualification(fixtures.Installation):
         self.assertEqual(hardware.reference(self.station), {})
         self.assertFalse(hardware.state(self.station)["saved"])
         self.assertFalse(hardware.state(self.station)["aligned"])
+        self.assertFalse(production.setup_current(self.station))
+
+    def test_replaced_reference_cannot_take_another_file_identity(self):
+        self.replaced_reference()
+
+    def test_replaced_reference_with_no_file_id_is_checked_again(self):
+        metadata = files.metadata
+        def anonymous(info):
+            dev, _, *other = metadata(info)
+            return dev, 0, *other
+        with patch.object(files, "metadata", anonymous):
+            self.replaced_reference()
+
+    def replaced_reference(self):
+        path = self.home / qualification.VIEWS
+        write_json(path, {"features": {"main": {"a": 123}}})
+        self.program()
+        approved = self.home / "previous-views.json"
+        path.replace(approved)
+        write_json(path, {"features": {"main": {"a": 321}}})
+        self.station.memory.pop("reference_cache", None)
+        # Simulate a directory switch between the path check and opening it.
+        # The earlier file is visible just at open, then the new file is back.
+        first = True
+        def previous(item, *args, **kwargs):
+            nonlocal first
+            if item == path and first:
+                first = False
+                item = approved
+            return open(item, *args, **kwargs)
+        with patch.object(files, "open", previous, create=True):
+            self.assertEqual(hardware.reference(self.station), {})
+        self.assertFalse(hardware.state(self.station)["saved"])
         self.assertFalse(production.setup_current(self.station))
 
     def test_mismatch_is_reported_without_authorization_or_camera_self_approval(self):

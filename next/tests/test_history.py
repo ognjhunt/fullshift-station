@@ -79,6 +79,18 @@ class History(Bench):
             facts["name"] = "Third"
         self.assertEqual(self.station.facts["name"], "Third")
 
+    def test_open_file_and_cache_entry_agree_after_a_concurrent_replacement(self):
+        path = self.station.path
+        before = files.metadata(path.stat())
+        name = self.station.home / "replacement.json"
+        name.write_bytes(path.read_bytes().replace(b'"Bench"', b'"Other"'))
+        name.replace(path)
+        revision, data = files.changed_bytes(path, stamp=before)
+        with path.open("rb") as current:
+            self.assertEqual(data, current.read())
+            self.assertEqual(revision.stamp, files.metadata(os.fstat(current.fileno())))
+        self.assertEqual(files.load(data)["name"], "Other")
+
     def test_a_damaged_station_does_not_hide_a_revised_backup_or_a_repair(self):
         path = self.station.path
         backup = path.with_suffix(".json.before")

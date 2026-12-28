@@ -121,7 +121,17 @@ def changed_bytes(path, previous=None, *, stamp=None):
     if previous and previous.settled and previous.stamp == stamp:
         return previous, None
     with open(path, "rb", buffering=0) as file:
-        revision, data = snapshot(file, stamp)
+        # The path may have been atomically replaced since the initial check.
+        # Cache the identity of the bytes we actually got. If the open file is
+        # already gone again, a transient view cannot qualify the new setup.
+        opened = metadata(os.fstat(file.fileno()))
+        revision, data = snapshot(file, opened)
+    if not opened[1] or opened[:2] != stamp[:2]:
+        # Some volumes lack file IDs. Check the actual bytes at the current
+        # path when the two identities cannot establish that they agree.
+        with open(path, "rb", buffering=0) as current:
+            if data != current.read(len(data) + 1):
+                raise OSError("The file changed while Station was reading it.")
     return revision, None if previous and previous.digest == revision.digest else data
 
 
