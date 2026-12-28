@@ -99,6 +99,8 @@ def isolate(home):
             del os.environ[key]
     if sys.platform == "darwin":
         cache = Path.home() / "Library" / "Caches"
+        # AppKit can resolve the account home independently of HOME.
+        os.environ["CFFIXED_USER_HOME"] = str(home)
     elif sys.platform == "win32":
         cache = Path(os.environ["LOCALAPPDATA"])
     else:

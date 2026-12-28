@@ -51,6 +51,13 @@ def exercise(args, src, home, report, save):
                 shutil.rmtree(profile/".fullshift-monitor")
             for returning in ([False, True] if hooked else [True]):
                 event = {}
+                if sys.platform == "darwin":
+                    # Each injected exit must be local to one test. Share the synthetic
+                    # station and settings but never restore windows from an earlier run.
+                    native = folder / f"native-{len(row['launches'])}"
+                    native.mkdir()
+                    env["CFFIXED_USER_HOME"] = str(native)
+                    event["isolated_native_home"] = True
                 row["launches"].append(event)
                 if hooked:
                     path = profile / "timings.json"
