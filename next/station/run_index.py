@@ -13,11 +13,25 @@ from collections import Counter, defaultdict
 from .files import load, metadata, snapshot
 
 
-def stamp(path):
+def stamp(path, file=None):
+    if file is not None:
+        return metadata(os.fstat(file.fileno()))
     try:
         return metadata(os.stat(path))
     except (FileNotFoundError, NotADirectoryError):
         return None
+
+
+def read_record(path):
+    """Read the file and its signature through the same handle, including on a cold rebuild."""
+    try:
+        file = open(path, "rb", buffering=0)
+    except (FileNotFoundError, NotADirectoryError):
+        if stamp(path) is not None:
+            raise
+        return None, None
+    with file:
+        return snapshot(file, stamp(path, file))
 
 
 class Index:
@@ -116,22 +130,22 @@ class Index:
 
     def _read(self, name, valid, answer, rebuild, verify):
         path = self.names.get(name)
-        mark = stamp(path) if path else None
         known = self.entries.get(name)
-        if not known and mark is None:
-            return
-        if known and known[0].stamp == mark and known[1] is not None and name not in self.written and not rebuild:
+        if path and known and known[1] is not None and name not in self.written and not rebuild:
             # Do not turn an unchanged page poll into a full scan. Recheck ambiguous
             # files on the rolling sweep, before a reservation and on every setup use.
             if (not verify and known[1][2]["kind"] == "work") or known[0].settled:
-                return
+                if known[0].stamp == stamp(path):
+                    return
+        signature, data = read_record(path) if path else (None, None)
+        if not known and signature is None:
+            return
         row = None
-        if mark is not None:
+        if signature is not None:
             # Preserve the distinction between JSON numbers and booleans, and
             # between ints and floats (only an int can be an expiry). Checking
             # the bytes also avoids revalidating every file on coarse volumes.
-            signature, data = snapshot(path, mark)
-            if known and known[0].stamp == mark and known[0].digest == signature.digest:
+            if known and known[0].stamp == signature.stamp and known[0].digest == signature.digest:
                 self.entries[name] = signature, known[1]
                 return
             try:
@@ -152,7 +166,7 @@ class Index:
                 self.damaged.discard(name)
             else:
                 self._change(known[1], -1)
-        if mark is not None:
+        if signature is not None:
             self.entries[name] = signature, row
             if row is None:
                 self.damaged.add(name)

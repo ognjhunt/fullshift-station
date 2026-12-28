@@ -1530,10 +1530,10 @@ class Closed(Browser):
         self.reads("Waiting for the next job", "h2")
         top, stamp = self.station.home / "runs", run_index.stamp
 
-        def unavailable(path):
+        def unavailable(path, *opened):
             if path == top:
                 raise PermissionError("cannot read the run folder")
-            return stamp(path)
+            return stamp(path, *opened)
 
         with mock.patch.object(run_index, "stamp", unavailable):
             self.reads("Bench did not open.")

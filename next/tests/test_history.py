@@ -103,10 +103,10 @@ class History(Bench):
         stamp = run_index.stamp
         directory = stamp(self.top)
         known = stamp(str(self.path(first)))
-        def coarse(path):
+        def coarse(path, *opened):
             if path == self.top:
                 return directory
-            return known if str(path) == str(self.path(first)) else stamp(path)
+            return known if str(path) == str(self.path(first)) else stamp(path, *opened)
         with patch.object(run_index, "stamp", side_effect=coarse):
             other = self.add(1)
             runs.news(self.station, other)
@@ -157,8 +157,8 @@ class History(Bench):
         path = self.path(latest)
         regular = run_index.stamp
         info = regular(path)
-        def coarse(item):
-            return (*info[:3], 0, info[-1]) if os.fspath(item) == str(path) else regular(item)
+        def coarse(item, *opened):
+            return (*info[:3], 0, info[-1]) if os.fspath(item) == str(path) else regular(item, *opened)
 
         with patch.object(run_index, "stamp", side_effect=coarse):
             before = api.running.mark()
@@ -185,8 +185,8 @@ class History(Bench):
         real, original = run_index.stamp, run_index.stamp(path)
         tick = 1_800_000_000_002_123_456
 
-        def frozen(item):
-            return (*original[:2], tick, tick, original[-1]) if os.fspath(item) == str(path) else real(item)
+        def frozen(item, *opened):
+            return (*original[:2], tick, tick, original[-1]) if os.fspath(item) == str(path) else real(item, *opened)
 
         with patch.object(run_index, "stamp", side_effect=frozen):
             with patch.object(time, "time_ns", return_value=tick + 100_000):
@@ -195,6 +195,25 @@ class History(Bench):
             # Waiting before the next check cannot make the original snapshot safe.
             with patch.object(time, "time_ns", return_value=tick + 10_000_000_000):
                 self.assertEqual(fullshift._number(self.station, {"id": "here"}), 10)
+
+    def test_an_open_record_supplies_its_own_file_details(self):
+        self.add(32)
+        original = os.stat
+        requests = []
+        def trace(path, *args, **kwargs):
+            if str(path).endswith("run.json"):
+                requests.append(path)
+            return original(path, *args, **kwargs)
+        with patch.object(os, "stat", trace):
+            self.assertEqual(self.look("today")["waiting"], 32)
+        self.assertEqual(requests, [])
+
+    def test_file_details_must_be_read_before_reserving_a_number(self):
+        self.add(1, sent={"to": "here", "number": 44, "setup": 1})
+        with patch.object(os, "fstat", side_effect=PermissionError("Cannot inspect this record")):
+            with self.assertRaises(runs.HistoryUnavailable):
+                fullshift._number(self.station, {"id": "here"})
+        self.assertEqual(fullshift._number(self.station, {"id": "here"}), 45)
 
     def test_first_open_preserves_utf8_and_excludes_unreadable_values(self):
         newest = self.add(8, because="réglé")
@@ -238,8 +257,8 @@ class History(Bench):
         regular = run_index.stamp
         info = regular(path)
 
-        def coarse(item):
-            return (*info[:3], 0, info[-1]) if os.fspath(item) == str(path) else regular(item)
+        def coarse(item, *opened):
+            return (*info[:3], 0, info[-1]) if os.fspath(item) == str(path) else regular(item, *opened)
 
         with patch.object(run_index, "stamp", side_effect=coarse):
             self.assertEqual(api.running.state()["fullshift"]["unsent"], 1)
@@ -345,7 +364,7 @@ class History(Bench):
         self.add(2)
         self.assertEqual(self.look("today")["waiting"], 2)
         stamp, original = run_index.stamp, run_index.stamp(self.top)
-        with patch.object(run_index, "stamp", side_effect=lambda p: original if p == self.top else stamp(p)):
+        with patch.object(run_index, "stamp", side_effect=lambda p, *opened: original if p == self.top else stamp(p, *opened)):
             self.add(1)
             for _ in range(10):
                 runs.reconcile(self.station)
@@ -355,8 +374,8 @@ class History(Bench):
         old = self.add(1)
         self.assertEqual(self.look("today")["waiting"], 1)
         stamp, before = run_index.stamp, run_index.stamp(self.path(old))
-        def weak(path):
-            return before if str(path) == str(self.path(old)) else stamp(path)
+        def weak(path, *opened):
+            return before if str(path) == str(self.path(old)) else stamp(path, *opened)
         with patch.object(run_index, "stamp", side_effect=weak):
             self.path(old).write_text("{")
             runs.news(self.station)
@@ -367,15 +386,15 @@ class History(Bench):
         there = {"id": "here"}
         before = api.running.state()
         self.assertEqual(fullshift._number(self.station, there), 20)
-        for operation, target in (("scandir", self.top), ("stat", self.path(name))):
-            original = getattr(os, operation)
+        for module, operation, target in ((os, "scandir", self.top), (run_index, "stamp", self.path(name))):
+            original = getattr(module, operation)
 
             def unavailable(path, *args, **kwargs):
                 if str(path) == str(target):
                     raise PermissionError("temporarily inaccessible")
                 return original(path, *args, **kwargs)
 
-            with self.subTest(operation=operation), patch.object(os, operation, unavailable):
+            with self.subTest(operation=operation), patch.object(module, operation, unavailable):
                 with self.assertRaises(files.Trouble):
                     fullshift._number(self.station, there)
                 unavailable_page = api.running.state()

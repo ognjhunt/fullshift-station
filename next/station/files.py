@@ -120,19 +120,19 @@ def changed_bytes(path, previous=None, *, stamp=None):
         stamp = metadata(os.stat(path))
     if previous and previous.settled and previous.stamp == stamp:
         return previous, None
-    revision, data = snapshot(path, stamp)
+    with open(path, "rb", buffering=0) as file:
+        revision, data = snapshot(file, stamp)
     return revision, None if previous and previous.digest == revision.digest else data
 
 
-def snapshot(path, stamp):
+def snapshot(file, stamp):
     """Remember whether the clock had already moved on *before* reading these bytes."""
     _, file_id, _, changed_ns, _ = stamp
     # Even a nanosecond field can repeat within one kernel tick. Windows may
     # report creation time, and some volumes have very coarse clocks.
     settled = bool(os.name == "posix" and file_id and changed_ns % 1_000_000
                    and changed_ns < time.time_ns() - 1_000_000_000)
-    with open(path, "rb", buffering=0) as file:
-        data = file.read()
+    data = file.read()
     return Revision(stamp, hashlib.sha256(data).digest(), settled), data
 
 

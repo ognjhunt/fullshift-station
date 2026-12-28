@@ -55,8 +55,8 @@ def state(args, home, report, save):
     if args.coarse:
         from station import run_index
         physical = run_index.stamp
-        def identical_times(path):
-            value = physical(path)
+        def identical_times(path, *opened):
+            value = physical(path, *opened)
             if value and os.path.basename(path) == "run.json":
                 return (*value[:2], 0, 0, value[-1])
             return value
