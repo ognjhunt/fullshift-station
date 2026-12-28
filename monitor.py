@@ -1,5 +1,7 @@
 """Read-only shift monitor. Join finished runs, local checks and independent site receipts by ID."""
 import csv
+import hashlib
+import io
 import json
 import os
 import re
@@ -55,8 +57,10 @@ def shift_day(at, hours):
     return day - timedelta(days=1) if local.time() < time_of_day.fromisoformat(hours[:5]) else day
 
 
-def rows(path, fields, optional=""):
-    with path.open(encoding="utf-8-sig", newline="") as stream:
+def rows(path, fields, optional="", *, raw=None):
+    source = (path.open(encoding="utf-8-sig", newline="") if raw is None else
+              io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8-sig", newline=""))
+    with source as stream:
         reader = csv.reader(stream, strict=True)
         names = next(reader, [])
         if not set(fields.split()) <= set(names) <= set((fields + " " + optional).split()) or len(names) != len(set(names)):
@@ -92,26 +96,70 @@ class SiteList(dict):
         self.orders, self.open, self.days, self.odd, self.whole = {}, set(), set(), [], True
 
 
+    def snapshot(self):
+        other = SiteList()
+        other.update(self)
+        other.orders, other.open, other.days = self.orders.copy(), self.open.copy(), self.days.copy()
+        other.whole, other.odd = self.whole, self.odd.copy()
+        return other
+
+
+def _csv_input(path, recent, parse):
+    """Check the exact bytes each time. Keep one parsed, bounded projection
+    per input in this open view, never raw CSV or a reconciled decision."""
+    if recent is None:
+        return parse(path, None)
+    prior = recent.pop(path.name, None)
+    limit = 2 * 1024 * 1024
+    with path.open("rb") as source:
+        raw = source.read(limit + 1)
+    if len(raw) > limit:
+        return parse(path, None)
+    identity = (path, hashlib.sha256(raw).digest(), os.environ.get("TZ"), time.tzname,
+                time.timezone, datetime.now().astimezone().tzinfo)
+    if prior and prior[0] == identity:
+        result = prior[1]
+    else:
+        result = parse(path, raw)
+    if len(result) <= 10000 and not (isinstance(result, SiteList) and (result.odd or len(result.orders) > 10000)):
+        recent[path.name] = identity, result
+        return result.snapshot() if isinstance(result, SiteList) else result.copy()
+    return result
+
+
+def _attempts(path, raw):
+    runs = {}
+    for row in rows(path, "attempt order ended", "started setup", raw=raw):
+        unique(runs, row["attempt"], (identifier(row["order"]), fleet.timestamp(row["ended"])))
+    return runs
+
+
 def site_list(root):
     return read_site_list(common.order_file(root))
 
 
-def read_site_list(path):
-    out, given, accepted, conflicts = SiteList(), {}, {}, set()
+def read_site_list(path, recent=None):
     if path is None:
+        if recent is not None:
+            recent.pop("orders.csv", None)
+        return SiteList()
+    try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            raise ValueError("The site's list must be a CSV file.")
+        return _csv_input(path, recent, _orders)
+    except (OSError, ValueError, csv.Error) as problem:
+        out = SiteList()
+        out.whole, out.days, out.odd = False, {None}, [common.words(problem)]
         return out
+
+
+def _orders(path, raw):
+    out, given, accepted, conflicts = SiteList(), {}, {}, set()
 
     def odd(day, line, what):
         out.days.add(day)                                    # None: it may belong to any shift
         out.odd.append(f"line {line} {what}")
-    try:
-        if not stat.S_ISREG(path.stat().st_mode):
-            raise ValueError("The site's list must be a CSV file.")
-        lines = list(rows(path, "day order status attempt"))
-    except (OSError, ValueError, csv.Error) as problem:
-        out.whole, out.days, out.odd = False, {None}, [common.words(problem)]
-        return out
-    for line, row in enumerate(lines, 2):
+    for line, row in enumerate(rows(path, "day order status attempt", raw=raw), 2):
         order, status, key = row["order"].strip(), row["status"].strip().lower(), row["attempt"].strip()
         try:
             day = date.fromisoformat(row["day"].strip())
@@ -293,12 +341,13 @@ def inputs(root, job, *, exports=None, briefs=None, recent=None):
     prior = recent.pop("last", None) if recent is not None else None
     versions = None
     orders = common.order_file(root)
-    runs, checks, said, left = {}, {}, read_site_list(orders), []
+    runs, checks, said, left = {}, {}, read_site_list(orders, recent), []
     sources, usage = [], {}
     if (root / "attempts.csv").is_file():
         sources.append("attempts.csv")
-        for row in rows(root / "attempts.csv", "attempt order ended", "started setup"):
-            unique(runs, row["attempt"], (identifier(row["order"]), fleet.timestamp(row["ended"])))
+        runs = _csv_input(root / "attempts.csv", recent, _attempts)
+    elif recent is not None:
+        recent.pop("attempts.csv", None)
     if (root / "runs").is_dir():
         sources.append("runs")
         for name, run in exported_runs(root / "runs", exports):

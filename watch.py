@@ -60,10 +60,10 @@ KEPT = timedelta(days=2)     # from its beginning on, a shift can be counted aga
 
 def real(root, pairing=lambda: None):
     """Everything the watch reaches outside its own folder. `pairing` gives the website connection that the desktop app keeps, if any."""
-    later = Later()
+    later, exports = Later(), {}
     return SimpleNamespace(
         beside=True, cameras=lambda: cameras.load(root), look=cameras.look, poll=sources.poll, signals=sources.signals, attempts=sources.attempts,
-        records=lambda since_: records(root, since_), receipts=lambda: receipts(root), review=lambda: review(root), online=lambda: online(root), free=lambda: shutil.disk_usage(root),
+        records=lambda since_: records(root, since_), receipts=lambda: receipts(root, exports), review=lambda: review(root), online=lambda: online(root), free=lambda: shutil.disk_usage(root),
         later=later.start, done=later.done, ask=oncall.look_into, health=oncall.health, tell=people.tell, answers=people.answers, alive=people.alive,
         ready=ready, stills=judging.stills, judge=oncall.judge, save=save, page=page, share=lambda root, now, found: share.send_watch(root, now, pairing(), found))
 
@@ -139,13 +139,15 @@ def records(root, since_):
     return out
 
 
-def receipts(root):
+def receipts(root, recent=None):
     """What the site itself says about each attempt (monitor.site_list). Empty when there is no such file."""
     path = common.order_file(root)
     if path is None:
+        if recent is not None:
+            recent.pop("orders.csv", None)
         return {}
     import monitor
-    return monitor.read_site_list(path)
+    return monitor.read_site_list(path, recent)
 
 
 def review(root):

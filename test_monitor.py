@@ -370,6 +370,56 @@ class Monitoring(unittest.TestCase):
         self.assertNotIn("private", json.dumps(data))
         self.assertIn("private",str(review))
 
+    def test_desktop_csv_rechecks_cache_only_the_parsed_inputs(self):
+        self.source("u1,order-a,2026-01-02T02:00:00+00:00\n", "2026-01-01,order-a,accepted,u1\n")
+        recent = {}
+
+        def scan():
+            return monitor.inputs(self.home, SETTINGS["job"], recent=recent)[:2]
+
+        runs, said = scan()
+        runs.clear()
+        said["u1"] = "rejected"
+        said.orders.clear()
+        with patch.object(monitor, "rows", wraps=monitor.rows) as decoded:
+            runs, said = scan()
+            self.assertEqual(decoded.call_count, 0)
+            self.assertEqual(runs["u1"][0], "order-a")
+            self.assertEqual(said["u1"], "accepted")
+            self.assertIn("order-a", said.orders)
+            path = self.home / "attempts.csv"
+            info = path.stat()
+            path.write_bytes(path.read_bytes().replace(b"02:00:00", b"03:00:00"))
+            os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+            self.assertEqual(scan()[0]["u1"][1].hour, 3)
+            self.assertEqual(decoded.call_count, 1)
+            with patch.dict(os.environ, TZ="Etc/UTC" if os.environ.get("TZ") != "Etc/UTC" else "UTC"):
+                scan()
+                self.assertGreaterEqual(decoded.call_count, 2)
+        path.write_text("attempt,order,ended\nu1,order-a,broken\n")
+        with self.assertRaises(ValueError):
+            scan()
+
+    def test_watch_rechecks_recover_and_apply_same_length_changes(self):
+        self.source(orders="2026-01-01,order-a,accepted,u1\n")
+        reader = watch.real(self.home).receipts
+        path = self.home / "orders.csv"
+        saved = path.read_bytes()
+        original = path.stat()
+        self.assertEqual(reader()["u1"], "accepted")
+        with patch.object(monitor, "rows", wraps=monitor.rows) as decoded:
+            self.assertEqual(reader()["u1"], "accepted")
+            self.assertEqual(decoded.call_count, 0)
+            path.write_bytes(saved.replace(b"accepted", b"rejected"))
+            os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
+            self.assertEqual(reader()["u1"], "rejected")
+            path.write_bytes(saved[:-4])
+            self.assertFalse(reader().whole)
+            path.write_bytes(saved)
+            self.assertEqual(reader()["u1"], "accepted")
+            path.unlink()
+            self.assertEqual(reader(), {})
+
     def test_unreadable_site_export_holds_the_monitor_and_the_watch(self):
         self.record("u1", "2026-01-02T00:30:00")
         recent = {}
