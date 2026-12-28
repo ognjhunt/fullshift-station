@@ -256,6 +256,9 @@ def word(key, *what):
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # Headers and body are separate writes. A small reply on a reused
+    # loopback connection must not wait for the header acknowledgment.
+    disable_nagle_algorithm = True
     server_version = "Station"
     sys_version = ""
     timeout = 60

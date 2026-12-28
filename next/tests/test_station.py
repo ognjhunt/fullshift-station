@@ -12,6 +12,45 @@ from tests.bench import Bench, Fullshift
 
 
 class Setup(Bench):
+    def test_persistent_local_replies_do_not_wait_for_a_second_small_write(self):
+        from http.client import HTTPConnection
+        import socket
+
+        options = []
+
+        class Handler(server.Handler):
+            def setup(self):
+                super().setup()
+                options.append(self.connection.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY))
+
+        web = server.Server(("127.0.0.1", 0), Handler)
+        self.addCleanup(web.server_close)
+        web.app = api.running
+        worker = threading.Thread(target=web.serve_forever, kwargs={"poll_interval": .02}, daemon=True)
+        worker.start()
+        self.addCleanup(worker.join, 5)
+        self.addCleanup(web.shutdown)
+        port = web.server_address[1]
+        line = HTTPConnection("127.0.0.1", port, timeout=5)
+        self.addCleanup(line.close)
+        headers = {"X-Station": server.word(web.app.key, "page", web.app.run, port)}
+
+        def read(method, path):
+            line.request(method, path, headers=headers)
+            response = line.getresponse()
+            self.assertEqual(response.status, 200)
+            value = response.read()
+            self.assertEqual(len(value), 0 if method == "HEAD" else int(response.getheader("Content-Length")))
+            return value
+
+        self.assertIn("it", json.loads(read("GET", "/alive")))
+        self.assertIn("n", json.loads(read("GET", "/api/state")))
+        read("HEAD", "/eyes.js")
+        self.assertEqual(read("GET", "/eyes.js"), (server.place.ROOT / "web" / "eyes.js").read_bytes())
+        self.assertIn("it", json.loads(read("GET", "/alive")))
+        self.assertEqual(len(options), 1)
+        self.assertTrue(options[0])
+
     def test_one_step_after_the_other(self):
         away = Fullshift(self)
         self.assertEqual(self.look("step"), "cameras")
