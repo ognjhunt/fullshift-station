@@ -184,7 +184,7 @@ For a job with a program check, the bundled Station verifies its camera library 
 
 1. Install the approved equipment, controller package, guards and Station. Follow the manufacturer's procedures for the actual installation. Station cannot verify physical safeguards.
 2. Station checks the live controller, parts, settings, motion limits and camera alignment against the proven setup. A mismatch holds control and goes to Fullshift on the office connection. The installer cannot accept mismatched readings. Resolve any wiring, camera permission or device selection issue at the computer.
-3. Check the guard and show the team how to stop the robot. Tick the single box at the robot and choose **Start unpaid test**. The first normal cycle is part of this test. Fullshift checks that the first view shows unfinished work and verifies the results and rate. An unclear view cannot earn a pass. The paid term begins only after the test passes.
+3. Check the guard and show the team how to stop the robot. Tick the single box at the robot and choose **Start unpaid test**. The first normal cycle is part of this test. Fullshift checks that the first view shows unfinished work and verifies the results and rate. If the first view is unclear or the work is already finished, Station shows the failed result on the next office check. Adjust the starting view and retry. Later unclear results stay uncounted. The paid term begins only after the test passes.
 
 The instructions above apply to the managed V2 setup. A monitoring-only bench can still use its local program review and example photos. It cannot qualify a production job.
 

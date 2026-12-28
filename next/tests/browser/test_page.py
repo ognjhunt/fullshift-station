@@ -281,6 +281,26 @@ class Shift(Browser):
         page.wait_for_timeout(2500)
         return page
 
+    def test_setup_warns_on_first_photo(self):
+        """Show the office decision while the Shift page is already open, with no extra click."""
+        from station import checkin
+        original = api.PIECES["fullshift"]
+        there = {"id": "practice"}
+
+        def office(station):
+            test = checkin.setup_test(station, there) or {"state": "testing", "text": "Unpaid setup test in progress"}
+            return dict(original(station), scheduled=True, monitoring=test["state"] == "testing", setupTest=test)
+
+        with mock.patch.dict(api.PIECES, {"fullshift": office}):
+            page = self.open()
+            page.get_by_text("Unpaid setup test in progress").wait_for(timeout=15000)
+            checkin.remember_test(self.station, there, {"state": "failed", "text": "First photo unclear. Check the camera view and lighting, then retry the unpaid test."})
+            page.get_by_role("alert").filter(has_text="First photo unclear").wait_for(timeout=5000)
+            self.shot("first-photo")
+            checkin.remember_test(self.station, there, {"state": "testing", "text": "New test in progress"})
+            page.get_by_text("New test in progress").wait_for(timeout=5000)
+            self.assertEqual(page.get_by_text("First photo unclear", exact=False).count(), 0)
+
     def test_single_local_start_and_end(self):
         """Exercise the real tab and camera loop with a simulated office and controller."""
         state = {"start": 0, "active": False}
