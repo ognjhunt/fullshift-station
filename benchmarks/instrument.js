@@ -111,7 +111,9 @@
     return result;
   };
   window.observeStation = async (profile = false) => {
-    const { eyes } = await import("/eyes.js"), { onShift, shift } = await import("/shift.js");
+    // An init script may have a different module base in WebKit. Resolve against the live page.
+    const { eyes } = await import(location.origin + "/eyes.js");
+    const { onShift, shift } = await import(location.origin + "/shift.js");
     if (window.stationFixture?.identical) {
       allChecked = t => {
         const keys = eyes.keys();

@@ -23,6 +23,14 @@ def load_tests(loader, tests, pattern):
 
 
 class FirstDay(Browser):
+    def test_the_measurement_script_reads_the_live_page_after_reload(self):
+        page = self.open(new=True)
+        probe = ROOT.parent / "benchmarks" / "instrument.js"
+        page.add_init_script(script=probe.read_text(encoding="utf-8"))
+        page.reload()
+        self.reads("Set up your work cell")
+        self.assertEqual(page.evaluate("async () => { await observeStation(); return cameraRates() }"), [])
+
     def cameras(self):
         self.tap("Choose the cameras")
         self.reads("Which camera is which?")
