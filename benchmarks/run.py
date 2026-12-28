@@ -148,7 +148,7 @@ def revision(ref, home):
 
 def parse():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("workload", choices=("quick", "state", "open", "background", "overlap", "sequence", "maintenance", "standalone", "record", "imports", "interfaces", "uploads", "drain", "retry", "edges", "setup", "gallery", "browser", "shift", "idle", "look",
+    parser.add_argument("workload", choices=("quick", "state", "open", "background", "overlap", "sequence", "maintenance", "standalone", "incidents", "tk-incidents", "record", "imports", "interfaces", "uploads", "drain", "retry", "edges", "setup", "gallery", "browser", "shift", "idle", "look",
                                              "control", "watch", "launch", "outage", "vision", "drift", "worker", "tk", "tk-open", "tk-idle", "tk-shift", "tk-run"))
     parser.add_argument("--revision", help="Trusted local commit to test with this version of the harness")
     parser.add_argument("--output", type=Path, required=True, help="New JSON file outside the application")
@@ -178,6 +178,8 @@ def parse():
     if not (1 <= args.samples <= 10000 and 1 <= args.attempts <= 480 and args.period >= 1
             and 1 <= args.seconds <= 28800 and all(0 <= n <= 10000 for n in args.sizes)):
         parser.error("Out of range for the bounded fixtures")
+    if args.workload in ("incidents", "tk-incidents") and args.package:
+        parser.error("Incident reader measurements use a source revision")
     if args.close_each and args.workload != "drain":
         parser.error("--close-each applies to drain")
     if args.workload == "retry" and args.samples > 48:
@@ -266,6 +268,8 @@ def main():
                 sys.path[:0] = [str(src / "next"), str(src)]
                 if args.workload in ("quick", "state", "open", "background", "overlap", "sequence", "maintenance", "standalone", "uploads", "worker"):
                     from workloads import exercise
+                elif args.workload in ("incidents", "tk-incidents"):
+                    from incident_history import exercise
                 elif args.workload == "edges":
                     from edges import exercise
                 elif args.workload == "retry":

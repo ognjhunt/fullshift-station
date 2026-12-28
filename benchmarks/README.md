@@ -97,6 +97,10 @@ Standalone `tk-run` and `tk-shift` separate generator wall and CPU time from CLI
 
 For camera trials, vary `--views 1` through `--views 4` and `--height 720` or `--height 1080`. The synthetic source targets 30 fps. Record measured rates and device roles. A source setting is insufficient evidence of actual delivery. Use `--timing camera`, `signal`, `loss`, `reconnect` or `loss-reset` in short trials. In camera timing the fixture alternates work and reset motions. Preserve the expected reset verdict. Vary the period and count with `--period` and `--attempts`. Record the duration beside each tested rate and verify sustained capacity separately. Full shifts fix the count, period and standard views. Use stock builds for qualification.
 
+### Watch history
+
+Use `python -B benchmarks/run.py incidents --revision HEAD --sizes 0 480 2000 --samples 34 --profile --output ../incident-reader.json` to measure a cold list, checking holds, the Watch status command and opening a named incident. Use `tk-incidents` with a graphical session and Tk for the corresponding window refreshes. Each nonempty fixture leaves one incident open and marks older incidents as false alarms. It starts no watch or alert channel. Keep first reads separate from warm samples. For comparisons, use the same workload arguments with `benchmarks/report/pair.py` to collect three alternating pairs.
+
 ## Capacity
 
 Compare several periods with the same built release on one isolated host. For example, to screen the available camera counts, use
