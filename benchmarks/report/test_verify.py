@@ -56,6 +56,22 @@ class Targets(unittest.TestCase):
         report["measurements"]["shift"]["wall_seconds"] = 28800.2
         self.assertEqual(evaluate(report)["checks"]["clock_difference_s"]["status"], "within")
 
+    def test_failed_responsiveness_does_not_claim_an_evidence_mismatch(self):
+        report = record("outage", saved=480, received=480, record_failures=[])
+        report["failures"].append("UI long task over one second")
+        checks = evaluate(report)["checks"]
+        self.assertEqual(checks["finished_without_failures"]["status"], "miss")
+        self.assertEqual(checks["attempts_reconciled"]["status"], "within")
+        data = report["measurements"]["outage"]
+        data["record_failures"].append("Missing or changed saved photo")
+        self.assertEqual(evaluate(report)["checks"]["attempts_reconciled"]["status"], "miss")
+        data["record_failures"].clear()
+        data["received"] -= 1
+        self.assertEqual(evaluate(report)["checks"]["attempts_reconciled"]["status"], "miss")
+        data["received"] += 1
+        report.pop("ended")
+        self.assertEqual(evaluate(report)["checks"]["attempts_reconciled"]["status"], "miss")
+
     def test_an_extra_delay_cannot_cover_an_unreported_gap(self):
         report = record("shift", intervals_over_500ms=2, reported_delays={"count": 3},
                         delay_log=[dict(intervals=3, longest_ms=700)])

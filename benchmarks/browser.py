@@ -525,6 +525,14 @@ def monitor(args, home, page, bench, report, row, save, roots):
 
 def reconcile(args, home, station, page, report, row, samples):
     from station import runs
+    # A rendering stall still fails this trial. Record whether an attempt
+    # was lost or changed independently of latency and resource checks.
+    record_failures = []
+
+    def record_failure(reason):
+        record_failures.append(reason)
+        report["failures"].append(reason)
+
     calls = receiver_log(home)
     jobs = [r for r in calls if r.get("number")]
     saved = [json.loads(p.read_bytes()) for p in (station / "runs").glob("*/run.json")]
@@ -534,7 +542,7 @@ def reconcile(args, home, station, page, report, row, samples):
     row["unfinished"] = [dict(run=one["run"], state=one.get("state"), started=one.get("started"))
                          for one in records if one.get("state") != "finished"]
     if row["unfinished"]:
-        report["failures"].append(f"{len(row['unfinished'])} extra incomplete recordings")
+        record_failure(f"{len(row['unfinished'])} extra incomplete recordings")
     expected = {name for name, _ in roles(args.views)}
     row.update(saved=len(work), received=len(jobs), calls=calls,
                storage_bytes=sum(p.stat().st_size for p in station.rglob("*") if p.is_file()),
@@ -571,10 +579,12 @@ def reconcile(args, home, station, page, report, row, samples):
             checked.append({"file": shot["file"], "at": shot["at"], "digest": digest,
                             "withheld": shot in run.get("withheld", [])})
             if digest is None or digest != shot["sha256"]:
-                issues.append("Missing or changed saved photo")
+                record_failure("Missing or changed saved photo")
         row["evidence"].append(dict(run=run["run"], state=run.get("state"), kept=run.get("kept"), shots=checked))
+    if [event["n"] for event in row["events"]] != list(range(1, args.attempts+1)):
+        record_failure("Missing or out-of-order fixture events")
     if len(work) != args.attempts or len(jobs) != args.attempts:
-        issues.append(f"Expected {args.attempts} attempts, saved {len(work)}, received {len(jobs)}")
+        record_failure(f"Expected {args.attempts} attempts, saved {len(work)}, received {len(jobs)}")
     if args.workload == "outage":
         when = row["reconnected"]
         backlog = [r for r in jobs if runs.moment(r["ended"]) < when]
@@ -632,9 +642,9 @@ def reconcile(args, home, station, page, report, row, samples):
             event["end_to_saved_ms"] = samples["save_at_ms"][n-1]-event.get("signal_end", event["visible_end"])
         event["end_to_receiver_ms"] = got["at"]*1000-event.get("signal_end", event["visible_end"])
         if trouble:
-            issues.append(f"Attempt {n} failed checks for {', '.join(sorted(set(trouble)))}")
+            record_failure(f"Attempt {n} failed checks for {', '.join(sorted(set(trouble)))}")
     if len(samples["save_at_ms"]) != args.attempts:
-        issues.append("Wrong number of saved responses")
+        record_failure("Wrong number of saved responses")
     if (station.parent.parent / "app" / "station.log").exists():
         issues.append("Server wrote a diagnostic log")
     row["operator"] = page.evaluate("""async () => {
@@ -648,6 +658,7 @@ def reconcile(args, home, station, page, report, row, samples):
         if runs.when(one["started"]).date() == local_day:
             expected_today[runs.answer(one)] += 1
     if row["operator"]["today"] != expected_today:
-        issues.append("The screen did not match today's saved outcomes")
+        record_failure("The screen did not match today's saved outcomes")
     if row["operator"]["unsent"] or row["operator"]["displayed"] != str(row["operator"]["today"]["finished"]):
-        issues.append("Operator totals not settled")
+        record_failure("Operator totals not settled")
+    row["record_failures"] = record_failures

@@ -119,7 +119,10 @@ def evaluate(result):
             s.get("width") == settings["height"]*16//9 and s.get("height") == settings["height"]
             and s.get("frameRate") == 30 for s in streams.values()))
         check("configured_views", int(actual), 1, lower=True)
-        check("attempts_reconciled", int(m.get("saved") == m.get("received") == n and not result["failures"]
+        # Older reports did not distinguish evidence from timing failures.
+        measured["record_failures"] = m.get("record_failures")
+        check("attempts_reconciled", int(m.get("saved") == m.get("received") == n
+                                         and m.get("record_failures", result["failures"]) == []
                                          and bool(result.get("ended"))), 1, lower=True)
         if "intervals_over_500ms" in m:
             observed = m["intervals_over_500ms"]
