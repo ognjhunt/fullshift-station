@@ -3,7 +3,6 @@
 Three kinds: the practice run a person said is finished, one with a mistake, and work.
 """
 import hashlib
-import json
 import os
 import shutil
 import time
@@ -12,7 +11,7 @@ from datetime import datetime, timezone
 
 from . import api, retention, timing
 from .api import every, offer, part_of_state
-from .files import Trouble, fresh, inside, is_picture, load, lock, now, read_json, when, write_bytes, write_json
+from .files import Trouble, check_page, fresh, inside, is_picture, load, lock, now, read_json, when, write_bytes, write_json
 
 KINDS, MOMENTS = ("practice", "mistake", "work"), ("before", "during", "after")
 MOST = 2_900_000                                   # bytes in one photo, which is what Fullshift takes; a camera's picture is about a tenth of that
@@ -67,13 +66,9 @@ def edit(station, run, change):
     return value
 
 
-_browser_json = json.JSONEncoder(allow_nan=False, ensure_ascii=False)
-
-
 def _dates(value, name):
     """Validate the record and reuse the parsed dates for sorting and daily totals."""
     try:
-        _browser_json.encode(value).encode("utf-8")  # what this refuses, a browser cannot read
         over, sent = value["state"] == "finished", value.get("sent")
         started = when(value["started"])
         ended = when(value["ended"]) if value.get("ended") else None
@@ -93,6 +88,10 @@ def _dates(value, name):
 
 def sound(value, name):
     """A damaged run must not take the others with it."""
+    try:
+        check_page(value)
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        return False
     return _dates(value, name) is not None
 
 

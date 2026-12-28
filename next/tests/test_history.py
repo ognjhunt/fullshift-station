@@ -134,7 +134,7 @@ class History(Bench):
         first = app.state()
         self.assertEqual(first["today"]["waiting"], 180)
         self.assertEqual(first["fullshift"]["unsent"], 180)
-        with patch.object(run_index, "load", wraps=run_index.load) as read, \
+        with patch.object(run_index, "load_for_page", wraps=run_index.load_for_page) as read, \
                 patch.object(run_index, "stamp", wraps=run_index.stamp) as stamp, \
                 patch.object(self.station.runs, "_folders", side_effect=AssertionError("rescanned")):
             for _ in range(4):
@@ -279,7 +279,7 @@ class History(Bench):
 
         with patch.object(run_index, "stamp", side_effect=coarse):
             before = api.running.mark()
-            with patch.object(run_index, "load", wraps=run_index.load) as read:
+            with patch.object(run_index, "load_for_page", wraps=run_index.load_for_page) as read:
                 self.assertEqual(api.running.mark(), before)
                 read.assert_not_called()  # idle polls do not parse on every request
             path.write_bytes(path.read_bytes().replace(b'"one"', b'"two"'))
@@ -289,7 +289,7 @@ class History(Bench):
             path.write_bytes(path.read_bytes().replace(b'"number": 3', b'"number": 9'))
             self.assertEqual(fullshift._number(self.station, {"id": "here"}), 10)
             unchanged = api.running.mark()
-            with patch.object(run_index, "load", wraps=run_index.load) as decode:
+            with patch.object(run_index, "load_for_page", wraps=run_index.load_for_page) as decode:
                 for _ in range(10):
                     runs.reconcile(self.station)
                 self.assertEqual(fullshift._number(self.station, {"id": "here"}), 10)
@@ -408,6 +408,44 @@ class History(Bench):
         self.assertEqual(api.running.state()["today"]["waiting"], 2)
         self.assertEqual(api.running.state()["recent"][0]["run"], newest)
         self.assertEqual(api.running.state()["recent"][0]["because"], "réglé")
+        self.check_reopen()
+
+    def test_normal_first_open_does_not_encode_every_record_a_second_time(self):
+        self.add(48, detail={"move": 0.25, "note": "test"})
+        encoded = []
+        encode = json.JSONEncoder.encode
+
+        def observe(encoder, value):
+            if isinstance(value, dict) and value.get("run") in self.names:
+                encoded.append(value["run"])
+            return encode(encoder, value)
+
+        with patch.object(json.JSONEncoder, "encode", observe):
+            self.assertEqual(api.running.state()["today"]["waiting"], 48)
+        self.assertFalse(encoded)
+
+    def test_first_open_only_checks_the_final_value_of_a_duplicate_key(self):
+        # A UTF-16 pair is fine. An unpaired surrogate or overflowing float
+        # cannot be sent to the browser, even inside a nested unused field.
+        examples = [
+            (br'"note": "\uD83D\uDE80"', True),
+            (br'"\uD800": 0', False),
+            (br'"note": {"detail": ["\udfff"]}', False),
+            (br'"note": "\\uD800"', True),
+            (br'"x": -1e900, "x": 0', True),
+            (br'"x": 0, "x": -1e900', False),
+            (br'"x": [1e-400, -0.0, 1e300]', True),
+            (b'"x": ' + b'['*130 + b'1.0' + b']'*130, True),
+        ]
+        expected = set()
+        for extra, valid in examples:
+            name = self.add(1)
+            path = self.path(name)
+            path.write_bytes(path.read_bytes()[:-1] + b', ' + extra + b'}')
+            self.assertEqual(runs.sound(files.read_json(path), name), valid)
+            if valid:
+                expected.add(name)
+        self.assertEqual({r["run"] for r in api.running.state()["recent"]}, expected)
         self.check_reopen()
 
     def test_parallel_readers_keep_json_validation_after_malformed_input(self):

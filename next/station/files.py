@@ -1,6 +1,7 @@
 """Small safe file helpers. A power cut or a second program must never leave half a file behind."""
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -102,6 +103,40 @@ def load(text):
         return _reader.decode(text)
     except RecursionError:
         raise ValueError("nested too deeply") from None
+
+
+def _finite(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise OverflowError
+    return value
+
+
+_browser_json = json.JSONEncoder(allow_nan=False, ensure_ascii=False)
+
+
+def check_page(value):
+    """A value assembled in memory must survive both JSON and UTF-8 encoding."""
+    _browser_json.encode(value).encode("utf-8")
+
+
+def load_for_page(data):
+    """Check a saved run without serializing the entire history on first open."""
+    text = data.removeprefix(b"\xef\xbb\xbf").decode("utf-8")
+    # Strict UTF-8 rules out lone surrogates except in JSON escapes. Fall
+    # back to encoding for these and for unusually deep records. Counting
+    # opening brackets overestimates nesting, including brackets in strings.
+    if "\\ud" not in text and "\\uD" not in text and text.count("[") + text.count("{") < 128:
+        try:
+            if not hasattr(_reader, "page"):
+                _reader.page = json.JSONDecoder(parse_int=_whole, parse_float=_finite, parse_constant=_never).decode
+            return _reader.page(text)
+        except (OverflowError, RecursionError):
+            # A later duplicate key can replace a float that overflowed.
+            pass
+    value = load(text)
+    check_page(value)
+    return value
 
 
 class Revision(NamedTuple):

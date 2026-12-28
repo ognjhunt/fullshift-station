@@ -10,7 +10,7 @@ import time
 from bisect import bisect_left, bisect_right, insort
 from collections import Counter, defaultdict
 
-from .files import load, metadata, snapshot
+from .files import load_for_page, metadata, snapshot
 
 
 def stamp(path, file=None):
@@ -149,8 +149,8 @@ class Index:
                 self.entries[name] = signature, known[1]
                 return
             try:
-                value = load(data.removeprefix(b"\xef\xbb\xbf").decode("utf-8"))
-            except ValueError:
+                value = load_for_page(data)
+            except (ValueError, RecursionError, OverflowError):
                 value = None
             dates = valid(value, name)
             if dates:
