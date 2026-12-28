@@ -844,6 +844,66 @@ class Shift(Browser):
         self.assertEqual(result[2], dict(shots=[100250, 100750], starts=[[]]))
         self.assertEqual(result[3], dict(shots=[100250], starts=[[]]))
 
+    def test_a_confirmed_tray_change_is_not_work_after_disconnect(self):
+        # The ready photo can finish while one camera still sees the old
+        # tray. Only a later idle confirmation covers that movement.
+        result = self.open(new=True, allowed=False).evaluate("""async () => {
+          const { watch } = await import("/watch.js"), { eyes } = await import("/eyes.js");
+          const Worker = window.Worker, date = Date.now, { roles, grey, stills } = eyes;
+          let clock, now, frame;
+          try {
+            window.Worker = class { constructor() { clock = this; } terminate() {} };
+            Object.defineProperty(performance, "now", { value: () => now, configurable: true });
+            Date.now = () => now + 100000;
+            eyes.roles = () => ["above", "side"];
+            eyes.grey = role => [frame[role], 0, 0, 0];
+            eyes.stills = async keys => keys.map(camera => ({
+              ok: true, camera, at: [Date.now(), Date.now() + 25]
+            }));
+            async function run(seen, stagger, next) {
+              now = 0;
+              let sample = { until: 112200, seen: 100200, spans: [], stream: "one" };
+              const starts = [];
+              const observer = watch({ roles: eyes.roles, timing: () => sample,
+                onstart: before => starts.push(before.map(p => p.at[0])) });
+              const tick = async (at, above, side = above) => {
+                now = at; frame = {above, side}; clock.onmessage();
+                await new Promise(resolve => setTimeout(resolve));
+              };
+              await tick(0, 0);
+              sample.ready = 100200;
+              await tick(250, 0);
+              await tick(500, 255, stagger ? 0 : 255);
+              await tick(750, 255);
+              sample = {...sample, seen, until: seen + 12000};
+              if (next === "batch") {
+                sample.spans = [{ id: "next", ready: 100200, start: 100440, end: 100840 }];
+                sample.ready = 100860;
+                now = 1000; observer.receive(); observer.stop();
+                return starts;
+              }
+              if (next === "different") sample.stream = "other";
+              if (next === "received") { now = 990; observer.receive(); sample = null; }
+              await tick(1000, 255);
+              sample = null;
+              await tick(1250, next === true ? 0 : 255);
+              await tick(1500, 255);
+              await tick(1750, 255);
+              observer.stop();
+              return starts;
+            }
+            return [await run(100950, false), await run(100950, true),
+                    await run(100350, true), await run(100950, true, true),
+                    await run(100950, true, "batch"), await run(100950, true, "different"),
+                    await run(100950, true, "received")];
+          } finally {
+            window.Worker = Worker; Date.now = date; delete performance.now;
+            Object.assign(eyes, { roles, grey, stills });
+          }
+        }""")
+        self.assertEqual(result, [[], [], [[100250, 100250]], [[101000, 101000]],
+                                  [[100250, 100250]], [[100250, 100250]], []])
+
     def test_a_silent_program_keeps_the_last_whole_tray_before_movement(self):
         # A ready picture can land between the two ticks that confirm
         # motion. Keep the possible job, never pass that off as its start.

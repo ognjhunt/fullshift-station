@@ -262,6 +262,7 @@ def state(station):
         ready = clock.get("ready")
         if type(ready) is int and "end" in spans[-1] and spans[-1]["end"] <= ready <= stamp:
             sample["ready"] = ready
+            sample["seen"] = stamp
         # A final photo may still be saving when the program disconnects.
         # Only completed, already observed pairs may finish an open recording.
         if any("end" in span for span in spans):

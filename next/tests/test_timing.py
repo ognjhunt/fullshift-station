@@ -374,6 +374,31 @@ class JobTiming(Bench):
         self.assertEqual(waits, [.1, .1])
         self.assertEqual(app.state(changed)["timing"]["spans"], self.look("timing")["spans"])
 
+    def test_the_page_hears_idle_confirmation_after_a_tray_change(self):
+        # A ready tray and its next heartbeat can land in the same
+        # three-second window. Both must reach a page following motion.
+        app = api.running
+        for offset in (0.4, 2.3):
+            moment = int(time.time() // 3) * 3 + offset
+            self.program.disconnect()
+            with patch("time.time", return_value=moment):
+                self.sample("running")
+                self.sample("completed")
+                reset = self.sample("ready")
+                before = app.mark()
+            changes = []
+            for step in range(1, 41):
+                with patch("time.time", return_value=moment + step / 10):
+                    current = self.sample("ready")
+                    self.assertEqual(current["ready"], reset["ready"])
+                    after = app.mark()
+                    if before != after:
+                        changes.append(step)
+                    before = after
+            self.assertEqual(len(changes), 2)
+            self.assertIn(changes[0], range(5, 11))
+            self.assertEqual(changes[1] - changes[0], 30)
+
     def test_mark_changes_on_both_edges_and_feed_loss(self):
         app = api.running
         before = app.mark()

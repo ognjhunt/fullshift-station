@@ -39,6 +39,7 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
   let pauses = [], during = [], duringAt = 0, noise = {}, over = false, looked = Date.now(), tick = performance.now(), calm = {}, stops = [];
   let sinceOpen = looked, signal = null, lastPictures = null, movedDuring = false, previous = [], generation = 0;
   let pending = null, missing = null, tray = 0, resetAt = 0, retryReady = false, early = null;
+  let trayMotion = null;
   const used = new Set();
   const clock = new Worker("/clock.js"), since = t => (performance.now() - t) / 1000;
 
@@ -81,7 +82,7 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
         if (mine === generation && list.length && phase !== "waiting") during.unshift(list[0]);
       });
     }
-    pending = null;
+    pending = null; trayMotion = null;
     onstart(pictures, buffered);
   }
 
@@ -134,6 +135,19 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
     return false;
   }
 
+  function confirmTray(sample, now) {
+    if (!trayMotion || phase !== "waiting" || !sample || sample.until <= now ||
+        sample.stream !== trayMotion.stream || sample.ready !== trayMotion.ready ||
+        !(sample.seen > trayMotion.at)) return;
+    // The program was still ready *after* that movement. A later loss
+    // must not compare the new tray with a picture of the old one.
+    // Only the earlier look is covered. Never absorb a new camera start.
+    calm = { ...last }; pending = null; hot = 0;
+    tray = Math.max(tray, trayMotion.at);
+    if (!before.length || before.some(p => p.at[0] < tray)) retryReady = true;
+    trayMotion = null;
+  }
+
   clock.onmessage = () => {
     if (over) return;
     const from = looked, lastTick = tick;
@@ -142,6 +156,7 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
     if (delay > 500) ondelay({ ms: Math.ceil(delay), from, slept, phase });
     if (slept) { sinceOpen = looked; const lost = phase !== "waiting"; last = {}; again(); if (lost) onlost(); }
     const sample = timing(), live = sample && sample.until > looked;
+    confirmTray(sample, looked);
     let blind = true; level = 0;
     for (const role of roles()) {
       const grey = eyes.grey(role, W, H); if (!grey) { delete last[role]; continue; }
@@ -165,7 +180,10 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
       // A fresh idle report rules out a job (e.g. the tray was replaced).
       // On silence keep the original views, even for a short job that has
       // already stopped moving before the heartbeat times out.
-      if (live && pending && pending.until !== sample.until) pending = null;
+      if (live && !trayMotion && pending && pending.until !== sample.until) pending = null;
+      if (live && moving && sample.seen !== undefined) {
+        trayMotion = { stream: sample.stream, ready: sample.ready, at: looked };
+      }
       if (live && moving && hot >= 2 && !pending) {
         // Use the actual preceding look. A ready photo can arrive between
         // these two looks, or still belong to the tray that just left.
@@ -210,7 +228,7 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
     // never create a second run. A new start at the exact last end is valid.
     if (phase === "still") sinceOpen = Math.max(sinceOpen, signal?.end ?? Date.now() - (performance.now() - quietSince));
     generation++; pending = null; missing = null; signal = null; lastPictures = null; previous = []; phase = "waiting"; hot = 0; quietSince = performance.now();
-    tray = resetAt = 0; retryReady = false; early = null;
+    tray = resetAt = 0; trayMotion = null; retryReady = false; early = null;
     // The last view is still a motion reference. It must never become another job's evidence.
     before = []; beforeAt = -1e9; calm = pictures.length ? { ...last } : {}; during = []; began = 0;
     if (pictures.length && !over) keepBefore("between");
@@ -223,7 +241,10 @@ export function watch({ roles, timing = () => null, needsPixels = () => false, s
      * The fixed 250 ms camera observer still owns movement, sleep and gap detection. */
     receive() {
       const now = Date.now(), t = performance.now();
-      if (!over && Math.max(now - looked, t - tick) <= ASLEEP) observe(t, now);
+      if (!over && Math.max(now - looked, t - tick) <= ASLEEP) {
+        confirmTray(timing(), now);
+        observe(t, now);
+      }
     },
     async after() {
       const edge = signal, photos = await (lastPictures || take());

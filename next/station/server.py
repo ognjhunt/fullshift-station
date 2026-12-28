@@ -108,7 +108,12 @@ class App:
         # heartbeat. Refresh the browser's independent expiry while it is live.
         timing = api.PIECES["timing"](station)
         if timing:
-            times.append(str((timing["stream"], timing["spans"], timing.get("ready"), timing["until"] // 3000)))
+            ready = timing.get("ready")
+            # A tray can change across several 250 ms looks. Deliver the
+            # first confirmation after three looks, then keep the ordinary
+            # three-second cadence relative to that tray, not wall time.
+            refresh = (timing["seen"] - ready - 750 if ready is not None else timing["until"])
+            times.append(str((timing["stream"], timing["spans"], ready, refresh // 3000)))
         times.append(str(station.memory.get("setup_test")))
         if (station.memory.get("kit") or {}).get("workcell"):
             times.append(str(api.PIECES["execution"](station)))
