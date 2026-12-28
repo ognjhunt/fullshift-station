@@ -150,7 +150,7 @@ def worker(parent, side, commit, args):
     home = parent/side
     home.mkdir()
     with run.revision(commit, home) as (src, _, _):
-        root = records(home, args.size, args.images, args.through, args.same_day)
+        root = records(home, args.size, args.images, args.through, args.same_day, per_day=args.per_day)
         cmd = [sys.executable, "-B", str(Path(__file__).resolve()), "worker", str(home), str(src), str(root), str(args.size), "2" if args.images else "0"]
         if "refresh" in args.tasks or "revise" in args.tasks:
             # Match a dashboard recheck. Existing files are settled before the
@@ -201,12 +201,15 @@ def main():
                         default=(datetime.now(timezone.utc)-timedelta(days=1)).replace(hour=21, minute=0, second=0, microsecond=0))
     parser.add_argument("--images", action="store_true")
     parser.add_argument("--same-day", action="store_true")
+    parser.add_argument("--per-day", type=int, default=480, help="Records per day for a multi-day history (1 to 480)")
     parser.add_argument("--tasks", nargs="+", choices=("page", "count", "monitor", "refresh", "revise", "record"), default=["page", "count", "monitor"])
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     if (args.output.exists() or not 0 <= args.size <= 10000 or args.through.tzinfo is None
             or not 3 <= args.samples <= 1000 or args.samples % 3 or len(set(args.tasks)) != len(args.tasks)):
         parser.error("Choose a new output, 0..10000 records, a timestamp with offset, unique tasks and a multiple of three samples")
+    if not 1 <= args.per_day <= 480 or args.same_day and args.per_day != 480:
+        parser.error("Use 1..480 records per day on a multi-day history")
     if "revise" in args.tasks and (not args.size or "record" in args.tasks):
         parser.error("Give corrections a populated history of fixed size")
     if "record" in args.tasks and (args.tasks[-1] != "record" or args.samples > 480):

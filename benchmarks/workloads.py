@@ -260,7 +260,7 @@ def background(args, app, row, size, latest):
     print("background", size, row["empty"]["summary"], flush=True)
 
 
-def records(home, n, images, through=None, same_day=False):
+def records(home, n, images, through=None, same_day=False, *, per_day=480):
     root = home / str(n)
     top = root / "records"
     top.mkdir(parents=True)
@@ -272,7 +272,7 @@ def records(home, n, images, through=None, same_day=False):
         if i % 128 == 0:
             room(home, 32*MIB)
         delta = n-1-i
-        offset = timedelta(seconds=delta) if same_day else timedelta(days=delta//480, seconds=(delta % 480)*60)
+        offset = timedelta(seconds=delta) if same_day else timedelta(days=delta//per_day, seconds=(delta % per_day)*60)
         at = (end - offset).isoformat()
         name = datetime.fromisoformat(at).strftime("%Y%m%dT%H%M%S")+f"-a{i}"
         folder = top / name

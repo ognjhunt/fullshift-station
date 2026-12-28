@@ -49,6 +49,8 @@ python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../
 python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../local local-http --samples 34 --images --height 720 --views 2
 python -B benchmarks/report/pair.py --before BASE --after CANDIDATE --output ../pairing tk --attempts 1 --samples 34 --sizes 0 --pair-delay 0.25
 python -B benchmarks/report/history.py --before BASE --after CANDIDATE --samples 102 --size 10000 --output ../alternating.json
+# Test 1,000 days of records at ten jobs per day. The ordinary multi-day fixture uses 480 per day.
+python -B benchmarks/report/history.py --before BASE --after CANDIDATE --tasks page --size 10000 --per-day 10 --images --samples 102 --output ../long-history.json
 # Repeat the monitor's local read for an open shift. Choose a recent time today (UTC) at least 480 seconds after both local midnight and UTC midnight.
 python -B benchmarks/report/history.py --before BASE --after CANDIDATE --tasks refresh --images --size 480 --same-day --samples 102 --through UTC_TIME --output ../refresh.json
 python -B benchmarks/report/history.py --before BASE --after CANDIDATE --tasks revise --images --size 10000 --samples 102 --through UTC_TIME --output ../revise.json

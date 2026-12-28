@@ -9,6 +9,16 @@ from history import corrections, refresh, shift_counts
 
 
 class Recheck(unittest.TestCase):
+    def test_a_long_calendar_keeps_the_default_spacing_inside_each_day(self):
+        from workloads import records
+        with tempfile.TemporaryDirectory() as folder:
+            root = records(Path(folder), 5, False, "2026-12-12T16:00:00+00:00", per_day=2)
+            stamps = sorted(json.loads(path.read_bytes())["ended"] for path in (root/"records").glob("*/record.json"))
+        self.assertEqual(stamps, [
+            "2026-12-10T16:00:00+00:00",
+            "2026-12-11T15:59:00+00:00", "2026-12-11T16:00:00+00:00",
+            "2026-12-12T15:59:00+00:00", "2026-12-12T16:00:00+00:00"])
+
     def test_repeated_reads_use_only_supported_view_state(self):
         def original(config, now):
             return now
