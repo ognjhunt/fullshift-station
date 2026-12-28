@@ -1,5 +1,6 @@
 """Maintenance work must stay local, bounded and tied to the exact retained evidence."""
 import base64
+import errno
 import hashlib
 import io
 import json
@@ -197,6 +198,83 @@ class Maintenance(Bench):
         dest.parent.mkdir()
         runs.folder(self.station, run).rename(dest)
         return dest / "run.json"
+
+    def test_replacing_the_archive_during_a_correction_does_not_advance_the_cursor(self):
+        path = self.archive_one()
+        saved = files.read_json(path)
+        top = path.parent.parent
+        change = dict(kept=[p["sha256"] for p in saved["photos"]], number=saved["sent"]["number"],
+                      sequence=4, answer="not finished", because="One loose cube.")
+        scan = os.scandir
+
+        def replace(folder):
+            if folder == top:
+                top.rename(top.with_name("elsewhere"))
+                top.mkdir()
+            return scan(folder)
+
+        with patch.object(os, "scandir", replace):
+            self.assertRaises(OSError, checkin.apply_answers, self.station, self.there, [change])
+        self.assertFalse(self.station.facts.get("decisions"))
+        top.rmdir()
+        top.with_name("elsewhere").rename(top)
+        self.assertEqual(files.read_json(path), saved)
+        checkin.apply_answers(self.station, self.there, [change])
+        self.assertEqual(files.read_json(path)["answer"], "not finished")
+
+    def test_archive_ignores_links_at_all_three_levels(self):
+        path = self.archive_one()
+        top = path.parent.parent
+        try:
+            (top / "19990102-112233").symlink_to(path.parent, target_is_directory=True)
+        except (OSError, NotImplementedError) as error:
+            self.skipTest(f"Cannot create a test link here: {error}")
+        folder = top / "19990102-112234"
+        folder.mkdir()
+        (folder / "run.json").symlink_to(path)
+        self.assertEqual(list(archive.catalog(self.station)), [path.parent.name])
+        moved = top.with_name("away")
+        top.rename(moved)
+        top.symlink_to(moved, target_is_directory=True)
+        self.assertEqual(archive.catalog(self.station), {})
+        self.assertNotIn("archives", self.station.memory)
+
+    def test_rechecking_a_large_archive_needs_no_spare_handle(self):
+        path = self.archive_one()
+        top = path.parent.parent
+        for i in range(127):
+            other = top / f"19990102-112233-{i}"
+            other.mkdir()
+            files.write_json(other / "run.json", {"sent": {"to": "local", "number": 1000+i}})
+        original = archive.catalog(self.station)
+        self.assertEqual(len(original), 128)
+        with patch.object(os, "supports_dir_fd", set()):
+            self.assertEqual(archive.catalog(self.station), original)
+        if not (hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW") and top.lstat().st_ino
+                and os.stat in os.supports_dir_fd and os.stat in os.supports_follow_symlinks):
+            return
+        with patch.object(os, "open", side_effect=OSError(errno.EMFILE, "no spare handles")) as opening:
+            self.assertEqual(archive.catalog(self.station), original)
+            opening.assert_called_once()
+        read = archive._scan
+        used = []
+
+        def low_handles(directory, folder, old, handle):
+            used.append(handle)
+            if handle is not None:
+                raise OSError(errno.ENFILE, "no handle for reading")
+            self.assertRaises(OSError, os.fstat, used[0])
+            return read(directory, folder, old, handle)
+
+        with patch.object(archive, "_scan", low_handles):
+            self.assertEqual(archive.catalog(self.station), original)
+            self.assertEqual(len(used), 2)
+            self.assertIsNone(used[1])
+        files.write_json(other / "run.json", {"sent": {"to": "local", "number": 9000}})
+        with patch.object(archive, "_scan", wraps=read) as scanning:
+            self.assertEqual(archive.catalog(self.station)[other.name].number, 9000)
+            self.assertIsNotNone(scanning.call_args[0][-1])
+        self.assertEqual(original[other.name].number, 1126)
 
     def test_correction_waits_through_read_errors_before_advancing_its_sequence(self):
         path = self.archive_one()
