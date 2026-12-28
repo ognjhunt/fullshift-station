@@ -28,12 +28,12 @@ def fragments(nal):
         yield bytes([(nal[0] & 224) | 28, (nal[0] & 31) | first | last]) + nal[pos:pos+1200]
 
 
-def scene(tool, height):
+def scene(tool, height, b_frames):
     images = [frame(i, "start" if i < 3 else "end", "side", height, "delivered") for i in range(1, 5)]
     encoded = subprocess.check_output(
         [tool, "-v", "error", "-f", "image2pipe", "-framerate", str(FPS), "-c:v", "mjpeg", "-i", "pipe:0",
          "-an", "-c:v", "libx264", "-preset", "veryfast", "-threads", "1", "-pix_fmt", "yuv420p",
-         "-x264-params", f"repeat-headers=1:scenecut=0:aud=1:bframes=0:keyint={FPS}", "-f", "h264", "pipe:1"],
+         "-x264-params", f"repeat-headers=1:scenecut=0:aud=1:bframes={b_frames}:keyint={FPS}", "-f", "h264", "pipe:1"],
         input=b"".join(images[i*4//FPS] for i in range(FPS)), timeout=30)
     # Decode the same key frame without RTSP to independently check every Station JPEG.
     reference = subprocess.check_output(
@@ -160,7 +160,7 @@ def exercise(args, src, home, report, save):
         raise RuntimeError("This optional fixture needs FFmpeg 5+ with libx264")
     report["engine"] = subprocess.check_output([tool, "-version"], timeout=10).splitlines()[0].decode()
     started = time.perf_counter()
-    stream = scene(tool, args.height)
+    stream = scene(tool, args.height, args.b_frames)
     samples = []
     result = report["measurements"]["rtsp"] = dict(fps=FPS, samples=samples, fixture_ms=(time.perf_counter()-started)*1000,
                                                    expected=hashlib.sha256(stream[2]).hexdigest())
