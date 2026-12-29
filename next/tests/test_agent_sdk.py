@@ -188,6 +188,16 @@ class Whole(unittest.TestCase):
         self.until("ready")
         self.assertEqual(robot.tries()[-1]["note"], "Again")
 
+    def test_folded_arms_with_a_hanging_wrist_are_in_their_start_pose(self):
+        """Without power the maker's model of a folded arm comes to rest with its fourth joint at -0.25."""
+        self.make(None)
+        self.robot.pair.close()
+        for side in (0, 1):
+            self.cell.send(side, [0, 0, 0, -0.4, 0, 0, 1.0])  # held up by the upper arm
+        time.sleep(1.5)
+        self.robot.ready()
+        self.assertEqual((self.robot.phase, self.robot.trouble), ("ready", None))
+
     def test_stop_holds_and_end_goes_back(self):
         def act(call, stopped):
             call("move", steps=PICK[:1])

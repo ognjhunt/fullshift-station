@@ -66,7 +66,8 @@ class Robot:
                 self.pair.close()
             self.pair, self.trouble, arm = None, None, self.reach.arm
             try:
-                self.pair = Pair(*self.arms, cameras=self.eyes.alive, interlock=self.interlock, apart=self.apart, home=(*arm.home, 1.0) * 2,
+                # By the maker's model the wrist of a loose, folded YAM comes to rest 0.25 rad below its start pose.
+                self.pair = Pair(*self.arms, cameras=self.eyes.alive, interlock=self.interlock, apart=self.apart, home=(*arm.home, 1.0) * 2, near=0.35,
                                  limits=self.limits, step=([arm.step] * 6 + [0.15]) * 2, max_age=0.8).run()
                 self.phase = "ready"
             except ValueError as problem:
