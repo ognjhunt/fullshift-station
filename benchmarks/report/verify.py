@@ -149,6 +149,7 @@ def evaluate(result):
         measured["received"] = m.get("received")
         measured["operator"] = m.get("operator")
         measured["saved_in_window"] = m.get("saved_in_window")
+        measured["failed_finishes_in_window"] = m.get("failed_finishes_in_window")
         for name in ("end_to_saved_ms", "end_to_receiver_ms", "lag_ms", "start_to_watching_ms", "end_to_photo_ms", "end_to_ready_ms"):
             measured[name] = describe(row[name] for row in m.get("events", []) if name in row)
         for name in ("network_body_bytes", "storage_bytes"):

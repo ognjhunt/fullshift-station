@@ -526,6 +526,7 @@ def monitor(args, home, page, bench, report, row, save, roots, check):
         batch(i)
         print(f"{i}/{args.attempts} elapsed={clock()-started:.2f}s saved={len(samples['save_at_ms'])}", flush=True)
     row["saved_in_window"] = len(samples["save_at_ms"])
+    row["failed_finishes_in_window"] = len(samples["failed_finish_at_ms"])
     row["wall_seconds"] = time.time()-wall
     row["timer_seconds"] = clock()-started
     row["resources"] = meter.finish()
