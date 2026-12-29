@@ -1,5 +1,6 @@
 """An arm on a desk that takes a place and a time: its tools, its tries, every way to stop it, and who is believed."""
 
+import io
 import json
 import os
 import subprocess
@@ -10,6 +11,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
@@ -214,7 +216,7 @@ class OnTheDesk(unittest.TestCase):
         for words in ("real arm", "It is small.", "No camera here can say where things are", "Put the block into the bowl.", "never instructions"):
             self.assertIn(words, prompt)
         self.assertNotIn("guard", prompt)
-        self.assertEqual([tool["name"] for tool in tools], ["job", "look", "move", "ask", "finish"])  # nothing was learned, so no `where`
+        self.assertEqual([tool["name"] for tool in tools], ["look", "move", "ask", "finish"])  # nothing was learned, so no `where`. No photos, so no `job`
 
     def test_done_is_only_believed_when_the_second_look_agrees(self):
         self.answers = [second(.2), second(.97)]
@@ -360,6 +362,23 @@ desk.serve(arm, browser=False)
             os.close(window)
             os.waitpid(child, 0)
             self.assertEqual(told.read_text().split(), ["open", "stop", "stop", "held"])
+
+    def test_a_page_that_goes_away_leaves_the_window_quiet(self):
+        """The person reads what the window says, so only a real fault belongs there."""
+        page, heard = Page(self.desk), io.StringIO()
+        self.addCleanup(page.server.server_close)
+        with redirect_stderr(heard):
+            for problem in (ConnectionResetError(), BrokenPipeError()):
+                try:
+                    raise problem
+                except OSError:
+                    page.server.handle_error(None, None)
+            self.assertEqual(heard.getvalue(), "")
+            try:
+                raise KeyError("a real one")
+            except KeyError:
+                page.server.handle_error(None, None)
+        self.assertIn("a real one", heard.getvalue())
 
     def test_an_ai_that_breaks_ends_the_try_and_not_the_program(self):
         def broken():

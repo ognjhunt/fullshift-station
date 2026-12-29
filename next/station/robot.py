@@ -21,6 +21,7 @@ import re
 import secrets
 import shutil
 import signal
+import sys
 import threading
 import time
 import webbrowser
@@ -441,6 +442,15 @@ FILES = {"": ("robot.html", "text/html; charset=utf-8"), "robot.js": ("robot.js"
 FONT = "/fonts/schibsted-grotesk-latin-wght-normal.woff2"
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        """A page that was closed in the middle of an answer is no news for the program's window."""
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
+
+
 class Page:
     """Everything lies under one secret word in the address, and only this computer can ask."""
 
@@ -500,8 +510,7 @@ class Page:
             def log_message(self, *_):
                 pass
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-        self.server.daemon_threads = True
+        self.server = Server(("127.0.0.1", port), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_port}/{self.word}/"
 
     def get(self, path, _):

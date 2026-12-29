@@ -103,8 +103,8 @@ JUDGE = {
                    "unclear": "No clear new completion, conflicting evidence, occlusion, or uncertain assistance."}}}
 
 
-def tools(arm, eyes):
-    """What an AI can do here. `where` is only there when a camera can tell."""
+def tools(arm, eyes, photos=True):
+    """What an AI can do here. `where` is only there when a camera can tell, and `job` when there are photos: it has the words already."""
     mine = agent.tools([view for view in eyes.views if eyes.tells(view)])
     step = {key: {"type": "number", "description": words.format(side=eyes.side)} for key, words in WHAT.items() if key in arm.span}
     for tool in mine:
@@ -116,7 +116,7 @@ def tools(arm, eyes):
             tool["inputSchema"]["properties"]["steps"]["items"] = {"type": "object", "additionalProperties": False, "properties": step}
         if tool["name"] == "finish":
             tool["description"] = "The end. The arm goes back to its rest pose. Let go of everything first."
-    return [tool for tool in mine if tool["name"] != "where" or tool["inputSchema"]["properties"]["view"]["enum"]]
+    return [tool for tool in mine if (tool["name"] != "where" or tool["inputSchema"]["properties"]["view"]["enum"]) and (tool["name"] != "job" or photos)]
 
 
 class DeskEyes(Eyes):
@@ -155,7 +155,7 @@ class DeskHands(agent.Hands):
         self.note, self.judge, self.person = note, judge, person
         self.lock, self.said, self.reply = threading.Lock(), queue.Queue(), queue.Queue()
         self.result, self.asked, self.closed, self.last = None, None, False, time.monotonic()
-        self.tools, self.way, self.seen, self.doubts = tools(arm, eyes), None, {}, 0
+        self.tools, self.way, self.seen, self.doubts = tools(arm, eyes, bool(job.photos())), None, {}, 0
         self.pair = SimpleNamespace(commanded=lambda attempt: self._able())  # what `_ask` looks at while it waits
 
     def _able(self):
