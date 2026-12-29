@@ -11,6 +11,8 @@ from . import manufacturer, workcell
 from .arms import YAM
 
 
+OUTER = ("_link4", "_link5", "_link6", "_gripper", "_tip_left", "_tip_right", "_camera")
+INNER = ("_base", "_link1", "_link2")
 EDGES = (("back wall", 0, 0), ("front wall", 0, 1), ("right wall", 1, 0), ("left wall", 1, 1), ("table", 2, 0),
          ("ceiling", 2, 1))
 
@@ -39,6 +41,15 @@ class Yam:
     def state(self):
         return manufacturer.state(self.arm)
 
+    def wrong(self, cell):
+        """Why this is not the arm that a setup means, or None. It repeats the type that its own motors were checked for."""
+        info = self.arm.get_robot_info()
+        kinds = [getattr(info.get(k), "value", info.get(k)) for k in ("arm_type", "gripper_type")]
+        return None if kinds == ["yam", cell["gripper"]] else f"an arm says that it is {' with '.join(map(str, kinds))}."
+
+    def close(self):
+        self.arm.close()
+
     def heat(self):
         """The hottest part of its motors in degrees Celsius, or None for an arm that has none."""
         chain = getattr(self.arm, "motor_chain", None)
@@ -61,12 +72,14 @@ class Gap:
     `blocks` are solid things that stand in the cell for good, each as (name, (x, x), (y, y), (z, z)). A ready-made
     box has a camera post and a housing between its arms, and the maker's model knows neither. An arm stays 2 cm away.
 
+    With `one` there is only the left arm.
+
     `right` is where the right arm's base is, seen from the left one, in metres: forward, to the left and up.
     `turn` is how far it is turned to the left, in degrees. The maker's own station has them side by side,
     facing the same way. Wrong values make this check worthless, so measure them.
     """
 
-    def __init__(self, *, gap, right=(0, -0.61, 0), turn=0, gripper=None, room=None, blocks=(), arm=YAM):
+    def __init__(self, *, gap, right=(0, -0.61, 0), turn=0, gripper=None, room=None, blocks=(), arm=YAM, one=False):
         if (
             not workcell.number(gap)
             or not 0.01 <= gap <= 0.12
@@ -85,11 +98,14 @@ class Gap:
             raise ValueError("There is no two-arm model with this gripper.")
         spec = arm.load(gripper)
         import mujoco
+        import numpy as np
 
-        self.arm, self.right, self.turn, foot = arm, tuple(right), turn, tuple("_" + part for part in arm.foot)
+        self.arm, self.right, self.turn, self.one = arm, tuple(right), turn, one
+        foot = tuple("_" + part for part in arm.foot)
         self.gap, self.gripper, self.lock, self.mujoco = gap, gripper, threading.Lock(), mujoco
         self.settings = [gap, *right, turn, gripper] + ([[list(v) for v in room]] if room else [])
         self.settings += [[[b[0], *map(list, b[1:])] for b in blocks]] if blocks else []
+        self.settings += ["one arm"] if one else []
         self.blocks = tuple((b[0], *(tuple(v) for v in b[1:])) for b in blocks)
         self.room = room and tuple(map(tuple, room))
 
@@ -102,11 +118,15 @@ class Gap:
                 body.pos = list(right)
                 body.quat = [math.cos(math.radians(turn) / 2), 0, 0, math.sin(math.radians(turn) / 2)]
             for shape in body.geoms:
-                solid = bool(shape.contype)
+                solid = bool(shape.contype) and not (one and side == "right")  # there is no right arm to run into
                 shape.contype = int(solid and side == "left")
                 shape.conaffinity = int(solid and side == "right")
                 if solid and (room or blocks) and side and not body.name.endswith(foot):
                     shape.contype |= 2
+                if solid and body.name.endswith(OUTER):  # the outer half of an arm can also run into its own inner half
+                    shape.contype |= 4
+                if solid and body.name.endswith(INNER):
+                    shape.conaffinity |= 4
                 shape.margin = gap if side == "left" else 0  # one side is enough, and much faster
             for child in body.bodies:
                 mark(child, side)
@@ -126,15 +146,17 @@ class Gap:
         self.model = spec.compile()
         self.solid = [self.model.geom(b[0]).id for b in self.blocks]
         self.edges = [self.model.geom(name).id for name, _, _ in EDGES] if room else []
+        names = [self.model.body(self.model.geom(k).bodyid[0]).name.split("_")[0] for k in range(self.model.ngeom)]
+        self.side = np.array([{"left": 0, "right": 1}.get(name, -1 - k) for k, name in enumerate(names)])
         self.data = mujoco.MjData(self.model)
         joints = [[self.model.joint(f"{side}_joint{n}") for n in range(1, 9)] for side in ("left", "right")]
         self.arms = [[j.qposadr[0] for j in arm[:6]] for arm in joints]
         self.fingers = [[(j.qposadr[0], j.range[1]) for j in arm[6:]] for arm in joints]
-        if not (self.model.geom_contype.any() and self.model.geom_conaffinity.any()):
+        if not one and not (self.model.geom_contype.any() and self.model.geom_conaffinity.any()):
             raise ValueError("The maker's model has no shapes to compare.")
 
     def fits(self, arms):
-        """Whether these real arms are the two standard YAMs of the model. A Pro, Ultra or BIG YAM has another shape.
+        """Whether these real arms are the standard YAMs of the model. A Pro, Ultra or BIG YAM has another shape.
 
         The arms only repeat the type that the program gave them, so read the type plate as well.
         """
@@ -157,7 +179,10 @@ class Gap:
         parts = ["the " + n.split("_")[0] + (" hand" if n.endswith(("gripper", "left", "right", "camera")) else " arm")
                  for n in names if n != "world"]
         edge = [self.model.geom(int(g)).name for g in found if int(g) in self.edges + self.solid]
-        return f"{parts[0]} would touch the {edge[0]}" if edge else "the two arms would come too close to each other"
+        if edge:
+            return f"{parts[0]} would touch the {edge[0]}"
+        side = self.side[int(found[0])]
+        return f"the {('left', 'right')[side]} arm would touch itself" if side == self.side[int(found[1])] else "the two arms would come too close to each other"
 
     def _worst(self, pose, share):
         """The two shapes that are nearest beyond what is allowed, or None."""
@@ -174,6 +199,8 @@ class Gap:
             if not self.data.ncon:
                 return None
             pairs, over = self.data.contact.geom, self.data.contact.dist - self.gap * share
+            own = self.side[pairs[:, 0]] == self.side[pairs[:, 1]]
+            over[own] = self.data.contact.dist[own] + (0.002 if share >= 1 else 0.02)
             for edge in self.edges:
                 # Fingers do touch the table. Arms at work sag a little, and press on it a little.
                 at = (pairs == edge).any(axis=1)
@@ -201,7 +228,8 @@ class Reach:
         import numpy as np
 
         self.np, self.mujoco, self.model, self.arms = np, gap.mujoco, gap.model, gap.arms
-        self.arm, self.fingers, self.data, self.lock = gap.arm, gap.fingers, gap.mujoco.MjData(gap.model), threading.Lock()
+        self.arm, self.one, self.fingers = gap.arm, gap.one, gap.fingers
+        self.data, self.lock = gap.mujoco.MjData(gap.model), threading.Lock()
         self.sites = [self.model.site(name).id for name in ("tcp_left", "tcp_right")]
         self.range = [[self.model.joint(f"{side}_joint{n}").range for n in range(1, 7)] for side in ("left", "right")]
         self.columns = [[self.model.joint(f"{side}_joint{n}").dofadr[0] for n in range(1, 7)] for side in ("left", "right")]

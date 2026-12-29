@@ -33,7 +33,10 @@ class Models(unittest.TestCase):
         self.addCleanup(going.set)
         threading.Thread(target=lambda: [self.pair.renew("one", 1.8) for _ in iter(lambda: going.wait(0.3), True)], daemon=True).start()
         self.hands = SimpleNamespace(pair=self.pair, attempt="one", sequence=0, result=None, last=0, job=SimpleNamespace(
-            read=lambda: {"do": "Put  the cup\non the plate."}), said=SimpleNamespace(empty=lambda: True), home=self.back)
+            read=lambda: {"do": "Put  the cup\non the plate."}), _heat=lambda: self.heat, reach=SimpleNamespace(one=False),
+            eyes=SimpleNamespace(views=("above", "wrist", "wrist2")), said=SimpleNamespace(empty=lambda: True), home=self.back)
+
+    heat = 0
 
     def see(self):
         return time.monotonic(), {view: picture() for view in ("above", "wrist", "wrist2")}
@@ -103,6 +106,13 @@ class Models(unittest.TestCase):
             self.assertEqual(found["ended"], "failed")
             self.assertIn(why, found["why"])
             self.assertLess(max(abs(a - b) for a, b in zip(self.pair.target, HOME)), 1e-6)
+
+    def test_a_hot_motor_or_a_missing_camera_ends_it(self):
+        brain = brains._make(dict(kind="act", name="Ours", url=self.serve(lambda body: (200, {"done": False, "actions": self.rows([HOME] * 5)})), model="ora", key=""))
+        self.heat = 80
+        self.assertIn("too hot", brain.run(self.hands, "", threading.Event(), 5)["why"])
+        self.hands.eyes.views = ("above",)
+        self.assertIn("needs two arms", brain.run(self.hands, "", threading.Event(), 5)["why"])
 
     def test_dream_gets_its_own_order_and_gives_ours(self):
         class Trouble(Exception):

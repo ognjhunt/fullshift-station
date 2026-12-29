@@ -27,7 +27,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import agent, brains
+from . import agent, brains, setups
 from .arms import ARMS, LAYOUTS, YAM, Missing
 from .files import Trouble, add_line, hold, read_json, read_lines, write_json
 from .jobfile import JobFile
@@ -45,13 +45,13 @@ SHOWN = ("id", "at", "seconds", "done", "note", "right", "lesson", "truth")  # o
 class Robot:
     """Two arms, their cameras, the job and its tries."""
 
-    def __init__(self, folder, arms, eyes, apart, reach, interlock, *, right, brain=None, table=0.0, practice=None):
+    def __init__(self, folder, arms, eyes, apart, reach, interlock, *, right, brain=None, cell=None, table=0.0, practice=None):
         self.home, self.arms, self.eyes, self.apart, self.reach = Path(folder), arms, eyes, apart, reach
-        self.interlock, self.right, self.table, self.practice = interlock, right, table, practice
+        self.interlock, self.right, self.table, self.practice, self.cell = interlock, right, table, practice, cell
         self.fixed = brain
         self.job, self.lock = JobFile(self.home / "job"), threading.RLock()
         self.limits = [tuple(map(float, x)) for side in reach.range for x in [*side, (0, 1.0001)]]
-        self.pair = self.hands = self.now = self.trouble = self.price = None
+        self.pair = self.hands = self.now = self.trouble = self.price = self.still = None
         self.phase, self.stopped, self.through, self.over, self.events = "ready", *(threading.Event() for _ in range(3)), []
         self.ready()
 
@@ -76,6 +76,8 @@ class Robot:
         """Keep the permit alive while there is a job, also on the way back after somebody ended it."""
         stopped, through = self.stopped, self.through
         while not through.wait(0.4):
+            if not self.pair.protected():
+                self.pair.stop(attempt)  # an arm or the guard no longer answers as it should
             if not self.pair.renew(attempt, LEASE):
                 return stopped.set()  # the arms are on hold, so there is nothing left to think about
 
@@ -87,6 +89,8 @@ class Robot:
                 raise Trouble("The arms are not ready.")
             if not job["do"]:
                 raise Trouble("Write down first what it should do.")
+            if self.cell and setups.unmeasured(self.cell):
+                raise Trouble("First check the sizes of this robot with a ruler.")
             brain = self.fixed or brains.current(self.home)
             if not brain:
                 raise Trouble("Fullshift has not connected an AI to this robot yet.")
@@ -234,6 +238,57 @@ class Robot:
             self.pair.free(confirmed=confirmed is True)
             self.phase = "hands"
 
+    # ------------------------------------------------------------ setting it up
+
+    def size(self, key, value):
+        """Somebody measured this at the robot. From now on it counts, and every check and plan uses it."""
+        from .yam import Gap, Reach
+
+        with self.lock:
+            if self.phase not in ("ready", "hands") or not self.cell or key not in setups.MEASURE:
+                raise Trouble("This cannot be changed now.")
+            cell = {**self.cell, key: value, "measured": sorted({*self.cell["measured"], key})}
+            try:
+                gap = gap_of(cell)
+            except (TypeError, ValueError) as problem:
+                raise Trouble(str(problem) if isinstance(problem, ValueError) else "Write numbers, in metres.") from None
+            self.apart, self.reach, self.cell = gap, Reach(gap), cell
+            self.right, self.table, self.eyes.reach, self.eyes.table = gap.right, gap.room[2][0], self.reach, gap.room[2][0]
+            self._keep({key: value, "measured": cell["measured"]})
+            self.phase = "ready"
+            self.ready()
+
+    def learn(self, view, marks):
+        """Where a camera stands, from points that somebody clicked in it and either in a hand's camera or typed in."""
+        with self.lock:
+            if self.phase != "ready" or not self.still or not self.cell or not isinstance(marks, list) or not 5 <= len(marks) <= 40:
+                raise Trouble("Take new pictures first, and click at least five points.")
+            pairs = []
+            for one in marks:
+                if "by" in one:
+                    place = self.eyes.spot(one["by"], *one["there"])
+                    if place is None:
+                        raise Trouble("The hand's camera cannot tell the distance of one of these points. Take duller ones.")
+                else:
+                    place = (float(one["place"][0]), float(one["place"][1]), self.table)
+                pairs.append((tuple(map(float, one["at"])), place))
+            worst = self.eyes.learn(view, pairs)
+            self._keep({"cameras": {view: {"measured": self.eyes.cameras[view]["measured"]}}})
+            return worst
+
+    def _keep(self, change):
+        path = self.home / "cell.json"
+        known = read_json(path) or {}
+        for name, one in change.pop("cameras", {}).items():
+            known["cameras"] = {**(known.get("cameras") or {}), name: {**((known.get("cameras") or {}).get(name) or {}), **one}}
+        write_json(path, {**known, **change})
+
+    def look_still(self):
+        """Pictures to click in. They stay until new ones are taken."""
+        if self.phase != "ready":
+            raise Trouble("Wait until the arms rest.")
+        self.still = self.eyes.look()
+
     # ------------------------------------------------------------ what happened
 
     def _note(self, **event):
@@ -290,13 +345,19 @@ class Robot:
                 ready = False
             same = [t for t in tries if t.get("words") == words and "right" in t]
             return dict(
-                phase=self.phase, practice=bool(self.practice), ready=ready, job=job, events=self.events[-40:], ending=bool(self.now) and self.stopped.is_set(),
+                phase=self.phase, practice=bool(self.practice), ready=ready, setup=self._setup(), job=job, events=self.events[-40:], ending=bool(self.now) and self.stopped.is_set(),
                 linked=bool(self.fixed or self.practice or brains.linked(self.home)),
                 seconds=round(time.time() - self.now["at"]) if self.now else 0, question=self.hands.asked if self.hands else None,
                 why=wrong or self.trouble or (self.pair.fault if self.pair else None), tries=[{k: v for k, v in t.items() if k in SHOWN} for t in tries[-20:]],
                 count=dict(same=len(same), right=sum(t["right"] for t in same), all=sum("right" in t for t in tries),
                            allright=sum(t.get("right") is True for t in tries)),
                 views=list(self.eyes.views), warm=self._heat() or None)
+
+    def _setup(self):
+        if not self.cell:
+            return None
+        return dict(title=self.cell["title"], measure={key: dict(words=words, value=self.cell[key]) for key, words in setups.unmeasured(self.cell).items()},
+                    cameras=self.eyes.unmeasured(), tellers=[view for view in self.eyes.views if self.eyes.cameras[view].get("on") and self.eyes.tells(view)])
 
     def listen(self):
         """Check in with Fullshift's Office from time to time. Nothing that comes back moves an arm."""
@@ -318,7 +379,7 @@ class Robot:
             event.set()
         if self.pair and self.pair.attempt:
             self.pair.stop(self.pair.attempt)
-        for thing in (self.pair, self.eyes, *(getattr(arm, "arm", None) for arm in self.arms)):
+        for thing in (self.pair, self.eyes, *self.arms):
             if hasattr(thing, "close"):
                 thing.close()
 
@@ -401,6 +462,8 @@ class Page:
         kind, _, name = path.partition("/")
         if kind == "view" and name in robot.eyes.views:
             return "image/jpeg", robot.eyes.peek(name)
+        if kind == "still" and robot.still and name in robot.still:
+            return "image/jpeg", robot.still[name]
         if kind == "photo":
             return "image/jpeg", robot.job.photo(name).read_bytes()
         found = re.fullmatch(r"try/(\d{8}-\d{6}-[0-9a-f]{4})/(\d{3}-[a-z0-9]+\.jpg|after\.jpg|steps)", path)
@@ -430,6 +493,16 @@ class Page:
                 job.photo(str(body.get("name"))).unlink()
             elif path in ("snap/right", "snap/wrong"):
                 job.add_photo(path[5:], robot.eyes.peek("above"))
+            elif path == "still":
+                robot.look_still()
+            elif path == "size":
+                robot.size(body.get("key"), body.get("value"))
+            elif path == "learn":
+                try:
+                    worst = robot.learn(body.get("view"), body.get("marks"))
+                except (KeyError, TypeError, IndexError):
+                    raise Trouble("Click each point in both pictures, or type where it is.") from None
+                return "application/json", json.dumps(dict(robot.state(), worst=round(worst * 1000))).encode()
             elif path == "judge":
                 robot.judge(body.get("id"), body.get("right"), body.get("lesson"))
             elif path == "tell":
@@ -463,49 +536,52 @@ class Line:
         return self.port.cts is True
 
 
-CELL = {"left": "can0", "right": "can1", "right_foot": list(YAM.right), "right_turn": 0, "gripper": "linear_4310", "gap": 0.05,
-        "room": [list(side) for side in YAM.room], "blocks": [], "cameras": {"above": "", "wrist": "", "wrist2": ""}, "above": None,
-        "guard": "/dev/ttyUSB0"}
+def gap_of(cell):
+    from .yam import Gap
+
+    return Gap(gap=cell["gap"], right=cell["right_foot"], turn=cell["right_turn"], gripper=cell["gripper"], room=cell["room"],
+               blocks=cell["blocks"], arm=ARMS[cell["arm"]], one=cell["arms"] == 1)
 
 
 def real(folder):
-    """The arms, cameras and guard that `cell.json` names. Every number in it was measured at this robot."""
-    from i2rt.robots.get_robot import get_yam_robot
-    from i2rt.robots.utils import GripperType
-
-    from .depth import Depth
-    from .yam import Gap, Reach, Yam
+    """The robot that stands here. Which setup it is comes from `cell.json`, or else from Fullshift's Office."""
+    from .eyes import Eyes
+    from .yam import Reach
 
     path = Path(folder) / "cell.json"
     if not path.is_file():
-        write_json(path, CELL)
-        raise SystemExit(f"Fill in {path} first. Every number in it has to be measured at your robot.")
-    cell = read_json(path)
-    if not isinstance(cell, dict) or set(cell) != set(CELL):
-        raise SystemExit(f"{path} needs exactly these: {', '.join(CELL)}.")
-    gap = Gap(gap=cell["gap"], right=cell["right_foot"], turn=cell["right_turn"], gripper=cell["gripper"], room=cell["room"], blocks=cell["blocks"])
-    reach = Reach(gap)
-    guard = Line(cell["guard"])
-    arms = []
+        brains.ask_office(folder, "ready", [])
+        if brains.told(folder) not in setups.SETUPS:
+            raise SystemExit(f'Which setup is this? Write {path} with {{"setup": "..."}}: ' + "; ".join(
+                f"{name} ({one['title']})" for name, one in setups.SETUPS.items()))
+        write_json(path, {"setup": brains.told(folder)})
+    arms = ()
     try:
-        for side in ("left", "right"):
-            arms.append(Yam(get_yam_robot(channel=cell[side], gripper_type=GripperType(cell["gripper"]))))
-        if not gap.fits(arms):
-            raise SystemExit("These are not two standard YAM arms with the gripper that cell.json names.")
-        eyes = Depth(cell["cameras"], reach, lambda: arms[0].read() + arms[1].read(), cell["above"])
-        return Robot(folder, tuple(arms), eyes, gap, reach, guard, right=cell["right_foot"], table=cell["room"][2][0])
+        cell = setups.full(read_json(path))
+        if brains.told(folder) not in (None, cell["setup"], "own"):
+            raise ValueError(f"cell.json says {cell['title']}, but Fullshift's Office says that this site has another setup. Call Fullshift.")
+        setups.find_cameras(cell)
+        gap = gap_of(cell)
+        reach, guard = Reach(gap), setups.plug(cell["guard"])() if ":" in cell["guard"] else Line(cell["guard"])
+        arms = setups.open_arms(cell, gap)
+        eyes = Eyes(cell["cameras"], reach, lambda: arms[0].read() + arms[1].read(), gap.room[2][0])
+        return Robot(folder, arms, eyes, gap, reach, guard, right=gap.right, cell=cell, table=gap.room[2][0])
+    except (ValueError, ImportError) as problem:
+        for arm in arms:
+            arm.close()
+        raise SystemExit(str(problem)) from None
     except BaseException:
-        for arm in arms:  # else the maker's own threads would keep this program alive with nobody in charge
-            arm.arm.close()
+        for arm in arms:
+            arm.close()
         raise
 
 
-def practice(folder, seed=None, arms="yam", cameras="wrists"):
+def practice(folder, seed=None, arms="yam", cameras="wrists", one=False):
     from .practice import Cell
     from .yam import Gap, Reach
 
     arm = ARMS[arms]
-    gap = Gap(gap=0.04, right=arm.right, room=arm.room, blocks=arm.blocks, arm=arm)
+    gap = Gap(gap=0.04, right=arm.right, room=arm.room, blocks=arm.blocks, arm=arm, one=one)
     cell = Cell(gap, things(random.Random(seed), arm.work), seed=seed or 0, cameras=cameras)
     cell.again = lambda: things(random.Random(), arm.work)
     robot = Robot(folder, cell.run().arms, cell, gap, Reach(gap), lambda: cell.shut, right=arm.right, practice=cell)

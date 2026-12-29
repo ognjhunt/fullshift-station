@@ -32,10 +32,11 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from . import intelligence
-from .agent import TOOLS
+from .agent import HOT, TOOLS
 from .files import Trouble, read_json, write_json
 from .pair import Held
 
+TOLD = ".setup.json"  # which setup the Office says that this robot is
 FILE = ".ai.json"  # only its owner can read it, and no page gives it out
 MOST = 20_000  # characters of one call
 SENTENCE = 300  # characters of the job that a movement model gets
@@ -179,13 +180,19 @@ class Movement:
         """Movement after movement, until the model says that it is done or both arms rest in their start pose again."""
         pair, attempt = hands.pair, hands.attempt
         until, found = time.monotonic() + seconds, {"ended": "ended", "tokens": [0, 0], "calls": 0}
-        words, looked, model = " ".join(hands.job.read()["do"].split())[:SENTENCE], 0.0, None
+        if not {"above", "wrist", "wrist2"} <= set(hands.eyes.views) or hands.reach.one:
+            return dict(found, ended="failed", why="A robot model needs two arms, a camera above and one on each hand.")
+        words, looked, model, felt, warm = " ".join(hands.job.read()["do"].split())[:SENTENCE], 0.0, None, 0.0, 0
         pair.by_word(attempt, False)
         try:
             model = self.client(words)
             while not pair.finished:
                 if stopped.is_set() or time.monotonic() > until:
                     return dict(found, ended="stopped" if stopped.is_set() else "out of time")
+                if time.monotonic() - felt > 1:
+                    felt, warm = time.monotonic(), hands._heat()
+                if warm >= HOT:
+                    return dict(found, ended="failed", why="A motor is too hot to go on.")
                 while not hands.said.empty():
                     words = hands.said.get()[:SENTENCE]
                 free = pair.left(attempt) <= model.ahead / model.hz
@@ -396,6 +403,11 @@ def current(folder):
     return _make(row) if isinstance(row, dict) and row.get("url") else None
 
 
+def told(folder):
+    """The name of the setup that this site bought, by the Office, or None."""
+    return (read_json(Path(folder) / TOLD) or {}).get("setup")
+
+
 def price(folder):
     """What the AI in use costs, as it was told with it."""
     return (read_json(Path(folder) / FILE) or {}).get("price") or {}
@@ -432,6 +444,8 @@ def ask_office(folder, phase, tries):
         if status != 200 or "ai" not in reply:
             return False
         keep(folder, reply["ai"])
+        if isinstance(reply.get("setup"), str):
+            write_json(Path(folder) / TOLD, {"setup": reply["setup"][:40]}, private=True)
         return True
     except (fullshift.Away, Trouble):
         return False

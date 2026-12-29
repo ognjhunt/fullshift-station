@@ -91,6 +91,9 @@ class Cell:
             if body.name.startswith(("left_", "right_")):
                 body.gravcomp = 1  # the maker's software carries the arm's own weight, not what it holds
                 for shape in body.geoms:
+                    if gap.one and body.name.startswith("right_"):  # there is no right arm here
+                        shape.contype = shape.conaffinity = 0
+                        shape.group = 5
                     if "tip" in body.name:
                         shape.friction, shape.condim = [1.2, 0.02, 0.001], 4
         for side in ("left", "right"):

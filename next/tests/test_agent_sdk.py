@@ -11,7 +11,6 @@ import time
 import unittest
 import unittest.mock
 from pathlib import Path
-from types import SimpleNamespace
 
 try:
     import i2rt  # noqa: F401
@@ -19,12 +18,13 @@ try:
 except ImportError:
     raise unittest.SkipTest("Needs the maker's SDK")
 
-from station import agent, depth, robot
+from station import agent, robot
+from station.arms import YAM
 from station.files import Trouble
 from station.practice import Cell
 from station.yam import Gap, Reach
 
-ROOM = robot.CELL["room"]
+ROOM = YAM.room
 THINGS = {"red block": dict(kind="block", colour="red", at=(0.35, -0.1)), "tray": dict(kind="tray", colour="white", at=(0.36, -0.32), size=0.24)}
 PICK = [{"left": {"x": 0.35, "y": -0.1, "z": 0.12, "down": 90}}, {"left": {"z": 0.02}}, {"left": {"open": 0}}, {"left": {"z": 0.15}}]
 PLACE = [{"left": {"x": 0.36, "y": -0.32, "z": 0.15, "down": 60}}, {"left": {"z": 0.05}}, {"left": {"open": 94}}, {"left": {"z": 0.17}}]
@@ -294,6 +294,23 @@ class Whole(unittest.TestCase):
         self.assertTrue(here.safe())
         here.practice = kept
 
+    def test_slow_is_slow_for_turning_and_closing_too_and_a_light_grip_holds(self):
+        took = {}
+
+        def act(call, stopped):
+            call("move", steps=PICK[:2])
+            for slow in (False, True):
+                begun = time.monotonic()
+                call("move", steps=[{"left": {"turn": 60 if slow else 0}}, {"left": {"open": 94 if slow else 60}}], slow=slow)
+                took[slow] = time.monotonic() - begun
+            self.assertIn("true or false", call("move", steps=PICK[:1], slow="yes"))
+            self.assertIn("it holds something", call("move", steps=[{"left": {"turn": 0}}, {"left": {"open": 37}}, {"left": {"z": 0.12}}]))
+            self.assertIn("still holds", call("finish", done=True, note="It is not down yet"))
+            call("finish", done=False, note="Done with it")
+        self.make(act).start()
+        self.until("ready")
+        self.assertGreater(took[True], 1.8 * took[False])
+
     def test_arms_do_not_stand_stretched_out_while_an_ai_thinks(self):
         def act(call, stopped):
             call("move", steps=PICK[:1])
@@ -346,6 +363,27 @@ class Whole(unittest.TestCase):
 
 
 class Cells(unittest.TestCase):
+    def test_an_arm_does_not_run_into_itself(self):
+        gap = Gap(gap=0.04, room=ROOM)
+        reach, home, refused = Reach(gap), ([0.0] * 6 + [1.0]) * 2, 0
+        for x in (-0.05, 0.0, 0.05, 0.1, 0.15):
+            for y in (-0.15, -0.05, 0.05, 0.15):
+                for down in (90, 60):
+                    try:
+                        rows, _ = reach.path(home, {0: ((x, y, 0.05), down, reach.bearing(0, (x, y)) if down < 85 else 0, 0)})
+                    except ValueError:
+                        continue
+                    why = next(filter(None, map(gap.why, rows)), None)
+                    refused += "touch itself" in (why or "")
+                    if why:
+                        continue
+                    for row in rows:  # by the maker's own shapes, with nothing of ours in between
+                        reach._place(row)
+                        reach.mujoco.mj_collision(reach.model, reach.data)
+                        near = [d for d, pair in zip(reach.data.contact.dist, reach.data.contact.geom) if gap.side[pair[0]] == gap.side[pair[1]]]
+                        self.assertGreater(min(near, default=0), -0.003, (x, y, down))
+        self.assertGreater(refused, 3)
+
     def test_nothing_goes_through_the_table_a_wall_or_a_post(self):
         post = ("camera post", (-0.02, 0.02), (-0.33, -0.28), (0.0, 0.7))
         gap = Gap(gap=0.04, room=ROOM, blocks=[post])
@@ -369,72 +407,6 @@ class Cells(unittest.TestCase):
         for wrong in ([("post", (0, 1), (0, 1))], [("post", (1, 0), (0, 1), (0, 1))], [("", (0, 1), (0, 1), (0, 1))]):
             with self.assertRaises(ValueError):
                 Gap(gap=0.04, blocks=wrong)
-
-
-class Eyes(unittest.TestCase):
-    def test_a_camera_is_found_from_a_few_corners(self):
-        import numpy as np
-
-        turn = np.array([[0.0, -0.866, 0.5], [-1.0, 0.0, 0.0], [0.0, -0.5, -0.866]])
-        place = np.array([-0.17, -0.3, 0.95])
-        corners = np.array([[0.2, 0.1, 0.0], [0.5, 0.1, 0.0], [0.5, -0.4, 0.0], [0.2, -0.4, 0.05]])
-        seen = (corners - place) @ turn
-        matrix, worst = depth.measure(list(zip(seen, corners)))
-        self.assertLess(worst, 1e-4)
-        self.assertTrue(np.allclose(matrix, np.hstack([turn, place[:, None]]), atol=1e-3))
-        for few in (list(zip(seen, corners))[:3], [(c, c) for c in np.array([[0, 0, 1], [0.1, 0, 1], [0.2, 0, 1], [0.3, 0, 1]])]):
-            with self.assertRaises(ValueError):
-                depth.measure(few)
-
-    def test_the_wrist_cameras_agree_with_the_simulated_ones(self):
-        """The real eyes use the maker's model of the arm. The practice cell draws from the same place."""
-        gap = Gap(gap=0.04, room=ROOM)
-        cell, reach = Blind(gap, THINGS), Reach(gap)
-        self.addCleanup(cell.close)
-        cell.send(0, [0.3, 1.0, 1.2, -0.4, 0.2, 0.1, 1.0])
-        cell.step(2)
-        cell.mujoco.mj_forward(cell.model, cell.data)
-        place, axes = reach.frame(cell.read(0) + cell.read(1), "left_camera")
-        lens = cell.data.camera("wrist")
-        self.assertLess(abs(lens.xpos - place).max(), 0.002)
-        self.assertLess(abs(-lens.xmat.reshape(3, 3)[:, 2] - axes[:, 2]).max(), 0.01)
-
-    def test_a_real_camera_answers_in_the_cell_and_goes_quiet_when_it_sticks(self):
-        import numpy as np
-
-        going = [True]
-        lens = SimpleNamespace(fx=600.0, fy=600.0, ppx=320.0, ppy=240.0)
-        frame = lambda data: SimpleNamespace(get_data=lambda: data, get_units=lambda: 0.001, profile=SimpleNamespace(
-            as_video_stream_profile=lambda: SimpleNamespace(get_intrinsics=lambda: lens)))
-
-        class Pipe:
-            def start(self, config):
-                pass
-
-            stop = lambda self: None
-
-            def wait_for_frames(self, most):
-                time.sleep(0.02)
-                if not going[0]:
-                    raise RuntimeError("no frame")
-                return SimpleNamespace(get_color_frame=lambda: frame(np.random.randint(0, 255, (480, 640, 3), np.uint8)),
-                                       get_depth_frame=lambda: frame(np.full((480, 640), 500, np.uint16)))
-        rs = SimpleNamespace(config=lambda: SimpleNamespace(enable_device=lambda s: None, enable_stream=lambda *a: None), pipeline=Pipe,
-                             stream=SimpleNamespace(color=1, depth=2), format=SimpleNamespace(rgb8=1, z16=2),
-                             align=lambda stream: SimpleNamespace(process=lambda frames: frames))
-        reach = Reach(Gap(gap=0.04))
-        with unittest.mock.patch.dict("sys.modules", pyrealsense2=rs):
-            eyes = depth.Depth({"above": "1", "wrist": "2", "wrist2": "3"}, reach, lambda: [0.0] * 14)
-        self.addCleanup(eyes.close)
-        self.assertEqual(set(eyes.look()), {"above", "wrist", "wrist2"})
-        place, axes = reach.frame([0.0] * 14, "left_camera")
-        self.assertTrue(np.allclose(eyes.spot("wrist", 320, 240), place + axes[:, 2] * 0.5, atol=1e-3))
-        self.assertIsNone(eyes.spot("wrist", 700, 1))
-        with self.assertRaisesRegex(ValueError, "has not been measured"):
-            eyes.spot("above", 320, 240)
-        going[0] = False
-        time.sleep(0.4)
-        self.assertGreater(time.monotonic() - eyes.alive()[0], 0.3)
 
 
 if __name__ == "__main__":

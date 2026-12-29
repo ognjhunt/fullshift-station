@@ -1,0 +1,144 @@
+"""Any cameras: what they can tell, how one that stands still is measured, and what happens when one goes away."""
+
+import sys
+import time
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from .bench import unittest
+
+try:
+    import numpy as np
+    from PIL import Image  # noqa: F401
+except ImportError:
+    raise unittest.SkipTest("Needs numpy and pillow")
+
+from station import eyes
+from station.eyes import Eyes, flat, measure
+
+TURN = np.array([[0.0, -0.866025, 0.5], [-1.0, 0.0, 0.0], [0.0, -0.5, -0.866025]])  # looks ahead and down
+PLACE, LENS = np.array([-0.17, -0.3, 0.95]), (600.0, 600.0, 320.0, 240.0)
+
+
+def pixel(place):
+    """Where a point of the cell is in the picture of a camera that stands there."""
+    right, down, ahead = TURN.T @ (np.asarray(place) - PLACE)
+    return LENS[0] * right / ahead + LENS[2], LENS[1] * down / ahead + LENS[3]
+
+
+class Camera:
+    """One that sees the empty table from there. `far` says whether it measures distance."""
+
+    def __init__(self, far):
+        self.far, self.going = far, True
+        y, x = np.mgrid[0:480, 0:640]
+        rays = np.stack([(x - 320) / 600, (y - 240) / 600, np.ones_like(x, dtype=float)], axis=-1) @ TURN.T
+        self.depth = np.where(rays[..., 2] < -0.01, -PLACE[2] / rays[..., 2], 0)
+
+    def read(self):
+        time.sleep(0.02)
+        if not self.going:
+            raise RuntimeError("gone")
+        return np.random.randint(0, 255, (480, 640, 3), np.uint8), self.depth if self.far else None, LENS if self.far else None
+
+    def close(self):
+        self.going = False
+
+
+class AnyCamera(unittest.TestCase):
+    def make(self, cameras, far=()):
+        self.open = {name: Camera(name in far) for name in cameras}
+        left = iter(self.open.values())
+        with patch.object(eyes, "_open", side_effect=lambda source: next(left)):
+            made = Eyes(cameras, SimpleNamespace(frame=lambda pose, body: (PLACE, TURN)), lambda: [0.0] * 14)
+        self.addCleanup(made.close)
+        return made
+
+    def test_one_plain_camera_is_enough_to_look(self):
+        made = self.make({"above": {"source": "/dev/video0"}})
+        self.assertEqual((made.views, set(made.look()), made.unmeasured()), (("above",), {"above"}, ["above"]))
+        with self.assertRaisesRegex(ValueError, "No camera here can"):
+            made.spot("above", 320, 240)
+        self.assertIn('`where` does not work in "above"', made.words)
+
+    def test_a_plain_camera_learns_the_table_from_a_few_clicks(self):
+        made = self.make({"hall": {"source": "0", "words": "looks from behind"}, "wrist": {"source": "realsense:1", "on": "left"}}, far=("wrist",))
+        made.look()
+        corners = [(0.25, 0.1), (0.55, 0.12), (0.52, -0.6), (0.27, -0.55), (0.42, -0.2), (0.33, -0.33)]
+        self.assertLess(made.learn("hall", [(pixel((*c, 0)), (*c, 0.0)) for c in corners]), 0.001)
+        for place in ((0.3, 0.0, 0.0), (0.5, -0.5, 0.0)):
+            self.assertTrue(np.allclose(made.spot("hall", *pixel(place)), place, atol=0.002))
+        self.assertEqual(made.unmeasured(), [])
+        self.assertIn('"hall" looks from behind.', made.words)
+        self.assertIn("nearer to the camera", made.words)
+        with self.assertRaisesRegex(ValueError, "do not fit together"):
+            made.learn("hall", [(pixel((*c, 0)), (c[0], c[1] + 0.1 * (n == 0), 0.0)) for n, c in enumerate(corners)])
+        with self.assertRaisesRegex(ValueError, "one line"):
+            made.learn("hall", [((x, 100), (x / 1000, 0.0, 0.0)) for x in (100, 200, 300, 400, 500)])
+        with self.assertRaisesRegex(ValueError, "stands still"):
+            made.learn("wrist", [])
+
+    def test_a_camera_that_measures_distance_tells_places_by_itself(self):
+        made = self.make({"wrist": {"source": "realsense:1", "on": "left"}, "above": {"source": "realsense:2"}}, far=("wrist", "above"))
+        made.look()
+        self.assertTrue(np.allclose(made.spot("wrist", *pixel((0.4, -0.2, 0.0))), (0.4, -0.2, 0.0), atol=0.004))
+        self.assertIsNone(made.spot("wrist", 700, 1))
+        with self.assertRaisesRegex(ValueError, 'Use "wrist"'):
+            made.spot("above", 320, 240)
+        marks = [((0.25, 0.1, 0.0)), (0.5, 0.1, 0.0), (0.5, -0.5, 0.0), (0.25, -0.5, 0.0)]
+        self.assertLess(made.learn("above", [(pixel(m), m) for m in marks]), 0.005)
+        self.assertTrue(np.allclose(made.spot("above", *pixel((0.4, -0.2, 0.0))), (0.4, -0.2, 0.0), atol=0.005))
+
+    def test_one_that_sticks_grows_old_and_that_stops_the_arms(self):
+        made = self.make({"above": {"source": "0"}, "side": {"source": "1"}})
+        self.assertLess(time.monotonic() - made.alive()[0], 0.2)
+        self.open["side"].going = False
+        time.sleep(0.4)
+        self.assertGreater(time.monotonic() - made.alive()[0], 0.3)
+
+    def test_what_makes_no_sense_is_refused(self):
+        for wrong in ({}, None, {"above": {}}, {"Above!": {"source": "0"}}, {"above": {"source": "0", "at": 1}}, {"a": {"source": "0"}, "b": {"source": "0"}},
+                      {"a": {"source": "0", "on": "head"}}):
+            with self.assertRaises(ValueError, msg=wrong):
+                self.make(wrong if isinstance(wrong, dict) else {})
+
+    def test_the_kinds(self):
+        rs, cv2 = SimpleNamespace(), SimpleNamespace(CAP_PROP_BUFFERSIZE=1, INTER_AREA=3, resize=lambda p, size, interpolation: p[: size[1], : size[0]])
+        opened = []
+
+        class Film:
+            def __init__(self, source):
+                opened.append(source)
+
+            set, isOpened, release = lambda *_: None, lambda self: True, lambda self: None
+            read = lambda self: (True, np.dstack([np.full((720, 1280), c, np.uint8) for c in (1, 2, 3)]))
+        cv2.VideoCapture = Film
+        with patch.dict(sys.modules, cv2=cv2):
+            for source, given in (("0", 0), ("/dev/video2", "/dev/video2"), ("rtsp://10.0.0.5/live", "rtsp://10.0.0.5/live")):
+                picture, depth, lens = eyes._open(source).read()
+                self.assertEqual((picture.shape, picture[0, 0].tolist(), depth, lens), ((480, 853, 3), [3, 2, 1], None, None))
+                self.assertEqual(opened[-1], given)
+        frame = lambda data: SimpleNamespace(get_data=lambda: data, get_units=lambda: 0.001, profile=SimpleNamespace(
+            as_video_stream_profile=lambda: SimpleNamespace(get_intrinsics=lambda: SimpleNamespace(fx=1, fy=2, ppx=3, ppy=4))))
+        frames = SimpleNamespace(get_color_frame=lambda: frame(np.zeros((480, 640, 3), np.uint8)), get_depth_frame=lambda: frame(np.full((480, 640), 500, np.uint16)))
+        rs = SimpleNamespace(config=lambda: SimpleNamespace(enable_device=lambda s: opened.append(s), enable_stream=lambda *a: None),
+                             pipeline=lambda: SimpleNamespace(start=lambda c: None, wait_for_frames=lambda most: frames, stop=lambda: None),
+                             stream=SimpleNamespace(color=1, depth=2), format=SimpleNamespace(rgb8=1, z16=2), align=lambda s: SimpleNamespace(process=lambda f: f))
+        with patch.dict(sys.modules, pyrealsense2=rs):
+            _, depth, lens = eyes._open("realsense:128422271347").read()
+        self.assertEqual((opened[-1], float(depth[0, 0]), lens), ("128422271347", 0.5, (1, 2, 3, 4)))
+        with self.assertRaisesRegex(ValueError, "cannot be loaded"):
+            eyes._open("no_such_module:open")
+
+    def test_the_sums(self):
+        marks = [(0.2, 0.1, 0.0), (0.5, 0.1, 0.0), (0.5, -0.4, 0.0), (0.2, -0.4, 0.05)]
+        matrix, worst = measure([((np.array(m) - PLACE) @ TURN, m) for m in marks])
+        self.assertTrue(worst < 1e-4 and np.allclose(matrix, np.hstack([TURN, PLACE[:, None]]), atol=1e-3))
+        self.assertLess(flat([(pixel((*m[:2], 0)), m[:2]) for m in (*marks, (0.33, -0.1, 0))])[1], 1e-6)
+        for few in ([], [((0, 0), (0, 0))] * 3, [(pixel((*m[:2], 0)), m[:2]) for m in marks]):
+            with self.assertRaises(ValueError):
+                flat(few)
+
+
+if __name__ == "__main__":
+    unittest.main()

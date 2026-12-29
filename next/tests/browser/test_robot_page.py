@@ -1,8 +1,14 @@
 """The robot's own page in a real browser, with a pretend robot behind it: what a person sees, types and presses."""
 
+import io
 import threading
 import time
 from types import SimpleNamespace
+
+try:
+    from PIL import Image
+except ImportError:
+    Image = None
 
 from station import robot
 from tests.browser import drive
@@ -16,7 +22,7 @@ class Pretend:
 
     def __init__(self):
         self.now = dict(phase="running", practice=False, ready=True, linked=True, ending=False, job=dict(JOB), events=[], seconds=1, question=None,
-                        why=None, tries=[], count=dict(same=0, right=0, all=0, allright=0), views=["above", "wrist", "wrist2"], warm=None)
+                        why=None, setup=None, tries=[], count=dict(same=0, right=0, all=0, allright=0), views=["above", "wrist", "wrist2"], warm=None)
         self.pressed, self.slow, self.practice = [], 0, None
         self.eyes = SimpleNamespace(views=("above", "wrist", "wrist2"), peek=lambda view: b"\xff\xd8\xff\xd9")
         self.job = SimpleNamespace(write=lambda **change: self.now["job"].update(change), add_photo=lambda *_: None)
@@ -28,12 +34,13 @@ class Pretend:
         return self.now
 
     def __getattr__(self, name):
-        if name not in ("start", "stop", "end", "ready", "back", "free", "judge", "tell"):
+        if name not in ("start", "stop", "end", "ready", "back", "free", "judge", "tell", "size", "learn", "look_still"):
             raise AttributeError(name)
 
         def press(*given):
             time.sleep(self.slow)
             self.pressed.append((name, *given))
+            return 0.004
         return press
 
 
@@ -92,6 +99,45 @@ class RobotPage(unittest.TestCase):
         tab = self.show()
         tab.get_by_text("First words").wait_for()
         tab.get_by_text("Second words").wait_for()
+
+    def test_whoever_sets_it_up_checks_sizes_and_shows_where_a_camera_stands(self):
+        out = io.BytesIO()
+        Image.new("RGB", (640, 480), "grey").save(out, "JPEG")
+        self.robot.still = {"above": out.getvalue(), "wrist": out.getvalue()}
+        setup = dict(title="I2RT ABC Box", cameras=["above"], tellers=["wrist"], measure=dict(
+            right_foot=dict(words="from foot to foot", value=[0, -0.61, 0]),
+            blocks=dict(words="every solid thing", value=[["camera post", [-0.05, 0], [-0.335, -0.275], [0, 0.7]]])))
+        self.robot.now.update(phase="ready", setup=setup)
+        tab = self.show(1366, 900)
+        self.assertEqual(tab.get_by_role("button", name="Start one try").count(), 0)
+        tab.get_by_label("To the right, in cm").fill("59.5")
+        tab.get_by_role("button", name="I measured it. This is right").click()
+        self.until(lambda: ("size", "right_foot", [0, -0.595, 0]) in self.robot.pressed)
+        del setup["measure"]["right_foot"]
+        tab.get_by_role("heading", name="camera post").wait_for()
+        self.assertEqual([tab.get_by_label(name).input_value() for name in ("Left edge, to the right, in cm", "Right edge, to the right, in cm")], ["27.5", "33.5"])
+        tab.get_by_label("Top, in cm").fill("65")
+        tab.get_by_role("button", name="I measured it. This is right").click()
+        self.until(lambda: ("size", "blocks", [["camera post", [-0.05, 0], [-0.335, -0.275], [0, 0.65]]]) in self.robot.pressed)
+        setup["measure"] = {}
+        tab.get_by_role("button", name="Start one try").wait_for()
+        tab.get_by_role("button", name="Show it where the camera “above” stands").click()
+        above, wrist = tab.get_by_alt_text("What “above” sees"), tab.get_by_alt_text("What “wrist” sees")
+        for n in range(4):
+            above.click(position={"x": 60 + 40 * n, "y": 50 + 30 * (n % 2)})
+            wrist.click(position={"x": 50 + 30 * n, "y": 40})
+        above.click(position={"x": 100, "y": 120})
+        box = tab.get_by_role("dialog")
+        box.get_by_label("Ahead, in cm").fill("40")
+        box.get_by_label("To the left, in cm").fill("-20")
+        box.get_by_role("button", name="Use these numbers").click()
+        self.assertEqual(box.get_by_role("listitem").count(), 5)
+        box.get_by_role("button", name="Done").click()
+        tab.get_by_text("It knows now, to 4 mm.").wait_for()
+        _, view, marks = next(one for one in self.robot.pressed if one[0] == "learn")
+        self.assertEqual((view, len(marks), marks[0]["by"], marks[4]["place"]), ("above", 5, "wrist", [0.4, -0.2]))
+        size = above.count() or 640
+        self.assertTrue(all(0 < x < 640 and 0 < y < 480 for one in marks for x, y in [one["at"]]), (marks, size))
 
     def test_a_lesson_is_not_lost_and_a_hold_says_what_to_do(self):
         self.robot.now.update(phase="ready", tries=[dict(id="20261229-180348-e230", at=1, seconds=60, done=True, note="All in.")])

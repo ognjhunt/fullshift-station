@@ -7,6 +7,7 @@ way piece by piece to `station.pair`, which checks all of it again and moves the
 renewed. None of this protects people: that is what the guard and its stop button are for.
 """
 
+import copy
 import math
 import queue
 import threading
@@ -19,11 +20,11 @@ SIDES = ("left", "right")
 STEPS, POINTS, TEXT = 12, 12, 1500  # the most in one call
 WARM, HOT = 65, 75  # degrees Celsius of the hottest motor part. Public tests rest these arms at 65
 
-ABOUT = """You control two robot arms at one table with a few tools. You are doing one real job, once. \
+ABOUT = """You control {arms} at one table with a few tools. You are doing one real job, once. \
 {place}
 
-Places are in metres from the foot of the left arm: x is ahead, y is to the left, z is up, and the table is at z = {table:g}. \
-The foot of the right arm is at {right}. {views}
+Places are in metres from the foot of {foot}: x is ahead, y is to the left, z is up, and the table is at z = {table:g}. \
+{other}{views}
 
 A hand is a gripper with two fingers that open to {open} mm. Its place is the point between its fingertips. `down` is how far it \
 points down: 90 is straight down, 0 is level. `turn` is where it points, in degrees to the left. Straight down, the fingers close \
@@ -79,12 +80,14 @@ TOOLS = [
 ]
 
 
-def tools(views):
-    """The tools for a robot with these cameras."""
-    where = next(tool for tool in TOOLS if tool["name"] == "where")
-    given = where["inputSchema"]
-    given = {**given, "properties": {**given["properties"], "view": {"type": "string", "enum": list(views)}}}
-    return [{**where, "inputSchema": given} if tool is where else tool for tool in TOOLS]
+def tools(views, one=False):
+    """The tools for a robot with these cameras, and with one arm or two."""
+    mine = copy.deepcopy(TOOLS)
+    schema = {tool["name"]: tool["inputSchema"]["properties"] for tool in mine}
+    schema["where"]["view"]["enum"] = list(views)
+    if one:
+        del schema["move"]["steps"]["items"]["properties"]["right"]
+    return mine
 
 
 def number(value, low, high, name):
@@ -102,7 +105,8 @@ class Hands:
         self.lock, self.said = threading.Lock(), queue.Queue()
         self.sequence, self.result, self.asked, self.closed = 0, None, None, False
         self.reply, self.last = queue.Queue(), time.monotonic()
-        self.wide, self.tools = reach.opening * 1000, tools(eyes.views)
+        self.wide, self.tools = reach.opening * 1000, tools(eyes.views, reach.one)
+        self.sides = SIDES[:1] if reach.one else SIDES
         pair.by_word(attempt)
 
     # ------------------------------------------------------------ what a person does
@@ -175,12 +179,14 @@ class Hands:
     def _move(self, steps, slow=False):
         if not isinstance(steps, list) or not 1 <= len(steps) <= STEPS:
             raise ValueError(f"Give 1 to {STEPS} steps.")
+        if type(slow) is not bool:
+            raise ValueError('"slow" is true or false.')
         if self._heat() >= HOT:
             raise ValueError("A motor is too hot to go on. Call finish now.")
         pose, rows, curved = self.pair.commanded(self.attempt), [], []
         for n, step in enumerate(steps, 1):
             try:
-                more, straight = self._plan(pose, step, 12.0 if slow is True else 4.0)
+                more, straight = self._plan(pose, step, 12.0 if slow else 4.0)
             except ValueError as problem:
                 raise ValueError(f"Nothing moved. Step {n}: {problem}") from None
             rows += more
@@ -225,8 +231,8 @@ class Hands:
 
     def _plan(self, pose, step, seconds_each_metre):
         """Setpoints for one step from `pose`, or a ValueError that says what to change."""
-        if not isinstance(step, dict) or not step or not set(step) <= set(SIDES):
-            raise ValueError('say what "left", "right" or both should do.')
+        if not isinstance(step, dict) or not step or not set(step) <= set(self.sides):
+            raise ValueError('say what "left" should do. There is only this one arm.' if self.reach.one else 'say what "left", "right" or both should do.')
         hands, goals, grips = self.reach.hands(pose), {}, {}
         for side, asked in step.items():
             arm = SIDES.index(side)
@@ -247,7 +253,7 @@ class Hands:
         rows, straight = [], True
         if goals:
             try:
-                rows, straight = self.reach.path(pose, goals, seconds_each_metre=seconds_each_metre, rate=RATE)
+                rows, straight = self.reach.path(pose, goals, seconds_each_metre=seconds_each_metre, rate=RATE, step=0.05 * 4 / seconds_each_metre)
             except ValueError:
                 raise ValueError(self._instead(pose, goals)) from None
         last = rows[-1] if rows else list(pose)
@@ -255,7 +261,7 @@ class Hands:
             closed = list(last)
             for arm, wide in grips.items():
                 closed[GRIPPERS[arm]] = min(wide, 1.0)
-            rows += self.reach.timed(last, [closed], 0.4, RATE, 0.12)
+            rows += self.reach.timed(last, [closed], 0.4, RATE, 0.12 * 4 / seconds_each_metre)
             rows += [closed] * 6  # until the fingers rest on what they close on
         for before, row in zip([pose, *rows], rows):
             halves = [[(a + b) / 2 for a, b in zip(before, row)], row]
@@ -272,7 +278,7 @@ class Hands:
                 continue
             works = [f"down {d}" + (f" with turn {t:.0f}" if d < 85 else "") for d, t, w in tries if self._can(pose, arm, (place, d, t, w))]
             where = "the %s hand cannot get to x %.3f, y %.3f, z %.3f" % (SIDES[arm], *place)
-            other = "" if works else (f" Use the {SIDES[1 - arm]} hand." if any(
+            other = "" if works or self.reach.one else (f" Use the {SIDES[1 - arm]} hand." if any(
                 self._can(pose, 1 - arm, (place, d, t, w)) for d, t, w in tries) else " Neither can the other one.")
             return where + (f" with down {down:.0f} and turn {turn:.0f}. It can with {' or '.join(works)}." if works else " at all." + other)
         return "the two hands cannot do that together. Move one after the other."
@@ -349,14 +355,14 @@ class Hands:
     def _holds(self, arm):
         """Whether the fingers were stopped by something before they were as close as they were told to."""
         k = GRIPPERS[arm]
-        return self.pair.measured()[k] - self.pair.commanded(self.attempt)[k] > 5 / self.wide
+        return self.pair.measured()[k] - self.pair.commanded(self.attempt)[k] > 2 / self.wide
 
     def _heat(self):
         return max((h for h in (arm.heat() for arm in self.pair.arms) if h is not None), default=0)
 
     def _state(self):
         pose, asked, lines = self.pair.measured(), self.pair.commanded(self.attempt), []
-        for arm, (place, down, turn, twist) in enumerate(self.reach.hands(pose)):
+        for arm, (place, down, turn, twist) in enumerate(self.reach.hands(pose)[: len(self.sides)]):
             k = GRIPPERS[arm]
             text = f"{SIDES[arm]} hand: x %.3f, y %.3f, z %.3f, down {down:.0f}, turn {turn:.0f}" % place
             text += f", twist {twist:.0f}" if abs(twist) > 2 else ""
@@ -379,7 +385,9 @@ def work(hands, brain, *, right, simulated, stopped, seconds=600):
     prompt = ABOUT.format(
         place="It is a simulation: be as careful as with real arms." if simulated else
         "They are real arms and real things. Nobody is inside the guard.",
-        table=hands.table, right="(%g, %g, %g)" % tuple(right), open=int(hands.wide), views=hands.eyes.words,
+        arms="one robot arm" if hands.reach.one else "two robot arms", foot="the arm" if hands.reach.one else "the left arm",
+        other="It is called left. " if hands.reach.one else "The foot of the right arm is at (%g, %g, %g). " % tuple(right),
+        table=hands.table, open=int(hands.wide), views=hands.eyes.words,
         feel=hands.reach.arm.feel, job=words + photos)
     try:
         found = brain.run(hands, prompt, stopped, seconds)
@@ -391,9 +399,14 @@ def work(hands, brain, *, right, simulated, stopped, seconds=600):
         if hands.result:
             return dict(found, **hands.result, ended="finished")
         try:
+            hands.pair.by_word(hands.attempt)
+            while hands.pair.left(hands.attempt):  # the last stretch of a robot model may still be playing
+                time.sleep(0.01)
             hands.home()
-            hands.pair.done(hands.attempt)
+            if not hands.pair.done(hands.attempt):
+                raise ValueError("The arms did not reach their start pose.")
         except (Held, ValueError) as problem:
+            hands.pair.stop(hands.attempt)
             found.setdefault("why", str(problem))
     why = {"stopped": "It was stopped.", "out of time": "It took too long.", "failed": "The AI could not be reached or did not work. Fullshift can see why."
            }.get(found["ended"], "The AI ended without saying that it was done.")
