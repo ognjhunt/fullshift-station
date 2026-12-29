@@ -292,8 +292,10 @@ class Desk(Robot):
                     or len(set(roles.values())) != len(roles) or not set(roles.values()) <= set(self.eyes.views):
                 raise Trouble("Say for one picture that it is from above or from the side. Each can be only one of them.")
             wanted = {role: self.eyes.cameras[roles[role]]["source"] for role in ROLES if role in roles}
-            if {name: one["source"] for name, one in self.eyes.cameras.items()} != wanted:
-                names = {name: one["source"] for name, one in self.eyes.cameras.items()}
+            names = {name: one["source"] for name, one in self.eyes.cameras.items()}
+            self.phase = "opening"
+        try:
+            if names != wanted:  # some computers take seconds for this, and the page goes on meanwhile
                 self.eyes.close()
                 time.sleep(0.5)
                 try:
@@ -306,6 +308,8 @@ class Desk(Robot):
                                     for role, source in wanted.items()}
             self._save()
             self.confirmed = True
+        finally:
+            self.phase = "ready"
 
     def _save(self):
         write_json(self.home / "cell.json", {key: self.cell[key] for key in ("cameras", "height") if key in self.cell})
