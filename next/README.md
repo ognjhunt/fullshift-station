@@ -335,7 +335,7 @@ For a model that runs inside the controller itself. One on another computer uses
 
 `python -m station.robot FOLDER` is the program that holds two YAM arms for the first tries. Its page opens on the robot's computer and nowhere else. A person writes the job down in plain words, adds photos of right and wrong, starts one try, watches it, says something in between, and then says whether it was right and what should change. That sentence is a lesson for the next try.
 
-**No real arm has been moved with this yet.** It ran with simulated arms and with real AIs. The camera, guard and arm connections for real hardware are written after their makers' documents and tested against stand-ins only.
+**No real arm has been moved with this yet.** It ran with simulated arms and with real AIs. The camera, guard and arm connections for real hardware are written after their makers' documents and tested against stand-ins only: `examples/virtual_box.py` is a pretend ABC Box, down to the messages of its motors, and this program runs on it unchanged.
 
 **The job is a folder**: `job.md`, which anybody can read and change, and photos. **Save this job as a file** makes one zip of it. Open it on the next robot and it starts with what this one learned. Camera places, limits and keys stay with each robot, because they are measured there.
 
@@ -350,7 +350,9 @@ For a model that runs inside the controller itself. One on another computer uses
 
 **What an AI can do**: look, ask where a point of a picture is, move the hands in steps, ask the person, finish. It cannot send setpoints. Station plans each way, checks all of it for reach, speed, the other arm, the table and the walls, and refuses with a reason before anything moves. `station.pair` checks it once more and moves only while its permit is renewed.
 
-**When something is wrong both arms hold.** The page says why. Then either somebody looks from outside the shut guard and lets the arms go back by themselves, slowly and under the same checks, or somebody stands at them and folds them back by hand. Arms that stand stretched out get hot, so they also go back while an AI thinks for longer than 40 seconds, and a job ends at 75 °C.
+**When something is wrong both arms hold, as long as they have power.** The page says why. Then either somebody looks from outside the shut guard and lets the arms go back by themselves, slowly and under the same checks, or somebody stands at them and folds them back by hand. Arms that stand stretched out get hot, so they also go back while an AI thinks for longer than 40 seconds, and a job ends at 75 °C.
+
+**An opened guard or a pressed stop drops both arms**, because it cuts their power, unless they lie in their start pose. An arm falls alone when one of its motors fails or its cable comes out, and the other one holds. Choose **Fold them by hand instead**, fold both arms, shut the guard and press **They are folded**. The program then connects them again by itself, and each hand closes and opens once. Between two tries the arms lie folded. When somebody opens the guard then to lay things ready, only the hands nod down a few centimetres, and **Start one try** connects them again.
 
 **This page protects nobody.** It may only be used with the closed guard, its stop button outside and a person watching. It gives no permission for paid or unattended work: that still needs the approved setup further down.
 
@@ -368,7 +370,7 @@ Two simulated arms, a table, three things and a tray, with the maker's own arm m
 
 #### Set up a real one
 
-The arms' maker talks to them over Linux only, so this needs a computer with Ubuntu beside the robot. I2RT's ready-made [ABC Box](https://i2rt.com/products/abc-box) and [YAM Box](https://doc.i2rt.com/products/yam-box.html) have one inside. Neither has been tried with this. Both come without a guard and with their stop button between the arms, so a second one outside is needed. The YAM Box ships with the password `root` or `123`: change it on the first day.
+The arms' maker talks to them over Linux only, so this needs a computer with Ubuntu beside the robot. I2RT's ready-made [ABC Box](https://i2rt.com/products/abc-box) and [YAM Box](https://doc.i2rt.com/products/yam-box.html) have one inside. Neither has been tried with this, only a pretend one. Both come without a guard and with their stop button between the arms, so a second one outside is needed. The YAM Box ships with the password `root` or `123`: change it on the first day.
 
 Station knows whole setups by name, each with its own driver, sizes, cameras and limits (`station/setups.py`):
 
@@ -387,8 +389,8 @@ Station knows whole setups by name, each with its own driver, sizes, cameras and
    {"setup": "two-yams", "cameras": {"above": {"source": "/dev/video2"}, "wrist2": null}}
    ```
 
-   The page then asks for the rest before the first try. Somebody holds a ruler to the sizes that differ from site to site, and clicks five or more points of the table for a camera that stands still, so that it can say where things are.
-3. `guard` is a USB serial plug. Its RTS pin goes through a spare contact of the safety relay to its CTS pin, so the program sees whether the guard is shut. **The relay itself has to cut the arms' power.** This wire only tells the program.
+   The page then asks for the rest before the first try. Somebody holds a ruler to the sizes that differ from site to site, and clicks five or more points of the table for a camera that stands still, so that it can say where things are. [A D405 is made for 7 to 50 cm](https://realsenseai.com/products/stereo-depth-camera-d405/), and one above the ABC Box hangs about a metre from the table. So its places can be centimetres off: it is there to find things, and the hand cameras to grip them.
+3. `guard` is a USB serial plug. Its RTS pin goes through a spare contact of the safety relay to its CTS pin, so the program sees whether the guard is shut. **The relay itself has to cut the arms' power.** This wire only tells the program. Name the plug as it stands under `/dev/serial/by-id`: that name stays when it is pulled out and put back.
 4. Put both arms in their start pose, folded back on their stops, before every start of the program. **They fall when it ends in any other pose.**
 
 ### Two YAM arms with an open model
@@ -498,6 +500,7 @@ The job, the tools, the limits and the page stay the same. The AI hears where th
 #### Check it without arms
 
 - `python -m unittest tests.test_two_arms` uses pretend arms and needs nothing else.
+- `MUJOCO_GL=egl python -m examples.virtual_box FOLDER` starts the program for real arms on a pretend ABC Box, with a pretend AI that puts one block in a tray when you press **Start one try**. Type `guard open`, `power off`, `motor left 3 0xE`, `bus right off` or `camera wrist off` to see what happens then. `python -m unittest tests.test_virtual_box` does the same by itself. What is guessed in it stands at the top of the file.
 - `python -m unittest tests.test_two_arms_sdk` uses the real protocol on this computer and I2RT's simulated arms.
 - `python -m examples.replay_two_arms --limits demonstrations.parquet run.parquet` replays recorded runs through the same limits, as they were and with trouble put in. On 29 December 2026, with 75 RoboColosseum runs (tray, dustpan and microwave, 25 each):
   - None of the 75 was stopped. The limits of the tray came from people's demonstrations. Those of the other two came from the runs themselves, which proves less.
