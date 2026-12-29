@@ -436,7 +436,7 @@ NAME = re.compile(r"\d{8}-\d{6}-[0-9a-f]{4}")
 # ---------------------------------------------------------------- the page
 
 FILES = {"": ("robot.html", "text/html; charset=utf-8"), "robot.js": ("robot.js", "text/javascript"),
-         "ui.js": ("ui.js", "text/javascript"), "app.css": ("app.css", "text/css"), "robot.css": ("robot.css", "text/css"),
+         "ui.js": ("ui.js", "text/javascript"), "desk.js": ("desk.js", "text/javascript"), "app.css": ("app.css", "text/css"), "robot.css": ("robot.css", "text/css"),
          "mark.svg": ("mark.svg", "image/svg+xml")}
 FONT = "/fonts/schibsted-grotesk-latin-wght-normal.woff2"
 
@@ -477,11 +477,19 @@ class Page:
                     self._send(404, "text/plain", b"Not here.")
 
             def _send(self, status, kind, data):
+                part = re.fullmatch(r"bytes=(\d{1,12})-(\d{0,12})", self.headers.get("Range") or "") if kind == "video/mp4" else None
+                if part and int(part[1]) < len(data):  # Safari shows no film that it cannot ask for in pieces
+                    first, last = int(part[1]), min(int(part[2] or len(data)), len(data) - 1)
+                    status, whole, data = 206, len(data), data[first : last + 1]
                 self.send_response(status)
+                if status == 206:
+                    self.send_header("Content-Range", f"bytes {first}-{last}/{whole}")
+                if kind == "video/mp4":
+                    self.send_header("Accept-Ranges", "bytes")
                 for name, value in {"Content-Type": kind, "Content-Length": str(len(data)), "Cache-Control": "no-store",
                                     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
                                     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
-                                    "img-src 'self' blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"}.items():
+                                    "img-src 'self' blob:; media-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"}.items():
                     self.send_header(name, value)
                 if status in (403, 413):
                     self.close_connection = True
@@ -512,12 +520,15 @@ class Page:
             return "image/jpeg", robot.still[name]
         if kind == "photo":
             return "image/jpeg", robot.job.photo(name).read_bytes()
-        found = re.fullmatch(r"try/(\d{8}-\d{6}-[0-9a-f]{4})/(\d{3}-[a-z0-9]+\.jpg|after\.jpg|steps)", path)
+        shot = re.fullmatch(r"shot/(\d{1,2})/([a-z][a-z0-9]{0,15})", path)
+        if shot and int(shot[1]) < len(getattr(robot, "shots", ())) and shot[2] in robot.shots[int(shot[1])][1]:
+            return "image/jpeg", robot.shots[int(shot[1])][1][shot[2]]
+        found = re.fullmatch(r"try/(\d{8}-\d{6}-[0-9a-f]{4})/(\d{3}-[a-z0-9]+\.jpg|after\.jpg|(?:before|after)-[a-z0-9]+\.jpg|film\.mp4|steps)", path)
         if found:
             folder = robot.home / "tries" / found[1]
             if found[2] == "steps":
                 return "application/json", json.dumps(read_lines(folder / "steps.jsonl")).encode()
-            return "image/jpeg", (folder / found[2]).read_bytes()
+            return "video/mp4" if found[2] == "film.mp4" else "image/jpeg", (folder / found[2]).read_bytes()
         raise FileNotFoundError
 
     def post(self, path, data):
@@ -538,7 +549,7 @@ class Page:
             elif path == "photo/remove":
                 job.photo(str(body.get("name"))).unlink()
             elif path in ("snap/right", "snap/wrong"):
-                job.add_photo(path[5:], robot.eyes.peek("above"))
+                job.add_photo(path[5:], robot.eyes.peek("above" if "above" in robot.eyes.views else robot.eyes.views[0]))
             elif path == "still":
                 robot.look_still()
             elif path == "size":
@@ -553,6 +564,8 @@ class Page:
                 robot.judge(body.get("id"), body.get("right"), body.get("lesson"))
             elif path == "tell":
                 robot.tell(body.get("words", ""))
+            elif path in ("cameras", "show", "choose") and hasattr(robot, path):  # an arm on a desk (`station.desk`)
+                getattr(robot, path)(body.get("given"))
             elif path in ("back", "free"):
                 getattr(robot, path)(body.get("confirmed"))
             elif path in ("start", "stop", "end", "ready"):

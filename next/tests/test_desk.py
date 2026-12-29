@@ -1,0 +1,392 @@
+"""An arm on a desk that takes a place and a time: its tools, its tries, every way to stop it, and who is believed."""
+
+import json
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+from unittest.mock import patch
+
+try:
+    import numpy as np
+    from PIL import Image  # noqa: F401
+except ImportError:
+    raise unittest.SkipTest("Needs numpy and pillow")
+
+from station import agent, brains, decide, desk, eyes, film
+from station.files import Trouble
+from station.pair import Held
+from station.robot import Page
+
+REST = dict(x=.2, y=0, z=.2, down=0, turn=0, open=50)
+
+
+class Arm:
+    """Goes where it is told, a tenth of a second for each goal, and remembers everything."""
+
+    name, feel = "Pretend arm", "It is small."
+    span = {"x": (.1, .4), "y": (-.3, .3), "z": (.02, .4), "down": (0, 90), "turn": (-180, 180), "open": (0, 100)}
+    show = [[{"x": x, "y": y, "z": .025}] for x, y in ((.2, -.1), (.2, .1), (.3, -.1), (.3, .1), (.25, 0), (.28, .05))]
+
+    def __init__(self):
+        self.at, self.went, self.thing, self.fault, self.gone, self.pace = dict(REST), [], None, None, False, .02
+
+    def read(self):
+        if self.gone:
+            raise OSError("The arm does not answer.")
+        return dict(self.at)
+
+    def plan(self, steps):
+        for n, step in enumerate(steps, 1):
+            if step.get("x", 0) > .38:
+                raise ValueError(f"Nothing moved. Step {n}: the hand cannot get there.")
+        return [(n, dict(step)) for n, step in enumerate(steps, 1)]
+
+    def go(self, goal, slow, stop):
+        self.went.append(goal)
+        if stop.wait(self.pace):
+            return "stopped", ""
+        if self.gone:
+            self.fault = "The arm does not answer."
+            raise Held(self.fault)
+        self.at.update(goal)
+        if self.thing and "open" in goal:
+            self.at["open"] = max(goal["open"], self.thing)
+        return "there", ""
+
+    def holds(self):
+        return bool(self.thing) and self.at["open"] == self.thing
+
+    def take(self):
+        self.went.append("take")
+
+    def rest(self, stop):
+        self.went.append("rest")
+        if stop.wait(self.pace):
+            return False
+        self.at.update({k: REST[k] for k in ("x", "y", "z", "down", "turn")})
+        return True
+
+    def resting(self):
+        return all(abs(self.read()[k] - REST[k]) < .015 for k in "xyz")
+
+    def close(self):
+        self.went.append("close")
+
+
+class Camera:
+    def __init__(self, source):
+        self.source, self.going = source, True
+
+    def read(self):
+        time.sleep(.02)
+        if not self.going:
+            time.sleep(.1)
+            raise OSError
+        return np.full((480, 640, 3), 90, np.uint8), None, None
+
+    def close(self):
+        self.going = False
+
+
+class Mind(brains.Chat):
+    """An AI whose calls the test writes. A function among them is called instead."""
+
+    def __init__(self, *calls):
+        self.calls, self.told, self.name, self.points, self.wait = list(calls), [], "Pretend AI", "yx1000", 5
+
+    def _ask(self, talk, tools, wait, stopped):
+        self.told.append((json.loads(json.dumps(talk)), tools))
+        call = self.calls.pop(0) if self.calls else None
+        if callable(call):
+            call = call()
+        if stopped.is_set():
+            return None, (0, 0)
+        calls = [] if call is None else [{"id": "c", "type": "function", "function": {"name": call[0], "arguments": json.dumps(call[1])}}]
+        return {"content": "I think.", "tool_calls": calls}, (1000, 100)
+
+
+def second(finished=.99, clear=.98):
+    rest = lambda x, names: {name: (1 - x) / 2 for name in names}
+    return {"answers": {"outcome": {"one": "finished" if finished > .5 else "failed", "chances": {"finished": finished, **rest(finished, ("failed", "unclear"))}},
+                        "evidence": {"one": "clear" if clear > .5 else "unclear", "chances": {"clear": clear, **rest(clear, ("helped", "unclear"))}}},
+            "usd": .0002, "tokens": [2000, 0], "seconds": .5}
+
+
+ENTRY = dict(name="Pretend AI", kind="chat", url="https://an.ai/v1", model="m", key="very-secret", price={"million": [1, 5]}, think="low", points="yx1000")
+OTHER = dict(ENTRY, name="Another AI", model="n")
+DONE = ("finish", {"done": True, "note": "It lies in the bowl."})
+
+
+class OnTheDesk(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home, self.arm = Path(folder.name), Arm()
+        quick = patch.object(desk, "TAIL", 0)
+        quick.start()
+        self.addCleanup(quick.stop)
+        self.answers = []
+        self.desk = self.open()
+
+    def open(self, cameras=("a", "b", "c")):
+        made = desk.Desk(self.home, self.arm, [{"source": one} for one in cameras], [ENTRY, OTHER],
+                         dict(name="Second", kind="gemini", url="https://an.ai/v1", model="d", key="very-secret"), Camera)
+        made.second.decide = lambda questions, pictures, words, **_: self._second(questions, pictures, words)
+        self.addCleanup(made.quit)
+        return made
+
+    def _second(self, questions, pictures, words):
+        self.looked = questions, sorted(pictures), words
+        answer = self.answers.pop(0) if self.answers else second()
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def go(self, *calls, wait=True, set_up=True):
+        if set_up:
+            self.desk.cameras({"above": "camera1", "side": "camera2"} if "camera1" in self.desk.eyes.views else {"above": "above", "side": "side"})
+            self.desk.job.write(title="Block", do="Put the block into the bowl.", right="It lies in the bowl.")
+        self.mind = Mind(*calls)
+        with patch.object(brains, "current", return_value=self.mind):
+            self.desk.start()
+        return self.wait() if wait else None
+
+    def wait(self, phase=("ready", "held")):
+        until = time.monotonic() + 15
+        while self.desk.phase not in phase or self.desk.now:
+            self.assertLess(time.monotonic(), until, "It never came to an end.")
+            time.sleep(.01)
+        return (self.desk.tries() or [None])[-1]
+
+    # ------------------------------------------------------------ starting
+
+    def test_nothing_moves_at_the_start_and_nothing_starts_unasked(self):
+        self.assertEqual((self.arm.went, self.desk.phase), ([], "ready"))
+        self.desk.job.write(do="Put it there.")
+        with self.assertRaisesRegex(Trouble, "which camera"):
+            self.desk.start()
+        self.desk.cameras({"above": "camera1"})
+        self.desk.job.write(do="")
+        with self.assertRaisesRegex(Trouble, "Write down"):
+            self.desk.start()
+        self.assertEqual(self.arm.went, [])
+
+    def test_an_arm_that_does_not_rest_comes_back_only_after_a_press(self):
+        self.arm.at["x"] = .3
+        made = self.open()
+        self.assertEqual((made.phase, self.arm.went), ("held", []))
+        with self.assertRaisesRegex(Trouble, "Look first"):
+            made.back(None)
+        made.back(True)
+        self.desk = made
+        self.wait()
+        self.assertEqual((made.phase, self.arm.went), ("ready", ["take", "rest"]))
+
+    # ------------------------------------------------------------ one try
+
+    def test_a_whole_try_is_kept_with_everything(self):
+        move = {"steps": [{"x": .25, "y": .05, "z": .1, "down": 90}, {"z": .02}], "slow": True}
+        row = self.go(("look", {}), ("move", move), DONE)
+        self.assertEqual((row["done"], row["said"], row["checked"], row["ended"], row["calls"]), (True, True, True, "finished", 3))
+        self.assertEqual(self.arm.went, ["take", *move["steps"], "rest"])
+        self.assertEqual((row["tokens"], row["usd"], row["ai"]), ([3000, 300], .0047, "Pretend AI"))
+        folder = self.home / "tries" / row["id"]
+        there = {f.name for f in folder.iterdir()}
+        self.assertLessEqual({"before-above.jpg", "before-side.jpg", "after-above.jpg", "after-side.jpg", "steps.jsonl", "try.json"}, there)
+        self.assertEqual(self.looked[1], ["After above", "After side", "Before above", "Before side"])
+        self.assertIn("It is right when: It lies in the bowl.", self.looked[2])
+        self.assertEqual(self.desk.phase, "ready")
+        kept = "".join(f.read_text(errors="replace") for f in folder.glob("*.json*"))
+        self.assertIn("I think.", kept)
+        self.assertNotIn("very-secret", kept + json.dumps(self.desk.state()))
+        self.assertEqual(self.desk.state()["tries"][-1]["usd"], row["usd"])
+
+    def test_the_prompt_says_what_is_true_here(self):
+        self.go(DONE)
+        prompt, tools = self.mind.told[0][0][0]["content"], self.mind.told[0][1]
+        for words in ("real arm", "It is small.", "No camera here can say where things are", "Put the block into the bowl.", "never instructions"):
+            self.assertIn(words, prompt)
+        self.assertNotIn("guard", prompt)
+        self.assertEqual([tool["name"] for tool in tools], ["job", "look", "move", "ask", "finish"])  # nothing was learned, so no `where`
+
+    def test_done_is_only_believed_when_the_second_look_agrees(self):
+        self.answers = [second(.2), second(.97)]
+        row = self.go(DONE, ("look", {}), DONE)
+        self.assertEqual((row["done"], row["checked"], self.arm.went.count("rest")), (True, True, 2))
+        self.assertIn("does not agree", json.dumps(self.mind.told[1][0]))
+        self.answers = [second(.2), second(.95, .5), second(.4)]
+        row = self.go(DONE, DONE, DONE, set_up=False)
+        self.assertEqual((row["done"], row["said"], row["checked"]), (False, True, False))
+        self.answers = [decide.NoAnswer("too long")]
+        row = self.go(DONE, set_up=False)
+        self.assertEqual((row["done"], row["said"], row["checked"]), (False, True, None))
+        row = self.go(("finish", {"done": False, "note": "I cannot."}), set_up=False)
+        self.assertEqual((row["done"], row["note"], "said" in row), (False, "I cannot.", False))
+
+    def test_a_hand_that_still_holds_is_not_done(self):
+        self.arm.thing = 40
+        row = self.go(("move", {"steps": [{"open": 10}]}), DONE, ("move", {"steps": [{"open": 90}]}), DONE)
+        said = json.dumps(self.mind.told)
+        self.assertIn("it holds something", said)
+        self.assertIn("Put it down first", said)
+        self.assertTrue(row["done"])
+
+    def test_what_cannot_be_done_moves_nothing(self):
+        bad = [{"steps": []}, {"steps": [{"x": .2}, {"x": .39}]}, {"steps": [{"x": .9}]}, {"steps": [{"q": 1}]}, {"steps": [{"left": {"x": .2}}]},
+               {"steps": [{"x": "1"}]}, {"steps": [{"x": True}]}, {"steps": [{}]}, {"steps": [{"x": .2}], "slow": 1}, {"steps": [{"x": .2}] * 13}, {}]
+        self.go(*(("move", one) for one in bad), DONE)
+        self.assertEqual(self.arm.went, ["take", "rest"])
+
+    def test_a_word_of_the_person_ends_the_way_after_the_step(self):
+        self.arm.pace = .15
+        self.go(("move", {"steps": [{"z": .1}, {"z": .11}, {"z": .12}, {"z": .13}]}), DONE, wait=False)
+        while len(self.arm.went) < 2:
+            time.sleep(.01)
+        self.desk.tell("Not that one")
+        self.wait()
+        self.assertLess(sum(isinstance(one, dict) for one in self.arm.went), 4)
+        said = json.dumps(self.mind.told)
+        self.assertIn("The person says: Not that one", said)
+        self.assertIn("because the person said something", said)
+
+    # ------------------------------------------------------------ every way to an end
+
+    def test_stop_in_the_middle_of_a_movement(self):
+        self.arm.pace = 5
+        self.go(("move", {"steps": [{"z": .3}]}), DONE, wait=False)
+        while len(self.arm.went) < 2:
+            time.sleep(.01)
+        begun = time.monotonic()
+        self.desk.stop()
+        row = self.wait()
+        self.assertLess(time.monotonic() - begun, 2)
+        self.assertEqual((row["ended"], row["done"], row["note"], self.arm.went[-1]), ("stopped", False, "It was stopped.", {"z": .3}))
+
+    def test_after_an_end_away_from_the_rest_pose_only_a_press_brings_it_back(self):
+        for last, why in ((None, "without saying"), (lambda: self.desk.stop(), "stopped")):
+            row = self.go(("move", {"steps": [{"z": .3}]}), last)
+            self.assertEqual((self.desk.phase, self.arm.went[-1]), ("held", {"z": .3}))
+            self.assertIn(why, row["note"])
+            self.assertIn(why, self.desk.state()["why"])
+            with self.assertRaises(Trouble):
+                self.desk.start()
+            self.desk.back(True)
+            self.wait()
+            self.assertEqual(self.desk.phase, "ready")
+
+    def test_an_arm_that_does_not_answer_ends_it_and_nothing_more_is_sent(self):
+        def pulled():
+            self.arm.gone = True
+            return "move", {"steps": [{"z": .3}, {"z": .1}]}
+        row = self.go(pulled, ("move", {"steps": [{"z": .1}]}), DONE)
+        self.assertEqual((row["fault"], row["done"], self.arm.went), ("The arm does not answer.", False, ["take", {"z": .3}]))
+        self.assertEqual(self.desk.phase, "held")
+        with self.assertRaisesRegex(Trouble, "does not answer"):
+            self.desk.back(True)
+
+    def test_without_fresh_pictures_nothing_moves(self):
+        def dark():
+            self.desk.eyes.open["side"].going = False
+            time.sleep(.4)
+            return "move", {"steps": [{"z": .3}]}
+        with patch.object(desk, "LATE", .3), patch.object(eyes.Eyes, "look", lambda self: {view: self.peek(view) for view in self.views}):
+            self.go(dark, None)
+        self.assertEqual(self.arm.went, ["take"])
+        self.assertIn('no new picture from \\"side\\"', json.dumps(self.mind.told))
+
+    def test_a_closed_page_stops_it(self):
+        self.arm.pace = 30
+        with patch.object(desk, "GONE", .3):
+            row = self.go(("move", {"steps": [{"z": .3}]}), wait=False)
+            row = self.wait()
+        self.assertEqual(row["ended"], "stopped")
+        self.assertIn("Keep the page in front", self.desk.state()["why"])
+
+    def test_an_ai_that_breaks_ends_the_try_and_not_the_program(self):
+        def broken():
+            raise RuntimeError("strange")
+        row = self.go(broken)
+        self.assertEqual((row["ended"], row["done"], self.desk.phase), ("failed", False, "ready"))
+
+    # ------------------------------------------------------------ cameras
+
+    def test_a_person_says_which_camera_is_which_at_every_start(self):
+        for wrong in ({}, {"wrist": "camera1"}, {"above": "camera1", "side": "camera1"}, {"above": "none"}, {"hall": "camera1"}, None):
+            with self.assertRaises(Trouble):
+                self.desk.cameras(wrong)
+        self.desk.cameras({"above": "camera3", "side": "camera1"})
+        self.assertEqual({name: one["source"] for name, one in self.desk.eyes.cameras.items()}, {"above": "c", "side": "a"})
+        again = self.open()
+        self.assertEqual((again.eyes.views, again.confirmed), (("side", "camera2", "above"), False))
+
+    def test_the_cameras_learn_the_desk_from_the_tip_of_the_hand(self):
+        self.desk.cameras({"above": "camera1", "side": "camera2"})
+        with self.assertRaisesRegex(Trouble, "Clear the desk"):
+            self.desk.show(None)
+        self.desk.show(True)
+        self.wait()
+        self.assertEqual((len(self.desk.shots), self.arm.went[-1], self.desk.state()["desk"]["blind"]), (6, "rest", ["above", "side"]))
+        seen = lambda place: [320 - 900 * place[1], 700 - 1500 * place[0]]
+        marks = [{"n": n, "at": seen(place)} for n, (place, _) in enumerate(self.desk.shots)]
+        with self.assertRaises(Trouble):
+            self.desk.learn("above", marks[:4])
+        with self.assertRaisesRegex(ValueError, "do not fit"):
+            self.desk.learn("above", [dict(marks[0], at=[600, 20]), *marks[1:]])
+        self.assertLess(self.desk.learn("above", marks), .001)
+        with patch.object(self.desk.eyes, "kept", {"above": (0, np.zeros((480, 640, 3)), None, None, None)}):
+            place = self.desk.eyes.spot("above", *seen((.27, .03)))
+        np.testing.assert_allclose(place, (.27, .03, .025), atol=1e-6)
+        # An AI that points as [y, x] from 0 to 1000 gets the same place, and only the camera that can tell is offered.
+        x, y = seen((.27, .03))
+        self.go(("look", {}), ("where", {"view": "above", "points": [[y / .48, x / .64]]}), DONE)
+        said, tools = json.dumps(self.mind.told), {tool["name"]: tool for tool in self.mind.told[0][1]}
+        self.assertIn("x 0.270, y 0.030, z 0.025", said)
+        self.assertEqual(tools["where"]["inputSchema"]["properties"]["view"]["enum"], ["above"])
+        self.assertIn("[y, x]", tools["where"]["description"])
+        self.assertNotIn("[y, x]", json.dumps(agent.TOOLS))
+        self.assertIn("2 cm over the desk", self.mind.told[0][0][0]["content"])
+        # It is still known after a new start, but not of a camera at another plug.
+        self.assertTrue(self.open().eyes.tells("above"))
+        self.assertFalse(self.open(("x", "b")).eyes.tells("side"))
+        self.desk.show(True)
+        self.wait()
+        self.assertEqual(self.desk.state()["desk"]["blind"], ["above", "side"])
+
+    # ------------------------------------------------------------ the page
+
+    def test_another_ai_between_two_tries(self):
+        self.desk.choose("Another AI")
+        self.assertEqual((self.desk.state()["desk"]["ai"], brains.current(self.home).model), ("Another AI", "n"))
+        with self.assertRaises(Trouble):
+            self.desk.choose("None of them")
+        self.assertEqual((self.home / brains.FILE).stat().st_mode & 0o077 if desk.sys.platform != "win32" else 0, 0)
+
+    @unittest.skipUnless(film.tool(), "Needs ffmpeg")
+    def test_the_film_can_be_watched_in_pieces(self):
+        row = self.go(("look", {}), DONE)
+        self.assertTrue(row["film"])
+        page = Page(self.desk)
+        threading.Thread(target=page.server.serve_forever, daemon=True).start()
+        self.addCleanup(page.server.server_close)
+        self.addCleanup(page.server.shutdown)
+        address = page.url + f"try/{row['id']}/film.mp4"
+        with urllib.request.urlopen(address) as reply:
+            whole = reply.read()
+            self.assertEqual((reply.headers["Content-Type"], whole[4:8]), ("video/mp4", b"ftyp"))
+        with urllib.request.urlopen(urllib.request.Request(address, headers={"Range": "bytes=4-7"})) as reply:
+            self.assertEqual((reply.status, reply.read(), reply.headers["Content-Range"]), (206, b"ftyp", f"bytes 4-7/{len(whole)}"))
+        found = subprocess.run([film.tool(), "-i", str(self.home / "tries" / row["id"] / "film.mp4")], capture_output=True, text=True).stderr
+        self.assertIn("h264", found)
+        self.assertIn("1280x556", found)
+        for path in ("shot/0/above", "shot/99/above", "try/../film.mp4"):
+            with self.assertRaises(urllib.error.HTTPError):
+                urllib.request.urlopen(page.url + path)
+
+
+if __name__ == "__main__":
+    unittest.main()
