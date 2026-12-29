@@ -134,8 +134,10 @@ async function stand(view) {
     put(list, marks.map((one, i) => h("li", {}, h("span.name", {}, one.place ? `${one.place.map(n => (n * 100).toFixed(1)).join(" and ")} cm` : "Clicked in both"), quiet("Remove", () => { marks.splice(i, 1); draw(); }))));
     say_.textContent = at[view] ? (other ? `Now the same point in “${other}”, or type where it is.` : "Now type where that point is.") : `Click a point on the table in “${view}”. ${marks.length} of at least 5.`;
   };
-  const picture = name => {
+  const picture = async name => {
     const image = h("img", { src: `still/${name}?${Date.now()}`, alt: `What “${name}” sees` });
+    try { await image.decode(); }                // before it is there, every click would be its upper left corner
+    catch { throw Object.assign(new Error(`No picture came from “${name}”. Check the camera and try again.`), { told: true }); }
     image.addEventListener("click", event => {
       const box = image.getBoundingClientRect(), spot = [(event.clientX - box.left) / box.width * image.naturalWidth, (event.clientY - box.top) / box.height * image.naturalHeight];
       if (name === view) at[view] = spot; else if (at[view]) { marks.push({ at: at[view], by: name, there: spot }); delete at[view]; }
@@ -150,9 +152,10 @@ async function stand(view) {
     marks.push({ at: at[view], place }); delete at[view]; draw();
   });
   draw();
+  const pictures = await Promise.all([view, other].filter(Boolean).map(picture));
   await ask({ title: `Where does the camera “${view}” stand?`, roomy: true, close: "Later", body: done => h("div.stack", {},
     h("p", {}, "Lay a few small things on the table, such as coins, as far apart as you can. Click each one in both pictures. Then the robot knows where things in this picture are."),
-    h("div" + (other ? ".two" : ""), {}, picture(view), other && picture(other)), say_, h("div.line", {}, ahead, left, type), list,
+    h("div" + (other ? ".two" : ""), {}, pictures), say_, h("div.line", {}, ahead, left, type), list,
     button("Done", async () => { const answer = await call("learn", { view, marks }); state = answer; draw_(); say(`It knows now, to ${answer.worst} mm.`); done(true); })) });
 }
 const draw_ = () => { shown.now = ""; draw(); };

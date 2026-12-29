@@ -103,7 +103,7 @@ class RobotPage(unittest.TestCase):
     def test_whoever_sets_it_up_checks_sizes_and_shows_where_a_camera_stands(self):
         out = io.BytesIO()
         Image.new("RGB", (640, 480), "grey").save(out, "JPEG")
-        self.robot.still = {"above": out.getvalue(), "wrist": out.getvalue()}
+        still = {"above": out.getvalue(), "wrist": out.getvalue()}
         setup = dict(title="I2RT ABC Box", cameras=["above"], tellers=["wrist"], measure=dict(
             right_foot=dict(words="from foot to foot", value=[0, -0.61, 0]),
             blocks=dict(words="every solid thing", value=[["camera post", [-0.05, 0], [-0.335, -0.275], [0, 0.7]]])))
@@ -121,7 +121,17 @@ class RobotPage(unittest.TestCase):
         self.until(lambda: ("size", "blocks", [["camera post", [-0.05, 0], [-0.335, -0.275], [0, 0.65]]]) in self.robot.pressed)
         setup["measure"] = {}
         tab.get_by_role("button", name="Start one try").wait_for()
-        tab.get_by_role("button", name="Show it where the camera “above” stands").click()
+        show = tab.get_by_role("button", name="Show it where the camera “above” stands")
+        self.robot.still = {"wrist": still["wrist"]}
+        show.click()
+        tab.get_by_text("No picture came from “above”. Check the camera and try again.").wait_for()
+        self.robot.still = still
+
+        def late(route):  # a click before the picture is there would count as its corner
+            time.sleep(0.4)
+            route.continue_()
+        tab.route("**/still/**", late)
+        show.click()
         above, wrist = tab.get_by_alt_text("What “above” sees"), tab.get_by_alt_text("What “wrist” sees")
         for n in range(4):
             above.click(position={"x": 60 + 40 * n, "y": 50 + 30 * (n % 2)})
@@ -136,8 +146,7 @@ class RobotPage(unittest.TestCase):
         tab.get_by_text("It knows now, to 4 mm.").wait_for()
         _, view, marks = next(one for one in self.robot.pressed if one[0] == "learn")
         self.assertEqual((view, len(marks), marks[0]["by"], marks[4]["place"]), ("above", 5, "wrist", [0.4, -0.2]))
-        size = above.count() or 640
-        self.assertTrue(all(0 < x < 640 and 0 < y < 480 for one in marks for x, y in [one["at"]]), (marks, size))
+        self.assertTrue(all(0 < x < 640 and 0 < y < 480 for one in marks for x, y in [one["at"]]), marks)
 
     def test_a_lesson_is_not_lost_and_a_hold_says_what_to_do(self):
         self.robot.now.update(phase="ready", tries=[dict(id="20261229-180348-e230", at=1, seconds=60, done=True, note="All in.")])
