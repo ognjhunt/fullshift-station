@@ -135,6 +135,10 @@ def _real(app, folder):
 
 def ai(app, folder):
     """The AI of a robot without an Office, and its key. The key is typed once, kept for this account only, and goes to its maker."""
+    kept = read_json(folder / brains.FILE) or {}
+    if kept.get("url") not in (None, AI["url"]):
+        return  # somebody chose another one for this robot
+
     def look():
         path = data() / KEY
         key = path.read_text().strip() if path.is_file() else ""
