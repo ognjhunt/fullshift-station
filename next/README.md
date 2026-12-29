@@ -449,6 +449,26 @@ finally:
 - **The approval covers** the model, its receiver, `limits`, `step`, `home`, `near`, `rest` and the values of `Gap`. A change needs a new one.
 - **Cost.** A rented computer costs money for every hour it is on, also while the arms wait. Record that as a cost, not per call.
 
+#### Practise with other arms and cameras
+
+`python -m station.robot --practice` opens the page of a simulated cell. Two choices change what stands in it:
+
+| | | |
+|---|---|---|
+| `--arms` | `yam` | two I2RT YAMs, by their maker's own model. Without a choice it is these |
+| | `yambox` | the same arms as they stand on I2RT's YAM Box, with its lower camera. The size of the post and the housing between them is guessed from pictures |
+| | `ur5e` | two Universal Robots UR5e, 90 cm apart, each with a plain gripper that opens 85 mm |
+| `--cameras` | `wrists` | one above and one on each hand. Without a choice it is these |
+| | `above` | only the one above |
+| | `side` | one above and one at the left edge of the table |
+
+The job, the tools, the limits and the page stay the same. The AI hears where the arms stand, whether they are soft or stiff and which cameras there are. The count of right tries starts again with each choice.
+
+- `ur5e` needs `pip install mujoco-menagerie==2026.12.10`, and the internet once, to fetch the model. It is Google DeepMind's and under the BSD-3-Clause licence, from ROS Industrial. It stays in that package's own folder and is no part of Station.
+- **Only the YAMs can be real arms.** Station has no driver for a UR5e and none of its numbers was measured on one: the gains are those of the model, the gripper is made of boxes. A real one also has its own limits of force and its own stop, which are not simulated.
+- A UR5e can reach its own foot. The check of the distance compares the two arms and the edges of the cell, but not an arm with itself.
+- For another arm write one more description in `station/arms.py`. `python -m unittest tests.test_other_arms_sdk` has them do a whole job without pictures.
+
 #### Check it without arms
 
 - `python -m unittest tests.test_two_arms` uses pretend arms and needs nothing else.

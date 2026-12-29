@@ -1,7 +1,8 @@
 """The robot's own page: say what the job is, watch an AI try it, and put it right in words.
 
-    python -m station.robot --practice        two simulated arms
-    python -m station.robot FOLDER            the real arms that FOLDER/cell.json describes
+    python -m station.robot --practice                                two simulated arms
+    python -m station.robot --practice --arms ur5e --cameras side     other ones, with other cameras (`station.arms`)
+    python -m station.robot FOLDER                                    the real arms that FOLDER/cell.json describes
 
 This is the one program that holds both arms. Its page opens in a browser on this computer and nowhere else.
 Which AI thinks for the arms is chosen by Fullshift and not here
@@ -27,13 +28,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import agent, brains
+from .arms import ARMS, LAYOUTS, YAM, Missing
 from .files import Trouble, add_line, hold, read_json, read_lines, write_json
 from .jobfile import JobFile
 from .pair import LEASE, Held, Pair
 
 WEB = Path(__file__).resolve().parent.parent / "web"
-HOME = (0, 0, 0, 0, 0, 0, 1.0) * 2  # folded back on their stops, where these arms rest without heating up
-STEP = ([0.08] * 6 + [0.15]) * 2
 SECONDS, QUIET = 600, 40  # the longest try, and how long an AI may think while the arms stand stretched out
 KEEP = 60  # tries with their pictures
 COOL = 60  # degrees Celsius to be under before the next try
@@ -64,10 +64,10 @@ class Robot:
                 raise Trouble("The arms are still busy.")
             if self.pair:
                 self.pair.close()
-            self.pair, self.trouble = None, None
+            self.pair, self.trouble, arm = None, None, self.reach.arm
             try:
-                self.pair = Pair(*self.arms, cameras=self.eyes.alive, interlock=self.interlock, apart=self.apart, home=HOME,
-                                 limits=self.limits, step=STEP, max_age=0.8).run()
+                self.pair = Pair(*self.arms, cameras=self.eyes.alive, interlock=self.interlock, apart=self.apart, home=(*arm.home, 1.0) * 2,
+                                 limits=self.limits, step=([arm.step] * 6 + [0.15]) * 2, max_age=0.8).run()
                 self.phase = "ready"
             except ValueError as problem:
                 self.phase, self.trouble = "hands", str(problem)
@@ -106,7 +106,8 @@ class Robot:
                     self.ready()  # nothing has moved, so this hold needs nobody's hands
                 raise Trouble(why)
             self.phase, self.events, self.price = "running", [], brains.price(self.home)
-            self.now = dict(id=name, at=time.time(), words=self._words(), ai=brain.name, practice=bool(self.practice))
+            self.now = dict(id=name, at=time.time(), words=self._words(), ai=brain.name, practice=bool(self.practice),
+                            arms=self.reach.arm.name, cameras=list(self.eyes.views))
             threading.Thread(target=self._renew, args=(name,), daemon=True).start()
             threading.Thread(target=self._try, args=(name, brain), name="try", daemon=True).start()
 
@@ -119,8 +120,10 @@ class Robot:
         return f"{now}-{secrets.token_hex(2)}"
 
     def _words(self):
-        """What this try was told. Another job, lesson or photo is another start of the count."""
+        """What this try was told, and with what. Another job, lesson, photo, arm or camera is another start of the count."""
         parts = [self.job.path.read_bytes()] + [self.job.photo(name).read_bytes() for name in self.job.photos()]
+        if self.reach.arm is not YAM or self.eyes.words != LAYOUTS["wrists"]["words"]:
+            parts.append(f"{self.reach.arm.name}: {self.eyes.words}".encode())
         return hashlib.sha256(b"\0".join(hashlib.sha256(part).digest() for part in parts)).hexdigest()[:12]
 
     def _try(self, name, brain):
@@ -460,8 +463,8 @@ class Line:
         return self.port.cts is True
 
 
-CELL = {"left": "can0", "right": "can1", "right_foot": [0, -0.61, 0], "right_turn": 0, "gripper": "linear_4310", "gap": 0.05,
-        "room": [[-0.35, 0.75], [-1.0, 0.4], [0.0, 1.1]], "blocks": [], "cameras": {"above": "", "wrist": "", "wrist2": ""}, "above": None,
+CELL = {"left": "can0", "right": "can1", "right_foot": list(YAM.right), "right_turn": 0, "gripper": "linear_4310", "gap": 0.05,
+        "room": [list(side) for side in YAM.room], "blocks": [], "cameras": {"above": "", "wrist": "", "wrist2": ""}, "above": None,
         "guard": "/dev/ttyUSB0"}
 
 
@@ -497,35 +500,39 @@ def real(folder):
         raise
 
 
-def practice(folder, seed=None):
+def practice(folder, seed=None, arms="yam", cameras="wrists"):
     from .practice import Cell
     from .yam import Gap, Reach
 
-    gap = Gap(gap=0.04, room=CELL["room"])
-    cell = Cell(gap, things(random.Random(seed)), seed=seed or 0)
-    cell.again = lambda: things(random.Random())
-    robot = Robot(folder, cell.run().arms, cell, gap, Reach(gap), lambda: cell.shut, right=(0, -0.61, 0), practice=cell)
+    arm = ARMS[arms]
+    gap = Gap(gap=0.04, right=arm.right, room=arm.room, blocks=arm.blocks, arm=arm)
+    cell = Cell(gap, things(random.Random(seed), arm.work), seed=seed or 0, cameras=cameras)
+    cell.again = lambda: things(random.Random(), arm.work)
+    robot = Robot(folder, cell.run().arms, cell, gap, Reach(gap), lambda: cell.shut, right=arm.right, practice=cell)
     if not robot.job.path.is_file():
         robot.job.write(title="Three things in the tray", do="Put the red block, the green block and the blue can in the white tray.",
                         right="All three things lie inside the tray.", wrong="Something is left on the table or lies on the rim of the tray.")
     return robot
 
 
-def things(chance):
-    """Two blocks, a can and a tray, somewhere else every time."""
-    spots = [(0.33, 0.08), (0.36, -0.10), (0.29, -0.02)]
+def things(chance, work=(0, 0)):
+    """Two blocks, a can and a tray, somewhere else every time. `work` moves all of them, for arms of another size."""
+    ahead, left = work
+    spots = [(0.33 + ahead, 0.08 + left), (0.36 + ahead, -0.10 + left), (0.29 + ahead, -0.02 + left)]
     chance.shuffle(spots)
     near = lambda spot: tuple(v + chance.uniform(-0.02, 0.02) for v in spot)
     return {"red block": dict(kind="block", colour="red", at=near(spots[0]), turn=chance.uniform(-40, 40)),
             "green block": dict(kind="block", colour="green", at=near(spots[1]), turn=chance.uniform(-40, 40)),
             "blue can": dict(kind="can", colour="blue", at=near(spots[2]), tall=0.08),
-            "tray": dict(kind="tray", colour="white", at=(0.36, -0.32), size=0.24)}
+            "tray": dict(kind="tray", colour="white", at=(0.36 + ahead, -0.32 + left), size=0.24)}
 
 
 def main(words=None):
     parser = argparse.ArgumentParser(prog="python -m station.robot", description=__doc__.split("\n")[0])
     parser.add_argument("folder", nargs="?", help="where the job, its tries and cell.json are")
     parser.add_argument("--practice", action="store_true", help="two simulated arms")
+    parser.add_argument("--arms", choices=ARMS, help="for --practice: which arms (yam)")
+    parser.add_argument("--cameras", choices=LAYOUTS, help="for --practice: which cameras (wrists, which is above and on both hands)")
     parser.add_argument("--url", help="for Fullshift's own practice: the address of an AI. Its key is read from FULLSHIFT_AI_KEY")
     parser.add_argument("--model", default="", help="for Fullshift's own practice: the name of the model")
     parser.add_argument("--port", type=int, default=0)
@@ -533,6 +540,8 @@ def main(words=None):
     given = parser.parse_args(words)
     if not given.practice and not given.folder:
         parser.error("Name the folder of your robot, or use --practice.")
+    if not given.practice and (given.arms or given.cameras):
+        parser.error("Real arms and cameras are what cell.json says. --arms and --cameras are for --practice.")
     folder = Path(given.folder or Path.home() / ".local/share/fullshift-practice")
     folder.mkdir(parents=True, exist_ok=True)
     try:
@@ -542,7 +551,10 @@ def main(words=None):
     if given.practice:
         if given.url:
             brains.keep(folder, dict(name=given.model, kind="chat", url=given.url, model=given.model, key=os.environ.get("FULLSHIFT_AI_KEY", "")))
-        robot = practice(folder)
+        try:
+            robot = practice(folder, arms=given.arms or "yam", cameras=given.cameras or "wrists")
+        except Missing as problem:
+            raise SystemExit(str(problem)) from None
     else:
         robot = real(folder)
     robot.listen()

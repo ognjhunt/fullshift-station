@@ -10,12 +10,16 @@ import io
 import threading
 import time
 
+from .arms import LAYOUTS
+
 SIZE, RATE = (640, 480), 15
 ON_ARM = {"wrist": "left_camera", "wrist2": "right_camera"}
 
 
 class Depth:
     """`read` gives the pose of both arms, and `above` is the 3 x 4 matrix that `measure` found, or None."""
+
+    words = LAYOUTS["wrists"]["words"]  # the only layout for real cameras so far
 
     def __init__(self, serials, reach, read, above=None):
         import numpy as np
