@@ -358,7 +358,9 @@ Two simulated arms, a table, three things and a tray, with the maker's own arm m
 
 #### Set up a real one
 
-1. Install `i2rt==1.4.11 pillow pyrealsense2 pyserial` on the robot's Linux computer, and start `python -m station.robot FOLDER` once. It writes `FOLDER/cell.json` and stops.
+The arms' maker talks to them over Linux only, so this needs a computer with Ubuntu beside the robot. I2RT's ready-made [ABC Box](https://i2rt.com/products/abc-box) and [YAM Box](https://doc.i2rt.com/products/yam-box.html) have one inside. Neither has been tried with this. Both come without a guard and with their stop button between the arms, so a second one outside is needed. The YAM Box ships with the password `root` or `123`: change it on the first day.
+
+1. Install `i2rt==1.4.11 pillow pyrealsense2 pyserial` on the robot's Ubuntu computer, and start `python -m station.robot FOLDER` once. It writes `FOLDER/cell.json` and stops.
 2. Measure and fill in: the two CAN names, where the right arm's foot is from the left one (metres: ahead, left, up) and how far it is turned, the inside of the guard (`room`: from and to ahead, from and to the left, table and ceiling), the serial numbers of the cameras, and `above`, the place of the camera above (`station.depth.measure` finds it from four or more corners that a wrist camera sees too).
 3. `guard` is a USB serial plug. Its RTS pin goes through a spare contact of the safety relay to its CTS pin, so the program sees whether the guard is shut. **The relay itself has to cut the arms' power.** This wire only tells the program.
 4. Put both arms in their start pose, folded back on their stops, before every start of the program. **They fall when it ends in any other pose.**
