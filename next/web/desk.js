@@ -19,9 +19,10 @@ export function now(state, kit) {
   if (phase === "back") return [headline("Going back."), h("p.lead", {}, "The arm goes up and then to its rest pose. Keep your hands away."), stop(), switches()];
   if (phase === "showing") return [headline("Showing the desk."), h("p.lead", {}, `The hand goes to ${desk.places} places, one after the other. Keep your hands away.`), stop(), switches()];
   if (phase === "opening") return [headline("One moment."), h("p.lead", {}, "The cameras are being opened.")];
+  if (phase === "held" && desk.fault) return [headline("The arm is blocked."), h("p.lead", {}, desk.fault),
+    h("p", {}, "Nothing is sent to it any more. Close the program's window. Hold the arm, switch it off and pull out its USB cable. Look at it. Then start again: power first, wait for its screen, USB last.")];
   if (phase === "held") return [headline("On hold."), h("p.lead", {}, why || "The arm stays where it is."),
-    button("Bring the arm back", async () => { if (await sure("Look first", ["Nothing is in the way when the arm goes up and back.", "My hands are off the desk."], "Bring it back")) await act("back", { confirmed: true }); }),
-    h("p.small", {}, "If this does not work: close the program's window, switch the arm off while you hold it, and start again with step 2 of the page of steps.")];
+    button("Bring the arm back", async () => { if (await sure("Look first", ["Nothing is in the way when the arm goes up and back.", "My hands are off the desk."], "Bring it back")) await act("back", { confirmed: true }); }), switches()];
   if (!desk.confirmed || choosing) return which(state, kit);
   if (marking(desk)) return clicks(state, kit);
   const { same, right } = state.count, told = Object.keys(desk.learned);

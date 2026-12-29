@@ -543,7 +543,7 @@ class Desk(Robot):
         found = super().state()
         tries = [{key: one[key] for key in (*SHOWN, "ai", "usd", "said", "checked", "film", "ended", "calls") if key in one} for one in self.tries()[-20:]]
         return dict(found, linked=True, tries=tries, desk=dict(
-            name=self.arm.name, confirmed=self.confirmed, roles=ROLES, ai=now, ais=[one["name"] for one in self.ais], second=self.second is not None,
+            name=self.arm.name, confirmed=self.confirmed, roles=ROLES, ai=now, ais=[one["name"] for one in self.ais], second=self.second is not None, fault=self.arm.fault,
             shots=len(self.shots), places=len(self.arm.show), film=film.tool() is not None,
             learned={view: dict(at=kept[view].get("learned", 0), worst=round(kept[view].get("worst", 0) * 1000))
                      for view in self.eyes.views if self.eyes.tells(view) and view in kept},
