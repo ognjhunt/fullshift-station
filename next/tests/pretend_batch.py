@@ -127,7 +127,7 @@ class Robot:
         end, done, left = ("held", False, None) if what == "held" else world.work(what)
         world.when.pop(turn["round"], lambda: None)()
         with self.lock:
-            self.last = dict(self.now, ended=end, done=done, seconds=1, usd=world.cost, tokens=[1000, 100], words=self._words(), **({} if left is None else {"left": left}))
+            self.last = dict(self.now, ended=end, done=done, seconds=1, usd=world.cost, why="It answered 402." if end == "failed" else None, tokens=[1000, 100], words=self._words(), **({} if left is None else {"left": left}))
             self.rows.append(self.last)
             self.pair.fault = "The arms stopped." if what == "held" else None
             self.phase, self.now = "held" if what == "held" else "between", None

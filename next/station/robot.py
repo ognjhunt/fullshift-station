@@ -119,8 +119,9 @@ class Robot:
                 return stopped.set()  # the arms are on hold, so there is nothing left to think about
 
     def awake(self):
-        """Take arms back that had lost their power, once somebody presses Start."""
-        if self.phase == "ready" and self._gone():
+        """Once somebody presses Start: take arms back that had lost their power, and forget a hold in the start pose, as from a guard
+        that was opened right after a try."""
+        if self.phase == "ready" and (self._gone() or self.pair and self.pair.fault):
             pressed = time.monotonic()
             self.ready()
             if time.monotonic() - pressed > 20:  # the page has given up by then, and so has whoever pressed it

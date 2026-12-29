@@ -35,8 +35,8 @@ WHY = {  # why a batch ended, for the person at the robot
     "guard": "The guard was opened.",
     "program": "The program ended in the middle of the batch. Look at the last thing it did.",
     "broken": "Something went wrong in this program. Please call Fullshift.",
-    "lost": "The robot's AI did not answer. Check the internet connection of this computer, then go on.",
-    "unchecked": "Nobody could check the last round. Look at it yourself. Check the internet connection of this computer, then go on.",
+    "lost": "The robot's AI did not answer. Check the internet connection of this computer, then go on. If that does not help, call Fullshift.",
+    "unchecked": "Nobody could check the last round. Look at it yourself, and check the internet connection of this computer. If it happens again, call Fullshift.",
     "silent": "No new picture came from a camera. Look at its plug.",
     "person": "A hand or an arm of a person was in the picture. See that nobody can reach the arms.",
     "view": "The pictures are not clear. It is too dark or too bright, or something covers a camera.",
@@ -161,7 +161,7 @@ class Batch:
                                 seconds=0, rounds=[], events=[])
                 if robot.practice:
                     robot.practice.reset()
-            self.row.update(state="running", why=None, say=None)
+            self.row.update(state="running", why=None, say=None, detail=None)
             self.running, self.enough, self.broke, self.off, robot.phase = True, False, None, threading.Event(), "between"
             self.began, self.first, self.doing = time.monotonic(), len(self.row["rounds"]), "looks"
             self._save()
@@ -252,6 +252,8 @@ class Batch:
         last = robot.last
         one.update(seconds=last["seconds"], usd=last["usd"], tokens=sum(last.get("tokens") or ()))
         end = "held" if robot.phase == "held" else self.broke or {"finished": "finished", "failed": "lost"}.get(last["ended"], "short")
+        if end == "lost":
+            self.row["detail"] = last.get("why")
         return dict(end=end, done=last["done"], left=last.get("left"))
 
     def _judge(self, turn):
@@ -287,7 +289,7 @@ class Batch:
             found = check.look(self.checker, self.robot.job.read(), shown, before or None, again)
         except NoAnswer as problem:
             print(f"The checker: {problem} {problem.words}", flush=True)
-            found = dict(says=None, usd=None)
+            found, self.row["detail"] = dict(says=None, usd=None), str(problem)
         if moved and found["says"]:
             found["says"]["camera"] = False  # it was, and the robot knows
         looks.append(found)
@@ -404,6 +406,6 @@ class Batch:
                     missing=None if self.running else self.missing(tries), on=not self.running and self._may_go_on())
 
     def report(self):
-        """The last batch, for Fullshift's Office."""
+        """The last batch, for Fullshift's Office. `detail` is what an AI's computer said when it did not work: for Fullshift only, never for the page."""
         row = self.row
-        return row and dict({key: row[key] for key in ("id", "at", "state", "why", "say")}, rounds=len(row["rounds"]), seconds=round(self._spent()), **self.count())
+        return row and dict({key: row[key] for key in ("id", "at", "state", "why", "say")}, detail=(row.get("detail") or "")[:200] or None, rounds=len(row["rounds"]), seconds=round(self._spent()), **self.count())

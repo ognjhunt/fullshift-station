@@ -183,7 +183,10 @@ class Batches(unittest.TestCase):
                 self.assertEqual(len(row["rounds"]), 3)
         self.assertEnds(self.run_it("right", "held"), "held", "ru")
         self.assertIn("The arms stopped", self.robot.batch.row["say"])
+        self.assertEqual((self.robot.batch.report()["detail"], self.robot.batch.report()["unsure"]), (None, 1))
         self.assertEnds(self.run_it("right", "lost"), "lost", "ru")
+        self.assertEqual(self.robot.batch.report()["detail"], "It answered 402.")  # for Fullshift, and never on the page
+        self.assertNotIn("402", str(self.robot.batch.state([])))
         self.assertEnds(self.run_it("right", "not done", "right"), "all done", "rw" + "r" * 7)
         self.assertEnds(self.run_it("slow", "hot"), "twice", "ww")
 
