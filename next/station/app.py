@@ -186,7 +186,9 @@ class App:
     def __init__(self):
         self.kinds, self.steps, self.asks, self.ask, self.answers = kinds(), [], 0, None, queue.Queue()
         self.site = data() / "robots/fullshift"  # the robot of a site that works with Fullshift
-        self.wanted, self.joined = (read_json(data() / "app.json") or {}).get("open"), False
+        self.wanted, self.joined, self.done = (read_json(data() / "app.json") or {}).get("open"), False, threading.Event()
+        there = also("join")
+        self.join = there and there.of_robot(self.site)  # how this computer gets connected to Fullshift, see `station/join.py`
         self.trouble = self.told = self.lock = self.awake = None
         self.leaving = self.other = False
         self.seen = time.monotonic()
@@ -230,17 +232,20 @@ class App:
     # ------------------------------------------------------------ the main thread
 
     def run(self):
+        if self.join:
+            threading.Thread(target=self.join.listen, args=(self.done,), name="join", daemon=True).start()
         while not self._over():
             if self.other and self.safe():
                 self._close()
                 self.wanted = None
             self.other = False
-            joined, self.joined = self.joined, brains.linked(self.site)
-            if self.joined and not joined and not self.wanted:  # `station.join` has just connected this computer
+            joined, self.joined = self.joined, brains.linked(self.site) and not getattr(self.join, "where", None)
+            if self.joined and not joined and not self.wanted:  # it is connected, and a person has seen to which robot
                 self.wanted = "fullshift"
             if self.wanted and not self.robot:
                 self._open(self.kinds.get(self.wanted))
             time.sleep(0.2)
+        self.done.set()
         self._close()
 
     def _over(self):
@@ -331,10 +336,10 @@ class App:
     # ------------------------------------------------------------ for the page
 
     def state(self):
-        self.seen, join, move = time.monotonic(), also("join"), also("move")
+        self.seen, move, home = time.monotonic(), also("move"), not self.wanted and not self.robot
         return dict(on="robot" if self.robot else "home", choices=[dict(name=one.name, title=one.title, words=one.words, drawn=one.drawn) for one in self.kinds.values() if one.name != "fullshift" or self.joined],
                     chosen=self.wanted and getattr(self.kinds.get(self.wanted), "title", None), site=self.wanted == "fullshift", steps=self.steps, ask=self.ask, trouble=self.trouble, told=self.told,
-                    leaving=self.leaving, starts=autostart.on(), office=office(), old=old(), join=join and (join.state() or {}), move=move and move.state())
+                    leaving=self.leaving, starts=autostart.on(), office=office(), old=old(), join=self.join.look() if self.join and home else None, move=move.state() if move and home else None)
 
     def post(self, path, body):
         if path == "answer":
@@ -381,7 +386,8 @@ class App:
 class Front(Page):
     """The robot's page once there is one, and before that the app's own. Everything of the app itself lies under `app`."""
 
-    MINE = {"home.css": "text/css", "home.js": "text/javascript", "foot.js": "text/javascript", "join.js": "text/javascript", "move.js": "text/javascript"}
+    MINE = {"home.css": "text/css", **dict.fromkeys(("home.js", "foot.js", "join.js", "qrcode.js", "move.js"), "text/javascript")}
+    join = property(lambda self: getattr(self.robot, "join", None) or self.app.join)  # who gets it when the browser comes back from Fullshift
 
     def __init__(self, app, port=0):
         self.app = app
@@ -405,14 +411,15 @@ class Front(Page):
 
     def post(self, path, data_):
         first, _, rest = path.partition("/")
-        if first in ("app", "join", "move"):
+        there = self.app if first == "app" else also("move") if first == "move" else None
+        if there or path == "join" and self.app.join and not self.robot:
             body = json.loads(data_ or b"{}")
             if not isinstance(body, dict):
                 raise Trouble("Expected one JSON object.")
-            there = self.app if first == "app" else also(first)
-            if not there:
-                raise FileNotFoundError
-            return "application/json", json.dumps(there.post(rest, body)).encode()
+            if there:
+                return "application/json", json.dumps(there.post(rest, body)).encode()
+            self.app.join.press(body.get("do"))
+            return "application/json", json.dumps(self.app.state()).encode()
         if not self.robot:
             raise FileNotFoundError
         return super().post(path, data_)
@@ -481,6 +488,16 @@ def serve(browser=False):
         let_go(only)
 
 
+def ask_for_cameras_anew():
+    """Without the signature of a paid Apple account a Mac ties the leave to use the cameras to one exact build. It then refuses the next
+    build without a question, while its settings still show the app as allowed. So after a change it is told to forget, and asks again."""
+    build = f"{sys.executable} {os.stat(sys.executable).st_mtime:.0f}"
+    known = read_json(data() / "app.json") or {}
+    if known.get("build") != build:
+        write_json(data() / "app.json", {**known, "build": build}, private=True)
+        subprocess.run(["/usr/bin/tccutil", "reset", "Camera", autostart.NAME], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+
+
 def certificates():
     """A packed Python on a Mac knows no authority of the internet by itself, and then no AI and no Office can be asked."""
     if not ssl.create_default_context().cert_store_stats()["x509_ca"]:
@@ -500,6 +517,10 @@ def check():
     import PIL.Image
     import serial
 
+    if sys.platform == "linux":  # what `station.setups` and `station.eyes` load only once a real arm or camera is there
+        import i2rt.motor_config_tool.dm_motor_registers
+        import i2rt.robots.get_robot
+        import pyrealsense2  # noqa: F401
     assert ssl.create_default_context().cert_store_stats()["x509_ca"], "No authority of the internet is known. No AI could be asked."
     with tempfile.TemporaryDirectory() as folder:
         os.environ["FULLSHIFT_DATA"] = folder
@@ -536,6 +557,9 @@ def main(words):
         data().mkdir(parents=True, exist_ok=True, mode=0o700)
         if getattr(sys, "frozen", False):  # it has no window to print to
             path = data() / "app.log"
+            if sys.platform == "darwin":
+                with contextlib.suppress(OSError, subprocess.SubprocessError):
+                    ask_for_cameras_anew()
             sys.stdout = sys.stderr = path.open("w" if path.is_file() and path.stat().st_size > 2_000_000 else "a", encoding="utf-8", buffering=1)
         return serve("--open" in words)
     try:

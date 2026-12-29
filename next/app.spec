@@ -10,7 +10,7 @@ import sys
 from contextlib import nullcontext
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 
 NAME = "Fullshift Station"
 here = Path(SPECPATH)
@@ -18,8 +18,12 @@ own = Path(os.environ["FULLSHIFT_OWN"]).resolve() if os.environ.get("FULLSHIFT_O
 sys.path[:0] = paths = [str(here), *([str(own)] if own else [])]
 from mac_bundle import runtime_libraries
 
+# What everything that is packed says about itself, with its licence.
+parts = [line.split("==")[0] for line in (here / "needs.txt").read_text().splitlines() if "==" in line and (";" not in line or f'"{sys.platform}"' in line)]
+
 files = [(str(here / "web"), "web"), (str(here / "assets"), "assets"), *([(str(here / "office.json"), ".")] if (here / "office.json").is_file() else []),
-         *collect_data_files("i2rt", includes=[f"robot_models/{part}/**" for part in ("station", "arm/yam", "gripper")])]
+         *collect_data_files("i2rt", includes=[f"robot_models/{part}/**" for part in ("station", "arm/yam", "gripper")]),
+         *(file for part in parts for file in copy_metadata(part))]
 names = ["desktop", *collect_submodules("station"), *(sorted(one.stem for one in own.glob("*.py")) if own else [])]
 made = Analysis([str(here / "app.py")], pathex=paths, datas=files, hiddenimports=names, excludes=["tkinter", "setuptools", "pip", "matplotlib", "scipy"])
 picture = {"darwin": "Fullshift.icns", "win32": "Fullshift.ico"}.get(sys.platform)

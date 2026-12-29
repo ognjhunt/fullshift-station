@@ -3,23 +3,27 @@ import { h, put, headline, button, quiet, field, rows, mark, ask } from "./ui.js
 import { act, heard } from "./foot.js";
 
 const now = document.getElementById("now"), more = document.getElementById("more");
-let state = null, shown = "", joining = false;
-const part = name => import(`./${name}.js`).then(found => found[name]);      // what other builds add: `join` and `move`
-const added = {};
+let state = null, shown = "", hidden = false;
+const added = {};      // `joining` and `move`, where these parts are built in
 
 heard.push(async answer => {
   state = answer;
-  for (const name of ["join", "move"]) if (state[name] && !added[name]) added[name] = await part(name);
-  const key = JSON.stringify([state.chosen, state.choices, state.steps, state.ask, state.trouble, state.told, state.old, state.join, state.move, joining]);
+  for (const name of ["join", "move"]) if (state[name] && !added[name]) Object.assign(added, { [name]: true }, await import(`./${name}.js`));
+  const key = JSON.stringify([state.chosen, state.choices, state.steps, state.ask, state.trouble, state.told, state.old, state.join, state.move, hidden]);
   if (key === shown || now.querySelector("button:active")) return;
   shown = key; draw();
 });
-const kit = { act, redo: () => { shown = ""; heard.at(-1)(state); }, back: () => { joining = false; kit.redo(); } };
+const press = what => act("join", { do: what });
+const hide = yes => { hidden = yes; shown = ""; heard.at(-1)(state); };
 
 function draw() {
   document.getElementById("which").textContent = state.chosen || "";
-  put(now, state.chosen ? getting() : joining ? added.join(state.join, kit) : which());
-  put(more, state.chosen ? list() : [...leftover(), ...(added.move && state.move ? added.move(state.move, kit) : [])]);
+  if (state.chosen) { put(now, getting()); put(more, list()); return; }
+  if (state.join && !state.join.off && !hidden) {      // this computer asks to be let in, or somebody has just said yes
+    const { words, side } = added.joining(state.join, press);
+    put(now, words, state.join.where === undefined && quiet("Another robot", () => hide(true))); put(more, side); return;
+  }
+  put(now, which()); put(more, state.move ? added.move(state.move, { act }) : leftover());
 }
 
 /** Nothing is set up here yet. */
@@ -29,8 +33,8 @@ function which() {
   return [headline("Which robot is this?"),
     state.trouble && h("p.trouble", { role: "alert" }, state.trouble),
     state.told && h("p.good", { role: "status" }, state.told),
-    added.join && h("div.stack.tight", {}, h("h2", {}, "It works for a site"), h("p.small", {}, "The site has Fullshift look after its robot."),
-      button("Connect to Fullshift", async () => { await act("join/begin"); joining = true; kit.redo(); })),
+    state.join && h("div.stack.tight", {}, h("h2", {}, "The robot of a site"), h("p.small", {}, "Fullshift looks after it, and sends its job and its AI."),
+      button("Connect to Fullshift", async () => { await press("start"); hide(false); })),
     own.length > 0 && h("div.stack.tight.wide-list", {}, h("h2", {}, "Just my own robot"), h("p.small", {}, "Nobody but you and the AI that you choose has to do with it."), rows(own.map(row))),
     h("div.stack.tight.wide-list", {}, h("h2", {}, "Practise without a robot"), rows(drawn.map(row)))];
 }

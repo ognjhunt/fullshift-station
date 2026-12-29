@@ -282,6 +282,19 @@ class Older(Case):
         self.assertNotIn("secret", json.dumps(self.app.state()))
 
 
+class Mac(Case):
+    def test_a_new_build_asks_for_the_cameras_again_and_the_same_one_does_not(self):
+        program, asked = self.home / "Fullshift Station", []
+        write_json(app.data() / "app.json", {"open": "one"})
+        with mock.patch.object(app.sys, "executable", str(program)), mock.patch.object(app.subprocess, "run", lambda words, **_: asked.append(words)):
+            for build in (1000, 1000, 2000):
+                program.touch()
+                os.utime(program, (build, build))
+                app.ask_for_cameras_anew()
+        self.assertEqual(asked, [["/usr/bin/tccutil", "reset", "Camera", "io.fullshift.station"]] * 2)
+        self.assertEqual(self.saved()["open"], "one")
+
+
 class Autostart(Case):
     def test_mac_and_linux_get_the_file_that_they_understand(self):
         import plistlib
