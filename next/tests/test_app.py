@@ -254,6 +254,29 @@ class Program(Case):
             self.assertIsNone(app.running())
             self.assertEqual((app.data() / ".here.json").exists(), False)
 
+    def test_the_older_program_that_watches_runs_inside_and_is_not_closed_while_somebody_watches(self):
+        program = self.start("--serve")
+        self.until(app.running, 30)
+        opener, url = urllib.request.build_opener(urllib.request.ProxyHandler({})), app.running()
+
+        def post(path):
+            with opener.open(urllib.request.Request(url + path, b"{}"), timeout=30) as answer:
+                return json.loads(answer.read())
+        there = post("app/watch")["open"]
+        with opener.open(there, timeout=10) as answer:
+            page = answer.read().decode()
+        self.assertIn("Fullshift Station", page)
+        self.assertEqual(post("app/watch")["open"].split("/open")[0], there.split("/open")[0])  # one, not two
+        word, base = page.split("content=", 1)[1].split()[0], there.split("/open")[0]
+        with opener.open(urllib.request.Request(base + "/api/state?tab=me", headers={"X-Station": word}), timeout=30) as answer:
+            self.assertEqual(answer.status, 200)  # a page of it is open now
+        with self.assertRaises(urllib.error.HTTPError) as problem:
+            post("app/quit")
+        self.assertIn("another window", problem.exception.read().decode())
+        opener.open(urllib.request.Request(base + "/api/page.bye", b'{"tab": "me"}', {"X-Station": word}), timeout=10).close()
+        post("app/quit")
+        self.assertEqual(program.wait(20), 0)
+
     def test_the_icon_starts_it(self):
         self.assertEqual(self.start().wait(40), 0)
         url = app.running()
