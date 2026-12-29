@@ -1,5 +1,6 @@
 /* The robot's own page. It asks `state` once a second and says what a person presses. Nothing here decides anything. */
 import { red, held } from "./bell.js";
+import { inside } from "./inside.js";
 import { h, put, headline, button, quiet, field, rows, choices, mark, ask, say, clock, lasting, trouble } from "./ui.js";
 
 const $ = id => document.getElementById(id);
@@ -99,6 +100,7 @@ function now() {
     button("Start one try", () => act("start"), { disabled: !state.ready }),
     h("p.small", {}, state.practice ? "This is a practice robot. Its table, arms and weights are simulated." : "Start only when the guard is shut, the things lie ready and nobody is near."),
     ...(state.setup?.cameras || []).map(name => quiet(`Show it where the camera “${name}” stands`, () => stand(name))),
+    ...(state.setup?.uncut || []).map(name => quiet(`Choose what Fullshift may see of “${name}”`, () => inside(name, act))),
     state.practice && door()];
 }
 
