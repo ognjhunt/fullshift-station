@@ -205,14 +205,14 @@ def check_in(station):
             mem.pop("execution", None)
         status["hardware"] = report
         stop = production.stopped(station)
-        if stop and not station.memory.get("old_office"):
+        if stop and time.monotonic() > station.memory.get("old_office", 0):
             report["stop"] = stop
     try:
         code, reply = fullshift.ask("POST", "/live", there["key"], status, timeout=5)
         if code == 400 and report and report.pop("stop", None):
-            # An Office that does not know this word yet refuses all of it. It must hear the rest.
+            # An Office that does not know this word yet refuses all of it. It must hear the rest, and is tried again in ten minutes.
             code, reply = fullshift.ask("POST", "/live", there["key"], status, timeout=5)
-            station.memory["old_office"] = code == 200
+            station.memory["old_office"] = time.monotonic() + 600 if code == 200 else 0
     except fullshift.Away:
         if station.memory.get("production"):
             production.cancel(station, "Office connection lost. Check the robot locally.")

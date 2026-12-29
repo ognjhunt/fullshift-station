@@ -10,9 +10,10 @@ let state = {}, asking = false, kind = "", since = 0, seen = false, drawn = "", 
 
 function words() {
   const { emergency = "911", site, fullshift } = state.help || {};
-  const told = state.alarm?.told, late = !told && Date.now() - since > 10000;
-  const us = state.practice ? "This is a practice robot, so nobody is called."
-    : mute || late || state.linked === false ? "This robot could not tell Fullshift. Please call us." : "We are being called now.";
+  const { told, called } = state.alarm || {}, late = Date.now() - since > 10000;
+  const us = state.practice ? "This is a practice robot, so nobody is called." : called ? "Our phones are ringing."
+    : mute || late && !told || state.linked === false ? "This robot could not tell Fullshift. Please call us."
+    : late ? "Fullshift knows of it, but none of our phones has rung. Please call us." : "We are being called now.";
   return [h("h2", {}, `Call ${emergency} now.`), h("p.lead", {}, h("strong", {}, WORDS[kind])),
     site && h("p", {}, `Then call: ${site}`), h("p", {}, fullshift ? `Fullshift: ${fullshift}. ${us}` : us)];
 }

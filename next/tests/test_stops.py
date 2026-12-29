@@ -332,6 +332,12 @@ class Told(unittest.TestCase):
             self.arms[1].get_joint_pos = lambda: 1 / 0
             stopped.wait(9)
 
+        def asked(hands, stopped):  # whoever moves the arms finds it out before the loop does
+            self.script.go(hands, {1: 0.6})
+            with hands.pair.lock:
+                self.arms[1].get_joint_pos = lambda: 1 / 0
+                hands.pair.measured()
+
         def pressed(hands, stopped):
             self.script.go(hands, {1: 0.6})
             self.robot.stop()
@@ -340,7 +346,7 @@ class Told(unittest.TestCase):
             self.script.go(hands, {1: 0.6})
             hands.home = lambda: (_ for _ in ()).throw(ValueError("No free way."))
 
-        for act, code, more in ((stuck, "camera-stuck", {"camera": "above"}), (fault, "arm-fault", {"arm": "right"}), (silent, "arm-silent", {}),
+        for act, code, more in ((stuck, "camera-stuck", {"camera": "above"}), (fault, "arm-fault", {"arm": "right"}), (silent, "arm-silent", {}), (asked, "arm-silent", {}),
                                 (pressed, "stopped", {}), (lost, "not-home", {})):
             with self.subTest(code):
                 self.doCleanups()
@@ -401,6 +407,12 @@ class Told(unittest.TestCase):
         self.until(lambda: self.office.heard[-1][1]["phase"] == "ready")
         self.assertEqual(self.office.asked - asked, len(self.office.heard) - count)  # and never asked in vain again
         self.assertEqual([set(body) for _, body in self.office.heard], [Office.OLD] * len(self.office.heard))
+        # Ten minutes later it may be a newer one.
+        self.office.known = Office.NEW
+        self.robot.bell.old -= bell.LATER
+        self.robot.bell.news.set()
+        self.until(lambda: "resting" in self.office.heard[-1][1])
+        self.assertFalse(self.robot.bell.old)
 
     def test_what_goes_wrong_in_here_does_not_cost_the_robot_its_ai(self):
         with patch.object(bell.Bell, "more", side_effect=RuntimeError):
@@ -419,6 +431,13 @@ class Told(unittest.TestCase):
         self.until(lambda: "over" in self.office.stops()[-1])
         self.assertEqual(self.office.stops()[-1]["id"], last["stop"]["id"])
         self.assertNotIn("why", self.office.heard[-1][1])
+        # A computer that dies in a job says nothing. Its next start does, and rests only once the arms are folded.
+        self.out()
+        self.until(lambda: read_json(self.home / bell.OPEN))
+        found = bell.Bell(SimpleNamespace(home=self.home, pair=None, phase="hands", trouble="x", now=None)).stops
+        self.assertEqual([(one["id"], one["code"], "over" in one) for one in found], [(self.robot.now["id"], "ended", False)])
+        self.robot.end()
+        self.until(lambda: self.robot.phase == "ready" and read_json(self.home / bell.OPEN) == [])
         self.office.hangs = True
         begun = time.monotonic()
         self.robot.quit()
@@ -467,6 +486,10 @@ class Told(unittest.TestCase):
         self.office.down = False
         self.robot.bell.news.set()
         self.until(lambda: self.robot.bell.alarm.get("told"))
+        self.assertFalse(self.robot.state()["alarm"]["called"])  # it knows, but no phone has rung yet
+        self.office.answer["call"] = {"called": time.time()}
+        self.robot.bell.news.set()
+        self.until(lambda: self.robot.state()["alarm"]["called"])
         alarm = self.office.heard[-1][1]["alarm"]
         self.assertEqual((alarm["kind"], self.office.heard[-1][1]["needs"]), ("hurt", "everybody"))
         for name, over in (("", True), ("Ana", False), (None, True), ("Ana", "yes")):

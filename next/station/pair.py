@@ -395,7 +395,12 @@ class Pair:
     def measured(self):
         """Where both arms are now."""
         with self.lock:
-            return self._read()
+            try:
+                return self._read()
+            except Exception:  # the loop finds it out a moment later, and this is why whoever asks will fail
+                if self.attempt and not self.finished:
+                    self._hold("arm-silent")
+                raise
 
     def resting(self):
         """Whether both arms lie in the start pose, where they do not have to carry themselves."""

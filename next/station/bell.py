@@ -19,13 +19,14 @@ ALARM, OPEN = "alarm.json", ".stops.json"  # the red button, and the stops that 
 NAME = re.compile(r"\d{8}-\d{6}-[0-9a-f]{4}")
 SOON = 3  # seconds between two check-ins while something is open
 AGAIN = (2, 4, 8)  # and while nobody has heard of it
+LATER = 600  # until an Office that did not know these words is tried with them again. It may be a newer one by then
 WARM, HOT, LIMIT = 65, 70, 75  # degrees Celsius. Nobody has measured what these motors do above the last one
 
 
 class Bell:
     def __init__(self, robot):
         self.robot, self.lock, self.news = robot, threading.RLock(), threading.Event()
-        self.old = False  # an Office that does not know what is new here is told only what it knows
+        self.old = False  # since when the Office does not know what is new here. It is told only what it knows
         kept = read_json(robot.home / OPEN)
         self.stops = [one for one in (kept if isinstance(kept, list) else []) if _sound(one)]
         self.heard, self.seen, self.phase, self.last = {}, None, robot.phase, None
@@ -141,7 +142,12 @@ class Bell:
         """On disk, so that a new start of the program does not forget it."""
         with self.lock, contextlib.suppress(OSError, ValueError):  # a full disk is no reason not to tell anybody
             self.stops = self.stops[-50:]  # of a robot that nobody listens to
-            write_json(self.robot.home / OPEN, self.stops, private=True)
+            now = self.robot.now if self.phase == "running" else None
+            if now and all(one["id"] != now["id"] for one in self.stops):  # if the computer dies in this job, its next start finds this
+                now = [dict(id=now["id"], at=round(now["at"], 1), code="ended", resting=False, holds=[])]
+            else:
+                now = []
+            write_json(self.robot.home / OPEN, self.stops + now, private=True)
             if self.alarm:
                 write_json(self.robot.home / ALARM, self.alarm, private=True)
 
@@ -186,6 +192,8 @@ class Bell:
     def tell(self, phase=None):
         """One check-in. Whether the Office has now heard of everything."""
         more = {}
+        if self.old and time.monotonic() - self.old > LATER:
+            self.old = False
         if not self.old:
             try:
                 more = self.more()
@@ -195,7 +203,7 @@ class Bell:
         if not reply:
             return False
         if reply.get("old"):
-            self.old = True
+            self.old = time.monotonic()
             print("This Office does not know yet what a robot can tell of a stop. It hears the rest.", flush=True)
         if self.old:
             return True
@@ -274,7 +282,8 @@ class Bell:
         with self.lock:
             hot = robot.phase == "held" and self.heats.get("now", 0) >= WARM
             return dict(
-                alarm={key: self.alarm.get(key) for key in ("at", "kind", "told")} if self._danger() else None,
+                alarm={**{key: self.alarm.get(key) for key in ("at", "kind", "told")}, "called": bool(self.alarm.get("told") and self.call.get("called"))}
+                if self._danger() else None,
                 help={**people, "emergency": str(cell.get("emergency") or people.get("emergency") or "911")},
                 bell={**self.call, **(dict(heat=int(self.heats["now"]), minutes=self._pace()) if hot else {})} if robot.phase in ("held", "hands") else {},
                 byhand=bool(robot.practice) or cell.get("hands") == "tried")

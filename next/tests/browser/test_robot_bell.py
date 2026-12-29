@@ -29,7 +29,7 @@ class RobotBell(unittest.TestCase):
     def press(self, kind):
         self.robot.pressed.append(("alarm", kind))
         time.sleep(self.wait)
-        self.robot.now["alarm"] = dict(at=time.time(), kind=kind, told=False)
+        self.robot.now["alarm"] = dict(at=time.time(), kind=kind, told=False, called=False)
 
     def calm(self, name, over):
         if not name or over is not True:
@@ -77,6 +77,10 @@ class RobotBell(unittest.TestCase):
         self.until(lambda: self.robot.pressed == [("alarm", "smoke")])
         self.robot.now["alarm"]["at"] -= 60  # nobody at Fullshift has heard of it for a minute
         tab.get_by_text("This robot could not tell Fullshift. Please call us.").wait_for()
+        self.robot.now["alarm"]["told"] = True  # the Office knows, but its phone service does not work
+        tab.get_by_text("Fullshift knows of it, but none of our phones has rung. Please call us.").wait_for()
+        self.robot.now["alarm"]["called"] = True
+        tab.get_by_text("Our phones are ringing.").wait_for()
         other = self.show()  # it stands on every screen, also after a new start
         other.get_by_text("Call 911 now.").wait_for()
 
