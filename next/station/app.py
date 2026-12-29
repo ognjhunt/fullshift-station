@@ -188,7 +188,9 @@ class App:
         self.site = data() / "robots/fullshift"  # the robot of a site that works with Fullshift
         self.wanted, self.joined, self.done = (read_json(data() / "app.json") or {}).get("open"), False, threading.Event()
         there = also("join")
-        self.join = there and there.of_robot(self.site)  # how this computer gets connected to Fullshift, see `station/join.py`
+        if there:
+            there.resume(self.site)
+        self.join = there and getattr(there, "of_app", there.of_robot)(self.site)  # how this computer gets connected to Fullshift
         self.trouble = self.told = self.lock = self.awake = None
         self.leaving = self.other = False
         self.seen = time.monotonic()

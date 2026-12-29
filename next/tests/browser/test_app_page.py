@@ -34,8 +34,9 @@ class Arm(Pretend):
     listen = quit
 
 
-@unittest.skipUnless(drive.sync_playwright, "Playwright is not installed")
-class AppPage(unittest.TestCase):
+class AppCase(unittest.TestCase):
+    """The app with one pretend arm to choose, and its page in a browser."""
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -76,6 +77,9 @@ class AppPage(unittest.TestCase):
         if SHOTS:
             self.tab.screenshot(path=f"{SHOTS}/{name}.png", full_page=True)
 
+
+@unittest.skipUnless(drive.sync_playwright, "Playwright is not installed")
+class AppPage(AppCase):
     def test_from_an_empty_computer_to_the_robots_page_and_closed_again(self):
         for width, height in ((1366, 768), (390, 800)):
             with self.subTest(width=width):
