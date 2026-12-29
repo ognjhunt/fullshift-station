@@ -288,7 +288,9 @@ class App:
                 self.told = made
                 self._remember(open=None)
                 raise Left
+            made.join = None  # one page asks to be connected, and that is the app's
             made.listen()
+            made.join = self.join if kind.name == "fullshift" else None
             self._remember(open=kind.name)
             if kind.name == "fullshift" and "starts" not in (read_json(data() / "app.json") or {}):
                 self._remember(starts=True)
