@@ -15,6 +15,7 @@ Every camera is good for looking. One can also say where a thing is when it is o
 Never tried with real cameras on real arms yet.
 """
 
+import contextlib
 import glob
 import importlib
 import io
@@ -250,11 +251,14 @@ def find(most=8):
             if source.isdigit():
                 break  # they are numbered without a gap
             continue
+        until = time.monotonic() + 3  # some give their first picture only after a second or two
         try:
-            camera.read()
-            good.append(source)
-        except OSError:
-            pass
+            while time.monotonic() < until:
+                with contextlib.suppress(OSError):
+                    camera.read()
+                    good.append(source)
+                    break
+                time.sleep(0.05)
         finally:
             camera.close()
     return good
