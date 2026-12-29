@@ -5,7 +5,8 @@ from unittest.mock import MagicMock, patch
 
 from station import deployments, equipment, hardware, intelligence, manufacturer, open_model, production as engine, workcell
 from station.files import read_json
-from station.yam_pair import Held, Pair
+from station.pair import Held, Pair
+from station.yam import Yam
 from . import test_dream_control
 from .bench import unittest
 from .test_robot_check import RobotCheck
@@ -35,6 +36,7 @@ def yam(stiff=0.5):
         return arm.motor_chain.rows
 
     arm.command_joint_pos, arm.get_joint_pos, arm.motor_chain.read_states = command, read, states
+    arm.enter_gravity_comp_idle = lambda: arm.told.append("free")
     return arm
 
 
@@ -61,7 +63,7 @@ class Driver(unittest.TestCase):
             cameras=lambda: (self.now, {"above": PICTURE}), interlock=lambda: self.closed, apart=self.near,
             home=HOME, limits=LIMITS * 2, step=[0.15] * 14, max_age=0.6, clock=lambda: self.now,
         )
-        return Pair(*(arms or self.arms), **{**options, **changes})
+        return Pair(*map(Yam, arms or self.arms), **{**options, **changes})
 
     def go(self, seconds, renew=True, pair=None):
         pair = pair or self.pair
@@ -128,7 +130,8 @@ class Driver(unittest.TestCase):
                 trouble()
                 self.assertTrue(self.pair.fault)
                 self.assertFalse(self.pair.protected())
-                self.assertEqual(self.arms[1].told[-1][1], self.arms[1].q[1])
+                if trouble is not paused:  # by then the arms had come to rest
+                    self.assertEqual(self.arms[1].told[-1][1], self.arms[1].q[1])
                 self.assertAlmostEqual(self.arms[0].told[-1][6], self.pair.target[6])
                 told = [len(arm.told) for arm in self.arms]
                 self.closed, self.near.return_value = True, True
@@ -138,6 +141,62 @@ class Driver(unittest.TestCase):
                     with self.assertRaises(Held):
                         call("job-1")
                 self.assertFalse(self.pair.start("tray", "job-2", 1.8))
+
+    def test_an_arm_at_rest_keeps_the_setpoint_that_carries_its_load(self):
+        self.begin(path({1: 0.6, 6: 0.3}))
+        self.go(1.5)
+        self.arms[0].stiff, self.arms[0].q = 0, [0, 0.52, 0, 0, 0, 0, 0.45]  # it sags under what it holds
+        self.closed = False
+        self.go(0.01)
+        for _ in range(3):
+            self.assertTrue(self.pair.stop("job-1"))
+            self.assertAlmostEqual(self.arms[0].told[-1][1], 0.6)
+            self.assertAlmostEqual(self.arms[0].told[-1][6], 0.3)
+
+    def test_a_hold_is_measured_once(self):
+        self.begin(path({1: 1.6}))
+        self.go(0.4)
+        self.pair.stop("job-1")
+        held = self.arms[0].told[-1]
+        self.arms[0].q = [x + 0.1 for x in held]  # still coasting
+        self.pair.stop("job-1")
+        self.pair.close()
+        self.assertEqual(self.arms[0].told[-1], held)
+
+    def test_a_first_start_that_is_refused_moves_no_gripper_and_a_later_one_does_not_let_go(self):
+        self.arms[0].q[6] = self.arms[0].goal[6] = 0.2  # opened or closed by hand since the program started
+        self.closed = False
+        self.assertFalse(self.pair.start("tray", "job-1", 1.8))
+        self.pair.stop("job-1")
+        self.assertAlmostEqual(self.arms[0].told[-1][6], 0.2)
+        self.setUp()
+        shut = [row[:6] + [max(0, 1 - 0.1 * n)] + row[7:] for n, row in enumerate(path({1: 0.6}, {}) + [HOME] * 20, 1)]
+        self.begin(shut)
+        self.go(3)
+        self.assertEqual(self.pair.report()["phase"], "completed")
+        self.now += 2.1
+        self.pair.report()
+        self.pair.beat()
+        self.arms[0].stiff, self.arms[0].q[6] = 0, 0.4  # stopped by the part between its fingers
+        self.assertTrue(self.pair.start("tray", "job-2", 1.8))
+        self.assertAlmostEqual(self.arms[0].told[-1][6], 0)
+
+    def test_the_way_out_of_a_hold_is_by_hand(self):
+        self.begin(path({1: 0.6}))
+        self.go(0.3)
+        self.pair.stop("job-1")
+        with self.assertRaises(ValueError):
+            self.pair.free(confirmed=False)
+        self.pair.free(confirmed=True)
+        self.assertEqual([arm.told[-1] for arm in self.arms], ["free", "free"])
+        self.assertTrue(self.pair.stop("job-1"))  # Station closes its side later. Nothing stiffens in their hands
+        self.pair.close()
+        self.assertEqual(self.arms[0].told[-1], "free")
+        self.assertFalse(self.pair.protected() or self.pair.start("tray", "job-2", 1.8))
+        for arm in self.arms:
+            arm.goal = HOME[:7]
+        self.go(0.5)
+        self.assertTrue(self.make().start("tray", "job-3", 1.8))
 
     def test_an_arm_that_cannot_take_the_hold_does_not_keep_the_other_moving(self):
         self.begin(path({1: 1.6, 8: 1.6}))
@@ -189,6 +248,17 @@ class Driver(unittest.TestCase):
         self.assertFalse(self.pair.start("tray", "job-1", 1.8))
         self.assertTrue(self.pair.start("tray", "job-2", 1.8))
 
+    def test_a_job_does_not_end_while_the_model_still_owes_an_answer(self):
+        self.begin(path({1: 0.6}, {}))
+        self.go(1.5)
+        self.assertTrue(self.pair.needs_chunk("job-1"))
+        self.pair.observe("job-1")
+        self.go(2)
+        self.assertEqual(self.pair.report()["phase"], "running")
+        self.assertTrue(self.pair.submit("job-1", 1, self.now, 30, [HOME] * 30))
+        self.go(0.1)
+        self.assertEqual(self.pair.report()["phase"], "completed")
+
     def test_starts_only_at_rest_behind_a_closed_guard(self):
         self.closed = False
         self.assertFalse(self.pair.start("tray", "job-1", 1.8))
@@ -205,7 +275,7 @@ class Driver(unittest.TestCase):
                 self.make([yam(), yam()], **change)
 
     def test_the_loop_runs_by_itself_and_ends_with_a_hold(self):
-        pair = Pair(*self.arms, cameras=lambda: (time.monotonic(), {}), interlock=lambda: True, apart=lambda *_: True,
+        pair = Pair(*map(Yam, self.arms), cameras=lambda: (time.monotonic(), {}), interlock=lambda: True, apart=lambda *_: True,
                     home=HOME, limits=LIMITS * 2, step=[0.15] * 14, max_age=0.6).run()
         self.addCleanup(pair.close)
         time.sleep(0.05)
@@ -273,7 +343,7 @@ class Station(test_dream_control.Rented):
     def prepare_pair(self):
         self.prepare_policy()
         shared = dict(limits=LIMITS * 2, step=[0.15] * 14, max_age=0.6)
-        self.pair = Pair(*self.arms, cameras=lambda: (time.monotonic(), {"main": PICTURE}), interlock=lambda: True,
+        self.pair = Pair(*map(Yam, self.arms), cameras=lambda: (time.monotonic(), {"main": PICTURE}), interlock=lambda: True,
                          apart=lambda *_: True, home=HOME, rest=0.5, **shared).run()
         self.addCleanup(self.pair.close)
         for name in ("key", "consent", "checkpoint", "estimate_micro_usd"):
@@ -295,6 +365,7 @@ class Station(test_dream_control.Rented):
         class Model:
             def predict(self, sample):
                 asked.append(sample)
+                time.sleep(0.25)  # a job can end while the model is answering
                 rows = plan[30 * (len(asked) - 1):][:30]
                 return intelligence.Prediction([list(row) for row in rows])
 
@@ -303,7 +374,7 @@ class Station(test_dream_control.Rented):
 
         with patch.object(open_model, "OpenProvider", return_value=Model()) as access:
             run = open_model.OpenRun(self.runner, consent=True, key="test-only", **self.options)
-        access.assert_called_once_with("wss://model.example", "test-only", "tray-1", 0.6)
+        access.assert_called_once_with("wss://model.example", "test-only", "tray-1", 0.6, ("cam_high",))
         self.addCleanup(run.close)
         self.engine = run.engine
 

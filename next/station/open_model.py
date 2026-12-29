@@ -9,7 +9,10 @@ approved one gets no picture.
 """
 
 import io
+import logging
 import re
+import socket
+import threading
 from urllib.parse import urlsplit
 
 from . import intelligence
@@ -17,6 +20,7 @@ from . import intelligence
 PROTOCOL = "openpi-websocket.1"
 SIZE = 224
 WAIT = 10  # seconds to open a connection
+WARM = 180  # seconds for the first answer, while the model is still being compiled
 
 
 def _address(server):
@@ -83,11 +87,16 @@ def _picture(data):
 
 
 class OpenProvider:
-    def __init__(self, server, key, version, wait):
+    def __init__(self, server, key, version, wait, views):
+        import numpy as np
         from websockets.sync.client import connect
 
         _address(server)
         self.wait = wait
+        quiet = logging.getLogger(__name__)  # at DEBUG the library would log the key
+        quiet.setLevel(logging.WARNING)
+        # What stays on this computer must not go through an office's proxy, where it would be readable.
+        direct = {"proxy": None} if server.startswith("ws:") else {}
         self.socket = connect(
             server,
             additional_headers={"Authorization": "Api-Key " + key} if key else None,
@@ -95,28 +104,43 @@ class OpenProvider:
             open_timeout=WAIT,
             close_timeout=1,
             max_size=2**22,
+            logger=quiet,
+            **direct,
         )
         try:
             about = _unpack(self.socket.recv(timeout=WAIT))
             if not isinstance(about, dict) or about.get("version") != version:
                 raise ValueError("That computer runs another model than the approved one.")
+            # The first answer can take a minute. Get it over with, with black pictures, before any job starts.
+            black = np.zeros((3, SIZE, SIZE), dtype=np.uint8)
+            self._ask({name: black for name in views}, [0.0] * 14, "", WARM)
         except BaseException:
             self.close()
             raise
 
     def predict(self, sample):
+        pictures = {name: _picture(data) for name, data in sample.images.items()}
+        return self._ask(pictures, sample.state, sample.instruction, self.wait)
+
+    def _cut(self):
+        try:
+            self.socket.socket.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass  # closed already
+
+    def _ask(self, pictures, state, words, seconds):
         import numpy as np
 
-        self.socket.send(
-            _pack(
-                {
-                    "images": {name: _picture(data) for name, data in sample.images.items()},
-                    "state": np.asarray(sample.state, dtype=np.float32),
-                    "prompt": sample.instruction,
-                }
-            )
-        )
-        answer = _unpack(self.socket.recv(timeout=self.wait))
+        question = _pack({"images": pictures, "state": np.asarray(state, dtype=np.float32), "prompt": words})
+        # Sending has no time limit of its own. On a dead line it would block this thread, and the end of the program.
+        limit = threading.Timer(seconds, self._cut)
+        limit.daemon = True
+        limit.start()
+        try:
+            self.socket.send(question)
+            answer = _unpack(self.socket.recv(timeout=seconds))
+        finally:
+            limit.cancel()
         rows = answer.get("actions") if isinstance(answer, dict) else None
         if getattr(rows, "ndim", 0) != 2 or not np.isfinite(rows).all():
             raise ValueError("The model gave no movement.")
@@ -142,7 +166,7 @@ class OpenRun(intelligence.PolicyRun):
         )
 
         def connect():
-            return OpenProvider(server, key, model_version, options["max_age"])
+            return OpenProvider(server, key, model_version, options["max_age"], tuple(options["views"]))
 
         super().__init__(
             runner, model=identity, connect=connect, receiver=receiver, describe_only=describe_only, **options

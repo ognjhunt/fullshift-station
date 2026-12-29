@@ -1,9 +1,11 @@
 """Optional checks with the packages of a controller computer. Local connections only, no real arm or model.
 
-    pip install i2rt==1.4.11 msgpack pillow websockets
+    pip install i2rt==1.4.11 msgpack pillow "websockets>=15"
 """
 
 import io
+import logging
+import os
 import threading
 import time
 from importlib.util import find_spec
@@ -11,7 +13,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from station import intelligence, manufacturer, open_model
-from station.yam_pair import Gap, Pair
+from station.pair import Pair
+from station.yam import Gap, Yam
 from .bench import unittest
 from .test_two_arms import HOME, LIMITS, path
 
@@ -23,6 +26,7 @@ MAKER = all(find_spec(name) for name in ("i2rt", "mujoco"))
 class Connection(unittest.TestCase):
     def serve(self, answer, about=None):
         """The same few messages as openpi's scripts/serve_policy.py."""
+        import numpy as np
         from websockets.exceptions import ConnectionClosed
         from websockets.sync.server import serve
 
@@ -34,7 +38,9 @@ class Connection(unittest.TestCase):
                 socket.send(open_model._pack(about or {"version": "tray-1"}))
                 for message in socket:
                     self.asked.append(open_model._unpack(message))
-                    reply = answer(self.asked[-1])
+                    # The first question is the warm-up, before any job.
+                    first = len(self.asked) == 1
+                    reply = {"actions": np.zeros((50, 14))} if first else answer(self.asked[-1])
                     if reply is not None:
                         socket.send(reply if isinstance(reply, str) else open_model._pack(reply))
             except ConnectionClosed:
@@ -56,11 +62,12 @@ class Connection(unittest.TestCase):
         import numpy as np
 
         address = self.serve(lambda _: {"actions": np.array([HOME] * 50, dtype=np.float64), "server_timing": {"infer_ms": 9.5}})
-        provider = open_model.OpenProvider(address, "test-only", "tray-1", 2)
+        provider = open_model.OpenProvider(address, "test-only", "tray-1", 2, ["cam_high"])
         self.addCleanup(provider.close)
         rows = provider.predict(self.sample()).rows
         self.assertEqual((len(rows), rows[0]), (50, HOME))
-        asked = self.asked[0]
+        warm, asked = self.asked
+        self.assertEqual((warm["images"]["cam_high"].max(), warm["prompt"]), (0, ""))
         self.assertEqual(set(asked), {"images", "state", "prompt"})
         self.assertEqual((asked["prompt"], asked["state"].tolist()), ("Clean the table.", HOME))
         picture = asked["images"]["cam_high"]
@@ -72,7 +79,7 @@ class Connection(unittest.TestCase):
     def test_another_model_gets_no_picture(self):
         address = self.serve(lambda _: None, {"version": "microwave-1"})
         with self.assertRaises(ValueError):
-            open_model.OpenProvider(address, None, "tray-1", 1)
+            open_model.OpenProvider(address, None, "tray-1", 1, ["cam_high"])
         self.assertEqual(self.asked, [])
 
     def test_errors_silence_and_nonsense_are_refused_in_time(self):
@@ -80,13 +87,23 @@ class Connection(unittest.TestCase):
 
         for answer in ("Traceback: secret path", None, {"actions": np.full((50, 14), np.nan)}, {"actions": np.zeros(14)}, {}):
             with self.subTest(answer=type(answer).__name__):
-                provider = open_model.OpenProvider(self.serve(lambda _, a=answer: a), None, "tray-1", 0.3)
+                provider = open_model.OpenProvider(self.serve(lambda _, a=answer: a), None, "tray-1", 0.3, ["cam_high"])
                 started = time.monotonic()
                 with self.assertRaises(Exception) as caught:
                     provider.predict(self.sample())
                 self.assertLess(time.monotonic() - started, 2)
                 self.assertNotIn("secret", str(caught.exception))
                 provider.close()
+
+
+    def test_neither_a_proxy_nor_a_log_sees_the_key(self):
+        address = self.serve(lambda _: None)
+        proxies = {name: "http://127.0.0.1:9" for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "all_proxy")}
+        with patch.dict(os.environ, proxies), self.assertLogs(level="DEBUG") as log:
+            logging.getLogger("any").debug("so that there is a line")
+            open_model.OpenProvider(address, "test-only", "tray-1", 1, ["cam_high"]).close()
+        self.assertEqual(self.headers, ["Api-Key test-only"])
+        self.assertNotIn("test-only", str([line for line in log.output if "websockets.server" not in line]))
 
 
 @unittest.skipUnless(MAKER, "The arm maker's SDK and simulator are not installed")
@@ -115,14 +132,14 @@ class Simulator(unittest.TestCase):
         for wrong in (dict(gap=0), dict(gap=0.05, spacing=0), dict(gap=0.05, gripper="other")):
             with self.assertRaises(ValueError):
                 Gap(**wrong)
-        real = [SimpleNamespace(get_robot_info=lambda kind=kind: dict(arm_type=kind, gripper_type="linear_4310"))
+        real = [Yam(SimpleNamespace(get_robot_info=lambda kind=kind: dict(arm_type=kind, gripper_type="linear_4310")))
                 for kind in ("yam", "yam", "big_yam")]
         self.assertTrue(self.gap.fits(real[:2]))
         self.assertFalse(self.gap.fits(real[1:]))
 
     def test_two_simulated_arms_do_a_job_and_never_count_as_real(self):
         left, right = self.arms()
-        pair = Pair(left, right, cameras=lambda: (time.monotonic(), {}), interlock=lambda: True, apart=self.gap,
+        pair = Pair(Yam(left), Yam(right), cameras=lambda: (time.monotonic(), {}), interlock=lambda: True, apart=self.gap,
                     home=HOME, limits=LIMITS * 2, step=[0.15] * 14, max_age=0.6, rest=0.5).run()
         self.addCleanup(pair.close)
         self.assertEqual(manufacturer.state(left), "simulation")
@@ -141,7 +158,7 @@ class Simulator(unittest.TestCase):
 
     def test_arms_that_would_meet_are_stopped_before_they_move(self):
         left, right = self.arms()
-        pair = Pair(left, right, cameras=lambda: (time.monotonic(), {}), interlock=lambda: True, apart=self.gap,
+        pair = Pair(Yam(left), Yam(right), cameras=lambda: (time.monotonic(), {}), interlock=lambda: True, apart=self.gap,
                     home=HOME, limits=LIMITS * 2, step=[0.15] * 14, max_age=0.6)
         self.assertTrue(pair.start("tray", "job-1", 1.8))
         meet = path({0: -1.0, 1: 1.5, 2: 1.2, 3: -0.3, 7: 1.0, 8: 1.5, 9: 1.2, 10: -0.3}, step=0.05)
@@ -149,3 +166,4 @@ class Simulator(unittest.TestCase):
             self.assertFalse(pair.submit("job-1", 0, time.monotonic(), 30, meet))
         moved.assert_not_called()
         self.assertIn("too close", pair.fault)
+        pair.free(confirmed=True)

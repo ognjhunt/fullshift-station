@@ -1,20 +1,25 @@
-"""Movement for two I2RT YAM arms, only while Station keeps renewing its permit.
+"""Movement for two arms, only while Station keeps renewing its permit.
 
-For the one trusted process that already holds both arms. Nothing here opens a CAN bus, zeroes, homes or
-powers an arm. The order is always left, then right: six joints in radians and the gripper from 0 (closed)
-to 1 (open), as the maker's SDK reads them.
+For the one trusted process that already holds both arms. Nothing here opens a bus, zeroes, homes or powers an
+arm. The order is always left, then right: six joints in radians and the gripper from 0 (closed) to 1 (open).
 
-Any doubt ends in a hold: both arms stay where they are, under power, until somebody restarts the program.
-These arms have no brakes, so cutting their power drops them. This is not a safety controller. The guard
-around the cell and its stop button protect people, whatever happens in here.
+Each arm is a small object of its maker's module, such as `station.yam.Yam`, with three calls:
+
+    read()      the six joints and the gripper, as measured now
+    send(pose)  the next setpoint. The arm keeps holding the last one by itself
+    free()      carry its own weight and give way to a hand, without letting go
+    state()     "responding" for a real arm in order, "simulation" for a simulated one, else what is wrong
+
+Any doubt ends in a hold: both arms stay where they are, under power. The way out is `free`, never the end of
+the program: an arm without brakes falls when its program ends, just as when its power is cut. This is not a
+safety controller. The guard around the cell and its stop button protect people, whatever happens in here.
 """
 
 import math
-import os
 import threading
 import time
 
-from . import manufacturer, workcell
+from . import workcell
 
 GRIPPERS = (6, 13)
 JOINTS = tuple(k for k in range(14) if k not in GRIPPERS)
@@ -30,85 +35,15 @@ def between(a, b, share):
     return tuple(x + (y - x) * share for x, y in zip(a, b))
 
 
-class Gap:
-    """Whether two YAM arms are at least `gap` metres apart, by the maker's model of its two-arm station.
-
-    `share` asks for a part of that gap. Arms trail their setpoints, so what is planned needs all of it and
-    where they are needs half.
-
-    It knows the arms, their grippers and wrist cameras. It knows nothing of the table, of what a gripper
-    holds or of anything else in the cell, so leave room for those in `gap`.
-    """
-
-    def __init__(self, *, gap, spacing=0.61, gripper="linear_4310"):
-        if not (workcell.number(gap) and 0.01 <= gap <= 0.3 and workcell.number(spacing) and 0.3 <= spacing <= 2):
-            raise ValueError("Measure the distance between the two arm bases and choose a gap.")
-        if gripper not in ("linear_4310", "crank_4310"):
-            raise ValueError("The maker has no two-arm model with this gripper.")
-        import i2rt
-        import mujoco
-
-        name = "yam_station_" + gripper + "_d405"
-        folder = os.path.join(os.path.dirname(i2rt.__file__), "robot_models", "station", name)
-        spec = mujoco.MjSpec.from_file(os.path.join(folder, name + ".xml"))
-        self.gap, self.gripper, self.lock, self.mujoco = gap, gripper, threading.Lock(), mujoco
-
-        def mark(body, side):
-            if body.name.startswith(("left_", "right_")):
-                side = body.name.split("_")[0]
-            elif body.name == "top_camera":
-                side = None
-            if body.name == "right_base":
-                body.pos = [0, -spacing, 0]
-            for shape in body.geoms:
-                solid = bool(shape.contype)
-                shape.contype = int(solid and side == "left")
-                shape.conaffinity = int(solid and side == "right")
-                shape.margin = gap
-            for child in body.bodies:
-                mark(child, side)
-
-        mark(spec.worldbody, None)
-        self.model = spec.compile()
-        self.data = mujoco.MjData(self.model)
-        joints = [[self.model.joint(f"{side}_joint{n}") for n in range(1, 9)] for side in ("left", "right")]
-        self.arms = [[j.qposadr[0] for j in arm[:6]] for arm in joints]
-        self.fingers = [[(j.qposadr[0], j.range[1]) for j in arm[6:]] for arm in joints]
-        if not (self.model.geom_contype.any() and self.model.geom_conaffinity.any()):
-            raise ValueError("The maker's model has no shapes to compare.")
-
-    def fits(self, arms):
-        """The model is of two standard YAMs. A Pro, Ultra or BIG YAM has another shape."""
-        for arm in arms:
-            info = arm.get_robot_info()
-            kinds = [getattr(info.get(k), "value", info.get(k)) for k in ("arm_type", "gripper_type")]
-            if kinds != ["yam", self.gripper]:
-                return False
-        return True
-
-    def __call__(self, pose, share=1.0):
-        with self.lock:
-            for k in (0, 1):
-                part = pose[7 * k : 7 * k + 7]
-                for place, angle in zip(self.arms[k], part):
-                    self.data.qpos[place] = angle
-                for place, wide in self.fingers[k]:
-                    self.data.qpos[place] = min(max(part[6], 0), 1) * wide
-            self.mujoco.mj_kinematics(self.model, self.data)
-            self.mujoco.mj_comPos(self.model, self.data)
-            self.mujoco.mj_collision(self.model, self.data)
-            return not (self.data.contact.dist < self.gap * share).any()
-
-
 class Pair:
-    """The guard that `station.intelligence.PolicyRun` asks for, for two YAM arms.
+    """The guard that `station.intelligence.PolicyRun` asks for, for two arms.
 
     cameras()    the newest picture of each view: (when it was taken, time.monotonic; {view: JPEG bytes}).
     interlock()  True only while the guard is closed and the stop is released. It must answer at once.
-    apart(pose, share)  True only while the arms are far enough from each other. Use `Gap`.
-    lag          how far a joint may trail its setpoint before the arm counts as blocked. These arms are
-                 soft: up to 0.39 rad was normal in 75 public runs. The gripper is not checked, as it trails
-                 whenever it holds something.
+    apart(pose, share)  True only while the arms are far enough from each other, such as `station.yam.Gap`.
+    lag          how far a joint may trail its setpoint before the arm counts as blocked. YAMs are soft: up to
+                 0.39 rad was normal in 75 public runs. The gripper is not checked, as it trails whenever it
+                 holds something.
     A job is over when both arms are back in the start pose for `rest` seconds.
     """
 
@@ -118,6 +53,7 @@ class Pair:
         self.home, self.limits, self.step = tuple(home), tuple(map(tuple, limits)), tuple(step)
         if (
             left is right
+            or getattr(left, "arm", left) is getattr(right, "arm", right)
             or not all(callable(x) for x in (cameras, interlock, apart))
             or not workcell.vector(self.home, 14)
             or not workcell.vector(self.step, 14)
@@ -133,7 +69,8 @@ class Pair:
         self.lock = threading.RLock()
         self.fault = self.attempt = self.rows = self.finished = None
         self.until = self.played = self.sequence = self.hz = 0
-        self.gone, self.back, self.used = False, None, set()
+        self.gone, self.back, self.asking, self.used = False, None, False, set()
+        self.sent, self.changed, self.kept, self.freed = False, [0, 0], [None, None], False
         self.target = self._read()
         self.beaten = clock()
         if not self._at_home(self.target):
@@ -145,37 +82,64 @@ class Pair:
     def _read(self):
         pose = []
         for arm in self.arms:
-            joints = [float(x) for x in arm.get_joint_pos()]
-            if len(joints) != 7:
+            joints = arm.read()
+            if not workcell.vector(joints, 7):
                 raise ValueError("Each arm needs six joints and a gripper.")
             pose += joints
-        if not all(map(math.isfinite, pose)):
-            raise ValueError("Missing joint reading.")
         return tuple(pose)
 
     def _send(self, pose):
+        now = self.clock()
         for k, arm in enumerate(self.arms):
-            arm.command_joint_pos(list(pose[7 * k : 7 * k + 7]))
-        self.target = tuple(pose)
+            part = slice(7 * k, 7 * k + 7)
+            if not self.sent or pose[part] != self.target[part]:
+                self.changed[k] = now
+            arm.send(list(pose[part]))
+        self.target, self.sent = tuple(pose), True
 
     def _hold(self, why):
-        """Stop both arms where they are. The first reason is kept. Returns whether both took it."""
+        """Stop both arms where they are. The first reason is kept. Returns whether both took it.
+
+        An arm on the move stops at its measured pose. One that already rests keeps its setpoint: the little
+        by which it trails is what carries the part it holds, and without that it sinks by centimetres.
+        """
         self.fault = self.fault or why
         self.rows, self.until = None, 0
+        if self.freed:
+            return True  # a person has them in their hands
         held = True
-        target = list(self.target)
         for k, arm in enumerate(self.arms):
             try:  # one arm that fails must not keep the other one moving
-                here = [float(x) for x in arm.get_joint_pos()]
-                if len(here) != 7 or not all(map(math.isfinite, here)):
-                    raise ValueError
-                here[6] = target[7 * k + 6]  # never let go of what it holds
-                arm.command_joint_pos(here)
-                target[7 * k : 7 * k + 7] = here
+                if self.kept[k] is None:
+                    here, last = list(arm.read()), self.target[7 * k : 7 * k + 7]
+                    if not workcell.vector(here, 7):
+                        raise ValueError
+                    if self.sent:
+                        rests = self.clock() - self.changed[k] >= 0.5
+                        if rests and all(abs(a - b) <= self.near for a, b in zip(here[:6], last)):
+                            here = list(last)
+                        here[6] = last[6]  # never let go of what it holds
+                    self.kept[k] = here
+                arm.send(list(self.kept[k]))
             except Exception:
                 held = False
-        self.target = tuple(target)
+        self.target = tuple(x for k in (0, 1) for x in self.kept[k] or self.target[7 * k : 7 * k + 7])
         return held
+
+    def free(self, *, confirmed):
+        """The way out of a hold: the arms carry themselves and a person guides them back to the start pose.
+
+        Only for somebody who stands at the arms, has read why they stopped and has taken out what the grippers
+        hold, as those go loose too. Then make a new `Pair` and a new run with the same arms.
+        """
+        if confirmed is not True:
+            raise ValueError("Somebody at the arms has to confirm this.")
+        with self.lock:
+            self.fault = self.fault or "The arms were freed by hand."
+            self.rows, self.until, self.freed = None, 0, True
+            for arm in self.arms:
+                arm.free()
+        self.close()
 
     def _at_home(self, pose):
         return all(abs(pose[k] - self.home[k]) <= self.near for k in JOINTS)
@@ -196,7 +160,7 @@ class Pair:
         """Start the loop that moves the arms. It asks for nothing by itself."""
         if self._thread:
             raise ValueError("This pair is running already.")
-        self._thread = threading.Thread(target=self._loop, name="yam-pair", daemon=True)
+        self._thread = threading.Thread(target=self._loop, name="two-arms", daemon=True)
         self._thread.start()
         return self
 
@@ -235,13 +199,14 @@ class Pair:
                     self.gone, self.back = True, None
                 elif self.gone:
                     self.back = self.back or now
-                    if now - self.back >= self.rest:
+                    # Never while the model still owes an answer: Station would take it for a lost one.
+                    if now - self.back >= self.rest and not self.asking:
                         self.rows, self.finished = None, now
             except Exception:
                 self._hold("An arm or the guard did not answer.")
 
     def close(self):
-        """End the loop. The arms keep holding their last setpoint until the maker's program lets go."""
+        """End the loop. The arms keep holding for as long as the program that holds them runs."""
         with self.lock:
             if self.attempt and not self.finished:
                 self._hold("The control program ended.")
@@ -258,7 +223,7 @@ class Pair:
                     not self.fault
                     and self.clock() - self.beaten < 0.3
                     and self.interlock() is True
-                    and all(manufacturer.state(arm) in ("responding", "simulation") for arm in self.arms)
+                    and all(arm.state() in ("responding", "simulation") for arm in self.arms)
                 )
             except Exception:
                 return False
@@ -270,10 +235,14 @@ class Pair:
             pose = self._read()
             if not self._at_home(pose) or self.apart(pose, 1.0) is not True or not self.protected():
                 return False
+            if self.sent:  # it holds already, and may hold something
+                if any(abs(pose[k] - self.target[k]) > self.near for k in JOINTS):
+                    return False
+                pose = self.target
             self._send(pose)
             self.used.add(attempt)
             self.attempt, self.finished, self.rows = attempt, None, None
-            self.gone, self.back, self.sequence = False, None, 0
+            self.gone, self.back, self.asking, self.sequence = False, None, False, 0
             return self.renew(attempt, seconds)
 
     def renew(self, attempt, seconds):
@@ -298,7 +267,8 @@ class Pair:
     def needs_chunk(self, attempt):
         with self.lock:
             self._current(attempt)
-            return not self.finished and not self.rows
+            self.asking = not self.finished and not self.rows
+            return self.asking
 
     def commanded(self, attempt):
         with self.lock:
@@ -341,6 +311,7 @@ class Pair:
                 self._hold("The next movement would bring the arms too close to each other.")
                 return False
             self.rows, self.played, self.hz = (self.target,) + rows, 0, hz
+            self.asking = False
             self.sequence += 1
             return True
 
@@ -358,7 +329,7 @@ class Pair:
                 phase=phase,
                 attempt=self.attempt,
                 at=time.time(),
-                simulated=any(manufacturer.state(arm) == "simulation" for arm in self.arms),
+                simulated=any(arm.state() == "simulation" for arm in self.arms),
                 joints=[pose[k] for k in JOINTS],
                 jointUnit="rad",
             )

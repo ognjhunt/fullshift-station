@@ -17,7 +17,8 @@ from collections import Counter
 from types import SimpleNamespace
 
 from station import intelligence
-from station.yam_pair import GRIPPERS, Gap, Pair
+from station.pair import GRIPPERS, Pair
+from station.yam import Gap
 
 HZ, ROWS, THINKING = 30, 50, 0.2
 TROUBLE = ("none", "blocked arm", "wild joint", "guard opened", "connection lost", "arms sent together")
@@ -35,10 +36,7 @@ def play(states, actions, gap, limits, trouble="none"):
                 k = middle
             return states[k][7 * side : 7 * side + 7]
 
-        return SimpleNamespace(
-            get_joint_pos=read, command_joint_pos=lambda pose: None,
-            get_robot_info=lambda: {"sim": True, "gripper_index": 6}, motor_chain=None,
-        )
+        return SimpleNamespace(read=read, send=lambda pose: None, state=lambda: "simulation")
 
     closed = lambda: not (trouble == "guard opened" and place[0] > middle)
     step = [0.15 + 1e-6] * 14
