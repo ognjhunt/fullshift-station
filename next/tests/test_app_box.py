@@ -72,7 +72,8 @@ class Box(unittest.TestCase):
         self.assertIn("Each hand closes and opens once", self.robot.asked["words"])
         self.robot.measure()
         for _ in range(3):  # a computer that is busy with other things may stop the arms by itself
-            self.assertEqual(self.robot.call("start")["phase"], "running")
+            now = self.robot.call("start")
+            self.assertEqual(now.get("phase"), "running", now)
             until = time.monotonic() + 30
             while min(self.high()) < 0.24 and self.robot.call()["phase"] == "running" and time.monotonic() < until:
                 time.sleep(0.05)
@@ -80,6 +81,7 @@ class Box(unittest.TestCase):
                 break
             self.robot.call("back", confirmed=True)
             self.robot.until("ready")
+            time.sleep(2.5)  # a finished try makes way after two seconds
         self.assertGreaterEqual(min(self.high()), 0.24, self.robot.call())
         self.assertIn("still out there", self.robot.call("app/quit")["trouble"])
         self.assertIn("still out there", self.robot.call("app/other")["trouble"])
