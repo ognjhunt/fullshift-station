@@ -4,6 +4,7 @@ Fullshift chooses it in the Office and the robot takes it over at its next check
 arms, their limits, the job and the record stay as they are. The site neither chooses it nor sees it.
 
     chat     any AI behind the usual chat API that can see and call tools: a maker's own, or an open one we host
+    gemini   the same talk with Google's models in Google's own format
 
 The others are robot models. They give the movement itself, many times a second, and get only one short sentence
 of the job: no photos and no lessons.
@@ -82,7 +83,11 @@ class Chat:
             if said.get("content"):
                 hands.note(kind="says", text=str(said["content"]).strip()[:1500])
             calls = (said.get("tool_calls") or [])[:16]
-            talk.append({"role": "assistant", "content": said.get("content") or "", **({"tool_calls": calls} if calls else {})})
+            for n, call in enumerate(calls):
+                call["id"] = call.get("id") or f"call-{found['calls']}-{n}"  # some makers forget it, and then two answers look the same
+            # As it came. Google refuses the next question when the signatures in `extra_content` or `parts` are missing.
+            talk.append({"role": "assistant", **({"tool_calls": calls} if calls else {"content": ""}),
+                         **{key: said[key] for key in ("content", "extra_content", "parts") if said.get(key)}})
             silent = 0 if calls else silent + 1
             if silent > 1:
                 return found
@@ -98,7 +103,8 @@ class Chat:
                 except (ValueError, TypeError, RecursionError):
                     given = None
                 answer, _ = hands.call(call["function"].get("name"), given)
-                talk.append({"role": "tool", "tool_call_id": call.get("id"), "content": "\n".join(a for a in answer if isinstance(a, str))})
+                talk.append({"role": "tool", "tool_call_id": call["id"], "name": call["function"].get("name"),
+                             "content": "\n".join(a for a in answer if isinstance(a, str))})
                 pictures += [{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(a).decode()}}
                              if isinstance(a, bytes) else {"type": "text", "text": a} for a in answer if isinstance(a, bytes) or a.endswith(":")]
             if any(part["type"] == "image_url" for part in pictures):  # a tool's own answer may hold only words in this API
@@ -108,13 +114,29 @@ class Chat:
                 talk.append({"role": "user", "content": pictures})
         return dict(found, ended="finished")
 
+    def _headers(self):
+        return {"Authorization": "Bearer " + self.key} if self.key else {}
+
+    def _body(self, talk, tools):
+        plain = _plain if self.points else lambda schema: schema
+        return {"model": self.model, "messages": talk, "tools": [
+            {"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": plain(t["inputSchema"])}}
+            for t in tools], **({"reasoning_effort": self.think} if self.think else {})}
+
+    def _said(self, answer):
+        """What came back: (message, tokens in and out, and those in that it still knew)."""
+        said = answer["choices"][0]["message"]
+        if not isinstance(said, dict) or not all(isinstance(c["function"], dict) for c in said.get("tool_calls") or []):
+            raise TypeError
+        used = answer.get("usage") or {}
+        read, wrote = (int(used.get(k) or 0) for k in ("prompt_tokens", "completion_tokens"))
+        known = (used.get("prompt_tokens_details") or {}).get("cached_tokens")
+        return said, (read, max(wrote, int(used.get("total_tokens") or 0) - read), int(known or 0))  # some count what it thought only in the total
+
     def _ask(self, talk, tools, wait, stopped):
         """One question and its answer: (message, tokens in and out). None when somebody stopped the robot meanwhile."""
-        plain = _plain if self.points else lambda schema: schema
-        body = json.dumps({"model": self.model, "messages": talk, "tools": [
-            {"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": plain(t["inputSchema"])}}
-            for t in tools], **({"reasoning_effort": self.think} if self.think else {})}).encode()
-        headers = {"Content-Type": "application/json", **({"Authorization": "Bearer " + self.key} if self.key else {})}
+        body = json.dumps(self._body(talk, tools)).encode()
+        headers = {"Content-Type": "application/json", **self._headers()}
         done = queue.Queue()
 
         def go():
@@ -124,7 +146,7 @@ class Chat:
                         with _open(urllib.request.Request(self.url, body, headers), wait) as reply:
                             return done.put(json.loads(reply.read(4_000_000)))
                     except urllib.error.HTTPError as problem:
-                        why = " ".join(problem.read(2000).decode("utf-8", "replace").split())
+                        why = _words(problem.read(20_000).decode("utf-8", "replace"))
                         if problem.code not in (429, 500, 502, 503, 529) or again is None:
                             raise ValueError(f"The AI's computer answered {problem.code}: " + why.replace(self.key or "\0", "(key)")[:200]) from None
                         time.sleep(again)
@@ -144,15 +166,72 @@ class Chat:
         if isinstance(answer, Exception):
             raise answer if isinstance(answer, (OSError, ValueError)) else ValueError(f"The AI did not answer ({type(answer).__name__}).")
         try:
-            said = answer["choices"][0]["message"]
-            if not isinstance(said, dict) or not all(isinstance(c["function"], dict) for c in said.get("tool_calls") or []):
-                raise TypeError
-            used = answer.get("usage") or {}
-            read, wrote = (int(used.get(k) or 0) for k in ("prompt_tokens", "completion_tokens"))
-            known = (used.get("prompt_tokens_details") or {}).get("cached_tokens")
-            return said, (read, max(wrote, int(used.get("total_tokens") or 0) - read), int(known or 0))  # some count what it thought only in the total
+            return self._said(answer)
         except (KeyError, IndexError, TypeError, AttributeError, OverflowError):
             raise ValueError("The AI's answer is not in the usual form.") from None
+
+
+class Gemini(Chat):
+    """Google's models by Google's own `generateContent`, up to and with /v1beta, with everything that they gave sent back as it came:
+    without the signatures of its thoughts Google refuses the next question."""
+
+    MOST = 8000  # tokens of one answer, with what it thought
+
+    def __init__(self, url, model, key="", **more):
+        super().__init__(url, model, key, **more)
+        if not re.fullmatch(r"[a-z0-9.-]+", model):
+            raise ValueError("Give the name of the model as Google writes it.")
+        self.url = f"{url.rstrip('/')}/models/{model}:generateContent"
+
+    def _headers(self):
+        return {"x-goog-api-key": self.key} if self.key else {}
+
+    def _body(self, talk, tools):
+        turns = []
+        for one in talk:
+            if one["role"] == "assistant":
+                turns.append({"role": "model", "parts": one.get("parts") or [{"text": one.get("content") or "..."}]})
+                continue
+            if one["role"] == "tool":
+                parts = [{"functionResponse": {"id": one["tool_call_id"], "name": one["name"], "response": {"result": one["content"]}}}]
+            elif isinstance(one["content"], str):
+                parts = [{"text": one["content"]}]
+            else:
+                parts = [{"text": part["text"]} if part["type"] == "text" else
+                         {"inlineData": {"mimeType": "image/jpeg", "data": part["image_url"]["url"].partition(",")[2]}} for part in one["content"]]
+            if turns and turns[-1]["role"] == "user":  # the answers of the tools and their pictures are one turn
+                turns[-1]["parts"] += parts
+            else:
+                turns.append({"role": "user", "parts": parts})
+        return {"contents": turns, "generationConfig": {"maxOutputTokens": self.MOST, **({"thinkingConfig": {"thinkingLevel": self.think}} if self.think else {})},
+                "tools": [{"functionDeclarations": [{"name": t["name"], "description": t["description"], "parametersJsonSchema": _plain(t["inputSchema"])}
+                                                    for t in tools]}]}
+
+    def _said(self, answer):
+        if not answer.get("candidates"):
+            raise ValueError("Google gave no answer: " + str((answer.get("promptFeedback") or {}).get("blockReason") or "no reason")[:80])
+        parts, calls = (answer["candidates"][0].get("content") or {}).get("parts") or [], []
+        for n, part in enumerate(parts):
+            if "functionCall" in part:
+                call = part["functionCall"]
+                call.setdefault("id", f"call-{time.monotonic_ns()}-{n}")
+                calls.append({"id": call["id"], "type": "function", "function": {"name": call["name"], "arguments": json.dumps(call.get("args") or {})}})
+                if len(calls) == 16:  # each one has to be answered, and `run` answers no more
+                    parts = parts[: n + 1]
+                    break
+        used = answer.get("usageMetadata") or {}
+        read, wrote, thought, known = (int(used.get(k) or 0) for k in ("promptTokenCount", "candidatesTokenCount", "thoughtsTokenCount", "cachedContentTokenCount"))
+        return {"content": "".join(part.get("text") or "" for part in parts if not part.get("thought")), "tool_calls": calls, "parts": parts}, (read, wrote + thought, known)
+
+
+def _words(text):
+    """What a maker's computer says is wrong, without the brackets around it."""
+    try:
+        told = json.loads(text)
+        text = str((told[0] if isinstance(told, list) else told)["error"]["message"])
+    except (ValueError, KeyError, IndexError, TypeError, RecursionError):
+        pass
+    return " ".join(text.split())
 
 
 def _plain(schema):
@@ -478,8 +557,8 @@ def _money(value):
 def _make(row):
     kind, name, url, model, key = (row[k] for k in ("kind", "name", "url", "model", "key"))
     try:
-        if kind == "chat":
-            return Chat(url, model, key, name=name, think=row.get("think"), points=row.get("points"))
+        if kind in ("chat", "gemini"):
+            return (Chat if kind == "chat" else Gemini)(url, model, key, name=name, think=row.get("think"), points=row.get("points"))
         if kind == "act":
             _address(url)
             return Movement(lambda words: Act(url, key, words), name)
