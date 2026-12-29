@@ -2,20 +2,22 @@
 import { h, put, headline, button, quiet, field, rows, choices, mark, ask, say, clock, lasting, trouble } from "./ui.js";
 
 const $ = id => document.getElementById(id);
-let state = null, view = "above", shown = {};
+let state = null, view = "above", shown = {}, drawn = 0;
 
 async function call(path, body, kind = "application/json") {
-  const reply = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": kind }, body: kind === "application/json" ? JSON.stringify(body) : body });
+  const signal = ["state", "stop"].includes(path) ? AbortSignal.timeout(3000) : undefined;      // a program that hangs must not look like one that works
+  const reply = await fetch(path, body === undefined ? { signal } : { signal, method: "POST", headers: { "Content-Type": kind }, body: kind === "application/json" ? JSON.stringify(body) : body });
   const answer = await reply.json().catch(() => ({ trouble: "The robot's program does not answer. Look at its window." }));
   if (!reply.ok) throw Object.assign(new Error(answer.trouble || "That did not work."), { told: true });
   return answer;
 }
-const act = async (path, body = {}, kind) => { state = await call(path, body, kind); draw(true); };
+const act = async (path, body = {}, kind) => { state = await call(path, body, kind); draw(!/^(job|photo|snap|tell)/.test(path)); };
+const halt = () => act("stop").catch(error => { throw error.told ? error : Object.assign(new Error("The robot's program does not answer. Press the red button on the guard."), { told: true }); });
 
 /** Draw a part again only when what it shows has changed, so that nobody loses the place where they type. */
 function part(id, key, make) {
   key = JSON.stringify(key);
-  if (shown[id] === key) return;
+  if (shown[id] === key || $(id).querySelector("button:active")) return;      // never under a finger that is pressing
   shown[id] = key; put($(id), make());
 }
 
@@ -32,7 +34,7 @@ function job() {
     return el;
   };
   const prints = kind => h("div.stack.tight", {}, h("p.small", {}, kind === "right" ? "Photos of it done right" : "Photos of it done wrong"),
-    h("div.prints", {}, job.photos.filter(name => name.startsWith(kind)).map(name => h("div.print", {}, h("img", { src: `photo/${name}?${job.photos.length}`, alt: `The job done ${kind}` }),
+    h("div.prints", {}, job.photos.filter(name => name.startsWith(kind)).map(name => h("div.print", {}, h("img", { src: `photo/${name}?${++drawn}`, alt: `The job done ${kind}` }),
       !busy && quiet("Remove", () => act("photo/remove", { name }))))),
     !busy && h("div.line", {}, quiet("Take one now", () => act("snap/" + kind)), pick("Add a photo", "image/*", async file => act("photo/" + kind, await jpeg(file), "image/jpeg"))));
   return [headline(job.title || "The job."),
@@ -44,7 +46,9 @@ function job() {
     job.lessons.length > 0 && h("div.stack.tight", {}, h("h2", {}, "What it has learned"), h("ul.lessons", {}, job.lessons.map((lesson, i) =>
       h("li", {}, h("span", {}, lesson), !busy && quiet("Forget", () => act("job", { lessons: job.lessons.filter((_, k) => k !== i) })))))),
     h("div.line", {}, h("a", { href: "job.zip", download: "job.zip" }, "Save this job as a file"),
-      !busy && pick("Open a job file", ".zip", async file => { await act("job.zip", file, "application/zip"); say("This robot has the job now. Its cameras and limits stay its own."); })),
+      !busy && pick("Open a job file", ".zip", async file => {
+        if (job.do && !await ask({ title: "Replace the job on this robot?", body: "Its words, photos and lessons are replaced. Save it as a file first if you want to keep it.", actions: [["Replace it", () => true]], close: "Not yet" })) return;
+        await act("job.zip", file, "application/zip"); say("This robot has the job now. Its cameras and limits stay its own."); })),
     h("p.small", {}, "The file holds the words, photos and lessons. Give it to the next robot, and it starts with what this one learned.")];
 }
 const jobKey = () => JSON.stringify([state.job, ["running", "back"].includes(state.phase)]);
@@ -68,30 +72,34 @@ async function jpeg(file) {
 function now() {
   const { phase, why } = state, last = state.tries[state.tries.length - 1];
   const open = last && !("right" in last) && phase === "ready" ? last : null;
+  if (phase === "running" && state.ending) return [headline("Going back."), h("p.lead", {}, "This try is over. The arms go back to their start pose."), stop()];
   if (phase === "running") return [headline("Working."),
-    h("div.line", {}, button("Stop", () => act("stop"), { kind: "stop" }), quiet("End this try and go back", () => act("end"))),
-    state.question && h("div.asks", {}, h("strong", {}, "It asks: "), state.question),
-    talk(state.question ? "Your answer" : "Tell it something", state.question ? "Answer" : "Say it"),
+    h("div.line", {}, stop(), quiet("End this try and go back", () => act("end"))),
+    h("div.asks", { id: "asks", role: "status", hidden: true }, h("strong", {}, "It asks: "), h("span")),
+    talk("Tell it something, or answer", "Say it"),
     h("p.small", {}, "Stop holds both arms where they are. In danger use the red button on the guard, never this one.")];
-  if (phase === "back") return [headline("Going back."), h("p.lead", {}, "The arms go slowly back to their start pose. Keep the guard shut."), button("Stop", () => act("stop"), { kind: "stop" })];
+  if (phase === "back") return [headline("Going back."), h("p.lead", {}, "The arms go slowly back to their start pose. Keep the guard shut."), stop()];
   if (phase === "held") return [headline("On hold."), h("p.lead", {}, why || "The arms stay where they are."),
     button("Bring the arms back", async () => { if (await sure("Look from outside first", ["The guard is shut and nobody is near.", "Nothing is caught in the arms or pressed by them."], "Bring them back")) await act("back", { confirmed: true }); }),
     quiet("Fold them by hand instead", async () => { if (await sure("The arms go loose", ["I stand at the arms and hold both of them.", "I have taken out what the hands hold."], "Let them go loose")) await act("free", { confirmed: true }); }),
     state.practice && door()];
-  if (phase === "hands") return [headline("Fold the arms."), h("p.lead", {}, why || "Fold both arms back until they rest on their stops, open the hands and step away."), button("They are folded", () => act("ready"))];
+  if (phase === "hands") return [headline("Fold the arms."), h("p.lead", {}, "Fold both arms back until they rest on their stops, open the hands and step away."),
+    refused && h("p.bad", {}, refused), button("They are folded", async () => { refused = ""; await act("ready"); if (state.phase === "hands") { refused = state.why; draw(true); } })];
   if (open) return judge(open);
   const { same, right, all, allright } = state.count;
   return [headline(state.ready ? "Ready." : "Nearly ready."),
-    !state.ready && h("p.lead", {}, "Fullshift still has to connect this robot to its AI. That happens by itself, usually within a minute."),
+    !state.ready && h("p.lead", {}, state.linked ? "Fullshift still has to connect this robot to its AI. That happens by itself." : "This robot is not connected to Fullshift yet. Please call Fullshift."),
     h("p.lead", {}, same ? `${right} of ${same} right with the job as it is now.` : all ? "Not tried yet since you changed the job." : "Watch the first ten. After each one, say whether it was right."),
     all > same && h("p.small", {}, `${allright} of ${all} right in all.`),
     same >= 10 && right === same && h("p.good", {}, "Ten in a row and more. That is a good start, not yet a proof."),
-    button("Start one try", () => act("start"), { disabled: !state.ready || !state.job.do }),
+    why && h("p.bad", {}, why),
+    button("Start one try", () => act("start"), { disabled: !state.ready }),
     h("p.small", {}, state.practice ? "This is a practice robot. Its table, arms and weights are simulated." : "Start only when the guard is shut, the things lie ready and nobody is near."),
     state.practice && door()];
 }
 const door = () => { return quiet(doorShut ? "Open the guard, to see what happens" : "Shut the guard", async () => { doorShut = !doorShut; await act("door", { shut: doorShut }); shown.now = ""; draw(); }); };
-let doorShut = true;
+let doorShut = true, refused = "";
+const stop = () => button("Stop", halt, { kind: "stop" });
 
 function talk(label, press) {
   const words = field(label, { maxlength: 500, autocomplete: "off" });
@@ -121,8 +129,8 @@ function feed() {
   const words = event => {
     if (event.kind === "says") return h("p", {}, event.text);
     if (event.kind === "person") return h("p.person", {}, "You: " + event.text);
-    if (event.kind === "call" && event.tool === "ask") return h("p", {}, "It asks: " + (event.given.question || ""));
-    if (event.kind === "call" && event.tool === "move") return h("p.doing", {}, `Moves in ${event.given.steps?.length || 0} steps`);
+    if (event.kind === "call" && event.tool === "ask") return h("p", {}, "It asks: " + (event.given?.question || ""));
+    if (event.kind === "call" && event.tool === "move") return h("p.doing", {}, `Moves in ${event.given?.steps?.length || 0} steps`);
     if (event.kind === "call" && event.tool === "look") return h("p.doing", {}, "Looks");
     if (event.kind === "answer" && event.wrong) return h("p.doing", {}, "Was refused: " + event.text);
     return null;
@@ -158,7 +166,10 @@ function draw(all) {
   $("which").textContent = state.practice ? "Practice robot" : "Robot";
   drawPicture();
   if (shown.job !== jobKey() && !$("job").contains(document.activeElement?.closest?.("textarea, input"))) { shown.job = jobKey(); put($("job"), job()); }
-  part("now", [state.phase, state.why, state.question, state.count, state.tries.length, state.job.do, doorShut, state.ready], now);
+  const last = state.tries[state.tries.length - 1], open = state.phase === "ready" && last && !("right" in last) && last.id;
+  part("now", open || [state.phase, state.why, state.ending, state.count, state.tries.length, doorShut, state.ready, state.linked], now);
+  const asks = $("asks");      // only this line changes, so that nobody loses the words they are typing
+  if (asks) { asks.hidden = !state.question; asks.lastChild.textContent = state.question || ""; }
   part("feed", state.phase === "ready" && !state.events.length ? 0 : state.events.length + (state.events[0]?.n || 0), feed);
   part("tries", [state.tries.length, state.count], tries);
 }
@@ -166,7 +177,10 @@ function draw(all) {
 let lost = 0;
 async function beat() {
   try { state = await call("state"); lost = 0; draw(); fresh(); }
-  catch (error) { if (++lost === 3) put($("now"), headline("No answer."), h("p.lead", {}, "The robot's program has ended or does not answer. Look at its window. Real arms may have fallen.")), shown.now = ""; console.error(error); }
+  catch (error) {
+    if (++lost === 2) { put($("now"), headline("No answer."), h("p.lead", {}, "The robot's program has ended or does not answer. In danger press the red button on the guard. Then look at the program's window. Real arms may have fallen."), stop()); shown.now = ""; }
+    console.error(error);
+  }
   setTimeout(beat, document.hidden ? 4000 : 1000);
 }
 beat();

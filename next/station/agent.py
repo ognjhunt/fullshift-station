@@ -81,7 +81,7 @@ TOOLS = [
 
 
 def number(value, low, high, name):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not low <= value <= high:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:  # also refuses what is no number
         raise ValueError(f"{name} must be a number from {low:g} to {high:g}.")
     return float(value)
 
@@ -375,6 +375,8 @@ def work(hands, brain, *, right, simulated, stopped, seconds=600):
         table=hands.table, right="(%g, %g, %g)" % tuple(right), open=int(hands.wide), job=words + photos)
     try:
         found = brain.run(hands, prompt, stopped, seconds)
+    except Exception as problem:  # a strange answer is no reason to leave the arms standing there
+        found = {"ended": "failed", "why": f"{type(problem).__name__}: {problem}"[:300]}
     finally:
         hands.closed = True
     with hands.lock:  # a last call may still be on its way
@@ -385,6 +387,6 @@ def work(hands, brain, *, right, simulated, stopped, seconds=600):
             hands.pair.done(hands.attempt)
         except (Held, ValueError) as problem:
             found.setdefault("why", str(problem))
-    why = {"stopped": "It was stopped.", "out of time": "It took too long.", "failed": f"The AI could not be reached or failed: {found.get('why', '')}"
+    why = {"stopped": "It was stopped.", "out of time": "It took too long.", "failed": "The AI could not be reached or did not work. Fullshift can see why."
            }.get(found["ended"], "The AI ended without saying that it was done.")
     return dict(found, done=False, note=hands.pair.fault or why)

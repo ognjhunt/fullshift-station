@@ -206,6 +206,94 @@ class Whole(unittest.TestCase):
         robot.ready()
         self.assertEqual(robot.phase, "ready")
 
+    def test_a_start_with_the_guard_open_leaves_no_trap(self):
+        robot = self.make(lambda call, stopped: call("finish", done=False, note="Fine"))
+        self.cell.shut = False
+        for _ in range(2):
+            with self.assertRaisesRegex(Trouble, "guard is open"):
+                robot.start()
+        self.cell.shut = True
+        time.sleep(0.05)
+        robot.start()
+        self.until("ready")
+        self.assertEqual(robot.tries()[-1]["note"], "Fine")
+
+    def test_arms_that_find_no_way_home_are_on_hold_and_not_ready(self):
+        def act(call, stopped):
+            call("move", steps=PICK[:1])
+        robot = self.make(act)
+        with unittest.mock.patch.object(agent.Hands, "home", side_effect=ValueError("no free way")):
+            robot.start()
+            self.until("held")
+        robot.back(True)
+        self.until("ready")
+        self.assertTrue(robot.pair.resting())
+
+    def test_a_disk_that_is_full_or_a_note_that_cannot_be_written_ends_the_try_all_the_same(self):
+        robot = self.make(lambda call, stopped: call("finish", done=False, note="Half \ud83d"))
+        robot.start()
+        self.until("ready")
+        time.sleep(2.5)
+        with unittest.mock.patch("station.robot.write_json", side_effect=OSError(28, "No space left")):
+            robot.start()
+            self.until("ready")
+
+    def test_the_end_of_a_try_does_not_wait_for_a_long_movement(self):
+        there = {"x": 0.35, "y": -0.1, "z": 0.12, "down": 90}
+        robot = self.make(lambda call, stopped: call("move", steps=[{"left": there}, {"left": {**there, "y": 0.1}}] * 6, slow=True))
+        robot.start()
+        time.sleep(1.5)
+        robot.end()
+        self.assertTrue(robot.state()["ending"])
+        begun = time.monotonic()
+        self.until("ready")
+        self.assertLess(time.monotonic() - begun, 9)
+
+    def test_the_site_never_sees_which_ai_it_is_or_what_its_maker_says(self):
+        def act(call, stopped):
+            raise RuntimeError("SECRETNAME-7 costs $15, see vendor.example")
+        robot = self.make(act)
+        self.script.name, self.script.run = "SECRETNAME-7", lambda *_: act(None, None)
+        robot.start()
+        seen = json.dumps(robot.state())
+        self.until("ready")
+        seen += json.dumps(robot.state())
+        self.assertNotIn("SECRETNAME", seen)
+        self.assertNotIn("vendor", seen)
+        self.assertIn("could not be reached", seen)
+        path = Path(robot.home) / "tries" / robot.tries()[-1]["id"] / "try.json"
+        self.assertIn("vendor", path.read_text())
+        self.assertEqual(path.stat().st_mode & 0o77, 0)
+
+    def test_a_job_file_that_cannot_be_read_does_not_take_the_page_away(self):
+        robot = self.make(lambda call, stopped: None)
+        robot.job.path.write_bytes(b"\xff\xfe\x00")
+        self.assertIn("cannot be read", robot.state()["why"])
+
+    def test_names_go_forward_when_the_clock_goes_back(self):
+        robot = self.make(lambda call, stopped: None)
+        (robot.home / "tries" / "20991231-235959-abcd").mkdir(parents=True)
+        self.assertRegex(robot._name(), "21000101-000000-[0-9a-f]{4}")
+
+    def test_only_one_program_and_no_end_that_drops_the_arms(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        only = robot.hold(Path(folder.name) / ".robot.lock", 0)
+        with self.assertRaisesRegex(SystemExit, "already running"):
+            robot.main([folder.name, "--practice", "--no-browser"])
+        only.close()
+        here = self.make(lambda call, stopped: call("move", steps=PICK[:1]) and stopped.wait(20))
+        here.practice, kept = None, here.practice
+        self.assertTrue(here.safe())
+        here.start()
+        while len(here.events) < 2:
+            time.sleep(0.02)
+        self.assertFalse(here.safe())
+        here.stopped.set()
+        self.until("ready")
+        self.assertTrue(here.safe())
+        here.practice = kept
+
     def test_arms_do_not_stand_stretched_out_while_an_ai_thinks(self):
         def act(call, stopped):
             call("move", steps=PICK[:1])

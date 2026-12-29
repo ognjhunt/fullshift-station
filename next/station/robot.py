@@ -10,6 +10,7 @@ unattended work goes through Station's approved setup, which this page neither g
 """
 
 import argparse
+import calendar
 import contextlib
 import hashlib
 import json
@@ -18,6 +19,7 @@ import random
 import re
 import secrets
 import shutil
+import signal
 import threading
 import time
 import webbrowser
@@ -25,7 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import agent, brains
-from .files import Trouble, add_line, read_json, read_lines, write_json
+from .files import Trouble, add_line, hold, read_json, read_lines, write_json
 from .jobfile import JobFile
 from .pair import LEASE, Held, Pair
 
@@ -49,7 +51,7 @@ class Robot:
         self.fixed = brain
         self.job, self.lock = JobFile(self.home / "job"), threading.RLock()
         self.limits = [tuple(map(float, x)) for side in reach.range for x in [*side, (0, 1.0001)]]
-        self.pair = self.hands = self.now = self.trouble = None
+        self.pair = self.hands = self.now = self.trouble = self.price = None
         self.phase, self.stopped, self.through, self.over, self.events = "ready", *(threading.Event() for _ in range(3)), []
         self.ready()
 
@@ -95,15 +97,26 @@ class Robot:
             if self.practice:
                 self.practice.reset()
                 time.sleep(0.1)
-            name = time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(2)
+            name = self._name()
+            (self.home / "tries" / name).mkdir(parents=True)
             self.stopped, self.through = threading.Event(), threading.Event()
             if not self.pair.start("job", name, LEASE):
-                raise Trouble(self.pair.fault or self.pair.reason or "The arms did not start.")
-            self.phase, self.events = "running", []
+                why = self.pair.fault or self.pair.reason or "The arms did not start."
+                if self.pair.fault:
+                    self.ready()  # nothing has moved, so this hold needs nobody's hands
+                raise Trouble(why)
+            self.phase, self.events, self.price = "running", [], brains.price(self.home)
             self.now = dict(id=name, at=time.time(), words=self._words(), ai=brain.name, practice=bool(self.practice))
-            (self.home / "tries" / name).mkdir(parents=True)
             threading.Thread(target=self._renew, args=(name,), daemon=True).start()
             threading.Thread(target=self._try, args=(name, brain), name="try", daemon=True).start()
+
+    def _name(self):
+        """By the clock, and never before the last one, also when the clock was set back."""
+        last = max((f.name for f in (self.home / "tries").glob("*") if NAME.fullmatch(f.name)), default="")
+        now = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+        if now <= last[:15]:
+            now = time.strftime("%Y%m%d-%H%M%S", time.gmtime(calendar.timegm(time.strptime(last[:15], "%Y%m%d-%H%M%S")) + 1))
+        return f"{now}-{secrets.token_hex(2)}"
 
     def _words(self):
         """What this try was told. Another job, lesson or photo is another start of the count."""
@@ -119,15 +132,20 @@ class Robot:
                                 stopped=self.stopped, seconds=SECONDS)
         except Exception as problem:  # the arms must not be left to themselves, whatever went wrong here
             self.pair.stop(name)
-            result = dict(done=False, note=f"Something went wrong in this program ({type(problem).__name__}: {problem}).", ended="failed")
+            result = dict(done=False, note="Something went wrong in this program.", ended="failed", why=f"{type(problem).__name__}: {problem}"[:300])
         with self.lock:
+            if not self.pair.fault and not self.pair.finished:  # still out there, and nobody is left to bring them back
+                self.pair.stop(name)
             seconds = round(time.monotonic() - begun)
-            row = dict(self.now, seconds=seconds, fault=self.pair.fault, usd=brains.cost(self.home, result, seconds), **result)
+            row = dict(self.now, seconds=seconds, fault=self.pair.fault, usd=brains.cost(self.price, result, seconds), **result)
             if self.practice:
                 row["truth"] = self.practice.judge()
             with contextlib.suppress(Exception):
                 (self.home / "tries" / name / "after.jpg").write_bytes(self.eyes.look()["above"])
-            write_json(self.home / "tries" / name / "try.json", row)
+            try:
+                write_json(self.home / "tries" / name / "try.json", row, private=True)
+            except (OSError, ValueError) as problem:  # what happens to the arms does not depend on a disk
+                print(f"This try could not be saved ({type(problem).__name__}).", flush=True)
             self.now = self.hands = None
             self.phase = "held" if self.pair.fault else "ready"
             if not self.pair.fault:
@@ -166,6 +184,7 @@ class Robot:
         with self.lock:
             self.stopped.set()
             if self.now or self.phase == "back":
+                self.pair.reason = "Somebody pressed Stop."
                 self.pair.stop(self.pair.attempt)
                 self.phase = "held" if not self.now else self.phase
 
@@ -174,6 +193,8 @@ class Robot:
         if not self.now:
             raise Trouble("No try is running.")
         self.stopped.set()
+        if self.hands:
+            self.hands.tell("This try is over.")  # ends a movement at its next piece, and an open question
 
     def back(self, confirmed):
         """After a hold: the arms go back by themselves, slowly, once somebody has looked from outside the shut guard."""
@@ -254,12 +275,22 @@ class Robot:
 
     def state(self):
         with self.lock:
-            tries, words = self.tries(), self._words() if self.job.path.is_file() else ""
+            tries, wrong = self.tries(), None
+            try:
+                job, words = self.job.read(), self._words() if self.job.path.is_file() else ""
+            except (OSError, ValueError):
+                job, words = dict(title="", do="", right="", wrong="", lessons=[], photos=[]), ""
+                wrong = "The file job.md cannot be read. Open a job file, or write the job again."
+            try:
+                ready = bool(self.fixed or brains.current(self.home))
+            except (OSError, ValueError):
+                ready = False
             same = [t for t in tries if t.get("words") == words and "right" in t]
             return dict(
-                phase=self.phase, practice=bool(self.practice), ready=bool(self.fixed or (self.home / brains.FILE).is_file() and brains.current(self.home)), job=self.job.read(), events=self.events[-40:], now=self.now,
+                phase=self.phase, practice=bool(self.practice), ready=ready, job=job, events=self.events[-40:], ending=bool(self.now) and self.stopped.is_set(),
+                linked=bool(self.fixed or self.practice or brains.linked(self.home)),
                 seconds=round(time.time() - self.now["at"]) if self.now else 0, question=self.hands.asked if self.hands else None,
-                why=self.trouble or (self.pair.fault if self.pair else None), tries=[{k: v for k, v in t.items() if k in SHOWN} for t in tries[-20:]],
+                why=wrong or self.trouble or (self.pair.fault if self.pair else None), tries=[{k: v for k, v in t.items() if k in SHOWN} for t in tries[-20:]],
                 count=dict(same=len(same), right=sum(t["right"] for t in same), all=sum("right" in t for t in tries),
                            allright=sum(t.get("right") is True for t in tries)),
                 views=list(self.eyes.views), warm=self._heat() or None)
@@ -274,14 +305,18 @@ class Robot:
                     print(f"The Office check-in failed ({type(problem).__name__}).", flush=True)
         threading.Thread(target=loop, name="office", daemon=True).start()
 
+    def safe(self):
+        """Whether the program may end without an arm falling."""
+        return bool(self.practice) or not self.pair or self.phase == "hands" or not self.now and self.pair.resting()
+
     def quit(self):
         """The arms fall when this program ends, unless they lie in their start pose."""
         for event in (self.stopped, self.through, self.over):
             event.set()
         if self.pair and self.pair.attempt:
             self.pair.stop(self.pair.attempt)
-        for thing in (self.pair, self.eyes):
-            if thing:
+        for thing in (self.pair, self.eyes, *(getattr(arm, "arm", None) for arm in self.arms)):
+            if hasattr(thing, "close"):
                 thing.close()
 
 
@@ -448,11 +483,18 @@ def real(folder):
     gap = Gap(gap=cell["gap"], right=cell["right_foot"], turn=cell["right_turn"], gripper=cell["gripper"], room=cell["room"], blocks=cell["blocks"])
     reach = Reach(gap)
     guard = Line(cell["guard"])
-    arms = tuple(Yam(get_yam_robot(channel=cell[side], gripper_type=GripperType(cell["gripper"]))) for side in ("left", "right"))
-    if not gap.fits(arms):
-        raise SystemExit("These are not two standard YAM arms with the gripper that cell.json names.")
-    eyes = Depth(cell["cameras"], reach, lambda: arms[0].read() + arms[1].read(), cell["above"])
-    return Robot(folder, arms, eyes, gap, reach, guard, right=cell["right_foot"], table=cell["room"][2][0])
+    arms = []
+    try:
+        for side in ("left", "right"):
+            arms.append(Yam(get_yam_robot(channel=cell[side], gripper_type=GripperType(cell["gripper"]))))
+        if not gap.fits(arms):
+            raise SystemExit("These are not two standard YAM arms with the gripper that cell.json names.")
+        eyes = Depth(cell["cameras"], reach, lambda: arms[0].read() + arms[1].read(), cell["above"])
+        return Robot(folder, tuple(arms), eyes, gap, reach, guard, right=cell["right_foot"], table=cell["room"][2][0])
+    except BaseException:
+        for arm in arms:  # else the maker's own threads would keep this program alive with nobody in charge
+            arm.arm.close()
+        raise
 
 
 def practice(folder, seed=None):
@@ -493,6 +535,10 @@ def main(words=None):
         parser.error("Name the folder of your robot, or use --practice.")
     folder = Path(given.folder or Path.home() / ".local/share/fullshift-practice")
     folder.mkdir(parents=True, exist_ok=True)
+    try:
+        only = hold(folder / ".robot.lock", 0)  # noqa: F841 - two programs must never command the same arms
+    except Trouble:
+        raise SystemExit("This robot's program is already running. Open its page, or end the other one first.") from None
     if given.practice:
         if given.url:
             brains.keep(folder, dict(name=given.model, kind="chat", url=given.url, model=given.model, key=os.environ.get("FULLSHIFT_AI_KEY", "")))
@@ -506,12 +552,22 @@ def main(words=None):
         print("The arms fall when this program ends, unless they lie in their start pose.", flush=True)
     if not given.no_browser:
         webbrowser.open(page.url)
-    try:
-        page.server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        robot.quit()
+    for name in ("SIGHUP", "SIGTERM"):  # a closed window, a computer that shuts down
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), signal.default_int_handler)
+    asked = False
+    while True:
+        try:
+            page.server.serve_forever()
+        except KeyboardInterrupt:
+            if asked or robot.safe():
+                break
+            asked = True
+            with contextlib.suppress(OSError):  # the window may be gone already
+                print("The arms would fall now, so they go back to their start pose first. If they are on hold, bring them back "
+                      "on the page. Then press Ctrl-C again.", flush=True)
+            robot.stopped.set()
+    robot.quit()
 
 
 if __name__ == "__main__":

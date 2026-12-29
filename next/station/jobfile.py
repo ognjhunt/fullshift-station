@@ -110,6 +110,8 @@ class JobFile:
             with zipfile.ZipFile(io.BytesIO(data)) as pack:
                 rows = {row.filename: row for row in pack.infolist()}
                 names = [name for name in rows if NAME.fullmatch(name)]
+                if any(rows[n].compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) for n in rows.keys() & {"job.md", *names}):
+                    raise ValueError  # the others are unpacked whole before anybody can see how large they are
                 if "job.md" not in rows or rows["job.md"].file_size > 60_000 or any(rows[n].file_size > PHOTO for n in names):
                     raise ValueError
                 job, photos = _parts(pack.read("job.md").decode("utf-8-sig")), {name: pack.read(name) for name in names}

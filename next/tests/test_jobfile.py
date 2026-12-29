@@ -60,6 +60,11 @@ class JobFiles(unittest.TestCase):
                      packed(job_md="# " + "x" * 70_000), packed(**{"job_md": "# x", "right-1_jpg": b"GIF89"})):
             with self.assertRaises(Trouble):
                 self.job.unpack(data)
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_BZIP2) as pack:
+            pack.writestr("job.md", "# Small")
+        with self.assertRaises(Trouble):
+            self.job.unpack(out.getvalue())
         self.job.unpack(packed(**{"job_md": "# Fine", "../../evil_py": "print(1)", "right-9_jpg": PHOTO}))
         self.assertEqual(sorted(f.name for f in self.job.home.iterdir()), [".station.lock", "job.md"])
         self.assertEqual(self.job.read()["title"], "Fine")

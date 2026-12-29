@@ -20,6 +20,7 @@ No robot model has moved a real arm through this yet. Their formats are written 
 import base64
 import io
 import json
+import math
 import queue
 import re
 import threading
@@ -36,6 +37,7 @@ from .files import Trouble, read_json, write_json
 from .pair import Held
 
 FILE = ".ai.json"  # only its owner can read it, and no page gives it out
+MOST = 20_000  # characters of one call
 SENTENCE = 300  # characters of the job that a movement model gets
 
 
@@ -70,7 +72,7 @@ class Chat:
             found["calls"] += 1
             if said.get("content"):
                 hands.note(kind="says", text=str(said["content"]).strip()[:1500])
-            calls = said.get("tool_calls") or []
+            calls = (said.get("tool_calls") or [])[:16]
             talk.append({"role": "assistant", "content": said.get("content") or "", **({"tool_calls": calls} if calls else {})})
             silent = 0 if calls else silent + 1
             if silent > 1:
@@ -79,9 +81,12 @@ class Chat:
                 talk.append({"role": "user", "content": "Go on with the tools. Call finish when the job is over, whether it worked or not."})
             pictures = []
             for call in calls:
+                if stopped.is_set() or time.monotonic() > until:
+                    break
                 try:
-                    given = json.loads(call["function"].get("arguments") or "{}", parse_constant=_no)
-                except ValueError:
+                    asked = call["function"].get("arguments") or "{}"
+                    given = json.loads(asked if len(asked) < MOST else "", parse_constant=_no, parse_float=_real, parse_int=_whole)
+                except (ValueError, TypeError, RecursionError):
                     given = None
                 answer, _ = hands.call(call["function"].get("name"), given)
                 talk.append({"role": "tool", "tool_call_id": call.get("id"), "content": "\n".join(a for a in answer if isinstance(a, str))})
@@ -106,16 +111,17 @@ class Chat:
             try:
                 for again in (2, 8, None):
                     try:
-                        with OPENER.open(urllib.request.Request(self.url, body, headers), timeout=wait) as reply:
+                        with _open(urllib.request.Request(self.url, body, headers), wait) as reply:
                             return done.put(json.loads(reply.read(4_000_000)))
                     except urllib.error.HTTPError as problem:
                         why = " ".join(problem.read(2000).decode("utf-8", "replace").split())
                         if problem.code not in (429, 500, 502, 503, 529) or again is None:
-                            raise ValueError(f"The AI's computer answered {problem.code}: {why[:200]}".replace(self.key or "\0", "(key)")) from None
+                            raise ValueError(f"The AI's computer answered {problem.code}: " + why.replace(self.key or "\0", "(key)")[:200]) from None
                         time.sleep(again)
             except Exception as problem:
                 done.put(problem)
         threading.Thread(target=go, name="brain", daemon=True).start()
+        late = time.monotonic() + wait
         while True:  # a person's stop does not wait for an answer from far away
             try:
                 answer = done.get(timeout=0.1)
@@ -123,6 +129,8 @@ class Chat:
             except queue.Empty:
                 if stopped.is_set():
                     return None, (0, 0)
+                if time.monotonic() > late:
+                    raise ValueError("The AI took too long.")
         if isinstance(answer, Exception):
             raise answer if isinstance(answer, (OSError, ValueError)) else ValueError(f"The AI did not answer ({type(answer).__name__}).")
         try:
@@ -131,12 +139,20 @@ class Chat:
                 raise TypeError
             used = answer.get("usage") or {}
             return said, (int(used.get("prompt_tokens") or 0), int(used.get("completion_tokens") or 0))
-        except (KeyError, IndexError, TypeError):
+        except (KeyError, IndexError, TypeError, AttributeError, OverflowError):
             raise ValueError("The AI's answer is not in the usual form.") from None
 
 
 def _no(word):
-    raise ValueError(f"{word} is no number.")
+    raise ValueError(f"{str(word)[:20]} is no number.")
+
+
+def _real(text):
+    return float(text) if math.isfinite(float(text)) else _no(text)
+
+
+def _whole(text):
+    return int(text) if len(text) < 16 else _no(text)
 
 
 class _Stay(urllib.request.HTTPRedirectHandler):
@@ -145,6 +161,12 @@ class _Stay(urllib.request.HTTPRedirectHandler):
 
 
 OPENER = urllib.request.build_opener(_Stay)
+HERE = urllib.request.build_opener(_Stay, urllib.request.ProxyHandler({}))
+
+
+def _open(request, wait):
+    """What stays on this computer must not go through an office's proxy, where it would be readable."""
+    return (HERE if request.full_url.startswith("http:") else OPENER).open(request, timeout=wait)
 
 
 class Movement:
@@ -219,7 +241,7 @@ class Act:
 
     def _post(self, path, body, wait):
         try:
-            with OPENER.open(urllib.request.Request(self.url + path, json.dumps(body).encode(), self.headers), timeout=wait) as reply:
+            with _open(urllib.request.Request(self.url + path, json.dumps(body).encode(), self.headers), wait) as reply:
                 answer = json.loads(reply.read(4_000_000))
         except urllib.error.HTTPError as problem:
             raise ValueError(f"The model's computer answered {problem.code}.") from None
@@ -374,9 +396,20 @@ def current(folder):
     return _make(row) if isinstance(row, dict) and row.get("url") else None
 
 
-def cost(folder, result, seconds):
-    """Dollars of one try by the prices that came with the AI, or None."""
-    price = (read_json(Path(folder) / FILE) or {}).get("price") or {}
+def price(folder):
+    """What the AI in use costs, as it was told with it."""
+    return (read_json(Path(folder) / FILE) or {}).get("price") or {}
+
+
+def linked(folder):
+    """Whether this robot is connected to Fullshift's Office at all."""
+    from . import fullshift
+
+    return bool(fullshift.link(SimpleNamespace(home=Path(folder))))
+
+
+def cost(price, result, seconds):
+    """Dollars of one try by the prices that came with the AI that did it, or None."""
     if "hour" in price:
         return price["hour"] * seconds / 3600
     if "million" in price and result.get("tokens"):

@@ -159,9 +159,11 @@ class Cell:
                 self.data.ctrl[drive] = value
 
     def free(self, side):
+        """Nobody can take a simulated arm by the hand, so it folds itself."""
         with self.lock:
-            self.model.actuator_gainprm[self.drives[side], 0] = 0
-            self.model.actuator_biasprm[self.drives[side], 1] = 0
+            for place, value in zip(self.joints[side], [0.0] * 6 + [self.wide] * 2):
+                self.data.qpos[place] = value
+        self.send(side, [0, 0, 0, 0, 0, 0, 1.0])
 
     # ------------------------------------------------------------ time
 

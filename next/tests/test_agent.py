@@ -1,6 +1,7 @@
 """The AI as a web address: what goes out, what comes back, and what happens when it goes wrong. No arms, no real AI."""
 
 import json
+import os
 import tempfile
 import threading
 import time
@@ -89,8 +90,37 @@ class Brain(unittest.TestCase):
         self.assertIn("Call finish", self.got[1][2]["messages"][-1]["content"])
 
     def test_arguments_that_are_no_json_go_back_as_a_refusal(self):
-        self.run_it(says(None, ("move", "{oops"), ("move", '{"x": NaN}')), says(None, ("finish", {"done": False, "note": ""})))
-        self.assertEqual(self.hands.asked[:2], [("move", None)] * 2)
+        bad = ["{oops", '{"x": NaN}', '{"x": 1e999}', '{"x": %s}' % ("9" * 400), "[" * 100_000, '{"x": "%s"}' % ("y" * 20_000)]
+        self.run_it(says(None, *(("move", one) for one in bad)), says(None, ("finish", {"done": False, "note": ""})))
+        self.assertEqual(self.hands.asked[: len(bad)], [("move", None)] * len(bad))
+        self.hands.result = None
+        shaped = says(None, ("move", ""))
+        shaped["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] = {"already": "an object"}
+        self.run_it(shaped, says(None, ("finish", {"done": False, "note": ""})))
+        self.assertEqual(self.hands.asked[-2], ("move", None))
+
+    def test_a_flood_of_calls_ends_with_the_try(self):
+        self.hands.call = lambda name, given: (self.hands.asked.append(name), time.sleep(0.1), (["Words"], False))[-1]
+        threading.Timer(0.5, self.stopped.set).start()
+        self.assertEqual(self.run_it(says(None, *[("look", {})] * 300))["ended"], "stopped")
+        self.assertLess(len(self.hands.asked), 9)
+
+    def test_an_answer_that_only_drips_is_not_waited_for(self):
+        def drip():
+            time.sleep(0.2)
+            return b" "
+        class Slow:
+            read = staticmethod(lambda most: [drip() for _ in range(40)] and b"{}")
+            __enter__ = lambda self: self
+            __exit__ = lambda self, *_: None
+        begun = time.monotonic()
+        with patch.object(brains, "_open", return_value=Slow()):
+            self.assertIn("too long", self.run_it(seconds=1)["why"])
+        self.assertLess(time.monotonic() - begun, 2.5)
+
+    def test_what_stays_on_this_computer_does_not_go_through_a_proxy(self):
+        with patch.dict(os.environ, http_proxy="http://127.0.0.1:9", HTTP_PROXY="http://127.0.0.1:9"):
+            self.assertEqual(self.run_it(says(None, ("finish", {"done": False, "note": ""})))["ended"], "finished")
 
     def test_a_busy_computer_is_asked_again_and_a_refusal_is_not(self):
         with patch.object(brains.time, "sleep"):
@@ -99,6 +129,7 @@ class Brain(unittest.TestCase):
             found = self.run_it((401, b"wrong key secret"))
         self.assertEqual((found["ended"], len(self.answers)), ("failed", 0))
         self.assertEqual(found["why"], "The AI's computer answered 401: wrong key (key)")
+        self.assertNotIn("secre", self.run_it((401, b"x" * 196 + b"secret"))["why"])
 
     def test_pictures_and_key_follow_no_redirect(self):
         self.assertIn("302", self.run_it((302, b""))["why"])
@@ -145,11 +176,11 @@ class Choice(unittest.TestCase):
         self.assertIsNone(brains.current(self.home))
         brains.keep(self.home, self.ONE)
         self.assertEqual((brains.current(self.home).name, brains.current(self.home).key), ("First", "word-1"))
-        self.assertEqual(brains.cost(self.home, {"tokens": [1_000_000, 100_000]}, 60), 3.0)
+        self.assertEqual(brains.cost(brains.price(self.home), {"tokens": [1_000_000, 100_000]}, 60), 3.0)
         self.assertEqual((self.home / brains.FILE).stat().st_mode & 0o77, 0)
         brains.keep(self.home, dict(name="Ours", kind="openpi", url="wss://two.example", model="arms-7", price={"hour": 1.5}))
         self.assertIsInstance(brains.current(self.home), brains.Movement)
-        self.assertEqual(brains.cost(self.home, {}, 1800), 0.75)
+        self.assertEqual(brains.cost(brains.price(self.home), {}, 1800), 0.75)
         brains.keep(self.home, None)
         self.assertIsNone(brains.current(self.home))
 
