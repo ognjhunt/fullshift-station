@@ -4,8 +4,8 @@ closed questions about them (`station.decide`). What follows from that is up to 
 Fullshift chooses it like the other one. It comes with the check-in, lies beside it in `.checker.json`, and the site
 neither chooses it nor sees it. The AI that works never judges its own work.
 
-Each answer becomes yes (True), no (False) or not sure (None) by two lines in LINES. They fit gemini-decision-2: they were set with
-pictures of the practice table and have to be measured again with real ones, and with any other AI.
+Each answer becomes yes (True), no (False) or not sure (None) by two lines. They fit gemini-decision-2 and were set with 76 pictures of
+the practice table (29 December 2026). They have to be measured again with pictures of real tables, and with any other AI.
 """
 
 from pathlib import Path
@@ -17,8 +17,8 @@ FILE = ".checker.json"
 WAIT = 10.0  # seconds. The arms rest meanwhile, so nothing hurries
 SIGNS = ("person", "view", "camera", "strange", "fell")  # none of these may be so when the next round begins
 CLEAR = "clear"
-LINES = {}  # up to the first number it is no, from the second one on it is yes
-USUAL = 0.3, 0.7
+USUAL = 0.3, 0.7  # up to the first number it is no, from the second one on it is yes
+LINES = {"camera": (0.15, 0.7)}  # a push of a few pixels is seen only by half
 BEFORE = "before"
 
 CELL = {
@@ -81,7 +81,8 @@ def notes(job, before):
     lines += [f"Also: {lesson}" for lesson in job.get("lessons") or ()]
     lines.append(f'"{BEFORE}" is the table from above just before the last round. All other pictures are from now, after it.' if before
                  else "The first round has not begun yet. All pictures are from now.")
-    return "\n".join([*lines, "The robot's own arms lie folded at the edge."])
+    return "\n".join([*lines, "The robot's own arms lie folded at the edge. The cameras see tall things at a slant: the top of one that stands inside may be "
+                      "drawn over the rim. It lies where its foot stands."])
 
 
 def look(ai, job, now, before=None, again=False):
