@@ -6,6 +6,7 @@ import socket
 import time
 import traceback
 import unittest
+from importlib.util import find_spec
 from unittest.mock import patch
 
 from station import brains, decide
@@ -216,6 +217,23 @@ class Decide(unittest.TestCase):
         _, ai = self.pretend("gemini", price={"hour": 3600})
         found = ai.decide(QUESTIONS, {"above": JPEG})
         self.assertAlmostEqual(found["usd"], found["seconds"], 2)
+
+    @unittest.skipUnless(find_spec("PIL"), "Pillow draws the picture")
+    def test_the_first_real_questions_are_ready(self):
+        from tests import try_decide
+
+        for kind in KINDS:
+            maker = Pretend(kind, try_decide.TRUE)
+            self.addCleanup(maker.close)
+            with patch.dict(try_decide.MAKERS, {kind: (maker.url, *try_decide.MAKERS[kind][1:])}), patch.dict("os.environ", DECIDE_KEY=KEY), \
+                    patch("builtins.print") as told:
+                self.assertEqual(try_decide.main([kind]), 0)
+            told = "\n".join(str(call.args[0]) for call in told.call_args_list)
+            self.assertIn(f"{len(try_decide.QUESTIONS)} of {len(try_decide.QUESTIONS)} right", told)
+            self.assertNotIn(KEY, told)
+        with patch.dict("os.environ", DECIDE_KEY=""), patch("builtins.print"):
+            self.assertEqual(try_decide.main(["jev"]), 2)
+            self.assertEqual(try_decide.main(["nobody"]), 2)
 
 
 if __name__ == "__main__":
