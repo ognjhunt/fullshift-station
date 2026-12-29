@@ -27,7 +27,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import agent, brains, setups
+from . import agent, brains, join, setups
 from .arms import ARMS, LAYOUTS, YAM, Missing
 from .files import Trouble, add_line, hold, read_json, read_lines, write_json
 from .jobfile import JobFile
@@ -45,10 +45,14 @@ SHOWN = ("id", "at", "seconds", "done", "note", "right", "lesson", "truth")  # o
 class Robot:
     """Two arms, their cameras, the job and its tries."""
 
+    join = None  # how this computer gets connected to Fullshift. An arm on somebody's own desk has nothing of it
+
     def __init__(self, folder, arms, eyes, apart, reach, interlock, *, right, brain=None, cell=None, table=0.0, practice=None):
         self.home, self.arms, self.eyes, self.apart, self.reach = Path(folder), arms, eyes, apart, reach
         self.interlock, self.right, self.table, self.practice, self.cell = interlock, right, table, practice, cell
         self.fixed, self.wiring = brain, threading.Lock()
+        if not brain and not practice:
+            self.join = join.of_robot(folder)
         self.job, self.lock = JobFile(self.home / "job"), threading.RLock()
         self.limits = [tuple(map(float, x)) for side in reach.range for x in [*side, (0, 1.0001)]]
         self.pair = self.hands = self.now = self.trouble = self.price = self.still = None
@@ -392,7 +396,7 @@ class Robot:
             same = [t for t in tries if t.get("words") == words and "right" in t]
             return dict(
                 phase=self.phase, practice=bool(self.practice), ready=ready, setup=self._setup(), job=job, events=self.events[-40:], ending=bool(self.now) and self.stopped.is_set(),
-                linked=bool(self.fixed or self.practice or brains.linked(self.home)),
+                linked=bool(self.fixed or self.practice or brains.linked(self.home)), join=self.join and self.join.look(),
                 seconds=round(time.time() - self.now["at"]) if self.now else 0, question=self.hands.asked if self.hands else None,
                 why=wrong or self.trouble or " ".join(filter(None, (self.pair and self.pair.fault, self._lost()))) or None, tries=[{k: v for k, v in t.items() if k in SHOWN} for t in tries[-20:]],
                 count=dict(same=len(same), right=sum(t["right"] for t in same), all=sum("right" in t for t in tries),
@@ -414,6 +418,8 @@ class Robot:
                 except Exception as problem:  # the arms never depend on the Office
                     print(f"The Office check-in failed ({type(problem).__name__}).", flush=True)
         threading.Thread(target=loop, name="office", daemon=True).start()
+        if self.join:
+            threading.Thread(target=self.join.listen, args=(self.over,), name="join", daemon=True).start()
 
     def safe(self):
         """Whether the program may end without an arm falling."""
@@ -436,6 +442,7 @@ NAME = re.compile(r"\d{8}-\d{6}-[0-9a-f]{4}")
 # ---------------------------------------------------------------- the page
 
 FILES = {"": ("robot.html", "text/html; charset=utf-8"), "robot.js": ("robot.js", "text/javascript"),
+         "join.js": ("join.js", "text/javascript"), "qrcode.js": ("qrcode.js", "text/javascript"),
          "ui.js": ("ui.js", "text/javascript"), "desk.js": ("desk.js", "text/javascript"), "app.css": ("app.css", "text/css"), "robot.css": ("robot.css", "text/css"),
          "mark.svg": ("mark.svg", "image/svg+xml")}
 FONT = "/fonts/schibsted-grotesk-latin-wght-normal.woff2"
@@ -443,6 +450,8 @@ FONT = "/fonts/schibsted-grotesk-latin-wght-normal.woff2"
 
 class Page:
     """Everything lies under one secret word in the address, and only this computer can ask."""
+
+    join = property(lambda self: getattr(self.robot, "join", None))  # who hears that the browser comes back from Fullshift's page
 
     def __init__(self, robot, port=0):
         self.robot, self.word = robot, secrets.token_urlsafe(24)
@@ -464,6 +473,9 @@ class Page:
                 start, _, rest = self.path.partition("?")[0].lstrip("/").partition("/")
                 if here and self.command == "GET" and self.path == FONT:  # the style sheet asks for it by this address
                     return self._send(200, "font/woff2", (WEB.parent / "assets" / FONT[7:]).read_bytes())
+                if here and self.command == "GET" and start == "joined" and page.join:  # from Fullshift's page, which does not know the word
+                    page.join.receive(rest)
+                    return self._send(200, "text/html; charset=utf-8", join.BACK)
                 if not here or not own or not secrets.compare_digest(start.encode(), page.word.encode()):
                     return self._send(403, "text/plain", b"Open the address that Station printed.")
                 if not size.isdigit() or int(size) > UPLOAD:
@@ -533,6 +545,9 @@ class Page:
 
     def post(self, path, data):
         robot, job = self.robot, self.robot.job
+        if path == "join":
+            robot.join.press(json.loads(data).get("do"))
+            return "application/json", json.dumps(robot.state()).encode()
         busy = robot.phase in ("running", "back")
         if path in ("job", "photo/right", "photo/wrong", "photo/remove", "snap/right", "snap/wrong", "job.zip") and busy:
             raise Trouble("Wait until this try is over.")
