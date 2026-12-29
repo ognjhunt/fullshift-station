@@ -180,7 +180,7 @@ class Past:
         """The pictures that were kept of a stop, and which tools the arms' AI used last. None of its words."""
         wait = self.saving.get(stop)
         if wait:
-            wait.wait(6)
+            wait.wait(12)  # the Office waits for twenty
         folder = self._folder(stop)
         kept = [(path, re.fullmatch(r"([a-z][a-z0-9]{0,15})([+-]\d+\.\d)", path.stem)) for path in sorted(folder.glob("*.jpg"))]
         steps = [one for one in read_lines(folder.parent / "steps.jsonl") if one.get("kind") == "call"][-STEPS:]
