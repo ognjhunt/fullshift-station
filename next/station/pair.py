@@ -398,7 +398,7 @@ class Pair:
             try:
                 return self._read()
             except Exception:  # the loop finds it out a moment later, and this is why whoever asks will fail
-                if self.attempt and not self.finished:
+                if self.attempt and not self.finished and not self.fault:
                     self._hold("arm-silent")
                 raise
 
