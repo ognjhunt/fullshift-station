@@ -303,10 +303,34 @@ class OnTheDesk(unittest.TestCase):
             self.desk.eyes.open["side"].going = False
             time.sleep(.4)
             return "move", {"steps": [{"z": .3}]}
-        with patch.object(desk, "LATE", .3), patch.object(eyes.Eyes, "look", lambda self: {view: self.peek(view) for view in self.views}):
+        with patch.object(desk, "LATE", .3), patch.object(desk, "BLINK", .5), patch.object(eyes.Eyes, "look", lambda self: {view: self.peek(view) for view in self.views}):
             self.go(dark, None)
         self.assertEqual(self.arm.went, ["take"])
         self.assertIn('no new picture from \\"side\\"', json.dumps(self.mind.told))
+
+    def test_a_camera_that_stalls_for_a_moment_is_waited_for(self):
+        def blink():
+            camera = self.desk.eyes.open["side"]
+            camera.going = False
+            time.sleep(.4)
+            threading.Timer(.4, setattr, (camera, "going", True)).start()
+            return "move", {"steps": [{"z": .3}]}
+        with patch.object(desk, "LATE", .3):
+            self.go(blink, None)
+        self.assertEqual(self.arm.went, ["take", {"z": .3}])
+        self.assertNotIn("no new picture", json.dumps(self.mind.told))
+
+    def test_stop_does_not_wait_for_a_camera(self):
+        def dark():
+            self.desk.eyes.open["side"].going = False
+            time.sleep(.4)
+            threading.Timer(.3, self.desk.stop).start()
+            return "move", {"steps": [{"z": .3}]}
+        with patch.object(desk, "LATE", .3), patch.object(eyes.Eyes, "look", lambda self: {view: self.peek(view) for view in self.views}):
+            begun = time.monotonic()
+            row = self.go(dark, None)
+        self.assertLess(time.monotonic() - begun, 3)
+        self.assertEqual((row["ended"], self.arm.went), ("stopped", ["take"]))
 
     def test_a_closed_page_stops_it(self):
         self.arm.pace = 30

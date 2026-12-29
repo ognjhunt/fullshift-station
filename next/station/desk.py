@@ -45,6 +45,7 @@ from .robot import SECONDS, SHOWN, Page, Robot
 
 GONE = 12  # seconds without the page before a try is stopped: its Stop button is out of reach then
 LATE = 2.0  # seconds without a new picture before nothing moves any more
+BLINK = 4.0  # seconds that the arm then stands and waits for one, before the AI hears of it
 TAIL = 1.0  # seconds that the film goes on after the last movement
 SAME = 5  # of 100 that the hand opens: this near to the width of what it holds is no order to let go
 DOUBTS = 2  # how often an AI may say "done" against the second look
@@ -164,7 +165,11 @@ class DeskHands(agent.Hands):
         if self.arm.fault:
             self.stop.set()  # there is nothing left to think about
             raise Held(self.arm.fault)
-        late = self.eyes.late(LATE)
+        until, late = time.monotonic() + BLINK, self.eyes.late(LATE)
+        while late and time.monotonic() < until:  # a camera that stalls for a moment is nothing that an AI could do better
+            if self.stop.wait(0.1):
+                raise Held("This try was stopped.")
+            late = self.eyes.late(LATE)
         if late:
             raise ValueError(f"Nothing moved: there is no new picture from {_and(late)}. Look again in a moment.")
 
