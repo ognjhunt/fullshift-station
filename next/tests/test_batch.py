@@ -62,6 +62,8 @@ class Decisions(unittest.TestCase):
                 self.assertTrue(turn["done"] is not False and last["right"] and last.get("wrong", False) is False, case)
             if why == "nothing there":
                 self.assertTrue(turn["done"] is False and turn["left"] is False and last["left"] is False and len(looks) == 2, case)
+            if len(looks) == 2 and turn and (what == "go on" or why == "all done"):  # the second look has to say it both ways round
+                self.assertTrue(last["over"] is (what != "go on") and last["wrong"] is False, case)
             if turn and turn["done"] is None and what == "go on":
                 self.assertEqual(len(looks), 2, case)  # one that says nothing about its own work is looked at twice
             if not turn:
@@ -266,6 +268,9 @@ class Batches(unittest.TestCase):
     def test_a_batch_has_to_be_earned(self):
         robot = self.world.robot(self.folder, earned=False)
         self.assertIn("what one round is", robot.batch.missing())
+        robot.job.path.write_bytes(b"\xff\xfe")  # nobody can read this
+        self.assertIn("what one round is", robot.batch.state([])["missing"])
+        robot.job.path.unlink()
         robot.job.write(do="Tidy", round="One", over="None left")
         words = robot._words()
         for rights, said in (([], "None yet"), ([True, True], "2 so far"), ([True, True, True, False], "None yet"), ([True, False, True, True], "2 so far"), ([False, True, True, True], "connect")):

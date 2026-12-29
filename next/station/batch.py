@@ -186,10 +186,13 @@ class Batch:
 
     def missing(self, tries=None):
         """What a new batch still needs, or None."""
-        robot, job = self.robot, self.robot.job.read()
-        if not job["round"] or not job["over"]:
+        robot = self.robot
+        try:
+            job, words = robot.job.read(), robot._words()
+        except (OSError, ValueError):  # there is none yet, or nobody can read it
+            job = {}
+        if not job.get("round") or not job.get("over"):
             return "To let it keep going, write down what one round is and when it is over."
-        words = robot._words()
         judged = [t["right"] for t in (robot.tries() if tries is None else tries) if t.get("words") == words and "right" in t][-EARNED:]
         n = judged[::-1].index(False) if False in judged else len(judged)
         if n < EARNED:
@@ -198,7 +201,9 @@ class Batch:
             return "Fullshift still has to connect the check of its work. That happens by itself."
 
     def _may_go_on(self):
-        return bool(self.row) and self.row["state"] == "stopped" and self.row["words"] == self.robot._words()
+        with contextlib.suppress(OSError, ValueError):
+            return bool(self.row) and self.row["state"] == "stopped" and self.row["words"] == self.robot._words()
+        return False
 
     # ------------------------------------------------------------ the rounds
 
