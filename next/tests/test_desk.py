@@ -366,6 +366,7 @@ desk.serve(arm, browser=False)
             raise RuntimeError("strange")
         row = self.go(broken)
         self.assertEqual((row["ended"], row["done"], self.desk.phase), ("failed", False, "ready"))
+        self.assertIn("It says: RuntimeError: strange", row["note"])
 
     # ------------------------------------------------------------ cameras
 

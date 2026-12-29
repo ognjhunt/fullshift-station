@@ -264,6 +264,8 @@ def work(hands, brain, stopped, seconds):
             return dict(found, **hands.result, ended="finished")
     why = {"stopped": "It was stopped.", "out of time": "It took too long.", "failed": "The AI could not be reached or did not work."
            }.get(found["ended"], "The AI ended without saying that it was done.")
+    if found["ended"] == "failed" and found.get("why"):  # a key at its limit and a lost line look the same without this
+        why += " It says: " + found["why"][:200]
     return dict(found, done=False, note=hands.arm.fault or why)
 
 
