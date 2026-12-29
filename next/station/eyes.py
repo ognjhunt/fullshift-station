@@ -93,9 +93,14 @@ class Eyes:
         return min(shot[0] for shot in shots.values()), {view: _jpeg(shots[view][1]) for view in self.views}
 
     def look(self):
+        rested = time.monotonic() + 0.1  # a picture is older than the moment it came in, and must not show a hand on its way
+        while time.monotonic() < rested + 1:
+            with self.lock:
+                shots = dict(self.newest)
+            if min(shot[0] for shot in shots.values()) >= rested:
+                break
+            time.sleep(0.01)
         pose = self.read()  # the arms rest while an agent looks
-        with self.lock:
-            shots = dict(self.newest)
         self.kept = {view: (*shots[view], pose) for view in self.views}
         return {view: _jpeg(shots[view][1]) for view in self.views}
 

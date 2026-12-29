@@ -102,6 +102,26 @@ class AnyCamera(unittest.TestCase):
         self.assertTrue(np.allclose(made.spot("above", *pixel((0.4, -0.2, 0.0))), (0.4, -0.2, 0.0), atol=0.002))
         self.assertIn("ask `where` again in the picture of that hand's own camera", made.words)
 
+    def test_a_look_never_shows_a_hand_that_was_still_on_its_way(self):
+        """`where` takes a picture and the arms' pose for the same moment. A camera needs time to hand over a picture."""
+        there = [0]
+
+        class Late:
+            def read(self):
+                shown = there[0]
+                time.sleep(0.09)
+                return np.full((48, 64, 3), shown, np.uint8), None, None
+
+            def close(self):
+                pass
+        with unittest.mock.patch.object(eyes, "_open", lambda source: Late()):
+            made = eyes.Eyes({"above": {"source": "0"}}, None, lambda: there[0])
+        self.addCleanup(made.close)
+        for place in range(10, 110, 10):
+            there[0] = place
+            made.look()
+            self.assertEqual(made.kept["above"][1][0, 0, 0], made.kept["above"][4])
+
     def test_one_that_sticks_grows_old_and_that_stops_the_arms(self):
         made = self.make({"above": {"source": "0"}, "side": {"source": "1"}})
         self.assertLess(time.monotonic() - made.alive()[0], 0.2)
