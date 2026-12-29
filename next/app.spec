@@ -1,0 +1,34 @@
+# The Fullshift app, for the kind of computer that this runs on:
+#   python -m pip install --no-deps -r needs.txt
+#   python -m PyInstaller --noconfirm app.spec
+# FULLSHIFT_OWN names a folder with more robots (`own_robots.py` and what it imports), for Fullshift's own build. `office.json`
+# beside this file holds the address of Fullshift's Office, for the computers of a site.
+#
+# It is a folder and not one file: one file would unpack 400 MB at every start, and leave them there after every power cut.
+import os
+import sys
+from contextlib import nullcontext
+from pathlib import Path
+
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+
+NAME = "Fullshift Station"
+here = Path(SPECPATH)
+own = Path(os.environ["FULLSHIFT_OWN"]).resolve() if os.environ.get("FULLSHIFT_OWN") else None
+sys.path[:0] = paths = [str(here), *([str(own)] if own else [])]
+from mac_bundle import runtime_libraries
+
+files = [(str(here / "web"), "web"), (str(here / "assets"), "assets"), *([(str(here / "office.json"), ".")] if (here / "office.json").is_file() else []),
+         *collect_data_files("i2rt", includes=[f"robot_models/{part}/**" for part in ("station", "arm/yam", "gripper")])]
+names = ["desktop", *collect_submodules("station"), *(sorted(one.stem for one in own.glob("*.py")) if own else [])]
+made = Analysis([str(here / "app.py")], pathex=paths, datas=files, hiddenimports=names, excludes=["tkinter", "setuptools", "pip", "matplotlib", "scipy"])
+picture = {"darwin": "Fullshift.icns", "win32": "Fullshift.ico"}.get(sys.platform)
+picture = picture and str(here / "assets" / picture)
+program = EXE(PYZ(made.pure), made.scripts, exclude_binaries=True, name=NAME, console=False, upx=False, icon=picture)
+with runtime_libraries(made.binaries, workpath) if sys.platform == "darwin" else nullcontext(made.binaries) as binaries:
+    folder = COLLECT(program, binaries, made.datas, name=NAME, upx=False)
+    if sys.platform == "darwin":
+        app = BUNDLE(folder, name=f"{NAME}.app", icon=picture, bundle_identifier="io.fullshift.station",
+                     info_plist={"LSUIElement": True, "NSHighResolutionCapable": True, "LSMinimumSystemVersion": "13.0",
+                                 "NSCameraUsageDescription": "The robot's cameras show the AI and you what the arm does.",
+                                 "NSLocalNetworkUsageDescription": "For robot cameras that are on your network."})

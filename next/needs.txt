@@ -1,0 +1,40 @@
+# What the app (app.spec) is packed with. Install it with --no-deps: the arms' software also names things that only its own tools use.
+#   python -m pip install --no-deps -r needs.txt
+numpy==2.2.6
+opencv-python-headless==4.14.0.94
+pillow==13.0.0
+certifi==2026.11.20
+pyserial==3.5
+imageio-ffmpeg==0.6.0
+msgpack==1.1.2
+websockets==16.1.1
+# the drawn arms: MuJoCo and the maker's own model of its arm
+i2rt==1.4.11
+mujoco==4.2.0
+mujoco-core==4.2.0
+absl-py==2.5.1
+pyopengl==4.0.0
+# real I2RT arms and RealSense cameras, which only work on Linux
+python-can==4.5.0; sys_platform == "linux"
+crcmod-plus==2.3.7; sys_platform == "linux"
+dm-env==1.6; sys_platform == "linux"
+mcap==1.7.0; sys_platform == "linux"
+mcap-ros2-support==0.7.0; sys_platform == "linux"
+pyyaml==6.0.5; sys_platform == "linux"
+tyro==1.0.17; sys_platform == "linux"
+docstring-parser==0.18.0; sys_platform == "linux"
+pydantic==2.14.4; sys_platform == "linux"
+pydantic-core==2.50.5; sys_platform == "linux"
+annotated-types==0.9.0; sys_platform == "linux"
+typing-inspection==0.4.5; sys_platform == "linux"
+typing-extensions==4.16.0; sys_platform == "linux"
+pyrealsense2==2.59.2.11152; sys_platform == "linux"
+# the packer itself
+pyinstaller==6.16.0
+pyinstaller-hooks-contrib==2026.11
+altgraph==0.17.5
+packaging==26.4
+setuptools==84.2.1
+macholib==1.16.4; sys_platform == "darwin"
+pefile==2024.8.26; sys_platform == "win32"
+pywin32-ctypes==0.2.3; sys_platform == "win32"

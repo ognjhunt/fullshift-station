@@ -21,6 +21,7 @@ __pycache__/
 /build/
 *.spec
 !desktop.spec
+!app.spec
 /camera-feed/
 .camera-watch.sqlite*
 /camera-private/
