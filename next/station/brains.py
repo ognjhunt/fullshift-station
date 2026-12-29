@@ -108,8 +108,9 @@ class Chat:
 
     def _ask(self, talk, tools, wait, stopped):
         """One question and its answer: (message, tokens in and out). None when somebody stopped the robot meanwhile."""
+        plain = _plain if self.points else lambda schema: schema
         body = json.dumps({"model": self.model, "messages": talk, "tools": [
-            {"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["inputSchema"]}}
+            {"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": plain(t["inputSchema"])}}
             for t in tools], **({"reasoning_effort": self.think} if self.think else {})}).encode()
         headers = {"Content-Type": "application/json", **({"Authorization": "Bearer " + self.key} if self.key else {})}
         done = queue.Queue()
@@ -149,6 +150,13 @@ class Chat:
             return said, (read, max(wrote, int(used.get("total_tokens") or 0) - read))  # some count what it thought only in the total
         except (KeyError, IndexError, TypeError, AttributeError, OverflowError):
             raise ValueError("The AI's answer is not in the usual form.") from None
+
+
+def _plain(schema):
+    """Without the one word that Google's computers refuse. The tools themselves refuse names that they do not know."""
+    if isinstance(schema, dict):
+        return {key: _plain(value) for key, value in schema.items() if key != "additionalProperties"}
+    return [_plain(one) for one in schema] if isinstance(schema, list) else schema
 
 
 def _no(word):

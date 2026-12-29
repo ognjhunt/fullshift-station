@@ -102,6 +102,10 @@ class Brain(unittest.TestCase):
         self.hands.result = None
         self.run_it(says(None, ("finish", {})))
         self.assertNotIn("reasoning_effort", self.got[-1][2])
+        self.assertIn("additionalProperties", json.dumps(self.got[-1][2]))
+        self.hands.result, self.hands.points, self.answers = None, lambda way: None, [says(None, ("finish", {}))]
+        Chat(self.url, "m", points="yx1000").run(self.hands, "THE JOB", self.stopped, 20)
+        self.assertNotIn("additionalProperties", json.dumps(self.got[-1][2]))  # a word that Google refuses
         with tempfile.TemporaryDirectory() as home:
             entry = dict(name="A", kind="chat", url="https://an.ai/v1", model="m", think="low", points="yx1000")
             brains.keep(home, entry)
