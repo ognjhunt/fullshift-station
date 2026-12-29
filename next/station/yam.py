@@ -15,6 +15,10 @@ class Yam:
     These arms have no brakes. Without power, or 0.4 seconds after their program ends, they sink.
     """
 
+    # Soft arms: in 75 public runs (54,378 readings of two arms) the joints trailed by up to 0.13, 0.22, 0.21, 0.26,
+    # 0.17 and 0.39 rad in normal work.
+    lag = (0.3, 0.3, 0.3, 0.35, 0.5, 0.5)
+
     def __init__(self, arm):
         self.arm = arm
 
@@ -39,11 +43,11 @@ class Gap:
     where they are needs half.
 
     It knows the arms, their grippers and wrist cameras. It knows nothing of the table, of what a gripper
-    holds or of anything else in the cell, so leave room for those in `gap`.
+    holds or of anything else in the cell, so leave room for those in `gap`, and for the way it takes to stop.
     """
 
     def __init__(self, *, gap, spacing=0.61, gripper="linear_4310"):
-        if not (workcell.number(gap) and 0.01 <= gap <= 0.3 and workcell.number(spacing) and 0.3 <= spacing <= 2):
+        if not (workcell.number(gap) and 0.01 <= gap <= 0.12 and workcell.number(spacing) and 0.3 <= spacing <= 2):
             raise ValueError("Measure the distance between the two arm bases and choose a gap.")
         if gripper not in ("linear_4310", "crank_4310"):
             raise ValueError("The maker has no two-arm model with this gripper.")

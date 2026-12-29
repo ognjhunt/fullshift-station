@@ -348,7 +348,7 @@ apart = Gap(gap=0.05, spacing=measured_metres_between_the_bases)
 assert apart.fits([left, right])
 health, job = Controller.from_package(), Runner.from_package()
 
-shared = dict(limits=measured_ranges, step=[0.15] * 14, max_age=0.6)
+shared = dict(limits=measured_ranges, step=([0.08] * 6 + [0.15]) * 2, max_age=0.6)
 pair = Pair(left, right, cameras=newest_pictures, interlock=guard_is_closed, apart=apart,
             home=start_pose_of_the_demonstrations, **shared).run()
 options = dict(guard=pair, server=approved_wss_address, model=approved_model, model_version=approved_version,
@@ -370,16 +370,23 @@ finally:
 ```
 
 - **`interlock`** is read a hundred times a second and must answer at once. It is True only while the guard is closed and the stop is released. It backs up the hardware stop and never replaces it.
-- **Any doubt holds both arms where they are, under power**: an open guard, a permit that Station stopped renewing, an arm that trails its setpoint by more than `lag`, arms closer than half of `gap`, a refused movement, or an arm that does not answer. The gripper keeps its last setpoint, so nothing is dropped. An arm that was stopped on the move with something heavy in its gripper can still sink a few centimetres.
+- **Any doubt holds both arms where they are, under power**: an open guard, a permit that Station stopped renewing, an arm that trails its setpoint too far or presses on something for half a second, arms closer than half of `gap`, a refused movement, a camera that sends the same picture twice, or an arm that does not answer. The gripper keeps its last setpoint, so nothing is dropped. An arm that was stopped on the move with something heavy in its gripper can still sink a few centimetres.
 - **Never end the program to get out of a hold.** YAM arms have no brakes. When their power is cut, or 0.4 seconds after the program that holds them ends, they sink, and fast. The program therefore goes on holding them after its loop has ended, until somebody stops it on purpose. To go on: find out why (`pair.fault`), stand at the arms, take out what the grippers hold, call `pair.free(confirmed=True)` and guide both arms to the start pose by hand. Then make a new `Pair` and a new `OpenRun` with the same arms, and start locally again. Before you quit, bring the arms to rest or support both.
 - **Start pose.** Both arms must be in it, put there by hand, before the program starts. A job is over when both have left it and are back for `rest` seconds. Use this only for a task whose demonstrations end there.
-- **`limits`** are the ranges of the demonstrations with a little room. A joint outside them, or one that asks for more than twice `step` at once, is refused. A gripper is only slowed, as people close it in one jump.
+- **`newest_pictures`** returns when the oldest of its pictures was taken, by `time.monotonic()`, and the JPEGs by their role in Station. Take the time where the picture is taken, never where it is read.
+- **`limits`** are the ranges of all demonstrations with a little room. Ranges from a few runs stop good work. A joint outside them, or one that asks for more than twice `step` at once, is refused. A gripper is only slowed, as people close it in one jump.
+- **`step`** times `hz` is the top speed of a joint: 0.08 at 30 a second is 2.4 rad/s. The arms need room to stop, so a faster step needs a wider `gap`.
+- **An arm can press before it is noticed.** One that is less than 0.15 rad from where it is wanted counts as arrived. In the simulator an arm 0.45 rad from its setpoint pressed with about 48 N.
 - **`Gap`** knows the two arms. It knows nothing of the table, the fixture or what a gripper holds.
-- **Which arm is which.** Nothing here can tell a swapped cable. Prove `wrongArm` in the physical trial.
+- **Which arm is which.** Nothing here can tell a swapped cable, and `Gap` is blind then too. Prove `wrongArm` in the physical trial, before the first job.
 - **Cost.** A rented computer costs money for every hour it is on, also while the arms wait. Record that as a cost, not per call.
 
 #### Check it without arms
 
 - `python -m unittest tests.test_two_arms` uses pretend arms and needs nothing else.
 - `python -m unittest tests.test_two_arms_sdk` uses the real protocol on this computer and I2RT's simulated arms.
-- `python -m examples.replay_two_arms --limits demonstrations.parquet run.parquet` replays recorded runs through the same limits, once as they were and once with each kind of trouble. On 29 December 2026 it let all 75 RoboColosseum runs go on (tray, dustpan and microwave, 25 each) and stopped all 375 with trouble put in. Those arms trailed their setpoints by up to 0.39 rad in normal work.
+- `python -m examples.replay_two_arms --limits demonstrations.parquet run.parquet` replays recorded runs through the same limits, as they were and with trouble put in. On 29 December 2026, with 75 RoboColosseum runs (tray, dustpan and microwave, 25 each):
+  - None of the 75 was stopped. The limits of the tray came from people's demonstrations. Those of the other two came from the runs themselves, which proves less.
+  - A wild joint, an open guard, a lost connection and two arms sent into each other, put in at the middle of each run, were stopped every time.
+  - An arm was caught at five moments of each run, left and right. In 684 of 750 cases it was then wanted more than 0.2 rad away, and all 684 were noticed within half a second.
+  - The replayed arms read what the real ones read. They cannot show how far an arm goes on before it stops.

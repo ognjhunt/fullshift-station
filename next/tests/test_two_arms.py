@@ -1,5 +1,6 @@
 """Two arms, from the prediction to the last setpoint. Pretend arms, no model, no network, nothing moves."""
 
+import itertools
 import time
 from unittest.mock import MagicMock, patch
 
@@ -13,7 +14,11 @@ from .test_robot_check import RobotCheck
 
 HOME = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0] * 2
 LIMITS = [(-2.0, 2.5)] * 6 + [(0.0, 1.0)]
-PICTURE = b"\xff\xd8sample\xff\xd9"
+
+
+def picture(numbers=itertools.count()):
+    """No two pictures of a live camera are the same."""
+    return b"\xff\xd8sample %d\xff\xd9" % next(numbers)
 
 
 def yam(stiff=0.5):
@@ -60,7 +65,7 @@ class Driver(unittest.TestCase):
 
     def make(self, arms=None, **changes):
         options = dict(
-            cameras=lambda: (self.now, {"above": PICTURE}), interlock=lambda: self.closed, apart=self.near,
+            cameras=lambda: (self.now, {"above": picture()}), interlock=lambda: self.closed, apart=self.near,
             home=HOME, limits=LIMITS * 2, step=[0.15] * 14, max_age=0.6, clock=lambda: self.now,
         )
         return Pair(*map(Yam, arms or self.arms), **{**options, **changes})
@@ -152,6 +157,28 @@ class Driver(unittest.TestCase):
             self.assertTrue(self.pair.stop("job-1"))
             self.assertAlmostEqual(self.arms[0].told[-1][1], 0.6)
             self.assertAlmostEqual(self.arms[0].told[-1][6], 0.3)
+
+    def test_an_arm_that_presses_on_something_is_noticed_long_before_it_is_far_behind(self):
+        self.begin(path({1: 0.6}))
+        self.go(0.2)
+        self.arms[0].stiff, self.arms[0].q[1] = 0, 0.4  # 0.2 short of the last setpoint, which `lag` allows
+        self.go(0.9)
+        self.assertIn("does not follow", self.pair.fault)
+        # Trailing as much while it moves on is normal, and so is a little at rest.
+        self.setUp()
+        self.begin(path({1: 0.6}))
+        self.arms[0].stiff = 0.06
+        self.go(3)
+        self.assertIsNone(self.pair.fault)
+
+    def test_a_camera_that_sticks_is_not_believed(self):
+        self.begin()
+        self.pair.observe("job-1")
+        self.pair.observe("job-1")
+        self.pair.cameras = lambda: (self.now, dict(self.pair.seen, side=picture()))
+        with self.assertRaises(Held):
+            self.pair.observe("job-1")
+        self.assertIn("same picture", self.pair.fault)
 
     def test_a_hold_is_measured_once(self):
         self.begin(path({1: 1.6}))
@@ -270,7 +297,7 @@ class Driver(unittest.TestCase):
             self.make()
         with self.assertRaises(ValueError):
             self.make([self.arms[0]] * 2)
-        for change in (dict(step=[0.1] * 7), dict(limits=LIMITS), dict(lag=0.2), dict(rest=0), dict(interlock=None)):
+        for change in (dict(step=[0.1] * 7), dict(limits=LIMITS), dict(near=0), dict(rest=0), dict(interlock=None)):
             with self.assertRaises(ValueError):
                 self.make([yam(), yam()], **change)
 
@@ -343,7 +370,7 @@ class Station(test_dream_control.Rented):
     def prepare_pair(self):
         self.prepare_policy()
         shared = dict(limits=LIMITS * 2, step=[0.15] * 14, max_age=0.6)
-        self.pair = Pair(*map(Yam, self.arms), cameras=lambda: (time.monotonic(), {"main": PICTURE}), interlock=lambda: True,
+        self.pair = Pair(*map(Yam, self.arms), cameras=lambda: (time.monotonic(), {"main": picture()}), interlock=lambda: True,
                          apart=lambda *_: True, home=HOME, rest=0.5, **shared).run()
         self.addCleanup(self.pair.close)
         for name in ("key", "consent", "checkpoint", "estimate_micro_usd"):

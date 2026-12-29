@@ -3,10 +3,11 @@
 For the one trusted process that already holds both arms. Nothing here opens a bus, zeroes, homes or powers an
 arm. The order is always left, then right: six joints in radians and the gripper from 0 (closed) to 1 (open).
 
-Each arm is a small object of its maker's module, such as `station.yam.Yam`, with three calls:
+Each arm is a small object of its maker's module, such as `station.yam.Yam`:
 
     read()      the six joints and the gripper, as measured now
     send(pose)  the next setpoint. The arm keeps holding the last one by itself
+    lag         how far each of its six joints may trail its setpoint in normal work
     free()      carry its own weight and give way to a hand, without letting go
     state()     "responding" for a real arm in order, "simulation" for a simulated one, else what is wrong
 
@@ -25,6 +26,7 @@ GRIPPERS = (6, 13)
 JOINTS = tuple(k for k in range(14) if k not in GRIPPERS)
 LEASE = 1.8  # the longest permit Station gives at once
 BEAT = 0.01
+STUCK = 0.15  # rad
 
 
 class Held(RuntimeError):
@@ -38,18 +40,19 @@ def between(a, b, share):
 class Pair:
     """The guard that `station.intelligence.PolicyRun` asks for, for two arms.
 
-    cameras()    the newest picture of each view: (when it was taken, time.monotonic; {view: JPEG bytes}).
+    cameras()    the newest picture of each view: (when the oldest of them was taken, time.monotonic; {view: JPEG
+                 bytes}). The time of the picture itself, never the time of this call: a camera that sticks
+                 would look alive. The same picture twice is taken for one that stuck.
     interlock()  True only while the guard is closed and the stop is released. It must answer at once.
     apart(pose, share)  True only while the arms are far enough from each other, such as `station.yam.Gap`.
-    lag          how far a joint may trail its setpoint before the arm counts as blocked. YAMs are soft: up to
-                 0.39 rad was normal in 75 public runs. The gripper is not checked, as it trails whenever it
-                 holds something.
+    step         the most a value may change from one setpoint to the next. With the rate it is the top speed.
     A job is over when both arms are back in the start pose for `rest` seconds.
     """
 
     def __init__(self, left, right, *, cameras, interlock, apart, home, limits, step, max_age,
-                 lag=0.5, near=0.25, rest=1.0, clock=time.monotonic):
+                 near=0.25, rest=1.0, clock=time.monotonic):
         self.arms = (left, right)
+        self.lag = tuple(x for arm in self.arms for x in (*arm.lag, math.inf))  # a gripper trails what it holds
         self.home, self.limits, self.step = tuple(home), tuple(map(tuple, limits)), tuple(step)
         if (
             left is right
@@ -60,12 +63,14 @@ class Pair:
             or len(self.limits) != 14
             or not all(workcell.vector(v, 2) and v[0] < v[1] for v in self.limits)
             or not all(lo <= x <= hi and d > 0 for x, (lo, hi), d in zip(self.home, self.limits, self.step))
-            or not all(workcell.number(x) for x in (lag, near, rest, max_age))
-            or not (0 < near < lag <= 1 and 0.5 <= rest <= 10 and 0 < max_age <= 0.8)
+            or len(self.lag) != 14
+            or not all(0 < self.lag[k] <= 1 for k in JOINTS)
+            or not all(workcell.number(x) for x in (near, rest, max_age))
+            or not (0 < near <= 0.5 and 0.5 <= rest <= 10 and 0 < max_age <= 0.8)
         ):
             raise ValueError("Check both arms and their measured limits.")
         self.cameras, self.interlock, self.apart, self.clock = cameras, interlock, apart, clock
-        self.lag, self.near, self.rest, self.max_age = lag, near, rest, max_age
+        self.near, self.rest, self.max_age = near, rest, max_age
         self.lock = threading.RLock()
         self.fault = self.attempt = self.rows = self.finished = None
         self.until = self.played = self.sequence = self.hz = 0
@@ -73,6 +78,7 @@ class Pair:
         self.sent, self.changed, self.kept, self.freed = False, [0, 0], [None, None], False
         self.target = self._read()
         self.beaten = clock()
+        self.still, self.seen = {k: (self.beaten, self.target[k]) for k in JOINTS}, {}
         if not self._at_home(self.target):
             raise ValueError("Put both arms in the start pose by hand first.")
         self._stop, self._thread = threading.Event(), None
@@ -183,7 +189,7 @@ class Pair:
                 if now >= self.until:
                     return self._hold("Station stopped renewing the permit.")
                 pose = self._read()
-                if any(abs(pose[k] - self.target[k]) > self.lag for k in JOINTS):
+                if any(abs(pose[k] - self.target[k]) > self.lag[k] for k in JOINTS) or self._stuck(pose, now):
                     return self._hold("An arm does not follow. Look for something in its way.")
                 if self.apart(pose, 0.5) is not True:
                     return self._hold("The arms came too close to each other.")
@@ -204,6 +210,16 @@ class Pair:
                         self.rows, self.finished = None, now
             except Exception:
                 self._hold("An arm or the guard did not answer.")
+
+    def _stuck(self, pose, now):
+        """A joint that stays behind and no longer moves presses on something, long before it is `lag` behind."""
+        for k in JOINTS:
+            since, where = self.still[k]
+            if abs(pose[k] - self.target[k]) <= STUCK or abs(pose[k] - where) >= 0.01:
+                self.still[k] = now, pose[k]
+            elif now - since >= 0.5:
+                return True
+        return False
 
     def close(self):
         """End the loop. The arms keep holding for as long as the program that holds them runs."""
@@ -243,6 +259,7 @@ class Pair:
             self.used.add(attempt)
             self.attempt, self.finished, self.rows = attempt, None, None
             self.gone, self.back, self.asking, self.sequence = False, None, False, 0
+            self.still = {k: (self.clock(), pose[k]) for k in JOINTS}
             return self.renew(attempt, seconds)
 
     def renew(self, attempt, seconds):
@@ -279,6 +296,10 @@ class Pair:
         taken, images = self.cameras()
         with self.lock:
             self._current(attempt)
+            if any(self.seen.get(view) == picture for view, picture in images.items()):
+                self._hold("A camera sent the same picture twice. Look whether it is stuck.")
+                raise Held(self.fault)
+            self.seen = dict(images)
             return min(taken, self.clock()), self._read(), images
 
     def submit(self, attempt, sequence, captured, hz, rows):

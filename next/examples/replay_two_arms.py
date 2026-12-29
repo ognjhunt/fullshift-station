@@ -9,7 +9,8 @@ The files are LeRobot v3 data with 14 joint values for `observation.state` and `
 limits would have stopped good work. It cannot show whether a job would succeed. Limits come from the people's
 demonstrations when you give them, else from the runs themselves, which proves less.
 
-Each run is played once as it was and once for each kind of trouble, put in at its middle.
+Each run is played as it was, with each kind of trouble put in at its middle, and with each arm caught on
+something at five moments. An arm that is caught where the model wants it anyway does not count as missed.
 """
 
 import sys
@@ -18,28 +19,37 @@ from types import SimpleNamespace
 
 from station import intelligence
 from station.pair import GRIPPERS, Pair
-from station.yam import Gap
+from station.yam import Gap, Yam
 
 HZ, ROWS, THINKING = 30, 50, 0.2
-TROUBLE = ("none", "blocked arm", "wild joint", "guard opened", "connection lost", "arms sent together")
+STEP = ([0.08] * 6 + [0.15]) * 2
+TROUBLE = ("none", "wild joint", "guard opened", "connection lost", "arms sent together")
+MOMENTS = (0.2, 0.35, 0.5, 0.65, 0.8)
 
 
-def play(states, actions, gap, limits, trouble="none"):
+def play(states, actions, gap, limits, trouble="none", caught=None):
+    """How it ended, when, and since when a caught arm was wanted elsewhere (`caught` is an arm and a moment)."""
     now, place, middle = [0.0], [0.0], len(actions) // 2
+    blocked, wanted = caught or (None, 0), []
+    hold = int(blocked[1] * len(states))
     if trouble == "arms sent together":  # leave this one to the distance between the arms
         limits = [(0.0, 1.0001) if k in GRIPPERS else (-2.5, 3.0) for k in range(14)]
 
     def arm(side):
         def read():
             k = min(int(place[0]), len(states) - 1)
-            if trouble == "blocked arm" and side and k > middle:
-                k = middle
+            if side == blocked[0] and k > hold:
+                k = hold
+                pose = states[k][7 * side : 7 * side + 7]
+                far = max(abs(a - b) for a, b in zip(pose[:6], pair.target[7 * side : 7 * side + 6]))
+                if far > 0.2 and not wanted:
+                    wanted.append(now[0])
             return states[k][7 * side : 7 * side + 7]
 
-        return SimpleNamespace(read=read, send=lambda pose: None, state=lambda: "simulation")
+        return SimpleNamespace(read=read, send=lambda pose: None, state=lambda: "simulation", lag=Yam.lag)
 
     closed = lambda: not (trouble == "guard opened" and place[0] > middle)
-    step = [0.15 + 1e-6] * 14
+    step = [most + 1e-6 for most in STEP]
     pair = Pair(arm(0), arm(1), cameras=lambda: (now[0], {}), interlock=closed, apart=gap, home=[0, 0, 0, 0, 0, 0, 1] * 2,
                 limits=limits, step=step, max_age=0.8, clock=lambda: now[0])
 
@@ -54,7 +64,7 @@ def play(states, actions, gap, limits, trouble="none"):
                 return
 
     if not pair.start("run", "run", 1.8):
-        return "could not start", 0
+        return "could not start", 0, wanted
     for number, first in enumerate(range(0, len(actions), ROWS)):
         place[0] = first
         rows = [list(row) for row in actions[first : first + ROWS]]
@@ -70,14 +80,14 @@ def play(states, actions, gap, limits, trouble="none"):
             if pair.fault or pair.finished:
                 break
             if not all(lo <= x <= hi for x, (lo, hi) in zip(states[first], limits)):
-                return "reading outside the limits", now[0]
+                return "reading outside the limits", now[0], wanted
             rows = intelligence.paced(rows, pair.commanded("run"), limits, step, len(rows))
         except ValueError:
-            return "refused: the prediction", now[0]
+            return "refused: the prediction", now[0], wanted
         if not pair.submit("run", number, taken, HZ, rows):
-            return "refused: " + pair.fault, now[0]
+            return "refused: " + pair.fault, now[0], wanted
         wait(len(rows) / HZ, moving=1)
-    return pair.fault or ("finished by itself" if pair.finished else "still working when the person stopped it"), now[0]
+    return pair.fault or ("finished by itself" if pair.finished else "still working when the person stopped it"), now[0], wanted
 
 
 def read(file):
@@ -113,7 +123,7 @@ def main(files):
         for trouble in TROUBLE:
             ends, early = Counter(), []
             for run in runs.values():
-                why, at = play(*run, gap, limits, trouble)
+                why, at, _ = play(*run, gap, limits, trouble)
                 ends[why] += 1
                 if why == "finished by itself":
                     # The recording goes on until a person stopped it. How much of it was left?
@@ -121,6 +131,19 @@ def main(files):
                     early.append(round(whole - at, 1))
             print("  %-20s" % trouble, ", ".join("%d × %s" % (n, why) for why, n in ends.most_common()),
                   "· seconds before the person did: %s" % sorted(early) if early else "")
+        late, missed, never = [], 0, 0
+        for run in runs.values():
+            for caught in ((arm, moment) for arm in (0, 1) for moment in MOMENTS):
+                why, at, wanted = play(*run, gap, limits, caught=caught)
+                if why.startswith("An arm does not follow"):
+                    late.append(at - (wanted[0] if wanted else at))
+                elif wanted:
+                    missed += 1
+                else:
+                    never += 1
+        late.sort()
+        print("  an arm caught        %d of %d noticed, half within %.1f s and all within %.1f s of being wanted elsewhere"
+              % (len(late), len(late) + missed, late[len(late) // 2], late[-1]), "· %d were not wanted elsewhere" % never)
 
 
 if __name__ == "__main__":

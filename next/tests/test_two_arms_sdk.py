@@ -129,7 +129,7 @@ class Simulator(unittest.TestCase):
         self.assertEqual([self.gap(inward(a)) for a in (0, 0.525, 0.55, 0.575, 1.2)], [True, True, False, False, False])
         self.assertEqual([self.gap(inward(a), 0.5) for a in (0.55, 0.575, 1.2)], [True, False, False])
         self.assertTrue(Gap(gap=0.05, spacing=1.2)(inward(0.55)))
-        for wrong in (dict(gap=0), dict(gap=0.05, spacing=0), dict(gap=0.05, gripper="other")):
+        for wrong in (dict(gap=0), dict(gap=0.2), dict(gap=0.05, spacing=0), dict(gap=0.05, gripper="other")):
             with self.assertRaises(ValueError):
                 Gap(**wrong)
         real = [Yam(SimpleNamespace(get_robot_info=lambda kind=kind: dict(arm_type=kind, gripper_type="linear_4310")))
