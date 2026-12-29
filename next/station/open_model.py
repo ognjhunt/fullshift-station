@@ -104,6 +104,7 @@ class OpenProvider:
             open_timeout=WAIT,
             close_timeout=1,
             max_size=2**22,
+            ping_timeout=None,  # a server that compiles its model answers no ping either. `_ask` keeps the time
             logger=quiet,
             **direct,
         )

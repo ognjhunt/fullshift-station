@@ -401,7 +401,7 @@ finally:
 - **`limits`** are the ranges of all demonstrations with a little room. Ranges from a few runs stop good work. A joint outside them, or one that asks for more than twice `step` at once, is refused. A gripper is only slowed, as people close it in one jump.
 - **`step`** times `hz` is the top speed of a joint: 0.08 at 30 a second is 2.4 rad/s. The arms need room to stop, so a faster step needs a wider `gap`. Start the first trial much slower.
 - **`Gap`** knows the two arms and where you say they stand: `right` is the right base seen from the left one, in metres forward, to the left and up, and `turn` how far it is turned to the left. It knows nothing of the table, the fixture or what a gripper holds.
-- **An arm can press before it is noticed.** One that is less than 0.15 rad from where it is wanted counts as arrived. In the simulator an arm 0.45 rad from its setpoint pressed with about 48 N.
+- **An arm can press before it is noticed.** A joint that is less than 0.15 rad (0.3 at the wrist) from where it is wanted counts as arrived. In the simulator an arm 0.45 rad from its setpoint pressed with about 48 N.
 - **The approval covers** the model, its receiver, `limits`, `step`, `home`, `near`, `rest` and the values of `Gap`. A change needs a new one.
 - **Cost.** A rented computer costs money for every hour it is on, also while the arms wait. Record that as a cost, not per call.
 
@@ -412,5 +412,5 @@ finally:
 - `python -m examples.replay_two_arms --limits demonstrations.parquet run.parquet` replays recorded runs through the same limits, as they were and with trouble put in. On 29 December 2026, with 75 RoboColosseum runs (tray, dustpan and microwave, 25 each):
   - None of the 75 was stopped. The limits of the tray came from people's demonstrations. Those of the other two came from the runs themselves, which proves less.
   - A wild joint, an open guard, a lost connection and two arms sent into each other, put in at the middle of each run, were stopped every time.
-  - An arm was caught at five moments of each run, left and right. In 684 of 750 cases it was then wanted more than 0.2 rad away, and all 684 were noticed within half a second.
+  - An arm was caught at five moments of each run, left and right. In 682 of 750 cases it was then wanted more than 0.2 rad away. All 682 were noticed, half of them within 0.3 seconds and the last after 2.7, at the wrist.
   - The replayed arms read what the real ones read. They cannot show how far an arm goes on before it stops.

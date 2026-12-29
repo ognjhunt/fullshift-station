@@ -19,6 +19,8 @@ class Yam:
     # Soft arms: in 75 public runs (54,378 readings of two arms) the joints trailed by up to 0.13, 0.22, 0.21, 0.26,
     # 0.17 and 0.39 rad in normal work.
     lag = (0.3, 0.3, 0.3, 0.35, 0.5, 0.5)
+    # A part of a kilogram leaves the soft wrist far behind, by the maker's own gains.
+    stuck = (0.15, 0.15, 0.15, 0.3, 0.3, 0.3)
 
     def __init__(self, arm):
         self.arm = arm
@@ -84,7 +86,7 @@ class Gap:
                 solid = bool(shape.contype)
                 shape.contype = int(solid and side == "left")
                 shape.conaffinity = int(solid and side == "right")
-                shape.margin = gap
+                shape.margin = gap if side == "left" else 0  # one side is enough, and much faster
             for child in body.bodies:
                 mark(child, side)
 

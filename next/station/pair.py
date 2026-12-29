@@ -8,6 +8,7 @@ Each arm is a small object of its maker's module, such as `station.yam.Yam`:
     read()      the six joints and the gripper, as measured now
     send(pose)  the next setpoint. The arm keeps holding the last one by itself
     lag         how far each of its six joints may trail its setpoint in normal work
+    stuck       how far each may stay behind without moving, with the heaviest part, before it presses on something
     free()      carry its own weight and give way to a hand, without letting go
     state()     "responding" for a real arm in order, "simulation" for a simulated one, else what is wrong
 
@@ -28,7 +29,6 @@ GRIPPERS = (6, 13)
 JOINTS = tuple(k for k in range(14) if k not in GRIPPERS)
 LEASE = 1.8  # the longest permit Station gives at once
 BEAT = 0.01
-STUCK = 0.15  # rad
 
 
 class Held(RuntimeError):
@@ -55,6 +55,7 @@ class Pair:
                  near=0.25, rest=1.0, clock=time.monotonic):
         self.arms = (left, right)
         self.lag = tuple(x for arm in self.arms for x in (*arm.lag, math.inf))  # a gripper trails what it holds
+        self.stuck = tuple(x for arm in self.arms for x in (*arm.stuck, math.inf))
         self.home, self.limits, self.step = tuple(home), tuple(map(tuple, limits)), tuple(step)
         if (
             left is right
@@ -66,7 +67,8 @@ class Pair:
             or not all(workcell.vector(v, 2) and v[0] < v[1] for v in self.limits)
             or not all(lo <= x <= hi and d > 0 for x, (lo, hi), d in zip(self.home, self.limits, self.step))
             or len(self.lag) != 14
-            or not all(0 < self.lag[k] <= 1 for k in JOINTS)
+            or len(self.stuck) != 14
+            or not all(0 < self.stuck[k] <= self.lag[k] <= 1 for k in JOINTS)
             or not all(workcell.number(x) for x in (near, rest, max_age))
             or not (0 < near <= 0.5 and 0.5 <= rest <= 10 and 0 < max_age <= 0.8)
         ):
@@ -85,7 +87,7 @@ class Pair:
             raise ValueError("Put both arms in the start pose by hand first.")
         self._stop, self._thread = threading.Event(), None
         # Part of what is approved: another distance check or start pose is another setup.
-        self.settings = digest("two-arms-1", self.home, [self.lag[k] for k in JOINTS], near, rest,
+        self.settings = digest("two-arms-1", self.home, [(self.lag[k], self.stuck[k]) for k in JOINTS], near, rest,
                                getattr(apart, "settings", None))
 
     # ------------------------------------------------------------ the arms
@@ -126,7 +128,8 @@ class Pair:
                     if not workcell.vector(here, 7):
                         raise ValueError
                     rests = self.clock() - self.changed[k] >= 0.5
-                    if rests and all(abs(a - b) <= self.near for a, b in zip(here[:6], last)):
+                    # Further behind than this it is held up by something, and must not go on pressing.
+                    if rests and all(abs(a - b) <= s * 2 / 3 for a, b, s in zip(here[:6], last, self.stuck[7 * k :])):
                         here = list(last)
                     here[6] = last[6]  # never let go of what it holds
                     self.kept[k] = here
@@ -219,7 +222,7 @@ class Pair:
         """A joint that stays behind and no longer moves presses on something, long before it is `lag` behind."""
         for k in JOINTS:
             since, where = self.still[k]
-            if abs(pose[k] - self.target[k]) <= STUCK or abs(pose[k] - where) >= 0.01:
+            if abs(pose[k] - self.target[k]) <= self.stuck[k] or abs(pose[k] - where) >= 0.01:
                 self.still[k] = now, pose[k]
             elif now - since >= 0.5:
                 return True

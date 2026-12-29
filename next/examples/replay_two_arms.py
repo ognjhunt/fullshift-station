@@ -46,7 +46,8 @@ def play(states, actions, gap, limits, trouble="none", caught=None):
                     wanted.append(now[0])
             return states[k][7 * side : 7 * side + 7]
 
-        return SimpleNamespace(read=read, send=lambda pose: None, state=lambda: "simulation", lag=Yam.lag)
+        return SimpleNamespace(read=read, send=lambda pose: None, state=lambda: "simulation",
+                               lag=Yam.lag, stuck=Yam.stuck)
 
     closed = lambda: not (trouble == "guard opened" and place[0] > middle)
     step = [most + 1e-6 for most in STEP]
