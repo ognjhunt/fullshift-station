@@ -14,6 +14,7 @@ import time
 
 from . import brains, stops
 from .files import Trouble, read_json, write_json
+from .past import Past
 
 ALARM, OPEN = "alarm.json", ".stops.json"  # the red button, and the stops that are not over or that nobody has heard of
 NAME = re.compile(r"\d{8}-\d{6}-[0-9a-f]{4}")
@@ -34,6 +35,7 @@ class Bell:
         here = isinstance(alarm, dict) and re.fullmatch("[0-9a-f]{16}", str(alarm.get("id"))) and alarm.get("kind") in ("hurt", "smoke") and "at" in alarm
         self.alarm = alarm if here and not ("over" in alarm and alarm.get("told")) else None
         self.call, self.lost, self.heats = {}, "", {}
+        self.past = Past(robot)  # what the cameras saw before it, for the Office
 
     # ------------------------------------------------------------ what happened
 
@@ -65,6 +67,7 @@ class Bell:
         one = dict(id=name, at=round(cause["at"], 1), code=cause["code"], resting=pair.resting(), holds=self._holds(pair))
         known = ("arm", "joint") + (("camera",) if re.fullmatch("[a-z][a-z0-9]{0,15}", cause.get("camera", "")) else ())  # a site may give it any name
         self.stops.append({**one, **{key: cause[key] for key in known if key in cause}})
+        self.past.stopped(self.stops[-1])
 
     def _holds(self, pair):
         """The hands that something keeps from closing as far as they were told to."""
@@ -208,6 +211,7 @@ class Bell:
         if self.old:
             return True
         stop, alarm, call = more.get("stop"), more.get("alarm"), reply.get("call")
+        self.past.asked(reply)
         with self.lock:
             if stop and reply.get("heard") == stop["id"]:
                 self.heard[stop["id"]] = "over" in stop
@@ -259,6 +263,7 @@ class Bell:
                     wait, failed = 0, 0
                 else:
                     wait, failed = min(AGAIN[failed], every) if failed < len(AGAIN) else every, failed + 1
+        self.past.run()
         self.news.set()  # the first one at once: something may be open from before, and the page needs the numbers to call
         for name, loop in (("news", watch), ("office", office)):
             threading.Thread(target=loop, name=name, daemon=True).start()

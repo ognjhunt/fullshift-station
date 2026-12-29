@@ -354,6 +354,8 @@ For a model that runs inside the controller itself. One on another computer uses
 
 **Who hears of it.** Fullshift's Office hears within a second why the arms stopped (`station/bell.py`), again and again until it has heard, and once more when the arms are back. Every reason is one word of `station/stops.json`, with its sentence and with who has to come. The Office has a copy of that file and of `station/names.json`, the names that are taken out of what an AI says before the site reads it. While arms hold stretched out, 65 and 70 °C are told as well, and the page says how long it is until 75 °C at that pace. Before the program ends it says goodbye, so that a silent robot is one that lost its power or its internet. A computer that died in a job says so at its next start. Nothing of this waits for an AI, and the arms never wait for the Office. An Office that does not know these words yet still gets the check-in it knows, and is tried with them again every ten minutes.
 
+**Pictures of a stop** go to the Office only once the site has said yes to it on its own page there. From then on `station/past.py` keeps the last half minute of a try in memory: a picture a second from each camera, and five times a second where the arms are and how hot. When the arms have stopped, up to 18 pictures from 20 seconds before until two seconds after go into the folder of the try (`tries/…/stop`), with those readings in `past.json`, and to the Office when it asks (`POST /robot/pictures`). It may ask for new ones once more, never for more than 25 in all. With them go the names of the last ten tools that the arms' AI used, and none of its words. A camera on a hand is sent whole. Of one that stands still only the inside of the box is, and nothing at all until somebody has clicked its two corners on this page (`"inside"` in `cell.json`). All of this runs beside the arms and beside the check-in: a slow line, a full disk or a broken camera delays neither. Simulated arms send no pictures.
+
 **The red button** stands at the top of every page: somebody is hurt, or there is smoke or fire. It says whom to call before anything is sent, so it also helps without internet. The arms stop as with **Stop**, and no try starts until somebody at the robot writes a name and ticks that the emergency is over. The name stays in `alarm.json` on this computer.
 
 **This page protects nobody.** It may only be used with the closed guard, its stop button outside and a person watching. It gives no permission for paid or unattended work: that still needs the approved setup further down.
@@ -391,7 +393,7 @@ Station knows whole setups by name, each with its own driver, sizes, cameras and
    {"setup": "two-yams", "cameras": {"above": {"source": "/dev/video2"}, "wrist2": null}}
    ```
 
-   The page then asks for the rest before the first try. Somebody holds a ruler to the sizes that differ from site to site, and clicks five or more points of the table for a camera that stands still, so that it can say where things are.
+   The page then asks for the rest before the first try. Somebody holds a ruler to the sizes that differ from site to site, and clicks five or more points of the table for a camera that stands still, so that it can say where things are. Once the site has said yes to pictures of a stop, somebody also clicks the two corners of what Fullshift may see of such a camera.
 3. `guard` is a USB serial plug. Its RTS pin goes through a spare contact of the safety relay to its CTS pin, so the program sees whether the guard is shut. **The relay itself has to cut the arms' power.** This wire only tells the program. With `"stop": true` a second wire tells a pressed stop button from an open guard: the plug's DTR pin goes through a spare contact of the stop button to its DSR pin. Without it both read as "the guard is open or the stop is pressed".
 4. Write whom to call into `cell.json`, if it is not 911: `"emergency": "112"`. The other numbers come from the Office. Write `"hands": "tried"` only after you have folded the arms by hand here with this relay: until then the page does not offer it.
 5. Put both arms in their start pose, folded back on their stops, before every start of the program. **They fall when it ends in any other pose.**
@@ -502,7 +504,7 @@ The job, the tools, the limits and the page stay the same. The AI hears where th
 
 #### Check it without arms
 
-- `python -m unittest tests.test_two_arms tests.test_stops` uses pretend arms and a pretend Office, and needs nothing else.
+- `python -m unittest tests.test_two_arms tests.test_stops tests.test_past` uses pretend arms and a pretend Office. Only the last one needs `pillow`.
 - `python -m unittest tests.test_two_arms_sdk` uses the real protocol on this computer and I2RT's simulated arms.
 - `python -m examples.replay_two_arms --limits demonstrations.parquet run.parquet` replays recorded runs through the same limits, as they were and with trouble put in. On 29 December 2026, with 75 RoboColosseum runs (tray, dustpan and microwave, 25 each):
   - None of the 75 was stopped. The limits of the tray came from people's demonstrations. Those of the other two came from the runs themselves, which proves less.

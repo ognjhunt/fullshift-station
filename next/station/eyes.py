@@ -7,7 +7,8 @@
                                                               which gives (RGB array, metres array or None, (fx, fy, cx, cy) or None)
 
 `words` may say how it stands, for an AI ("looks across the table from the left"). `measured` is written by the
-robot's page: where a camera that stands still is, found by clicking the same few points twice.
+robot's page: where a camera that stands still is, found by clicking the same few points twice. So is `inside`: the
+part of its picture that Fullshift may see when the arms have stopped (`station.past`).
 
 Every camera is good for looking. One can also say where a thing is when it is one of these:
 - on a hand and measures distance: where the arm is tells where the camera is
@@ -36,7 +37,8 @@ class Eyes:
         self.np, self.reach, self.read, self.table = np, reach, read, table
         if not isinstance(cameras, dict) or not cameras or not all(
             re.fullmatch(r"[a-z][a-z0-9]{0,15}", name) and isinstance(one, dict) and str(one.get("source") or "")
-            and set(one) <= {"source", "on", "words", "measured"} and one.get("on") in (None, "left", "right") for name, one in cameras.items()):
+            and set(one) <= {"source", "on", "words", "measured", "inside"} and one.get("on") in (None, "left", "right")
+            and ("inside" not in one or part(one["inside"])) for name, one in cameras.items()):
             raise ValueError('List at least one camera by a short name, each with a "source".')
         if len({str(one["source"]) for one in cameras.values()}) != len(cameras):
             raise ValueError("Two cameras have the same source.")
@@ -303,6 +305,12 @@ def _plane(np, at, places):
         raise ValueError("Too many of these points are in one line. Take some further apart.")
     matrix = np.linalg.inv(b) @ v[-1].reshape(3, 3) @ a
     return matrix / (matrix @ np.r_[at.mean(axis=0), 1])[2]
+
+
+def part(box):
+    """Whether these are the left, upper, right and lower edge of a part of a picture, each from 0 to 1."""
+    return (isinstance(box, (list, tuple)) and len(box) == 4 and all(type(x) in (int, float) and 0 <= x <= 1 for x in box)
+            and box[2] - box[0] >= 0.1 and box[3] - box[1] >= 0.1)
 
 
 def _enough(np, points, least=4):

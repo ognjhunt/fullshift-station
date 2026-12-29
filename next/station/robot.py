@@ -365,7 +365,7 @@ class Robot:
         if not self.cell:
             return None
         return dict(title=self.cell["title"], measure={key: dict(words=words, value=self.cell[key]) for key, words in setups.unmeasured(self.cell).items()},
-                    cameras=self.eyes.unmeasured(), tellers=[view for view in self.eyes.views if self.eyes.cameras[view].get("on") and self.eyes.tells(view)])
+                    cameras=self.eyes.unmeasured(), uncut=self.bell.past.uncut(), tellers=[view for view in self.eyes.views if self.eyes.cameras[view].get("on") and self.eyes.tells(view)])
 
     def listen(self):
         """Check in with Fullshift's Office from time to time. Nothing that comes back moves an arm."""
@@ -391,7 +391,7 @@ class Robot:
 # ---------------------------------------------------------------- the page
 
 FILES = {"": ("robot.html", "text/html; charset=utf-8"), "robot.js": ("robot.js", "text/javascript"),
-         "bell.js": ("bell.js", "text/javascript"), "ui.js": ("ui.js", "text/javascript"), "app.css": ("app.css", "text/css"), "robot.css": ("robot.css", "text/css"),
+         "bell.js": ("bell.js", "text/javascript"), "inside.js": ("inside.js", "text/javascript"), "ui.js": ("ui.js", "text/javascript"), "app.css": ("app.css", "text/css"), "robot.css": ("robot.css", "text/css"),
          "mark.svg": ("mark.svg", "image/svg+xml")}
 FONT = "/fonts/schibsted-grotesk-latin-wght-normal.woff2"
 
@@ -504,6 +504,8 @@ class Page:
                 except (KeyError, TypeError, IndexError):
                     raise Trouble("Click each point in both pictures, or type where it is.") from None
                 return "application/json", json.dumps(dict(robot.state(), worst=round(worst * 1000))).encode()
+            elif path == "inside":
+                robot.bell.past.cut(body.get("view"), body.get("corners"))
             elif path == "judge":
                 robot.judge(body.get("id"), body.get("right"), body.get("lesson"))
             elif path == "tell":
