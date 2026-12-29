@@ -208,6 +208,11 @@ class Batches(unittest.TestCase):
         self.press(on=True)
         self.assertEnds(self.robot.until_over(), "all done", "r" * 8)
         self.assertEnds(self.run_it(when={2: lambda: self.robot.batch.halt("stop")}), "stop", "ru")
+        self.assertTrue(self.robot.batch.state([])["on"])
+        self.robot.job.write(do="Another job")
+        self.assertFalse(self.robot.batch.state([])["on"])
+        with self.assertRaises(Trouble):
+            self.robot.batch.start(on=True)
 
     def test_the_limits_count_from_the_last_press(self):
         with patch.object(batch, "ROUNDS", 3):
