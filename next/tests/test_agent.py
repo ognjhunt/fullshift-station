@@ -93,6 +93,22 @@ class Brain(unittest.TestCase):
         self.run_it(says(None, ("finish", {})))
         self.assertEqual(names(), ["above", "side"])
 
+    def test_how_long_it_thinks_and_what_that_costs(self):
+        answer = says(None, ("finish", {}))
+        answer["usage"]["total_tokens"] = 60  # Google counts what it thought only here
+        self.answers = [answer]
+        found = Chat(self.url, "m", think="low").run(self.hands, "THE JOB", self.stopped, 20)
+        self.assertEqual((self.got[0][2]["reasoning_effort"], found["tokens"]), ("low", [9, 51]))
+        self.hands.result = None
+        self.run_it(says(None, ("finish", {})))
+        self.assertNotIn("reasoning_effort", self.got[-1][2])
+        with tempfile.TemporaryDirectory() as home:
+            entry = dict(name="A", kind="chat", url="https://an.ai/v1", model="m", think="low", points="yx1000")
+            brains.keep(home, entry)
+            self.assertEqual((brains.current(home).think, brains.current(home).points), ("low", "yx1000"))
+            for wrong in (dict(entry, think="a lot"), dict(entry, points="xy")):
+                self.assertRaises(Trouble, brains.keep, home, wrong)
+
     def test_an_ai_that_only_talks_is_asked_once_to_go_on(self):
         self.assertEqual(self.run_it(says("Hello"), says("Still talking"))["ended"], "ended")
         self.assertIn("Call finish", self.got[1][2]["messages"][-1]["content"])

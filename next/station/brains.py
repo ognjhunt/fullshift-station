@@ -32,7 +32,7 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from . import intelligence
-from .agent import HOT, TOOLS
+from .agent import HOT, TOOLS, WAYS
 from .files import Trouble, read_json, write_json
 from .pair import Held
 
@@ -40,6 +40,7 @@ TOLD = ".setup.json"  # which setup the Office says that this robot is
 FILE = ".ai.json"  # only its owner can read it, and no page gives it out
 MOST = 20_000  # characters of one call
 SENTENCE = 300  # characters of the job that a movement model gets
+THINK = ("minimal", "low", "medium", "high")  # how long an AI thinks before it answers, where it can be told
 
 
 class Chat:
@@ -49,17 +50,22 @@ class Chat:
     It needs a model that can see and can call tools. The key comes from the environment and is never written down.
     """
 
-    def __init__(self, url, model, key="", wait=120, name=None):
+    def __init__(self, url, model, key="", wait=120, name=None, think=None, points=None):
         _address(url)  # up to and with /v1
         if not isinstance(model, str) or not model or not re.fullmatch(r"[\x21-\x7e]{0,1000}", key or ""):
             raise ValueError("Give the name of the model, and a key without spaces.")
+        if think not in (None, *THINK) or points not in (None, *WAYS):
+            raise ValueError(f'"think" is one of {", ".join(THINK)}, and "points" one of {", ".join(WAYS)}.')
         self.url, self.model, self.key, self.wait = url.rstrip("/") + "/chat/completions", model, key, wait
+        self.think, self.points = think, points
         self.name = name or model
 
     def run(self, hands, prompt, stopped, seconds):
         """Let it work until it finishes, falls silent, `stopped` is set or the time is up."""
         until, found = time.monotonic() + seconds, {"ended": "ended", "tokens": [0, 0], "calls": 0}
         talk, silent = [{"role": "user", "content": prompt}], 0
+        if self.points:
+            hands.points(self.points)
         while hands.result is None:
             if stopped.is_set() or time.monotonic() > until:
                 return dict(found, ended="stopped" if stopped.is_set() else "out of time")
@@ -104,7 +110,7 @@ class Chat:
         """One question and its answer: (message, tokens in and out). None when somebody stopped the robot meanwhile."""
         body = json.dumps({"model": self.model, "messages": talk, "tools": [
             {"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["inputSchema"]}}
-            for t in tools]}).encode()
+            for t in tools], **({"reasoning_effort": self.think} if self.think else {})}).encode()
         headers = {"Content-Type": "application/json", **({"Authorization": "Bearer " + self.key} if self.key else {})}
         done = queue.Queue()
 
@@ -139,7 +145,8 @@ class Chat:
             if not isinstance(said, dict) or not all(isinstance(c["function"], dict) for c in said.get("tool_calls") or []):
                 raise TypeError
             used = answer.get("usage") or {}
-            return said, (int(used.get("prompt_tokens") or 0), int(used.get("completion_tokens") or 0))
+            read, wrote = (int(used.get(k) or 0) for k in ("prompt_tokens", "completion_tokens"))
+            return said, (read, max(wrote, int(used.get("total_tokens") or 0) - read))  # some count what it thought only in the total
         except (KeyError, IndexError, TypeError, AttributeError, OverflowError):
             raise ValueError("The AI's answer is not in the usual form.") from None
 
@@ -391,7 +398,8 @@ def keep(folder, entry):
         or isinstance(price.get("million"), list) and len(price["million"]) == 2 and all(map(_money, price["million"])))
     if not good:
         raise Trouble("Write prices as plain numbers, in dollars.")
-    row = {**{k: entry[k] for k in ("name", "kind", "url", "model")}, "key": str(entry.get("key") or ""), "price": price}
+    row = {**{k: entry[k] for k in ("name", "kind", "url", "model")}, "key": str(entry.get("key") or ""), "price": price,
+           **{k: entry[k] for k in ("think", "points") if entry.get(k)}}
     _make(row)  # refuses what cannot work
     if row != read_json(Path(folder) / FILE):
         write_json(Path(folder) / FILE, row, private=True)
@@ -459,7 +467,7 @@ def _make(row):
     kind, name, url, model, key = (row[k] for k in ("kind", "name", "url", "model", "key"))
     try:
         if kind == "chat":
-            return Chat(url, model, key, name=name)
+            return Chat(url, model, key, name=name, think=row.get("think"), points=row.get("points"))
         if kind == "act":
             _address(url)
             return Movement(lambda words: Act(url, key, words), name)
