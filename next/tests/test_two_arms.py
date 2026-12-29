@@ -287,7 +287,7 @@ class Driver(unittest.TestCase):
         self.pair.cameras = lambda: (self.now, dict(self.pair.seen, side=picture()))
         with self.assertRaises(Held):
             self.pair.observe("job-1")
-        self.assertIn("same picture", self.pair.fault)
+        self.assertEqual(self.pair.fault, "No new picture from the camera above. Look at its plug.")
 
     def test_a_hold_is_measured_once(self):
         self.begin(path({1: 1.6}))
@@ -359,6 +359,7 @@ class Driver(unittest.TestCase):
                 self.begin()
                 sequence, age, hz, rows = arguments
                 self.assertIs(self.pair.submit("job-1", sequence, self.now - age, hz, rows), False)
+                self.assertEqual("pictures are too old" in self.pair.fault, age > 0.6)
                 self.assertTrue(self.pair.fault)
 
     def test_refuses_a_way_past_the_other_arm_even_when_it_starts_and_ends_well(self):

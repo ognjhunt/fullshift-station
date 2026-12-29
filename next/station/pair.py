@@ -31,6 +31,7 @@ GRIPPERS = (6, 13)
 JOINTS = tuple(k for k in range(14) if k not in GRIPPERS)
 LEASE = 1.8  # the longest permit Station gives at once
 BEAT = 0.01
+EYES = {"above": "above", "wrist": "on the left hand", "wrist2": "on the right hand"}
 
 
 class Held(RuntimeError):
@@ -365,8 +366,9 @@ class Pair:
         taken, images = self.cameras()
         with self.lock:
             self._current(attempt)
-            if any(self.seen.get(view) == picture for view, picture in images.items()):
-                self._hold("A camera sent the same picture twice. Look whether it is stuck.")
+            same = [EYES.get(view, f'"{view}"') for view, picture in images.items() if self.seen.get(view) == picture]
+            if same:  # unplugged, or it sends the same picture again and again
+                self._hold(f"No new picture from the camera {' and the one '.join(same)}. Look at its plug.")
                 raise Held(self.fault)
             self.seen = dict(images)
             # Passed on as it came: a time by another clock has to fail Station's check of its age.
@@ -431,7 +433,8 @@ class Pair:
                 or not 0 <= now - captured <= self.max_age
                 or now >= self.until
             ):
-                self._hold("The next movement was refused.")
+                self._hold("The newest pictures are too old. Look at the plugs of the cameras." if now - captured > self.max_age
+                           else "The next movement was refused.")
                 return False
             if not self._clear(rows, under_way and under_way[-1]):
                 self._hold("The next movement would bring the arms too close to each other or to the edge of the cell.")
