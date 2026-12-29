@@ -46,6 +46,12 @@ THE JOB
 {job}
 """
 
+ROUND = """
+THIS IS ONE ROUND OF MANY. Do what "One round" says, once, and then call `finish`. The next round is a fresh start of its own. \
+With `left` in `finish` you say whether anything is left to do after this round, by "Over when": look at the newest picture for that. \
+If there is nothing to do from the beginning, finish with done false and left false.
+"""
+
 PLACE = {"type": "object", "additionalProperties": False, "properties": {
     "x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"},
     "down": {"type": "number", "description": "0 level to 90 straight down"},
@@ -80,13 +86,16 @@ TOOLS = [
 ]
 
 
-def tools(views, one=False):
-    """The tools for a robot with these cameras, and with one arm or two."""
+def tools(views, one=False, rounds=False):
+    """The tools for a robot with these cameras, with one arm or two, and for a job that goes in rounds or not."""
     mine = copy.deepcopy(TOOLS)
     schema = {tool["name"]: tool["inputSchema"]["properties"] for tool in mine}
     schema["where"]["view"]["enum"] = list(views)
     if one:
         del schema["move"]["steps"]["items"]["properties"]["right"]
+    if rounds:
+        schema["finish"]["left"] = {"type": "boolean", "description": 'true if something is left to do after this round, by "Over when"'}
+        next(tool for tool in mine if tool["name"] == "finish")["inputSchema"]["required"].append("left")
     return mine
 
 
@@ -105,7 +114,7 @@ class Hands:
         self.lock, self.said = threading.Lock(), queue.Queue()
         self.sequence, self.result, self.asked, self.closed = 0, None, None, False
         self.reply, self.last = queue.Queue(), time.monotonic()
-        self.wide, self.tools = reach.opening * 1000, tools(eyes.views, reach.one)
+        self.wide, self.tools = reach.opening * 1000, tools(eyes.views, reach.one, bool(job.read()["round"]))
         self.sides = SIDES[:1] if reach.one else SIDES
         pair.by_word(attempt)
 
@@ -215,8 +224,8 @@ class Hands:
         finally:
             self.asked = None
 
-    def _finish(self, done, note):
-        if type(done) is not bool or not isinstance(note, str):
+    def _finish(self, done, note, left=None):
+        if type(done) is not bool or not isinstance(note, str) or left is not None and type(left) is not bool:
             raise ValueError("Say with true or false whether it is done, and add a note.")
         holding = [SIDES[k] for k in (0, 1) if self._holds(k)]
         if done and holding:
@@ -224,7 +233,7 @@ class Hands:
         self.home()
         if not self.pair.done(self.attempt):
             raise ValueError("The arms are not back in their start pose. Move the hands up and try again.")
-        self.result = {"done": done, "note": " ".join(note.split())[:TEXT]}
+        self.result = {"done": done, "note": " ".join(note.split())[:TEXT], **({} if left is None else {"left": left})}
         return ["Done. The arms are back in their start pose."]
 
     # ------------------------------------------------------------ planning
@@ -388,7 +397,7 @@ def work(hands, brain, *, right, simulated, stopped, seconds=600):
         arms="one robot arm" if hands.reach.one else "two robot arms", foot="the arm" if hands.reach.one else "the left arm",
         other="It is called left. " if hands.reach.one else "The foot of the right arm is at (%g, %g, %g). " % tuple(right),
         table=hands.table, open=int(hands.wide), views=hands.eyes.words,
-        feel=hands.reach.arm.feel, job=words + photos)
+        feel=hands.reach.arm.feel, job=words + photos + (ROUND if hands.job.read()["round"] else ""))
     try:
         found = brain.run(hands, prompt, stopped, seconds)
     except Exception as problem:  # a strange answer is no reason to leave the arms standing there

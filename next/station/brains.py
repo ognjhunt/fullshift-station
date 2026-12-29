@@ -429,9 +429,9 @@ def cost(price, result, seconds):
     return None
 
 
-def ask_office(folder, phase, tries):
+def ask_office(folder, phase, tries, batch=None):
     """Tell Fullshift's Office how the tries went and hear which AI to use. Without an answer everything stays as it is."""
-    from . import fullshift
+    from . import check, fullshift
 
     there = fullshift.link(SimpleNamespace(home=Path(folder)))
     if not there:
@@ -440,10 +440,15 @@ def ask_office(folder, phase, tries):
     judged = [dict({k: t.get(k) for k in ("id", "at", "ai", "words", "seconds", "done", "right", "usd")})
               for t in tries if type(t.get("right")) is bool and not t.get("practice")][-50:]
     try:
-        status, reply = fullshift.ask("POST", "/robot", there["key"], {"using": row.get("name"), "phase": phase, "tries": judged}, timeout=8)
+        # An Office that never sent a checker knows no batches either, and would refuse the whole of it.
+        news = {"batch": batch} if batch and (Path(folder) / check.FILE).is_file() else {}
+        status, reply = fullshift.ask("POST", "/robot", there["key"], {
+            "using": row.get("name"), "phase": "running" if phase == "between" else phase, "tries": judged, **news}, timeout=8)
         if status != 200 or "ai" not in reply:
             return False
         keep(folder, reply["ai"])
+        if "checker" in reply:
+            check.keep(folder, reply["checker"])
         if isinstance(reply.get("setup"), str):
             write_json(Path(folder) / TOLD, {"setup": reply["setup"][:40]}, private=True)
         return True
