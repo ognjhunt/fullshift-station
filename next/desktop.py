@@ -12,8 +12,15 @@ from http.client import HTTPConnection
 from pathlib import Path
 from threading import Event, Thread
 
-from station import place, server
-from station.files import Trouble
+# A program from Fullshift's Office has the Office's address beside it. It belongs to one robot, and keeps everything in one place.
+OFFICE = (Path(getattr(sys, "_MEIPASS", None) or Path(__file__).resolve().parent) / "office.json").is_file()
+if OFFICE:
+    HOME = Path.home() / ".local/share/fullshift-station"
+    os.environ.setdefault("FULLSHIFT_APP_HOME", str(HOME / "app"))
+    os.environ.setdefault("FULLSHIFT_STATIONS", str(HOME / "data"))
+
+from station import place, server  # noqa: E402
+from station.files import Trouble  # noqa: E402
 
 
 def after(words, name):
@@ -86,7 +93,7 @@ def main(words):
             check()
         elif "--serve" in words:                           # the program behind the page
             port = after(words, "--port")
-            server.serve(port=int(port) if port else None, ready=lambda app, base: print(server.address(base), flush=True) if "--say" in words else None)
+            server.serve(port=int(port) if port else None, office=OFFICE, ready=lambda app, base: print(server.address(base), flush=True) if "--say" in words else None)
         else:
             server.launch()
     except Trouble as trouble:

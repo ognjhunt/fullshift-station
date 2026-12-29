@@ -10,18 +10,22 @@ import os
 import re
 import time
 import traceback
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import retention, runs
 from .api import every, offer, part_of_state
 from .files import Trouble, lock, now, picture_in, read_json, write_json
 
-# The trial on this computer. Later it will be https://tryblueprint.io/api/fleet, which cannot take these photos yet.
-ADDRESS = (os.environ.get("FULLSHIFT_ADDRESS") or "http://127.0.0.1:8750/api/fleet").rstrip("/")
+# A program from Fullshift's Office has its address beside it. Without one this is the trial on this computer.
+GIVEN = os.environ.get("FULLSHIFT_ADDRESS") or (read_json(Path(__file__).resolve().parent.parent / "office.json") or {}).get("address")
+ADDRESS = (GIVEN or "http://127.0.0.1:8750/api/fleet").rstrip("/")
 
 
 class Away(Exception):
     """Fullshift did not answer. Everything waits here and goes later."""
+
+    clock = False                                                           # whether this computer's own date is why
 
 
 class Busy(Away):
@@ -56,7 +60,9 @@ def ask(method, path, key, body=None, timeout=90, *, batch=None):
             batch[peer] = client
             client = None
     except (OSError, http.client.HTTPException) as problem:
-        raise Away(type(problem).__name__) from None
+        away = Away(type(problem).__name__)
+        away.clock = getattr(problem, "verify_code", 0) in (9, 10)          # OpenSSL: its certificate is not valid yet, or not any more
+        raise away from None
     finally:
         if client is not None:
             client.close()
@@ -78,13 +84,23 @@ def _file(station):
 
 
 def link(station):
-    """{"key", "id"} of this station at Fullshift, or None."""
+    """{"key", "id"} of this station at Fullshift, or None. A key is shown to no other Office than the one it is for."""
     saved = read_json(_file(station)) or {}
     key = saved.get("key")
-    if not key:
+    if not key or saved.get("office") not in (None, ADDRESS):
         return None
     shifts = {"shifts": True, "job": saved.get("job")} if saved.get("shifts") else {}
-    return {"key": key, "id": key.split(".")[0], **shifts}
+    return {"key": key, "id": saved.get("id") or key.split(".")[0], **shifts}
+
+
+def keep(station, key, answer):
+    """From now on this computer is the one of that robot."""
+    options = {}
+    if answer.get("shifts") is True and re.fullmatch("FS-[A-F0-9]{12}", str(answer.get("job"))):
+        options = {"shifts": True, "job": answer["job"]}
+    if ADDRESS.startswith("https:"):                                        # an Office on this computer has another port every day
+        options["office"] = ADDRESS
+    write_json(_file(station), {"key": key, "id": answer["id"], **options}, private=True)
 
 
 @offer("fullshift.connect")
@@ -104,17 +120,20 @@ def connect(station, body):
 
 
 def accept(station, managed, status, answer):
-    if status != 200 or not re.fullmatch(r"[0-9a-f]{64}\.[A-Za-z0-9_-]{43}", str(answer.get("token"))):
+    token = str(answer.get("token"))
+    if status != 200 or not re.fullmatch(r"[0-9a-f]{64}\.[A-Za-z0-9_-]{43}", token):
         raise Trouble("This code does not work any more. Ask Fullshift for a new one.")
-    options = {}
-    if answer.get("shifts") is True and re.fullmatch("FS-[A-F0-9]{12}", str(answer.get("job"))):
-        options = {"shifts": True, "job": answer["job"]}
-    if managed and options.get("job") != managed:
+    if managed and not (answer.get("shifts") is True and answer.get("job") == managed):
         raise Trouble("This code belongs to another job. Ask for the code for this station.")
-    if options and type(answer.get("retention")) is int and 1 <= answer["retention"] <= 3650:
+    return begin(station, token, {**answer, "id": token.split(".")[0]})
+
+
+def begin(station, key, answer):
+    """The station takes over what Fullshift says about its job."""
+    if answer.get("shifts") is True and type(answer.get("retention")) is int and 1 <= answer["retention"] <= 3650:
         with station.edit() as facts:
             facts["v2_retention"] = answer["retention"]
-    write_json(_file(station), {"key": answer["token"], **options}, private=True)
+    keep(station, key, answer)
     station.memory.pop("shift_end", None)
     station.memory.update(later=0, away=None)
     from . import hardware
@@ -468,8 +487,7 @@ def state(station, inputs=None):
         if test:
             status["setupTest"] = test
     if os.environ.get("FULLSHIFT_MANAGED_JOB"):
-        from .enrollment import waiting
-        status.update(installing=waiting(station), managed=True, onsite=target.scheme == "https", retention=facts.get("v2_retention"))
+        status.update(managed=True, onsite=target.scheme == "https", retention=facts.get("v2_retention"))
     return {**status, "connected": bool(there), "unsent": queued(station), "away": away if there and station.memory.get("tries", 0) > 1 else None,
             "page": f"{target.scheme}://{target.netloc}/" + (f"jobs#/jobs/{there['job']}/station" if private else f"?cell={there['id']}" if there else ""),
             "setup": {"number": sent.get("number"), "ready": sent.get("ready"), "because": sent.get("because", ""), "longest_pause_s": (here["practice"] or {}).get("longest_pause_s", 0),

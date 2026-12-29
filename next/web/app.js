@@ -15,6 +15,7 @@ addEventListener("unhandledrejection", event => { if (!(event.reason && event.re
 /** Without a name in the address it is whatever comes next: the step the setup is at, and then the shift. */
 const NEXT = { testing: "connect", failed: "connect", watch: "shift" };
 const place = () => {
+  if (page.state.join) return { name: "join", rest: "" };
   if (page.state.trouble) return { name: "closed", rest: "" };                     // the station cannot be read, whatever the address says
   const [name, ...rest] = decodeURIComponent(location.hash.replace(/^#\/?/, "")).split("/"), next = page.state.step;
   if (name === "records" && page.state.execution?.active) return {name:"shift", rest:""};
@@ -112,11 +113,8 @@ addEventListener("hashchange", show);
 
 (async () => {
   try {
-    const receipt = /^#install\/([A-Za-z0-9_-]{43}|manual)$/.exec(location.hash);
-    if (receipt) history.replaceState(null, "", "/");
     const list = await (await fetch("/screens.json")).json();
     await Promise.all(list.map(name => import("./screens/" + name).catch(report)));
-    if (receipt) await call("install.receive", {receipt: receipt[1]}).catch(() => {});
     await refresh();
   } catch (error) { if (!error.told) report(error); }
   show(); poll(lost);
