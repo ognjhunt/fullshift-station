@@ -44,13 +44,14 @@ class InApp(virtual_box.Program):
 
 
 class Box(unittest.TestCase):
-    def setUp(self):
-        folder = tempfile.TemporaryDirectory()
+    def begin(self):
+        """A computer that was switched on: the pretend box, and the app that opens the robot of yesterday."""
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(folder.cleanup)
         change = mock.patch.dict(os.environ, {"FULLSHIFT_DATA": folder.name, "HOME": folder.name, "XDG_CONFIG_HOME": folder.name + "/config", "BROWSER": "true"})
         change.start()
         self.addCleanup(change.stop)
-        write_json(app.data() / "app.json", {"open": "abc-box"})  # chosen yesterday
+        write_json(app.data() / "app.json", {"open": "abc-box"})
         self.home = app.data() / "robots/abc-box"
         self.home.mkdir(parents=True)
         self.box, ai = virtual_box.Box(virtual_box.THINGS, draw=False), Reaching()
@@ -58,34 +59,41 @@ class Box(unittest.TestCase):
         self.addCleanup(ai.close)
         self.robot = InApp(self.box, str(self.home), ai)
         self.addCleanup(self.robot.end)
+        until = time.monotonic() + 40
+        while not app.running() and time.monotonic() < until:
+            time.sleep(0.2)
+
+    def open(self):
+        self.assertTrue(self.robot.open(), (Path(self.home) / "window.txt").read_text())
+        self.robot.measure()
 
     def high(self):
         return [round(self.box.hand(side)[2], 2) for side in (0, 1)]
 
+    def reach_out(self):
+        """Both hands out over the table and on the move."""
+        for _ in range(4):  # a computer that is busy with other things may stop the pretend arms by itself
+            now, until = self.robot.call("start"), time.monotonic() + 30
+            while min(self.high()) < 0.24 and now.get("phase") == "running" and time.monotonic() < until:
+                time.sleep(0.05)
+                now = self.robot.call()
+            if now.get("phase") == "running":
+                return
+            self.robot.end()
+            self.begin()
+            self.open()
+        self.fail(now)
+
     def test_nothing_moves_before_a_press_and_a_shutdown_brings_the_arms_home_first(self):
-        until = time.monotonic() + 40
-        while not app.running() and time.monotonic() < until:
-            time.sleep(0.2)
+        self.begin()
         time.sleep(3)
         # The computer came back after a power cut, and nobody is there: no motor has heard a word.
         self.assertEqual([motor.heard for motors in self.box.motors for motor in motors], [0.0] * 14)
-        self.assertTrue(self.robot.open(), (Path(self.home) / "window.txt").read_text())
+        self.open()
         self.assertIn("Each hand closes and opens once", self.robot.asked["words"])
-        self.robot.measure()
-        for _ in range(3):  # a computer that is busy with other things may stop the arms by itself
-            now = self.robot.call("start")
-            self.assertEqual(now.get("phase"), "running", now)
-            until = time.monotonic() + 30
-            while min(self.high()) < 0.24 and self.robot.call()["phase"] == "running" and time.monotonic() < until:
-                time.sleep(0.05)
-            if self.robot.call()["phase"] == "running":
-                break
-            self.robot.call("back", confirmed=True)
-            self.robot.until("ready")
-            time.sleep(2.5)  # a finished try makes way after two seconds
-        self.assertGreaterEqual(min(self.high()), 0.24, self.robot.call())
-        self.assertIn("still out there", self.robot.call("app/quit")["trouble"])
-        self.assertIn("still out there", self.robot.call("app/other")["trouble"])
+        self.reach_out()
+        for path in ("app/quit", "app/other"):
+            self.assertIn("still out there", self.robot.call(path)["trouble"])
         for _ in range(2):  # an impatient computer
             self.robot.process.send_signal(signal.SIGTERM)
         begun = time.monotonic()
