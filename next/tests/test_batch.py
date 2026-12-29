@@ -242,10 +242,11 @@ class Batches(unittest.TestCase):
         self.robot = self.world.robot(self.folder)
         moved, measured = iter([None, "The camera above was pushed.", *[None] * 9]), []
         self.robot.eyes.moved = lambda: next(moved)
-        self.robot.measure_again = lambda: measured.append(1)
+        self.robot.measure_again = lambda: measured.append(self.robot.n)
+        self.world.sees = lambda says, again, begun: dict(says, camera=True) if [self.robot.n] == measured else None  # it compares with a picture from before that
         self.robot.batch.start()
         self.assertEnds(self.robot.until_over(), "all done", "r" * 8)
-        self.assertEqual(measured, [1])
+        self.assertEqual(len(measured), 1)
         moved = iter(["The camera above was pushed."])
         self.robot.measure_again = lambda: "Something covers the camera above."
         self.world.things = ["table"] * 2
