@@ -1,5 +1,6 @@
 /* The robot's own page. It asks `state` once a second and says what a person presses. Nothing here decides anything. */
 import { h, put, headline, button, quiet, field, rows, choices, mark, ask, say, clock, lasting, trouble } from "./ui.js";
+import { joining } from "./join.js";
 
 const $ = id => document.getElementById(id);
 let state = null, view = "above", shown = {}, drawn = 0;
@@ -86,11 +87,12 @@ function now() {
   if (phase === "hands") return [headline("Fold the arms."), h("p.lead", {}, "Fold both arms back until they rest on their stops, open the hands and step away."),
     refused && h("p.bad", {}, refused), button("They are folded", async () => { refused = ""; await act("ready"); if (state.phase === "hands") { refused = state.why; draw(true); } })];
   if (open) return judge(open);
+  if (phase === "ready" && state.join) { const { words, side } = joining(state.join, what => act("join", { do: what })); return [...words, side]; }
   const todo = state.setup && Object.entries(state.setup.measure);
   if (todo?.length) return sizes(...todo[0]);
   const { same, right, all, allright } = state.count;
   return [headline(state.ready ? "Ready." : "Nearly ready."),
-    !state.ready && h("p.lead", {}, state.linked ? "Fullshift still has to connect this robot to its AI. That happens by itself." : "This robot is not connected to Fullshift yet. Please call Fullshift."),
+    !state.ready && h("p.lead", {}, state.linked ? "Fullshift still has to give this robot its AI. That happens by itself." : "This copy of Station was not made for Fullshift's Office."),
     h("p.lead", {}, same ? `${right} of ${same} right with the job as it is now.` : all ? "Not tried yet since you changed the job." : "Watch the first ten. After each one, say whether it was right."),
     all > same && h("p.small", {}, `${allright} of ${all} right in all.`),
     same >= 10 && right === same && h("p.good", {}, "Ten in a row and more. That is a good start, not yet a proof."),
@@ -230,7 +232,7 @@ function draw(all) {
   drawPicture();
   if (shown.job !== jobKey() && !$("job").contains(document.activeElement?.closest?.("textarea, input"))) { shown.job = jobKey(); put($("job"), job()); }
   const last = state.tries[state.tries.length - 1], open = state.phase === "ready" && last && !("right" in last) && last.id;
-  part("now", open || [state.phase, state.why, state.ending, state.count, state.tries.length, doorShut, state.ready, state.linked, state.setup], now);
+  part("now", open || [state.phase, state.why, state.ending, state.count, state.tries.length, doorShut, state.ready, state.linked, state.setup, state.join], now);
   const asks = $("asks");      // only this line changes, so that nobody loses the words they are typing
   if (asks) { asks.hidden = !state.question; asks.lastChild.textContent = state.question || ""; }
   part("feed", state.phase === "ready" && !state.events.length ? 0 : state.events.length + (state.events[0]?.n || 0), feed);
