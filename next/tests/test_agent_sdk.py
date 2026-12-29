@@ -11,6 +11,7 @@ import time
 import unittest
 import unittest.mock
 from pathlib import Path
+from types import SimpleNamespace
 
 try:
     import i2rt  # noqa: F401
@@ -435,6 +436,42 @@ class Cells(unittest.TestCase):
         for wrong in ([("post", (0, 1), (0, 1))], [("post", (1, 0), (0, 1), (0, 1))], [("", (0, 1), (0, 1), (0, 1))]):
             with self.assertRaises(ValueError):
                 Gap(gap=0.04, blocks=wrong)
+
+    def test_a_pulled_guard_plug_reads_as_open_until_it_is_back(self):
+        plugs = []
+
+        class Serial:
+            here, open = True, True
+
+            def __init__(self, port):
+                if not Serial.here or plugs and plugs[-1].open:  # the kernel gives a plug another name while the old one is held
+                    raise OSError(2, "could not open port")
+                self.shut = True
+                plugs.append(self)
+
+            @property
+            def cts(self):
+                if not Serial.here or self is not plugs[-1]:
+                    raise OSError(5, "Input/output error")
+                return self.shut and self.rts
+
+            def close(self):
+                self.open = False
+        with unittest.mock.patch.dict("sys.modules", serial=SimpleNamespace(Serial=Serial)):
+            guard = robot.Line("/dev/ttyUSB0")
+            self.assertTrue(guard())
+            plugs[0].shut = False
+            self.assertFalse(guard())
+            plugs[0].shut, Serial.here = True, False
+            self.assertFalse(guard())
+            self.assertFalse(guard())
+            Serial.here = True
+            self.assertFalse(guard())  # it asks once a second, so that the arms never wait for it
+            guard.again = 0
+            self.assertTrue(guard())
+            Serial.here = False
+            with self.assertRaises(OSError):
+                robot.Line("/dev/ttyUSB0")
 
 
 if __name__ == "__main__":

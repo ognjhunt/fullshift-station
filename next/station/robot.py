@@ -528,13 +528,28 @@ class Line:
     """
 
     def __init__(self, port):
+        self.name, self.again = port, 0.0
+        self.port = self._open()  # a wrong name has to show at the start
+
+    def _open(self):
         import serial
 
-        self.port = serial.Serial(port)
-        self.port.rts = True  # the relay's own contact brings this back to CTS
+        port = serial.Serial(self.name)
+        port.rts = True  # the relay's own contact brings this back to CTS
+        return port
 
     def __call__(self):
-        return self.port.cts is True
+        port = self.port
+        try:
+            if port is None and time.monotonic() >= self.again:
+                self.again = time.monotonic() + 1
+                port = self.port = self._open()
+            return port is not None and port.cts is True
+        except OSError:  # pulled out. It only gets its old name back once nobody holds the old one
+            self.port = None
+            with contextlib.suppress(Exception):
+                port.close()
+            return False
 
 
 def gap_of(cell):
