@@ -179,8 +179,11 @@ class Executor:
         """Withdraw the permission for good. `why` is a word of `station.stops`, and the first one is kept. A program that
         ends between two jobs needs none."""
         if not self.held:
-            cause = self.blame()
-            self.why = cause["code"] if isinstance(cause, dict) else why or ("ended" if self.active else None)
+            try:
+                cause = self.blame()
+            except Exception:  # whatever it is, the arms are stopped all the same
+                cause = None
+            self.why = isinstance(cause, dict) and cause.get("code") or why or ("ended" if self.active else None)
             self.stopped = time.time() if self.why else None
         self.held = True
         try:

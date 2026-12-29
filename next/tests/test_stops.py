@@ -564,8 +564,11 @@ class Paid(test_execution.Controlled):
         def told():
             self.permitted, self.engine.blame = False, lambda: {"code": "no-follow", "arm": "left"}
 
+        def untold():
+            self.engine.renew, self.engine.blame = lambda *_: False, lambda: 1 / 0
+
         reasons = dict(
-            unprotected=unprotected, permit=permit, renewed=renew, unconfirmed=unconfirmed,
+            unprotected=unprotected, permit=permit, renewed=renew, untold=untold, unconfirmed=unconfirmed,
             slow=lambda: setattr(self.engine, "last_tick", time.monotonic() - 2), changed=lambda: self.engine.profile.update(limit=61),
             **{"too-long": lambda: setattr(self.engine, "deadline", 0), "not-live": lambda: self.publish("failed"),
                "wrong-routine": lambda: self.publish("running", "another"), "no-follow": told})
@@ -578,7 +581,7 @@ class Paid(test_execution.Controlled):
                 wrong()
                 self.engine.tick()
                 self.assertTrue(self.engine.held)
-                self.assertEqual(self.kept()["why"], "permit" if code == "renewed" else code)
+                self.assertEqual(self.kept()["why"], "permit" if code in ("renewed", "untold") else code)
                 first = production.stopped(self.s)
                 self.assertAlmostEqual(first["at"], time.time(), delta=2)
                 calls, at = len(self.calls), self.kept()["at"]
