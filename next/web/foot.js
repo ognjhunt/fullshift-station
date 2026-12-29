@@ -22,7 +22,7 @@ function take(state) {
   if (key !== drawn) {
     drawn = key;
     put(foot, offline && h("strong.warn", {}, "This computer is not on the internet. This page and Stop work, the AI does not."),
-      state.chosen && quiet("Another robot", () => act("app/other")),
+      state.chosen && !(state.site && state.on === "robot") && quiet("Another robot", () => act("app/other")),
       state.on === "robot" && quiet(state.starts ? "Opens by itself when this computer starts: on" : "Opens by itself when this computer starts: off", () => starts(state)),
       (state.site || !state.chosen) && quiet(state.site ? "Cameras, shift and records" : "Watch work with cameras only", async () => { open((await act("app/watch")).open, "_blank", "noopener"); }),
       state.office && h("a.quiet", { href: state.office, target: "_blank", rel: "noopener" }, "Open the Office"),

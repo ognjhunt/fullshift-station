@@ -108,11 +108,13 @@ def _own(app, folder):
 def _fullshift(app, folder):
     """The robot of a site. The Office says which one it is, and which AI thinks for it."""
     def ask():
-        if not (brains.ask_office(folder, "ready", []) or (folder / "cell.json").is_file()):
-            raise Trouble("Fullshift does not answer. Is this computer on the internet? I ask again by myself.")
+        answers = brains.ask_office(folder, "ready", [])
+        if not brains.linked(folder):
+            raise Trouble("Fullshift does not know this computer any more. Press “Another robot” below and connect it again.")
         if not brains.told(folder) and not (folder / "cell.json").is_file():
-            raise Trouble("Fullshift has not chosen the setup of this robot yet. Please call Fullshift. I ask again by myself.")
-        return None, "Fullshift knows this robot."
+            raise Trouble("Fullshift has not chosen the setup of this robot yet. Please call Fullshift. I ask again by myself." if answers
+                          else "Fullshift does not answer. Is this computer on the internet? I ask again by myself.")
+        return None, "It knows this robot." if answers else "It does not answer now. The robot works as before, if its AI can be reached."
     app.step("Fullshift", ask, again=AGAIN)
     if (folder / "station.json").is_file():  # what it still has to send goes out meanwhile
         with contextlib.suppress(Trouble):
@@ -448,7 +450,7 @@ def launch():
         how = {"creationflags": 0x00000008 | 0x00000200 | 0x08000000} if sys.platform == "win32" else {"start_new_session": True}
         program = subprocess.Popen(words, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                    env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}, **how)
-        until = time.monotonic() + 60
+        until = time.monotonic() + 120  # the first time a Mac looks through the whole app
         while not there and program.poll() is None and time.monotonic() < until:
             time.sleep(0.2)
             there = running()

@@ -164,6 +164,32 @@ class Opens(Case):
         self.assertFalse(self.app.state()["starts"])
 
 
+    def test_a_sites_robot_waits_for_fullshift_by_itself_and_then_for_a_person(self):
+        folder, answers = self.home / "robot", []
+        folder.mkdir()
+        write_json(folder / ".fullshift.json", {"key": "a.b"})
+
+        def office(there, phase, tries):
+            if answers:
+                write_json(there / ".setup.json", {"setup": "two-yams"})
+            return bool(answers)
+        with mock.patch.object(app.brains, "ask_office", office), mock.patch.object(app, "AGAIN", 0.1), mock.patch.object(app.robot, "real", lambda there: self.robot):
+            self.run_app(lambda app_, _: app._fullshift(app_, folder))
+            self.app.post("choose", {"name": "fullshift"})
+            said = lambda: " ".join(one["words"] for one in self.app.state()["steps"])
+            self.until(lambda: "on the internet" in said())
+            answers.append(1)
+            self.until(lambda: self.app.ask and self.app.ask.get("checks"))  # it never connects arms whose hands move by itself
+            self.assertIsNone(self.app.robot)
+            self.app.post("answer", {"id": self.app.ask["id"]})
+            self.until(lambda: self.app.robot)
+            self.app.post("other", {})
+            self.until(lambda: not self.app.robot and not self.app.wanted)
+            write_json(folder / ".fullshift.json", {})  # cut off in the Office
+            self.app.post("choose", {"name": "fullshift"})
+            self.until(lambda: "any more" in said())
+
+
 class Ends(Case):
     def test_an_arm_that_stands_out_there_is_never_let_go(self):
         self.run_app()
