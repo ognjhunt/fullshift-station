@@ -44,7 +44,10 @@ class Eyes:
         self.newest, self.kept, self.lock, self.running, self.open = {}, {}, threading.Lock(), True, {}
         try:
             for name, one in cameras.items():
-                self.open[name] = _open(one["source"])
+                try:
+                    self.open[name] = _open(one["source"])
+                except Exception as problem:  # whatever its library raises
+                    raise ValueError(f'The camera "{name}" ({one["source"]}) does not open: {problem}') from None
                 threading.Thread(target=self._watch, args=(name, self.open[name]), name=name, daemon=True).start()
             until = time.monotonic() + 12
             while len(self.newest) < len(cameras):

@@ -613,14 +613,17 @@ def real(folder):
             raise ValueError(f"cell.json says {cell['title']}, but Fullshift's Office says that this site has another setup. Call Fullshift.")
         setups.find_cameras(cell)
         gap = gap_of(cell)
-        reach, guard = Reach(gap), setups.plug(cell["guard"])() if ":" in cell["guard"] else Line(cell["guard"])
+        try:
+            reach, guard = Reach(gap), setups.plug(cell["guard"])() if ":" in cell["guard"] else Line(cell["guard"])
+        except OSError as problem:
+            raise ValueError(f"The guard's plug does not open: {problem}") from None
         arms = list(setups.open_arms(cell, gap))  # the cameras and the page keep using this list when an arm is connected anew
         eyes = Eyes(cell["cameras"], reach, lambda: arms[0].read() + arms[1].read(), gap.room[2][0])
         return Robot(folder, arms, eyes, gap, reach, guard, right=gap.right, cell=cell, table=gap.room[2][0])
-    except (ValueError, ImportError) as problem:
+    except (ValueError, ImportError, RuntimeError, AssertionError) as problem:  # the last two are the arms' own software
         for arm in arms:
             arm.close()
-        raise SystemExit(str(problem)) from None
+        raise SystemExit(f"The robot's program did not start. {problem}") from None
     except BaseException:
         for arm in arms:
             arm.close()
