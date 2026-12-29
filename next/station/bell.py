@@ -259,6 +259,7 @@ class Bell:
                     wait, failed = 0, 0
                 else:
                     wait, failed = min(AGAIN[failed], every) if failed < len(AGAIN) else every, failed + 1
+        self.news.set()  # the first one at once: something may be open from before, and the page needs the numbers to call
         for name, loop in (("news", watch), ("office", office)):
             threading.Thread(target=loop, name=name, daemon=True).start()
 
