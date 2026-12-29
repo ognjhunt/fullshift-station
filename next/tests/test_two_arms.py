@@ -469,6 +469,10 @@ class Prediction(unittest.TestCase):
         self.assertEqual([round(row[0], 2) for row in rows], [0.15, 0.3, 0.3])
 
 
+class Slow(Exception):
+    """The computer that runs the test paused, and the arms were rightly held. That says nothing about the job."""
+
+
 class Station(test_dream_control.Rented):
     """A pair on the paired Station of the other tests, with its own reader, driver and approval."""
 
@@ -500,6 +504,16 @@ class Station(test_dream_control.Rented):
         return open_model.OpenRun.describe(self.runner, **self.options)
 
     def test_a_whole_job_with_two_arms(self):
+        for again in (True, True, False):
+            try:
+                return self.whole_job()
+            except Slow:
+                if not again:
+                    raise
+                self.doCleanups()
+                self.setUp()
+
+    def whole_job(self):
         profile = self.prepare_pair()
         self.assertEqual(profile["intelligence"]["arms"], 2)
         self.assertEqual(profile["intelligence"]["receiver"], "model.example")
@@ -538,11 +552,16 @@ class Station(test_dream_control.Rented):
         self.policy["key"] = self.engine.key
         engine.receive(self.s, {"id": "local"}, {"execution": self.policy})
         self.token = self.do("production.start", tab="main", confirm=True)["token"]
-        until = time.monotonic() + 15
+        until, longest = time.monotonic() + 15, 0
         while not self.engine.count and not run.closed and time.monotonic() < until:
+            began = time.monotonic()
             self.pulse()
             turn()
             time.sleep(0.04)
+            longest = max(longest, time.monotonic() - began)
+        if run.closed and longest > 0.8:  # a control program that stands still for 0.9 seconds is stopped, and rightly
+            self.assertIn("permit", self.pair.fault)
+            raise Slow(f"This computer stood still for {longest:.1f} seconds, so the arms were held.")
         self.assertEqual((self.engine.count, run.closed, self.pair.fault), (1, False, None))
         self.assertEqual([len(s.state) for s in asked], [14] * len(asked))
         self.assertGreaterEqual(len(asked), 2)
