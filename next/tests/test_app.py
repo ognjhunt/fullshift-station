@@ -343,6 +343,14 @@ class Key(Case):
         self.app.post("answer", {"id": self.app.ask["id"], "value": value})
         self.until(lambda: not self.app.ask or self.app.ask.get("field") != field)
 
+    def test_a_robot_with_another_ai_keeps_it(self):
+        folder = app.data() / "robots/one"
+        app.brains.keep(folder, dict(name="Ours", kind="chat", url="http://127.0.0.1:9/v1", model="ours"))
+        self.run_app(lambda app_, there: app.ai(app_, there) or self.robot)
+        self.app.post("choose", {"name": "one"})
+        self.until(lambda: self.app.robot)
+        self.assertEqual(app.brains.current(folder).name, "Ours")
+
     def test_a_key_is_typed_once_and_again_only_when_google_refuses_it(self):
         def make(app_, folder):
             app.ai(app_, folder)
