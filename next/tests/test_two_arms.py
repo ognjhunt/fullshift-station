@@ -500,7 +500,7 @@ class Station(test_dream_control.Rented):
         self.s.memory["shift_end"] = self.policy["end"] / 1000
         plan = path({1: 0.6, 6: 0.0}, {8: 0.6}, {}, step=0.04)
         plan += [HOME] * 120
-        asked = []
+        asked, left = [], []
 
         class Model:
             def predict(self, sample):
@@ -510,7 +510,7 @@ class Station(test_dream_control.Rented):
                 return intelligence.Prediction([list(row) for row in rows])
 
             def close(self):
-                pass
+                left.append(1)
 
         with patch.object(open_model, "OpenProvider", return_value=Model()) as access:
             run = open_model.OpenRun(self.runner, consent=True, key="test-only", **self.options)
@@ -542,11 +542,16 @@ class Station(test_dream_control.Rented):
         self.assertEqual((len(saved["maxStep"]), len(saved["bounds"]), saved["arms"]), (14, 14, 2))
         for private in ("test-only", "Sort the red piece", "model.example"):
             self.assertNotIn(private, str(saved))
+        # Its computer costs the same all hour and starts slowly, so the connection stays open between two jobs.
+        turn()
+        self.assertEqual((run.active, run.disconnecting, left), (self.engine.active, None, []))
         # A guard that opens in the next job ends the run for good.
         self.pair.interlock = lambda: False
         turn()
         self.assertTrue(run.closed and self.engine.held)
         self.assertEqual(read_json(self.home / engine.REPORT)["state"], "held")
+        run.worker.shutdown(wait=True)
+        self.assertEqual(left, [1])
 
     def test_a_model_for_two_arms_never_runs_one_and_the_other_way_round(self):
         self.prepare_pair()

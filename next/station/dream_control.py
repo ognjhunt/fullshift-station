@@ -1,4 +1,4 @@
-"""Optional rented policy for a commissioned single-arm controller.
+"""Optional rented policy for a commissioned arm or coordinated I2RT pair.
 
 The controller provides observations and an independently guarded, expiring
 motion buffer. Only the tick thread can submit a buffer. Inference workers
@@ -7,7 +7,7 @@ never have a reference to the driver. No job-page text goes to the provider.
 
 import base64
 import re
-from . import intelligence
+from . import intelligence, workcell
 
 SDK = "1.1.33"
 
@@ -38,34 +38,57 @@ def _open(key, checkpoint, hz, horizon, age):
 class DreamProvider:
     """Translate the approved observation and action formats. No driver or verdict interface."""
 
-    def __init__(self, client):
-        self.client = client
+    def __init__(self, client, arms=1):
+        if type(arms) is not int or arms not in (1, 2):
+            raise ValueError("Wrong arm count.")
+        self.client, self.arms = client, arms
 
     def predict(self, sample):
+        if not workcell.vector(sample.state, 7 * self.arms):
+            raise ValueError("Observation does not match the approved station.")
         if sample.first:
             self.client.reset_episode()
+        state = {"prompt": sample.instruction}
+        sides = ("left", "right") if self.arms == 2 else ("right",)
+        for i, side in enumerate(sides):
+            start = 7 * i
+            state["state." + side + "_arm"] = list(sample.state[start:start + 6])
+            state["state." + side + "_gripper"] = [sample.state[start + 6]]
         self.client.set_observation(
             {"video." + name: base64.b64encode(img).decode("ascii") for name, img in sample.images.items()},
-            {
-                "state.right_arm": list(sample.state[:6]),
-                "state.right_gripper": [sample.state[6]],
-                "prompt": sample.instruction,
-            },
+            state,
             timestamp=sample.captured,
         )
-        return intelligence.Prediction(_actions(self.client.get_action()))
+        return intelligence.Prediction(_actions(self.client.get_action(), self.arms))
 
     def close(self):
         self.client.close()
 
 
-def _actions(result):
-    if not isinstance(result, dict) or result.get("q_l_chunk") is not None:
+def _actions(result, arms=1):
+    if not isinstance(result, dict) or arms not in (1, 2):
         raise ValueError("Wrong policy output.")
+    allowed = {"action.right_arm", "action.right_gripper"}
+    if arms == 2:
+        allowed.update({"action.left_arm", "action.left_gripper"})
     extra = result.get("per_key") or {}
-    if not isinstance(extra, dict) or set(extra) - {"action.right_arm", "action.right_gripper"}:
+    if not isinstance(extra, dict) or set(extra) - allowed:
         raise ValueError("Unexpected actuator.")
-    return result.get("q_r_chunk")
+    left, right = result.get("q_l_chunk"), result.get("q_r_chunk")
+    if arms == 1:
+        if left is not None:
+            raise ValueError("Wrong policy output.")
+        return right
+    # Both sides are one atomic prediction. Never shorten a mismatched pair or
+    # fill a missing joint. The commissioned guard takes left then right.
+    chunks = [a.tolist() if hasattr(a, "tolist") else a for a in (left, right)]
+    if (
+        not all(isinstance(c, (tuple, list)) and 0 < len(c) <= 256 for c in chunks)
+        or len(chunks[0]) != len(chunks[1])
+        or not all(workcell.vector(row, 7) for c in chunks for row in c)
+    ):
+        raise ValueError("The two arms require synchronized complete predictions.")
+    return [tuple(a) + tuple(b) for a, b in zip(*chunks)]
 
 
 def _rows(result, initial, limits, step, horizon):
@@ -73,7 +96,7 @@ def _rows(result, initial, limits, step, horizon):
 
 
 class DreamRun(intelligence.PolicyRun):
-    """The managed adapter for one six-axis right arm and gripper."""
+    """One guarded adapter, one policy connection and one meter per commissioned station."""
 
     def __init__(self, runner, *, key, checkpoint, model_version=None, describe_only=False, **options):
         if (
@@ -82,12 +105,13 @@ class DreamRun(intelligence.PolicyRun):
             or not re.fullmatch(r"[A-Za-z0-9][a-zA-Z0-9_.:/-]{0,159}", checkpoint)
         ):
             raise ValueError("Check the approved Dream checkpoint and credentials.")
+        arms = runner.profile.get("armCount", 1)
         model = intelligence.Model(
-            "Dream Labs", checkpoint, model_version or checkpoint, SDK, ("ur5e", "ur10e", "xarm6", "i2rt")
+            "Dream Labs", checkpoint, model_version or checkpoint, SDK, ("ur5e", "ur10e", "xarm6", "i2rt"), ("i2rt",)
         )
 
         def connect():
-            return DreamProvider(_open(key, checkpoint, options["hz"], options["horizon"], options["max_age"]))
+            return DreamProvider(_open(key, checkpoint, options["hz"], options["horizon"], options["max_age"]), arms)
 
         super().__init__(runner, model=model, connect=connect, describe_only=describe_only, **options)
 

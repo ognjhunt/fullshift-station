@@ -160,10 +160,12 @@ class OpenRun(intelligence.PolicyRun):
 
     def __init__(self, runner, *, server, model, model_version, key=None, describe_only=False, **options):
         receiver = _address(server)
+        if runner.profile.get("armCount", 1) != 2:
+            raise ValueError("Use a commissioned pair of I2RT arms.")
         if key is not None and (not isinstance(key, str) or not re.fullmatch(r"[\x21-\x7e]{1,512}", key)):
             raise ValueError("Check the key of the model's computer.")
         identity = intelligence.Model(
-            "Open model", model, model_version, PROTOCOL, ("i2rt",), arms=(2,), seconds=2.0, paced=True
+            "Open model", model, model_version, PROTOCOL, ("i2rt",), ("i2rt",), seconds=2.0, paced=True, stays=True
         )
 
         def connect():
