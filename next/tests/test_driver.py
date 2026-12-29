@@ -31,7 +31,8 @@ class Choosing(unittest.TestCase):
     def test_what_is_not_sure_or_does_not_fit_is_no_answer(self):
         for name, answers in {"which area": said(goal={"11": 0.3, "12": 0.3, "13": 0.4}), "which tool": said(sure=0.6), "which thing": said(move=(0.6, 0.5)),
                               "done and not done": said(done=0.9), "half done": said(done=0.5), "nothing came": {}, "one is missing": dict(said(), move_2=None),
-                              "finish, but not done": said(tool="finish", move=(0.1, 0.1)), "finish, but one still has to move": said(0.95, "finish", move=(0.9, 0.1))}.items():
+                              "finish, but not done": said(tool="finish", move=(0.1, 0.1)),
+                              "finish, but one still has to move": said(0.95, "finish", move=(0.9, 0.1))}.items():
             self.assertIsNone(choose(answers, 2, PLACES), name)
         self.assertIsNone(choose(said(), 2, {}))  # the tray is full
         self.assertIsNone(choose(said(move=()), 0, PLACES))

@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 
 from .agent import SIDES
 from .decide import NoAnswer
+from .pair import Held
 from .watch import ask_chat
 
 SURE = 0.7  # the line for every answer. It fits one model only: `examples/decide_test.py` measures it
@@ -200,7 +201,8 @@ def _name(paint):
         return "black"
     if full < 0.18:
         return "white" if light > 0.7 else "grey"
-    names = ((0.04, "red"), (0.11, "orange or brown"), (0.18, "yellow"), (0.45, "green"), (0.52, "turquoise"), (0.7, "blue"), (0.8, "violet"), (0.94, "pink"), (1.01, "red"))
+    names = ((0.04, "red"), (0.11, "orange or brown"), (0.18, "yellow"), (0.45, "green"), (0.52, "turquoise"), (0.7, "blue"), (0.8, "violet"),
+             (0.94, "pink"), (1.01, "red"))
     return next(name for end, name in names if hue < end)
 
 
@@ -264,7 +266,8 @@ def questions(things, places):
     goals = {str(n): f"A free place in area {'ABCDEFGH'[area]}." for n, (area, _, _) in places.items()}
     for n, _ in enumerate(things, 1):
         asked[f"move_{n}"] = {"ask": f"Must the thing with the number {n} still be picked up and put somewhere else, for this job?",
-                              "yes": "The job names it, and it does not lie yet where the job wants it.", "no": "It lies right already, or the job does not name it."}
+                              "yes": "The job names it, and it does not lie yet where the job wants it.",
+                              "no": "It lies right already, or the job does not name it."}
         if len(goals) > 1:
             asked[f"goal_{n}"] = {"ask": f"To which numbered place should the thing with the number {n} go, for this job?", "one_of": goals}
     return asked
@@ -273,10 +276,12 @@ def questions(things, places):
 def notes(job, things, areas, places):
     lines = [f"A robot arm works at a table, seen from above. The job:\n{job}",
              'A program has put numbers into the picture "numbered": things have a black number in a yellow circle with a line to the thing, free places a '
-             'white number in a blue box. "above" is the same picture without them.', "Things: " + ("; ".join(f"{n} is {one.words()}" for n, one in enumerate(things, 1)) or "none") + "."]
+             'white number in a blue box. "above" is the same picture without them.',
+             "Things: " + ("; ".join(f"{n} is {one.words()}" for n, one in enumerate(things, 1)) or "none") + "."]
     for k, area in enumerate(areas):
         free = [str(n) for n, (of, _, _) in places.items() if of == k]
-        lines.append(f"Area {'ABCDEFGH'[k]} is flat, {area.colour}, {area.sides[0] * 100:.0f} x {area.sides[1] * 100:.0f} cm. Free places in it: {', '.join(free) or 'none'}.")
+        size = f"{area.sides[0] * 100:.0f} x {area.sides[1] * 100:.0f} cm"
+        lines.append(f"Area {'ABCDEFGH'[k]} is flat, {area.colour}, {size}. Free places in it: {', '.join(free) or 'none'}.")
     return "\n".join(lines)
 
 
@@ -325,83 +330,100 @@ class Driver:
 
     def __init__(self, ai, chat=None, line=SURE, name=None):
         self.ai, self.chat, self.line, self.name = ai, chat, line, name or ai.name
-        self.looks = []  # what happened at each look, for `examples/decide_test.py`
+        self.looks, self.said, self.stopped = [], [], threading.Event()  # what happened at each look, and what the person said
 
     def run(self, hands, prompt, stopped, seconds):
         until, found = time.monotonic() + seconds, {"ended": "ended", "tokens": [0, 0], "calls": 0, "chat_calls": 0, "chat_tokens": [0, 0]}
-        self.looks, doubts, dones, missed, said = [], 0, 0, 0, []
-        end = lambda done, note: (hands.call("finish", {"done": done, "note": note}), dict(found, ended="finished" if hands.result else "ended"))[1]
+        self.looks, self.said, self.stopped = [], [], stopped
+        try:
+            return self._work(hands, found, until)
+        except Held:  # `station.agent.work` says why
+            return found
+
+    def _work(self, hands, found, until):
+        stopped, doubts, dones, missed = self.stopped, 0, 0, 0
         self._aside(hands, range(len(hands.sides)))
         while not hands.result:
             if stopped.is_set() or time.monotonic() > until:
                 return dict(found, ended="stopped" if stopped.is_set() else "out of time")
-            answer, wrong = hands.call("look", {})
+            answer, wrong = self._call(hands, "look")
             if wrong:
                 return dict(found, why=" ".join(a for a in answer if isinstance(a, str))[:300])
-            said += [a for a in answer if isinstance(a, str) and a.startswith("The person says")]
-            begun = time.monotonic()
-            things, areas = find(answer[answer.index("above:") + 1], lambda x, y: hands.eyes.spot("above", x, y), _lines(hands), hands.table)
-            places = self._places(hands, things, areas)
-            seen = time.monotonic()
-            asked, pictures, words = self._ask(hands, answer[answer.index("above:") + 1], things, areas, places, said)
-            try:
-                got = self.ai.decide(asked, pictures, words)
-                found["tokens"], found["calls"] = [a + b for a, b in zip(found["tokens"], got["tokens"] or (0, 0))], found["calls"] + 1
-                answers = got["answers"]
-            except NoAnswer as problem:
-                answers, got = {}, {"seconds": None, "why": f"{problem} {problem.words}"}
-            act = choose(answers, len(things), places, self.line)
-            self.looks.append({"things": [one.words() for one in things], "places": len(places), "finding": round(seen - begun, 2), "deciding": got["seconds"],
-                               "answers": answers, "act": act and act[:2], "by": "decide", **({"why": got["why"]} if "why" in got else {})})
-            if act is None:
-                doubts += 1
-                if doubts < 2:
-                    continue
-                act = self._chat(asked, pictures, words, things, places, stopped, found)
-                if act is None:
-                    return end(False, "It was not sure what to do next.")
+            act, things, areas, places, sent = self._decide(hands, answer[answer.index("above:") + 1], found)
+            doubts = 0 if act else doubts + 1
+            if doubts == 1:
+                time.sleep(0.5)
+                continue
+            act = act or self._chat(sent, len(things), places, found)
             doubts = 0
-            if act[0] == "ask":
-                return end(False, "Something is not as it should be. Please have a look.")
-            if act[0] == "finish":
+            if act is None:
+                self._end(hands, False, "It was not sure what to do next.")
+            elif act[0] == "ask":
+                self._end(hands, False, "Something is not as it should be. Please have a look.")
+            elif act[0] == "finish":
                 dones += 1
                 if dones > 1:
-                    return end(True, "Everything lies where the job wants it, in two pictures.")
-                continue
-            dones, thing = 0, things[act[1] - 1]
-            hands.note(kind="says", text=f"I take the {thing.colour} thing and put it into area {'ABCDEFGH'[places[act[2][0]][0]]}.")
-            begun = time.monotonic()
-            why = self._carry(hands, thing, [places[n][1:] for n in act[2]], areas[places[act[2][0]][0]], things)
-            self.looks[-1].update(moving=round(time.monotonic() - begun, 2), missed=why)
-            missed = missed + 1 if why else 0
-            if missed >= TRIES:
-                return end(False, f"It did not work: {why}")
+                    self._end(hands, True, "Everything lies where the job wants it, in two pictures.")
+            else:
+                thing, area, dones = things[act[1] - 1], places[act[2][0]][0], 0
+                hands.note(kind="says", text=f"I take the {thing.colour} thing and put it into area {'ABCDEFGH'[area]}.")
+                begun = time.monotonic()
+                why = self._carry(hands, thing, [places[n][1:] for n in act[2]], areas[area], things)
+                self.looks[-1].update(moving=round(time.monotonic() - begun, 2), missed=why)
+                missed = missed + 1 if why else 0
+                if missed >= TRIES:
+                    self._end(hands, False, f"It did not work: {why}.")
+            if hands.closed or hands.pair.fault:
+                return found
         return dict(found, ended="finished")
+
+    def _call(self, hands, name, **given):
+        """One call of a tool. What the person says goes along with the next question."""
+        answer, wrong = hands.call(name, given)
+        self.said += [a for a in answer if isinstance(a, str) and a.startswith("The person says")]
+        return answer, wrong
+
+    def _end(self, hands, done, note):
+        """The last call. If the arms cannot go home, the job is over all the same, and `station.agent.work` sees to them."""
+        if self._call(hands, "finish", done=done, note=note)[1]:
+            self._call(hands, "finish", done=False, note=note if not done else "It looks done, but the arms could not go home as they should.")
+            hands.closed = hands.closed or not hands.result
 
     # ------------------------------------------------------------ asking
 
-    def _places(self, hands, things, areas):
+    def _decide(self, hands, picture, found):
+        """One look: what to do, or None when it is not sure, and what that is about."""
+        spot, begun = lambda x, y: hands.eyes.spot("above", x, y), time.monotonic()
+        things, areas = find(picture, spot, _lines(hands), hands.table)
         room = max([one.sides[0] / 2 for one in things if one.area is None] or [0.025]) + 0.01
-        found = [(k, x, y) for k, area in enumerate(areas) for x, y in spots(area, things, room)]
-        return dict(enumerate(found[:60], FIRST))
-
-    def _ask(self, hands, picture, things, areas, places, said):
-        pixel = _pixels(lambda x, y: hands.eyes.spot("above", x, y), picture, places)
-        plain, numbered = mark(picture, things, places, pixel)
+        free = [(k, x, y) for k, area in enumerate(areas) for x, y in spots(area, things, room)]
+        places = dict(enumerate(free[:60], FIRST))
+        plain, numbered = mark(picture, things, places, _pixels(spot, picture, places))
         job = hands.job.path.read_text(encoding="utf-8") if hands.job.path.is_file() else ""
-        return questions(things, places), {"above": plain, "numbered": numbered}, "\n".join([notes(job, things, areas, places), *said[-3:]])
+        sent = questions(things, places), {"above": plain, "numbered": numbered}, "\n".join([notes(job, things, areas, places), *self.said[-3:]])
+        look = {"by": "decide", "things": [one.words() for one in things], "places": len(places), "finding": round(time.monotonic() - begun, 2)}
+        try:
+            got = self.ai.decide(*sent)
+            found["tokens"], found["calls"] = [a + b for a, b in zip(found["tokens"], got["tokens"] or (0, 0))], found["calls"] + 1
+            act = choose(got["answers"], len(things), places, self.line)
+            look.update(answers=got["answers"], deciding=got["seconds"])
+        except NoAnswer as problem:
+            act = None
+            look.update(why=f"{problem} {problem.words}")
+        self.looks.append(dict(look, act=act and act[:2]))
+        return act, things, areas, places, sent
 
-    def _chat(self, asked, pictures, words, things, places, stopped, found):
+    def _chat(self, sent, count, places, found):
         """Once: the same questions to the chat AI."""
         if not self.chat or found["chat_calls"] >= CHATS:
             return None
         found["chat_calls"] += 1
         try:
-            given, tokens = ask_chat(self.chat, asked, pictures, words, stopped)
+            given, tokens = ask_chat(self.chat, *sent, self.stopped)
         except (OSError, ValueError):
             return None
         found["chat_tokens"] = [a + b for a, b in zip(found["chat_tokens"], tokens)]
-        act = choose(certain(given, asked), len(things), places, self.line)
+        act = choose(certain(given, sent[0]), count, places, self.line)
         self.looks.append({"by": "chat", "answers": given, "act": act and act[:2]})
         return act
 
@@ -414,15 +436,28 @@ class Driver:
         pick, put, arm = self._plan(hands, thing, goals, area, things)
         if not pick:
             return "no hand reaches both it and its place"
-        for steps in (pick, put):
-            answer, wrong = hands.call("move", {"steps": steps})
-            if wrong or hands.closed or hands.result:
-                return "the hand could not go there: " + " ".join(a for a in answer if isinstance(a, str))[:200]
-            if steps is pick and not hands._holds(arm):
-                hands.call("move", {"steps": [{SIDES[arm]: {"open": int(hands.wide)}}]})
-                self._aside(hands, [arm])
-                return "the hand did not get hold of it"
-        self._aside(hands, [arm])
+        why = self._go(hands, pick)
+        if not why and not hands._holds(arm):
+            self._call(hands, "move", steps=[{SIDES[arm]: {"open": int(hands.wide)}}])
+            why = "the hand did not get hold of it"
+        elif not why and not self.stopped.is_set():
+            why = self._go(hands, put)
+        if not hands._holds(arm):
+            self._aside(hands, [arm])
+        return why
+
+    def _go(self, hands, steps):
+        """These steps, and those that are left once more when somebody's words ended them on the way. Why it did not work, or None."""
+        for _ in range(3):
+            answer, wrong = self._call(hands, "move", steps=steps)
+            words = " ".join(a for a in answer if isinstance(a, str))
+            if wrong:
+                return f"the hand could not go there ({words[:200]})"
+            if "You were stopped on the way" not in words or self.stopped.is_set():
+                return None
+            if "it holds something" in words and {"open": 0} in [next(iter(step.values())) for step in steps]:
+                steps = steps[-1:]  # it has gripped already
+        return "somebody spoke all the time"
 
     def _aside(self, hands, arms):
         """Out of the picture: folded as in the start pose, where arms rest without getting warm, but turned away from the table."""
@@ -436,7 +471,7 @@ class Driver:
                 step[SIDES[arm]] = {"x": foot[0] + (x - foot[0]) * c - (y - foot[1]) * s, "y": foot[1] + (x - foot[0]) * s + (y - foot[1]) * c,
                                     "z": z, "down": down, "turn": turn + way, "twist": twist, "open": int(hands.wide)}
             if self._fits(hands, hands.pair.commanded(hands.attempt), [step]):
-                hands.call("move", {"steps": [{side: {key: round(float(v), 4) for key, v in goal.items()} for side, goal in step.items()}]})
+                self._call(hands, "move", steps=[{side: {key: round(float(v), 4) for key, v in goal.items()} for side, goal in step.items()}])
                 return
 
     def _plan(self, hands, thing, goals, area, things):
@@ -460,7 +495,8 @@ class Driver:
                             if not self._reaches(hands, pose, arm, (x, y, grip), way) or not self._reaches(hands, pose, arm, (*goal, high), back):
                                 continue  # quick to find out, while a whole way that fails takes long
                             pick = [{side: dict(way, x=x, y=y, z=high, open=wide)}, {side: {"z": grip}}, {side: {"open": 0}}, {side: {"z": high}}]
-                            put = [{side: dict(back, x=goal[0], y=goal[1], z=high)}, {side: {"z": grip - thing.base + area.base + 0.005}}, {side: {"open": min(wide, thing.sides[1] * 1000 + 24)}}, {side: {"z": high}}]
+                            put = [{side: dict(back, x=goal[0], y=goal[1], z=high)}, {side: {"z": grip - thing.base + area.base + 0.005}},
+                                   {side: {"open": min(wide, thing.sides[1] * 1000 + 24)}}, {side: {"z": high}}]
                             if self._fits(hands, pose, pick + put):
                                 return pick, put, arm
         return None, None, None

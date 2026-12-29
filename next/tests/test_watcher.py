@@ -13,7 +13,8 @@ from station.watch import SAFE, Watcher
 from tests.pretend_decide import KEY, Pretend
 from tests.test_agent import says
 
-FINE = {"person": 0.01, "fell": 0.02, "holds": 0.97, "camera": 0.03, "strange": 0.02, "damaged": 0.04, "done": 0.05, "view": {"clear": 0.98, "foggy": 0.02}, "action": {"go on": 0.95, "rest": 0.05}}
+FINE = {"person": 0.01, "fell": 0.02, "holds": 0.97, "camera": 0.03, "strange": 0.02, "damaged": 0.04, "done": 0.05,
+        "view": {"clear": 0.98, "foggy": 0.02}, "action": {"go on": 0.95, "rest": 0.05}}
 
 
 def look(**other):
@@ -81,7 +82,8 @@ class Judging(unittest.TestCase):
 
     def test_a_doubt_goes_to_the_bigger_ai_or_to_the_safe_action(self):
         doubt = {"what": "fell", "sure": False, "chance": 0.5, "action": "try another way", "say": "Something fell down."}
-        for boss, action, asked in ((None, SAFE, False), (lambda *_: "go on", "go on", True), (lambda *_: None, SAFE, False), (lambda *_: "dance", SAFE, False), (lambda *_: 1 / 0, SAFE, False)):
+        for boss, action, asked in ((None, SAFE, False), (lambda *_: "go on", "go on", True), (lambda *_: None, SAFE, False),
+                                    (lambda *_: "dance", SAFE, False), (lambda *_: 1 / 0, SAFE, False)):
             told = []
             Watcher(None, "", None, told.append, boss=boss).settle(doubt, {}, "")
             self.assertEqual([(one["action"], one["asked"]) for one in told], [(action, asked)])
@@ -116,7 +118,8 @@ class Looking(unittest.TestCase):
 
         maker, ai = self.maker()
         light = [200]
-        watcher = Watcher(ai, "Put the cup away.", lambda: ({"above": self.picture(light[0]), "wrist": self.picture()}, "left hand: open 40 mm", "the left hand should hold the cup"))
+        watcher = Watcher(ai, "Put the cup away.", lambda: (
+            {"above": self.picture(light[0]), "wrist": self.picture()}, "left hand: open 40 mm", "the left hand should hold the cup"))
         watcher.once()
         light[0] = 20
         self.assertEqual(watcher.once()[0], [])
