@@ -185,7 +185,8 @@ class Choice(unittest.TestCase):
         brains.keep(self.home, self.ONE)
         self.assertEqual((brains.current(self.home).name, brains.current(self.home).key), ("First", "word-1"))
         self.assertEqual(brains.cost(brains.price(self.home), {"tokens": [1_000_000, 100_000]}, 60), 3.0)
-        self.assertEqual((self.home / brains.FILE).stat().st_mode & 0o77, 0)
+        if os.name == "posix":  # Windows has no such marks: there the person's own folder is private
+            self.assertEqual((self.home / brains.FILE).stat().st_mode & 0o77, 0)
         brains.keep(self.home, dict(name="Ours", kind="openpi", url="wss://two.example", model="arms-7", price={"hour": 1.5}))
         self.assertIsInstance(brains.current(self.home), brains.Movement)
         self.assertEqual(brains.cost(brains.price(self.home), {}, 1800), 0.75)

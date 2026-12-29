@@ -389,6 +389,9 @@ class Rented(test_execution.Controlled):
             end=self.policy["end"],
         )
         self.s.memory["send_timing"] = "local"
+        # A live controller reports all the time. A report of 1.5 seconds ago is not used, and a slow computer gets there.
+        self.publish()
+        self.cloud.tick()
         run = self.do("run.start", kind="work")["run"]
         self.do(
             "run.photo",
