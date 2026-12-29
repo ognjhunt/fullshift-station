@@ -79,7 +79,7 @@ jobs:
       - run: python -m playwright install --with-deps ${{ matrix.browser }}
       - run: python -m unittest tests.browser.test_page tests.browser.test_robot_page
       - if: matrix.part == '1/4'
-        run: python -m unittest tests.browser.test_control tests.browser.test_records tests.browser.test_preview
+        run: python -m unittest tests.browser.test_control tests.browser.test_records tests.browser.test_preview tests.browser.test_join
   desktop:                             # the app can be built, and the built app starts
     strategy:
       fail-fast: false
