@@ -12,8 +12,10 @@ from pathlib import Path
 
 from .files import Trouble, lock
 
-PARTS = (("do", "What to do"), ("right", "Right when"), ("wrong", "Wrong when"), ("lessons", "Lessons"))
-MOST = {"title": 90, "do": 4000, "right": 600, "wrong": 600}
+# An older Station adds a heading that it does not know to the part above it. "What to do" has room for that.
+PARTS = (("do", "What to do"), ("round", "One round"), ("over", "Over when"), ("right", "Right when"), ("wrong", "Wrong when"),
+         ("lessons", "Lessons"))
+MOST = {"title": 90, "do": 4000, "round": 600, "over": 600, "right": 600, "wrong": 600}
 LESSON, LESSONS = 300, 40
 PHOTO, PHOTOS = 4_000_000, 6  # bytes in one, and how many of each kind
 NAME = re.compile(r"(right|wrong)-([1-6])\.jpg")
@@ -29,7 +31,7 @@ class JobFile:
         return self.home / "job.md"
 
     def read(self):
-        """{"title", "do", "right", "wrong": text, "lessons": [text], "photos": [name]}. Empty for a new one."""
+        """{"title", "do", "round", "over", "right", "wrong": text, "lessons": [text], "photos": [name]}. Empty for a new one."""
         try:
             text = self.path.read_text(encoding="utf-8-sig")
         except FileNotFoundError:
@@ -50,7 +52,7 @@ class JobFile:
                     # A line that looks like one of our headings would end the part it stands in.
                     job[key] = _line(value, MOST[key]) if key == "title" else re.sub(r"(?m)^#+\s*", "", value)
                 else:
-                    raise Trouble("A job has a title, what to do, when it is right or wrong, and lessons.")
+                    raise Trouble("A job has a title, what to do, one round, when it is over, when it is right or wrong, and lessons.")
             body = "# " + (job["title"] or "New job") + "\n"
             for key, name in PARTS:
                 text = "\n".join("- " + one for one in job[key]) if key == "lessons" else job[key]
@@ -136,7 +138,7 @@ def _line(text, most):
 
 
 def _parts(text):
-    job, part, names = {"title": "", "do": "", "right": "", "wrong": ""}, None, {name.lower(): key for key, name in PARTS}
+    job, part, names = dict.fromkeys(MOST, ""), None, {name.lower(): key for key, name in PARTS}
     for line in text.splitlines():
         head = re.match(r"(#{1,2})\s+(.*\S)", line)
         if head and head[1] == "#" and not job["title"]:
