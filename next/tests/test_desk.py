@@ -1,7 +1,9 @@
 """An arm on a desk that takes a place and a time: its tools, its tries, every way to stop it, and who is believed."""
 
 import json
+import os
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -313,6 +315,51 @@ class OnTheDesk(unittest.TestCase):
             row = self.wait()
         self.assertEqual(row["ended"], "stopped")
         self.assertIn("Keep the page in front", self.desk.state()["why"])
+
+    def test_a_computer_that_slept_does_not_go_on_by_itself(self):
+        self.arm.pace, slept, real = 30, [0], time.time
+        with patch.object(desk.time, "time", lambda: real() + slept[0]):
+            self.go(("move", {"steps": [{"z": .3}]}), wait=False)
+            while len(self.arm.went) < 2:
+                time.sleep(.01)
+            time.sleep(.7)
+            slept[0] = 600
+            row = self.wait()
+        self.assertEqual(row["ended"], "stopped")
+        self.assertIn("The computer slept", self.desk.state()["why"])
+
+    @unittest.skipIf(sys.platform == "win32", "A window of Mac and Linux")
+    def test_a_window_that_is_closed_holds_the_arm_before_the_program_ends(self):
+        import pty
+        with tempfile.TemporaryDirectory() as folder:
+            told = Path(folder) / "told"
+            child, window = pty.fork()
+            if not child:
+                os.execv(sys.executable, [sys.executable, "-c", f"""
+import sys, time
+sys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r})
+from station import desk
+class Arm:
+    def say(self, word):
+        with open({str(told)!r}, "a") as out:
+            out.write(word + " ")
+    def stop(self):
+        self.say("stop")
+    def quit(self):
+        time.sleep(.5)
+        self.say("held")
+arm = Arm()
+page = desk.Page.__init__
+desk.Page.__init__ = lambda *some: (page(*some), arm.say("open"))[0]
+desk.serve(arm, browser=False)
+"""])
+            until = time.monotonic() + 20
+            while not told.exists() and time.monotonic() < until:
+                time.sleep(.05)
+            time.sleep(.5)
+            os.close(window)
+            os.waitpid(child, 0)
+            self.assertEqual(told.read_text().split(), ["open", "stop", "stop", "held"])
 
     def test_an_ai_that_breaks_ends_the_try_and_not_the_program(self):
         def broken():
