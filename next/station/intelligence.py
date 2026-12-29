@@ -140,6 +140,7 @@ class PolicyRun:
         estimate_micro_usd=None,
         describe_only=False,
         receiver=None,
+        safeguards=None,
         **recipe,
     ):
         arms = runner.profile.get("armCount", 1)
@@ -162,6 +163,7 @@ class PolicyRun:
             or not label(revision)
             or arms not in model.arms
             or (receiver is not None and not label(receiver))
+            or (safeguards is not None and not re.fullmatch("[a-f0-9]{64}", str(safeguards)))
             or runner.profile["driver"] not in model.drivers
             or set(prompts) != set(recipe["classes"]) - {"idle"}
             or not all(isinstance(p, str) and p.strip() and len(p) <= 512 for p in prompts.values())
@@ -216,6 +218,8 @@ class PolicyRun:
             description["paced"] = True
         if receiver is not None:
             description["receiver"] = receiver
+        if safeguards is not None:
+            description["safeguards"] = safeguards
         signature = digest("policy-1", description, prompts, limits, step, max_age, calls)
         self.engine = production.Executor(
             runner,

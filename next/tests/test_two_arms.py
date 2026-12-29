@@ -60,7 +60,7 @@ class Driver(unittest.TestCase):
     def setUp(self):
         self.now, self.closed = 100.0, True
         self.arms = [yam(), yam()]
-        self.near = MagicMock(return_value=True)
+        self.near = MagicMock(return_value=True, settings=None)
         self.pair = self.make()
 
     def make(self, arms=None, **changes):
@@ -171,6 +171,47 @@ class Driver(unittest.TestCase):
         self.go(3)
         self.assertIsNone(self.pair.fault)
 
+    def test_the_person_learns_why_it_stopped(self):
+        def motor():
+            self.arms[1].motor_chain.rows[2].error_code = "0xB"
+
+        def away():
+            self.arms[0].goal = [0, 1, 0, 0, 0, 0, 1]
+            self.go(0.1)
+
+        def guard():
+            self.closed = False
+
+        for trouble, words in ((motor, "right arm reports a problem (fault)"), (away, "start pose"), (guard, "guard is open")):
+            with self.subTest(trouble.__name__):
+                self.setUp()
+                trouble()
+                self.assertFalse(self.pair.start("tray", "job-1", 1.8))
+                self.pair.stop("job-1")
+                self.assertIn(words, self.pair.fault)
+                self.assertEqual(self.arms[1].told, [])
+
+    def test_an_arm_that_leaves_again_has_not_finished(self):
+        for arm in self.arms:
+            arm.stiff = 0.05
+        rest = [HOME] * 25
+        self.begin(path({1: 0.6}, {}) + rest + [[0, 0.08 * n] + HOME[2:] for n in range(1, 11)])
+        for _ in range(230):
+            self.go(0.01)
+        self.assertIsNone(self.pair.finished)
+
+    def test_a_finished_job_waits_for_the_person_who_looks_at_it(self):
+        self.begin(path({1: 0.6}, {}) + [HOME] * 36)
+        self.go(3)
+        self.now += 60
+        self.assertEqual(self.pair.report(keep=True)["phase"], "completed")
+        self.assertEqual(self.pair.report()["phase"], "ready")
+
+    def test_a_time_by_another_clock_never_looks_fresh(self):
+        self.begin()
+        self.pair.cameras = lambda: (time.time(), {"above": picture()})
+        self.assertGreater(self.pair.observe("job-1")[0], self.now + 1000)
+
     def test_a_camera_that_sticks_is_not_believed(self):
         self.begin()
         self.pair.observe("job-1")
@@ -195,7 +236,7 @@ class Driver(unittest.TestCase):
         self.closed = False
         self.assertFalse(self.pair.start("tray", "job-1", 1.8))
         self.pair.stop("job-1")
-        self.assertAlmostEqual(self.arms[0].told[-1][6], 0.2)
+        self.assertEqual([arm.told for arm in self.arms], [[], []])
         self.setUp()
         shut = [row[:6] + [max(0, 1 - 0.1 * n)] + row[7:] for n, row in enumerate(path({1: 0.6}, {}) + [HOME] * 20, 1)]
         self.begin(shut)
@@ -383,6 +424,10 @@ class Station(test_dream_control.Rented):
         profile = self.prepare_pair()
         self.assertEqual(profile["intelligence"]["arms"], 2)
         self.assertEqual(profile["intelligence"]["receiver"], "model.example")
+        looser = Pair(*map(Yam, self.arms), cameras=self.pair.cameras, interlock=self.pair.interlock, apart=lambda *_: True,
+                      home=HOME, rest=2, limits=LIMITS * 2, step=[0.15] * 14, max_age=0.6)
+        other = open_model.OpenRun.describe(self.runner, **{**self.options, "guard": looser})
+        self.assertNotEqual(profile["revision"], other["revision"])
         self.select(deployments.register(self.s, profile, **self.approvals))
         self.s.memory["shift_end"] = self.policy["end"] / 1000
         plan = path({1: 0.6, 6: 0.0}, {8: 0.6}, {}, step=0.04)

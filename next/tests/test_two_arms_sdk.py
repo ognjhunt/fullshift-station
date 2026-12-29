@@ -128,8 +128,12 @@ class Simulator(unittest.TestCase):
         self.assertTrue(self.gap(HOME))
         self.assertEqual([self.gap(inward(a)) for a in (0, 0.525, 0.55, 0.575, 1.2)], [True, True, False, False, False])
         self.assertEqual([self.gap(inward(a), 0.5) for a in (0.55, 0.575, 1.2)], [True, False, False])
-        self.assertTrue(Gap(gap=0.05, spacing=1.2)(inward(0.55)))
-        for wrong in (dict(gap=0), dict(gap=0.2), dict(gap=0.05, spacing=0), dict(gap=0.05, gripper="other")):
+        self.assertTrue(Gap(gap=0.05, right=(0, -1.2, 0))(inward(0.55)))
+        # Across a table, facing each other, both reaching forward: side by side they would be far apart.
+        ahead = [0, 1.5, 1.2, -0.3, 0, 0, 1] * 2
+        self.assertTrue(self.gap(ahead))
+        self.assertFalse(Gap(gap=0.05, right=(0.9, 0, 0), turn=180)(ahead))
+        for wrong in (dict(gap=0), dict(gap=0.2), dict(gap=0.05, right=(0, 0, 0)), dict(gap=0.05, turn=200), dict(gap=0.05, gripper="other")):
             with self.assertRaises(ValueError):
                 Gap(**wrong)
         real = [Yam(SimpleNamespace(get_robot_info=lambda kind=kind: dict(arm_type=kind, gripper_type="linear_4310")))

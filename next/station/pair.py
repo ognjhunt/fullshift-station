@@ -12,8 +12,9 @@ Each arm is a small object of its maker's module, such as `station.yam.Yam`:
     state()     "responding" for a real arm in order, "simulation" for a simulated one, else what is wrong
 
 Any doubt ends in a hold: both arms stay where they are, under power. The way out is `free`, never the end of
-the program: an arm without brakes falls when its program ends, just as when its power is cut. This is not a
-safety controller. The guard around the cell and its stop button protect people, whatever happens in here.
+the program: an arm without brakes falls when its program ends, just as when its power is cut. An arm whose own
+control has failed falls too, and only the other one can be held. This is not a safety controller. The guard
+around the cell and its stop button protect people, whatever happens in here.
 """
 
 import math
@@ -21,6 +22,7 @@ import threading
 import time
 
 from . import workcell
+from .timing import digest
 
 GRIPPERS = (6, 13)
 JOINTS = tuple(k for k in range(14) if k not in GRIPPERS)
@@ -46,7 +48,7 @@ class Pair:
     interlock()  True only while the guard is closed and the stop is released. It must answer at once.
     apart(pose, share)  True only while the arms are far enough from each other, such as `station.yam.Gap`.
     step         the most a value may change from one setpoint to the next. With the rate it is the top speed.
-    A job is over when both arms are back in the start pose for `rest` seconds.
+    A job is over when an arm has left the start pose and both are back in it for `rest` seconds.
     """
 
     def __init__(self, left, right, *, cameras, interlock, apart, home, limits, step, max_age,
@@ -72,7 +74,7 @@ class Pair:
         self.cameras, self.interlock, self.apart, self.clock = cameras, interlock, apart, clock
         self.near, self.rest, self.max_age = near, rest, max_age
         self.lock = threading.RLock()
-        self.fault = self.attempt = self.rows = self.finished = None
+        self.fault = self.reason = self.attempt = self.rows = self.finished = None
         self.until = self.played = self.sequence = self.hz = 0
         self.gone, self.back, self.asking, self.used = False, None, False, set()
         self.sent, self.changed, self.kept, self.freed = False, [0, 0], [None, None], False
@@ -82,6 +84,9 @@ class Pair:
         if not self._at_home(self.target):
             raise ValueError("Put both arms in the start pose by hand first.")
         self._stop, self._thread = threading.Event(), None
+        # Part of what is approved: another distance check or start pose is another setup.
+        self.settings = digest("two-arms-1", self.home, [self.lag[k] for k in JOINTS], near, rest,
+                               getattr(apart, "settings", None))
 
     # ------------------------------------------------------------ the arms
 
@@ -111,8 +116,8 @@ class Pair:
         """
         self.fault = self.fault or why
         self.rows, self.until = None, 0
-        if self.freed:
-            return True  # a person has them in their hands
+        if self.freed or not self.sent:
+            return True  # a person has them in their hands, or they were never moved
         held = True
         for k, arm in enumerate(self.arms):
             try:  # one arm that fails must not keep the other one moving
@@ -120,11 +125,10 @@ class Pair:
                     here, last = list(arm.read()), self.target[7 * k : 7 * k + 7]
                     if not workcell.vector(here, 7):
                         raise ValueError
-                    if self.sent:
-                        rests = self.clock() - self.changed[k] >= 0.5
-                        if rests and all(abs(a - b) <= self.near for a, b in zip(here[:6], last)):
-                            here = list(last)
-                        here[6] = last[6]  # never let go of what it holds
+                    rests = self.clock() - self.changed[k] >= 0.5
+                    if rests and all(abs(a - b) <= self.near for a, b in zip(here[:6], last)):
+                        here = list(last)
+                    here[6] = last[6]  # never let go of what it holds
                     self.kept[k] = here
                 arm.send(list(self.kept[k]))
             except Exception:
@@ -201,7 +205,7 @@ class Pair:
                         self.rows = None
                     else:
                         self._send(between(self.rows[k], self.rows[k + 1], self.played - k))
-                if not self._at_home(pose):
+                if not self._at_home(pose) or not self._at_home(self.target):  # one that is on its way out counts
                     self.gone, self.back = True, None
                 elif self.gone:
                     self.back = self.back or now
@@ -232,31 +236,47 @@ class Pair:
 
     # ------------------------------------------------------------ what Station's executor asks
 
+    def _refuse(self, why):
+        """Station only hears no, and then stops the pair. This keeps the reason for the person who asks."""
+        self.reason = why
+        return False
+
     def protected(self):
         with self.lock:
-            try:
-                return bool(
-                    not self.fault
-                    and self.clock() - self.beaten < 0.3
-                    and self.interlock() is True
-                    and all(arm.state() in ("responding", "simulation") for arm in self.arms)
-                )
-            except Exception:
+            if self.fault:
                 return False
+            try:
+                if self.interlock() is not True:
+                    self._hold("The guard is open or the stop is pressed.")
+                    return False
+                if self.clock() - self.beaten >= 0.3:
+                    return self._refuse("The loop that moves the arms is not running.")
+                for name, arm in zip(("left", "right"), self.arms):
+                    state = arm.state()
+                    if state not in ("responding", "simulation"):
+                        return self._refuse(f"The {name} arm reports a problem ({state}).")
+                return True
+            except Exception:
+                return self._refuse("An arm or the guard did not answer.")
 
     def start(self, label, attempt, seconds):
         with self.lock:
             if self.fault or self.attempt or attempt in self.used or not workcell.label(attempt):
                 return False
             pose = self._read()
-            if not self._at_home(pose) or self.apart(pose, 1.0) is not True or not self.protected():
+            if not self._at_home(pose):
+                return self._refuse("Both arms must be in the start pose.")
+            if self.apart(pose, 1.0) is not True:
+                return self._refuse("The arms are too close to each other to start.")
+            if not self.protected():
                 return False
             if self.sent:  # it holds already, and may hold something
                 if any(abs(pose[k] - self.target[k]) > self.near for k in JOINTS):
-                    return False
+                    return self._refuse("An arm is not where it was left.")
                 pose = self.target
             self._send(pose)
             self.used.add(attempt)
+            self.reason = None
             self.attempt, self.finished, self.rows = attempt, None, None
             self.gone, self.back, self.asking, self.sequence = False, None, False, 0
             self.still = {k: (self.clock(), pose[k]) for k in JOINTS}
@@ -271,7 +291,7 @@ class Pair:
 
     def stop(self, attempt):
         with self.lock:
-            return self._hold("Station withdrew the permit.")
+            return self._hold(self.reason or "Station withdrew the permit.")
 
     # ------------------------------------------------------------ what the AI connection asks
 
@@ -300,7 +320,8 @@ class Pair:
                 self._hold("A camera sent the same picture twice. Look whether it is stuck.")
                 raise Held(self.fault)
             self.seen = dict(images)
-            return min(taken, self.clock()), self._read(), images
+            # Passed on as it came: a time by another clock has to fail Station's check of its age.
+            return taken, self._read(), images
 
     def submit(self, attempt, sequence, captured, hz, rows):
         """Take one stretch of setpoints, or hold. Checked again here, whatever was checked before."""
@@ -338,10 +359,14 @@ class Pair:
 
     # ------------------------------------------------------------ what Station's job reader asks
 
-    def report(self):
-        """The part of `workcell.Runner.tick` that the arms know. The program adds its identity and tool."""
+    def report(self, keep=False):
+        """The part of `workcell.Runner.tick` that the arms know. The program adds its identity and tool.
+
+        A finished job makes way for the next after two seconds. `keep` it for the installation trial, where a
+        person looks at the result first.
+        """
         with self.lock:
-            if self.finished and not self.fault and self.clock() - self.finished >= 2:
+            if self.finished and not self.fault and not keep and self.clock() - self.finished >= 2:
                 self.attempt = self.finished = None  # long enough for Station to have read it
             phase = ("failed" if self.fault else "completed" if self.finished
                      else "running" if self.attempt else "ready")

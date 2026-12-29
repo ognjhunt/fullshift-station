@@ -3,6 +3,7 @@
 Another maker's arm needs a module like this one, once a public test has shown what it can do.
 """
 
+import math
 import os
 import threading
 
@@ -44,11 +45,22 @@ class Gap:
 
     It knows the arms, their grippers and wrist cameras. It knows nothing of the table, of what a gripper
     holds or of anything else in the cell, so leave room for those in `gap`, and for the way it takes to stop.
+
+    `right` is where the right arm's base is, seen from the left one, in metres: forward, to the left and up.
+    `turn` is how far it is turned to the left, in degrees. The maker's own station has them side by side,
+    facing the same way. Wrong values make this check worthless, so measure them.
     """
 
-    def __init__(self, *, gap, spacing=0.61, gripper="linear_4310"):
-        if not (workcell.number(gap) and 0.01 <= gap <= 0.12 and workcell.number(spacing) and 0.3 <= spacing <= 2):
-            raise ValueError("Measure the distance between the two arm bases and choose a gap.")
+    def __init__(self, *, gap, right=(0, -0.61, 0), turn=0, gripper="linear_4310"):
+        if (
+            not workcell.number(gap)
+            or not 0.01 <= gap <= 0.12
+            or not workcell.vector(right, 3)
+            or not 0.3 <= math.dist(right, (0, 0, 0)) <= 2.5
+            or not workcell.number(turn)
+            or not -180 <= turn <= 180
+        ):
+            raise ValueError("Measure where the right arm stands, seen from the left one, and choose a gap.")
         if gripper not in ("linear_4310", "crank_4310"):
             raise ValueError("The maker has no two-arm model with this gripper.")
         import i2rt
@@ -58,6 +70,7 @@ class Gap:
         folder = os.path.join(os.path.dirname(i2rt.__file__), "robot_models", "station", name)
         spec = mujoco.MjSpec.from_file(os.path.join(folder, name + ".xml"))
         self.gap, self.gripper, self.lock, self.mujoco = gap, gripper, threading.Lock(), mujoco
+        self.settings = [gap, *right, turn, gripper]
 
         def mark(body, side):
             if body.name.startswith(("left_", "right_")):
@@ -65,7 +78,8 @@ class Gap:
             elif body.name == "top_camera":
                 side = None
             if body.name == "right_base":
-                body.pos = [0, -spacing, 0]
+                body.pos = list(right)
+                body.quat = [math.cos(math.radians(turn) / 2), 0, 0, math.sin(math.radians(turn) / 2)]
             for shape in body.geoms:
                 solid = bool(shape.contype)
                 shape.contype = int(solid and side == "left")
@@ -84,7 +98,10 @@ class Gap:
             raise ValueError("The maker's model has no shapes to compare.")
 
     def fits(self, arms):
-        """The model is of two standard YAMs. A Pro, Ultra or BIG YAM has another shape."""
+        """The model is of two standard YAMs. A Pro, Ultra or BIG YAM has another shape.
+
+        The arms only repeat the type that the program gave them, so read the type plate as well.
+        """
         for arm in arms:
             info = arm.arm.get_robot_info()
             kinds = [getattr(info.get(k), "value", info.get(k)) for k in ("arm_type", "gripper_type")]

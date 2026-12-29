@@ -323,18 +323,32 @@ run = DreamRun(
 
 ### Two YAM arms with an open model
 
-`station.open_model.OpenRun` and `station.pair.Pair` run one commissioned pair of I2RT YAM arms with an open policy on a computer that Fullshift runs. The policy answers with short stretches of setpoints. `Pair` checks them and plays them on the arms. The model's computer never reaches an arm, and Station starts nothing before the usual approvals and the local start.
+`station.open_model.OpenRun` and `station.pair.Pair` run one commissioned pair of I2RT YAM arms with an open policy on a computer that Fullshift runs. The policy answers with short stretches of setpoints. `Pair` checks them and plays them on the arms. The model's computer never reaches an arm, and no job starts before the usual approvals and the local start.
 
 **No real arm has been moved with this yet.** It was run against I2RT's own simulated arms in MuJoCo, and against the recordings of 75 public runs of π0.5 on two YAMs (see [Check it without arms](#check-it-without-arms)). Neither shows a grasp. The first real installation needs the physical trial that every new setup needs, with somebody at the stop button.
 
-**The model.** Serve a fine-tuned checkpoint with openpi's `scripts/serve_policy.py`, behind TLS and a key unless it runs on the same computer. Give its training configuration `policy_metadata={"version": "..."}`, and a new version for every new set of weights. A server that names another version gets no picture. `OpenRun` first asks one question with black pictures and waits up to three minutes, as a server that has just started answers its first question slowly. The expected input is openpi's Aloha format with `adapt_to_pi=False`: `cam_high`, `cam_left_wrist` and `cam_right_wrist`, and 14 values, the left arm first, six joints in radians and the gripper from 0 (closed) to 1 (open).
+#### Before anybody is near the arms
 
-**The arms.** Use two standard YAMs with a `linear_4310` or `crank_4310` gripper. The maker marks this arm with a warning for high duty-cycle production, so check the hours of the job with them first. The controller computer needs `i2rt==1.4.11 msgpack pillow "websockets>=15"`. The openpi client package cannot be installed beside I2RT's.
+- **Starting the program moves the grippers.** I2RT's SDK closes and fully opens both of them to measure them, whatever the guard does. Empty them, keep hands away and close the guard first. A part left in a gripper falls, and the gripper then takes its width for closed.
+- **Ending the program drops the arms.** YAM arms have no brakes. When their power is cut, or 0.4 seconds after the program that holds them ends (Ctrl-C, a closed terminal, a restart of the computer), they sink, and fast. After a hold the program therefore goes on holding them and does not end by itself. Bring both arms to rest or support them before you end it.
+- **An arm whose own control has failed falls.** On a motor error or a lost bus the maker's software lets go of that arm. Station can only hold the other one.
+- **Swapped cables go unnoticed**, and the check of the distance is blind then too. Prove `wrongArm` in the physical trial, before the first job.
+
+#### The model's computer
+
+Serve a fine-tuned checkpoint with openpi's `scripts/serve_policy.py`. That server checks no key and listens on every network: bind it to 127.0.0.1 and put a proxy with TLS and a key in front, unless it runs on the controller computer itself. Give its training configuration `policy_metadata={"version": "..."}`, and a new version for every new set of weights. A server that names another version gets no picture. `OpenRun` first asks one question with black pictures and waits up to three minutes, as a server that has just started answers its first question slowly.
+
+The expected input is openpi's Aloha format with `adapt_to_pi=False`: `cam_high`, `cam_left_wrist` and `cam_right_wrist`, and 14 values, the left arm first, six joints in radians and the gripper from 0 (closed) to 1 (open).
+
+#### The arms and the program
+
+Use two standard YAMs with a `linear_4310` or `crank_4310` gripper. The maker marks this arm with a warning for high duty-cycle production, so check the hours of the job with them first. The controller computer needs `i2rt==1.4.11 msgpack pillow "websockets>=15"`. The openpi client package cannot be installed beside I2RT's.
 
 ```python
 import time
 
 from i2rt.robots.get_robot import get_yam_robots
+from i2rt.robots.utils import GripperType
 from station import deployments
 from station.manufacturer import Controller
 from station.open_model import OpenRun
@@ -342,9 +356,10 @@ from station.pair import Pair
 from station.workcell import Runner
 from station.yam import Gap, Yam
 
-arms = get_yam_robots([{"channel": left_bus}, {"channel": right_bus}])  # keep these for the health reader
+gripper = "linear_4310"  # from the type plate. The arms cannot tell
+arms = get_yam_robots([{"channel": left_bus}, {"channel": right_bus}], gripper_type=GripperType(gripper))
 left, right = map(Yam, arms)
-apart = Gap(gap=0.05, spacing=measured_metres_between_the_bases)
+apart = Gap(gap=0.05, right=measured_place_of_the_right_base, turn=measured_turn, gripper=gripper)
 assert apart.fits([left, right])
 health, job = Controller.from_package(), Runner.from_package()
 
@@ -358,27 +373,36 @@ options = dict(guard=pair, server=approved_wss_address, model=approved_model, mo
 # Once, after the physical trial: OpenRun.describe(job, **options) and deployments.register, as above.
 deployments.selected(job.folder)
 run = OpenRun(job, key=model_key, consent=approved_provider_and_site, **options)
+
+def report():
+    job.tick(lambda: {**installed_tool_and_program, **pair.report()})
+
 try:
     while not run.closed:
         health.tick(arms, results=read_service_results)
-        job.tick(lambda: {**installed_tool_and_program, **pair.report()})
+        report()
         run.tick()
         time.sleep(0.05)
 finally:
-    run.close()
-    pair.close()
+    try:
+        run.close()
+    finally:
+        pair.close()
+        report()  # so that Station records the job as interrupted
+        print("On hold:", pair.fault or "the run has ended", "- the arms stay up only while this program runs.")
 ```
 
 - **`interlock`** is read a hundred times a second and must answer at once. It is True only while the guard is closed and the stop is released. It backs up the hardware stop and never replaces it.
-- **Any doubt holds both arms where they are, under power**: an open guard, a permit that Station stopped renewing, an arm that trails its setpoint too far or presses on something for half a second, arms closer than half of `gap`, a refused movement, a camera that sends the same picture twice, or an arm that does not answer. The gripper keeps its last setpoint, so nothing is dropped. An arm that was stopped on the move with something heavy in its gripper can still sink a few centimetres.
-- **Never end the program to get out of a hold.** YAM arms have no brakes. When their power is cut, or 0.4 seconds after the program that holds them ends, they sink, and fast. The program therefore goes on holding them after its loop has ended, until somebody stops it on purpose. To go on: find out why (`pair.fault`), stand at the arms, take out what the grippers hold, call `pair.free(confirmed=True)` and guide both arms to the start pose by hand. Then make a new `Pair` and a new `OpenRun` with the same arms, and start locally again. Before you quit, bring the arms to rest or support both.
-- **Start pose.** Both arms must be in it, put there by hand, before the program starts. A job is over when both have left it and are back for `rest` seconds. Use this only for a task whose demonstrations end there.
-- **`newest_pictures`** returns when the oldest of its pictures was taken, by `time.monotonic()`, and the JPEGs by their role in Station. Take the time where the picture is taken, never where it is read.
+- **Any doubt holds both arms, under power**: an open guard, a permit that Station stopped renewing, an arm that trails its setpoint too far or presses on something for half a second, arms closer than half of `gap`, a refused movement or a camera that sends the same picture twice. The gripper keeps its last setpoint, so it does not let go. An arm that was stopped on the move with something heavy in its gripper can still sink a few centimetres.
+- **To go on after a hold**, read `pair.fault`, stand at the arms, take out what the grippers hold, call `pair.free(confirmed=True)` and guide both arms to the start pose by hand. Then make a new `Pair` and a new `OpenRun` with the same arms, and start locally again. Never end the program for this.
+- **Opening the guard ends the run, also between two jobs.** Bring parts in and take them out without opening it.
+- **Start pose.** Both arms must be in it, put there by hand, before `Pair` is made. A job is over when an arm has left it and both are back for `rest` seconds. Use this only for a task whose demonstrations end there, and set `rest` longer than their longest pause in it. In the installation trial use `pair.report(keep=True)` until the review is saved.
+- **`newest_pictures`** returns when the oldest of its pictures was taken, by `time.monotonic()`, and the JPEGs by their role in Station. Take the time where the picture is taken, never where it is read. `robot` is the camera on the left wrist and `wrist2` the one on the right: cover one lens and see which picture goes dark.
 - **`limits`** are the ranges of all demonstrations with a little room. Ranges from a few runs stop good work. A joint outside them, or one that asks for more than twice `step` at once, is refused. A gripper is only slowed, as people close it in one jump.
-- **`step`** times `hz` is the top speed of a joint: 0.08 at 30 a second is 2.4 rad/s. The arms need room to stop, so a faster step needs a wider `gap`.
+- **`step`** times `hz` is the top speed of a joint: 0.08 at 30 a second is 2.4 rad/s. The arms need room to stop, so a faster step needs a wider `gap`. Start the first trial much slower.
+- **`Gap`** knows the two arms and where you say they stand: `right` is the right base seen from the left one, in metres forward, to the left and up, and `turn` how far it is turned to the left. It knows nothing of the table, the fixture or what a gripper holds.
 - **An arm can press before it is noticed.** One that is less than 0.15 rad from where it is wanted counts as arrived. In the simulator an arm 0.45 rad from its setpoint pressed with about 48 N.
-- **`Gap`** knows the two arms. It knows nothing of the table, the fixture or what a gripper holds.
-- **Which arm is which.** Nothing here can tell a swapped cable, and `Gap` is blind then too. Prove `wrongArm` in the physical trial, before the first job.
+- **The approval covers** the model, its receiver, `limits`, `step`, `home`, `near`, `rest` and the values of `Gap`. A change needs a new one.
 - **Cost.** A rented computer costs money for every hour it is on, also while the arms wait. Record that as a cost, not per call.
 
 #### Check it without arms

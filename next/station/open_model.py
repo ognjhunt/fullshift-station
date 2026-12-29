@@ -169,7 +169,13 @@ class OpenRun(intelligence.PolicyRun):
             return OpenProvider(server, key, model_version, options["max_age"], tuple(options["views"]))
 
         super().__init__(
-            runner, model=identity, connect=connect, receiver=receiver, describe_only=describe_only, **options
+            runner,
+            model=identity,
+            connect=connect,
+            receiver=receiver,
+            safeguards=options["guard"].settings,
+            describe_only=describe_only,
+            **options,
         )
 
     @classmethod
