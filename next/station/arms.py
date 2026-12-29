@@ -39,7 +39,7 @@ class Arm:
 
     def load(self, gripper):
         """A new model of two of them, to be changed and compiled. Raises `Missing` without its package."""
-        return _makers(self, gripper)
+        return _makers(self, gripper) if self.joints is None else _twice(self)
 
 
 class Missing(ValueError):
@@ -65,7 +65,30 @@ YAM = Arm(
     feel="The arms are soft and a few millimetres off.",
 )
 
-ARMS = {"yam": YAM}
+# Universal Robots sells the UR5e for work day after day, with a brake in every joint: without power it stays where
+# it is. Here it is only simulated, by the model of Google DeepMind's MuJoCo Menagerie (BSD-3-Clause, from ROS
+# Industrial's). The gains are that model's own and not measured, and the gripper is a simple one of our own.
+UR5E = Arm(
+    name="Universal Robots UR5e", model="universal_robots_ur5e", grippers=("ur5e_simple",),
+    joints=("shoulder_pan_joint", "shoulder_lift_joint", "elbow_joint", "wrist_1_joint", "wrist_2_joint", "wrist_3_joint"),
+    flange="attachment_site",
+    # It can turn further. This keeps the elbow up and the wrist on one side, so that it never has to flip over.
+    ranges=((-3.1, 3.1), (-2.9, 0.0), (0.2, 2.8), (-3.6, 1.2), (-2.9, -0.2), (-3.1, 3.1)),
+    foot=("base", "link1"),
+    stiff=(2000.0, 2000.0, 2000.0, 500.0, 500.0, 500.0),
+    damp=(400.0, 400.0, 400.0, 100.0, 100.0, 100.0),
+    torque=(150.0, 150.0, 150.0, 28.0, 28.0, 28.0),
+    opening=0.0425,
+    lag=(0.4, 0.4, 0.4, 0.4, 0.4, 0.4),  # with these gains it is a fifth of a second behind
+    stuck=(0.03, 0.03, 0.03, 0.04, 0.04, 0.04),
+    home=(0, -2.12, 2.05, -1.5, -1.57, 0),  # the hand 30 cm over the table, before its foot, and straight down
+    step=0.06,
+    bends=((-1.4, 1.8, -2.0, -1.57, 0), (-1.0, 1.4, -2.0, -1.57, 0), (-1.9, 2.3, -2.0, -1.57, 0), (-0.8, 0.9, -1.2, -1.57, 0)),
+    right=(0, -0.9, 0), room=((-0.5, 1.0), (-1.4, 0.5), (0.0, 1.1)), work=(0.12, -0.13),
+    feel="The arms are stiff: they do not give way when they press on something.",
+)
+
+ARMS = {"yam": YAM, "ur5e": UR5E}
 
 
 def _makers(arm, gripper):
@@ -76,3 +99,51 @@ def _makers(arm, gripper):
         raise Missing(f"For the {arm.name}: pip install i2rt==1.4.11") from None
     name = arm.model.format(gripper)
     return mujoco.MjSpec.from_file(os.path.join(os.path.dirname(i2rt.__file__), "robot_models", "station", name, name + ".xml"))
+
+
+def _twice(arm):
+    try:
+        import mujoco
+        import mujoco_menagerie
+    except ImportError:
+        raise Missing(f"For the {arm.name}: pip install mujoco-menagerie==2026.12.10") from None
+    try:
+        there = mujoco_menagerie.get(arm.model)
+        there.path()  # the first time it comes over the internet, 3 MB
+    except Exception as problem:
+        raise Missing(f"The model of the {arm.name} could not be fetched ({type(problem).__name__}: {problem}).") from None
+    both = mujoco.MjSpec()
+    both.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST  # as in the model of one
+    for side in ("left", "right"):
+        one = there.spec(there.default_model)
+        for part in (*one.actuators, *one.keys):
+            one.delete(part)
+        for n, name in enumerate(arm.joints, 1):
+            joint = one.joint(name)
+            joint.parent.name, joint.name, joint.range = f"link{n}", f"joint{n}", arm.ranges[n - 1]
+        foot = one.body("link1").parent
+        foot.name, foot.quat = "base", [1, 0, 0, 0]  # with its first joint at zero it reaches straight ahead
+        foot.add_geom(type=mujoco.mjtGeom.mjGEOM_CYLINDER, size=[0.075, 0.05, 0], pos=[0, 0, 0.05], mass=0, group=3)
+        both.worldbody.add_frame().attach_body(foot, side + "_", "")
+        _hand(mujoco, both, side, both.site(f"{side}_{arm.flange}"), arm.opening)
+    # A camera above the middle, that looks straight down with ahead on top, as the maker's model of two YAMs has one.
+    both.worldbody.add_body(name="top_camera", pos=[0.45, arm.right[1] / 2, 1.2], quat=[0, 0.70710678, -0.70710678, 0])
+    return both
+
+
+def _hand(mujoco, spec, side, flange, opening):
+    """A plain gripper of boxes, 16 cm long, and a camera beside it that looks at its fingertips."""
+    box = mujoco.mjtGeom.mjGEOM_BOX
+    grey, dark = [0.75, 0.76, 0.78, 1], [0.12, 0.12, 0.13, 1]
+    hand = flange.parent.add_body(name=side + "_gripper", pos=flange.pos, quat=flange.quat)
+    hand.add_geom(type=box, size=[0.05, 0.03, 0.045], pos=[0, 0, 0.045], mass=0.8, rgba=dark)
+    hand.add_site(name="tcp_" + side, pos=[0, 0, 0.152])
+    for n, way, name in ((7, 1, "left"), (8, -1, "right")):
+        tip = hand.add_body(name=f"{side}_tip_{name}", pos=[0.006 * way, 0, 0.125])
+        tip.add_joint(name=f"{side}_joint{n}", type=mujoco.mjtJoint.mjJNT_SLIDE, axis=[way, 0, 0], range=[0, opening])
+        tip.add_geom(type=box, size=[0.006, 0.011, 0.035], mass=0.07, rgba=grey)
+    eye = hand.add_body(name=side + "_camera", pos=[0, -0.075, 0.07], quat=[0.9763, -0.2164, 0, 0])
+    eye.add_geom(type=box, size=[0.021, 0.021, 0.012], pos=[0, 0, -0.012], mass=0.06, rgba=dark)
+    spec.add_exclude(bodyname1=side + "_base", bodyname2=side + "_link1")
+    spec.add_exclude(bodyname1=side + "_link5", bodyname2=side + "_gripper")
+    spec.add_exclude(bodyname1=side + "_gripper", bodyname2=side + "_camera")
