@@ -246,6 +246,11 @@ class Maintenance(Bench):
             other = top / f"19990102-112233-{i}"
             other.mkdir()
             files.write_json(other / "run.json", {"sent": {"to": "local", "number": 1000+i}})
+        # Hold the observation clock constant. On a busy disk the signatures
+        # can otherwise cross the one-second settling boundary between scans.
+        observed = patch.object(files.time, "time_ns", return_value=time.time_ns())
+        observed.start()
+        self.addCleanup(observed.stop)
         original = archive.catalog(self.station)
         self.assertEqual(len(original), 128)
         with patch.object(os, "supports_dir_fd", set()):

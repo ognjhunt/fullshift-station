@@ -37,6 +37,18 @@ function table(headings, entries) {
         h("span", {}, value))))))));
 }
 
+async function downloadShift(scope, shift) {
+  const {receipt} = await call("records.shiftReceipt", {scope, shift});
+  const url = URL.createObjectURL(new Blob([JSON.stringify(receipt)], {type:"application/json"}));
+  const link = document.createElement("a");
+  link.download = "Fullshift-shift-" + shift + ".json";
+  link.href = url;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
 function performance(report, row, chosen, select, edit, filter) {
   const history = chosen ? [] : report.shifts.filter(s => s.kind === filter);
   const empty = !chosen && !row.shifts;
@@ -52,6 +64,7 @@ function performance(report, row, chosen, select, edit, filter) {
         ["Assisted finishes", row.assisted]])),
       section("Time and costs", rows([["Human help", row.assistanceMinutes == null ? "—" : number(row.assistanceMinutes) + " min"],
         ["Interventions", number(row.interventions)],
+        ["Active station time", row.activeMs == null ? "—" : number(row.activeMs/3600000, 4) + " h"],
         ["Robot downtime", row.downtimeMinutes == null ? "—" : number(row.downtimeMinutes) + " min"],
         ["Robot inference", cost(row, "inference")], ["Other operating costs", cost(row, "other")]]))),
     !empty && small("Only independently verified work counts. The rate includes scheduled downtime. A dash means a value is missing or a rate cannot be calculated."),
@@ -62,6 +75,13 @@ function performance(report, row, chosen, select, edit, filter) {
       small("Cost per accepted unit includes robot inference and all other reported operating costs, including the cost of failed work. A shift total entered by a person replaces the inference meter.")),
     chosen && h("div.stack.tight", {}, h("h3", {}, chosen.mixed ? "Several configurations" : label(report.configurations[chosen.configuration])),
       small("Scheduled hours supplied by an operator"),
+      chosen.kind === "production" && chosen.complete && !report.example && [
+        small("Station job · " + report.stationJob),
+        chosen.configuration && small("Configuration · " + chosen.configuration),
+        chosen.meterIssue ? small(chosen.meterIssue) :
+          button("Download shift receipt", () => downloadShift(report.scope, chosen.id), {kind:"plain less"}),
+        small("Both arms count once. Waiting, downtime, interrupted attempts and excluded work are removed. Fullshift checks this record with the site before billing."),
+      ],
       chosen.incident && h("p", {}, "Failures and help · " + chosen.incident),
       chosen.maintenance && h("p", {}, "Maintenance · " + chosen.maintenance)),
     empty && h("div.receipt.words", {}, h("h2", {}, report.shifts.length ? "No completed shifts in this group" : "No hours recorded yet"),
@@ -104,7 +124,9 @@ function equipment(report, refresh) {
   return [
     report.comparison.length > 0 && compare(report, refresh, {number, money, table, label}),
     h("div.record-columns", {},
-      section("Equipment", rows([["Assigned setup", kit.name || "Unassigned"], ["Hardware ID", kit.hardware || "—"],
+      section("Equipment", rows([
+        ["Station job", report.stationJob || "—"], ["Configuration ID", config.id || "—"],
+        ["Assigned setup", kit.name || "Unassigned"], ["Hardware ID", kit.hardware || "—"],
         ["Robot", kit.driver || "—"], ["Tool", kit.plan.tool || "—"], ["Fixture", kit.plan.fixture || "—"],
         ["Program", kit.plan.program || "—"], ["Controller", controller.state],
         ["Faults", c.faults.join(", ") || "None reported"]]),

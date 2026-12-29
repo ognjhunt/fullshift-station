@@ -18,7 +18,7 @@ from .workcell import label, number, vector
 @dataclass(frozen=True)
 class Observation:
     captured: float  # local monotonic seconds
-    state: tuple  # six joint readings, then gripper
+    state: tuple  # six joints + grip per arm, left then right for a coordinated pair
     images: Mapping[str, bytes]  # approved view aliases only
     instruction: str  # installed controller program only
     first: bool
@@ -42,6 +42,35 @@ class Model:
     version: str
     sdk: str
     drivers: tuple
+    # One explicitly qualified paired driver, with a single atomic guard.
+    paired_drivers: tuple = ()
+
+
+class _Session:
+    """Only the single inference worker touches the provider. No access to the driver."""
+
+    def __init__(self, connect):
+        self.connect = connect
+        self.provider = None
+
+    def prepare(self, ready):
+        if not ready():
+            return False
+        if self.provider is None:
+            self.provider = self.connect()
+            # A cold connection can outlive the lease, the observation or permission.
+            if not ready():
+                self.close()
+                return False
+        return True
+
+    def predict(self, sample):
+        return self.provider.predict(sample)
+
+    def close(self):
+        if self.provider is not None:
+            provider, self.provider = self.provider, None
+            provider.close()
 
 
 def authorized(folder, selection):
@@ -74,10 +103,13 @@ def bounded(rows, initial, limits, step, horizon):
         rows = rows.tolist()
     if not isinstance(rows, (list, tuple)) or not horizon <= len(rows) <= 256:
         raise ValueError("Wrong prediction length.")
+    width = len(limits)
+    if width not in (7, 14) or not vector(initial, width) or not vector(step, width):
+        raise ValueError("Wrong number of measured channels.")
     output = []
     previous = initial
     for row in rows[:horizon]:
-        if not vector(row, 7) or any(
+        if not vector(row, width) or any(
             not lo <= x <= hi or abs(x - last) > delta
             for x, last, (lo, hi), delta in zip(row, previous, limits, step)
         ):
@@ -111,6 +143,10 @@ class PolicyRun:
         describe_only=False,
         **recipe,
     ):
+        arms = runner.profile.get("armCount", 1)
+        if type(arms) is not int or arms not in (1, 2):
+            raise ValueError("Check the commissioned arm count.")
+        width = 7 * arms
         if (
             (not describe_only and consent is not True)
             or not label(model.provider)
@@ -127,7 +163,7 @@ class PolicyRun:
                 and (type(estimate_micro_usd) is not int or not 0 <= estimate_micro_usd <= 10**12)
             )
             or not label(revision)
-            or runner.profile.get("armCount", 1) != 1
+            or (arms == 2 and runner.profile["driver"] not in model.paired_drivers)
             or runner.profile["driver"] not in model.drivers
             or set(prompts) != set(recipe["classes"]) - {"idle"}
             or not all(isinstance(p, str) and p.strip() and len(p) <= 512 for p in prompts.values())
@@ -135,8 +171,8 @@ class PolicyRun:
             or not set(views.values()) <= set(read_json(runner.folder / "station.json")["equipment"]["views"])
             or len(set(views.values())) != len(views)
             or not all(re.fullmatch(r"[a-zA-Z0-9_]{1,64}", name) for name in views)
-            or not vector(step, 7)
-            or len(limits) != 7
+            or not vector(step, width)
+            or len(limits) != width
             or not all(vector(v, 2) and v[0] < v[1] and 0 < d <= v[1] - v[0] for v, d in zip(limits, step))
             or type(hz) is not int
             or not 1 <= hz <= 100
@@ -165,8 +201,8 @@ class PolicyRun:
             views=dict(views),
             hz=hz,
             horizon=horizon,
-            input="jpeg-joints6-grip-instruction.v1",
-            output="joints6-grip.v1",
+            input="jpeg-joints6-grip-instruction.v1" if arms == 1 else "jpeg-left-right-joints6-grip-instruction.v1",
+            output="joints6-grip.v1" if arms == 1 else "left-right-joints6-grip.v1",
             callLimit=calls,
             maxAgeSeconds=max_age,
             bounds=self.limits,
@@ -195,11 +231,12 @@ class PolicyRun:
             raise ValueError("This model and measured setup do not match the approved selection.")
         if not authorized(self.folder, self.selection):
             raise ValueError("Check this installation's model permissions.")
-        self.client: Provider = connect()
+        self.client = _Session(connect)
+        self.disconnecting = None
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rented-policy")
 
     def _start(self, label, attempt, lease):
-        if self.pending or self.remaining <= 0 or label not in self.prompts:
+        if self.pending or self.disconnecting or self.remaining <= 0 or label not in self.prompts:
             return False
         self.prompt = self.prompts[label]
         self.active, self.sequence = attempt, 0
@@ -224,6 +261,9 @@ class PolicyRun:
         try:
             if not authorized(self.folder, self.selection):
                 return self.close()
+            if self.disconnecting and self.disconnecting.done():
+                self.disconnecting.result()
+                self.disconnecting = None
             self.engine.tick()
             if self.engine.held:
                 return self.close()
@@ -231,6 +271,11 @@ class PolicyRun:
             if not attempt:
                 if self.pending:
                     return self.close()
+                if self.active is not None:
+                    # The controller completed the attempt. Keep the local guard and
+                    # remaining call budget, but release any billable remote session.
+                    self.active = None
+                    self.disconnecting = self.worker.submit(self.client.close)
                 return
             if attempt != self.active:
                 return self.close()
@@ -261,7 +306,7 @@ class PolicyRun:
                 not number(stamp)
                 or stamp <= self.last_stamp
                 or not 0 <= time.monotonic() - stamp <= self.age
-                or not vector(position, 7)
+                or not vector(position, len(self.limits))
                 or any(not lo <= x <= hi for x, (lo, hi) in zip(position, self.limits))
                 or set(images) != set(self.views.values())
                 or not all(
@@ -293,14 +338,17 @@ class PolicyRun:
                 partial(self.client.predict, sample),
                 job=self.job,
                 ready=partial(
-                    _ready,
-                    self.folder,
-                    self.selection,
-                    self.engine.session,
-                    attempt,
-                    self.stamp,
-                    self.age,
-                    self.stopped,
+                    self.client.prepare,
+                    partial(
+                        _ready,
+                        self.folder,
+                        self.selection,
+                        self.engine.session,
+                        attempt,
+                        self.stamp,
+                        self.age,
+                        self.stopped,
+                    ),
                 ),
                 model=self.engine.profile["intelligence"]["model"],
                 version=self.engine.profile["intelligence"]["version"],

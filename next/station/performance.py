@@ -6,7 +6,7 @@ import time
 from bisect import bisect_right
 from collections import Counter, defaultdict
 
-from . import activity, api, benchmarks, deployments, equipment, ledger, operations, runs
+from . import activity, api, benchmarks, deployments, equipment, ledger, operations, runs, usage as work_time
 from .files import Trouble, read_json
 
 RUN = re.compile(r"[0-9]{8}-[0-9]{6}(-[0-9]+)?").fullmatch
@@ -205,6 +205,7 @@ def combine(shifts):
     row = dict(
         shifts=len(shifts),
         scheduledHours=hours or None,
+        activeMs=_sum(shifts, "activeMs") if shifts and all("activeMs" in s for s in shifts) else None,
         inferenceBasis=_basis(shifts, "inferenceBasis"),
         otherBasis=_basis(shifts, "otherBasis"),
     )
@@ -375,6 +376,7 @@ def collect(station):
             row.update(mixed=True, configuration=None)
         row["complete"] = s["end"] <= now
         row["upcoming"] = s["start"] > now
+        work_time.summarize(row, rows[s["id"]], activity_index[s["id"]], usage[s["id"]])
         if row["upcoming"]:
             row.update(acceptedPerHour=None, interventionsPerHour=None, inferencePerHourUsd=None)
         if row["configuration"] and row["complete"]:
@@ -409,6 +411,7 @@ def collect(station):
         warnings["approvals"] += 1
     report = dict(
         schema="fullshift.production.v1",
+        stationJob=facts["name"] if re.fullmatch("FS-[A-F0-9]{12}", facts["name"]) else job,
         generated=now,
         scope=job,
         current=current,
@@ -462,3 +465,18 @@ def read(station, body):
     ]
     report.update(attempts=attempts[offset : offset + 40], attemptCount=len(attempts), offset=offset)
     return report
+
+
+@api.offer("records.shiftReceipt")
+def shift_receipt(station, body):
+    ledger.current(station, body)
+    key = body.get("shift")
+    if not isinstance(key, str) or not key:
+        raise Trouble("Select one shift.")
+    report, _ = collect(station)
+    if body["scope"] != report["scope"]:
+        raise Trouble("The job changed. Refresh Records.")
+    receipt = next(work_time.receipts(report, key), None)
+    if receipt is None:
+        raise Trouble("Choose a shift in this job.")
+    return {"receipt": receipt}
