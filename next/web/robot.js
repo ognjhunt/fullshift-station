@@ -134,13 +134,13 @@ const tries = () => state.tries.length > 0 && h("details", {}, h("summary", {}, 
   h("span", {}, clock(one.at * 1000), h("span.small", {}, " · " + (one.lesson ? `You said: ${one.lesson}` : one.note || ""))),
   h("span.line", {}, lasting(one.seconds), "right" in one ? mark(one.right ? "yes" : "no") : mark("ask"))])));
 
-const views = { above: "Above", wrist: "Left hand", wrist2: "Right hand" };
+const views = { above: "Above", side: "Side", wrist: "Left hand", wrist2: "Right hand" };
 let picture = null;
 function drawPicture() {
   if (!picture) {
     const image = h("img", { alt: "What the robot sees now" });
     picture = { image, at: h("figcaption", {}, "Above") };
-    put($("picture"), h("div.stack.tight", {}, h("figure.photo.live", {}, image, picture.at), choices(Object.entries(views), view, key => { view = key; picture.at.textContent = views[key]; fresh(); }, "Camera")));
+    put($("picture"), h("div.stack.tight", {}, h("figure.photo.live", {}, image, picture.at), choices(Object.entries(views).filter(([key]) => state.views.includes(key)), view, key => { view = key; picture.at.textContent = views[key]; fresh(); }, "Camera")));
   }
 }
 let loading = false;

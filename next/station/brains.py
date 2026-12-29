@@ -54,7 +54,7 @@ class Chat:
             if stopped.is_set() or time.monotonic() > until:
                 return dict(found, ended="stopped" if stopped.is_set() else "out of time")
             try:
-                said, tokens = self._ask(talk, min(self.wait, max(until - time.monotonic(), 1)), stopped)
+                said, tokens = self._ask(talk, getattr(hands, "tools", TOOLS), min(self.wait, max(until - time.monotonic(), 1)), stopped)
             except (OSError, ValueError) as problem:
                 return dict(found, ended="stopped" if stopped.is_set() else "failed", why=str(problem)[:300])
             if said is None:
@@ -87,11 +87,11 @@ class Chat:
                 talk.append({"role": "user", "content": pictures})
         return dict(found, ended="finished")
 
-    def _ask(self, talk, wait, stopped):
+    def _ask(self, talk, tools, wait, stopped):
         """One question and its answer: (message, tokens in and out). None when somebody stopped the robot meanwhile."""
         body = json.dumps({"model": self.model, "messages": talk, "tools": [
             {"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["inputSchema"]}}
-            for t in TOOLS]}).encode()
+            for t in tools]}).encode()
         headers = {"Content-Type": "application/json", **({"Authorization": "Bearer " + self.key} if self.key else {})}
         done = queue.Queue()
 

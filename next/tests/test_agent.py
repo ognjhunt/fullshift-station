@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from station import brains, fullshift
+from station import agent, brains, fullshift
 from station.brains import Chat
 from station.files import Trouble, write_json
 
@@ -83,6 +83,14 @@ class Brain(unittest.TestCase):
         self.assertEqual(last[3]["content"], "(older pictures)")  # only the newest are sent again
         self.assertEqual([p["type"] for p in last[-1]["content"]], ["text", "image_url"])
         self.assertTrue(last[-1]["content"][1]["image_url"]["url"].startswith("data:image/jpeg;base64,/9"))
+
+    def test_the_tools_name_the_cameras_of_this_robot(self):
+        names = lambda: self.got[-1][2]["tools"][2]["function"]["parameters"]["properties"]["view"]["enum"]
+        self.run_it(says(None, ("finish", {})))
+        self.assertEqual(names(), ["above", "wrist", "wrist2"])
+        self.hands.result, self.hands.tools = None, agent.tools(("above", "side"))
+        self.run_it(says(None, ("finish", {})))
+        self.assertEqual(names(), ["above", "side"])
 
     def test_an_ai_that_only_talks_is_asked_once_to_go_on(self):
         self.assertEqual(self.run_it(says("Hello"), says("Still talking"))["ended"], "ended")

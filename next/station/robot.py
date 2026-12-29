@@ -1,7 +1,7 @@
 """The robot's own page: say what the job is, watch an AI try it, and put it right in words.
 
     python -m station.robot --practice                                two simulated arms
-    python -m station.robot --practice --arms ur5e     other ones (`station.arms`)
+    python -m station.robot --practice --arms ur5e --cameras side     other ones, with other cameras (`station.arms`)
     python -m station.robot FOLDER                                    the real arms that FOLDER/cell.json describes
 
 This is the one program that holds both arms. Its page opens in a browser on this computer and nowhere else.
@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import agent, brains
-from .arms import ARMS, YAM, Missing
+from .arms import ARMS, LAYOUTS, YAM, Missing
 from .files import Trouble, add_line, read_json, read_lines, write_json
 from .jobfile import JobFile
 from .pair import LEASE, Held, Pair
@@ -101,16 +101,16 @@ class Robot:
                 raise Trouble(self.pair.fault or self.pair.reason or "The arms did not start.")
             self.phase, self.events = "running", []
             self.now = dict(id=name, at=time.time(), words=self._words(), ai=brain.name, practice=bool(self.practice),
-                            arms=self.reach.arm.name)
+                            arms=self.reach.arm.name, cameras=list(self.eyes.views))
             (self.home / "tries" / name).mkdir(parents=True)
             threading.Thread(target=self._renew, args=(name,), daemon=True).start()
             threading.Thread(target=self._try, args=(name, brain), name="try", daemon=True).start()
 
     def _words(self):
-        """What this try was told, and with what. Another job, lesson, photo or arm is another start of the count."""
+        """What this try was told, and with what. Another job, lesson, photo, arm or camera is another start of the count."""
         parts = [self.job.path.read_bytes()] + [self.job.photo(name).read_bytes() for name in self.job.photos()]
-        if self.reach.arm is not YAM:
-            parts.append(self.reach.arm.name.encode())
+        if self.reach.arm is not YAM or self.eyes.words != LAYOUTS["wrists"]["words"]:
+            parts.append(f"{self.reach.arm.name}: {self.eyes.words}".encode())
         return hashlib.sha256(b"\0".join(hashlib.sha256(part).digest() for part in parts)).hexdigest()[:12]
 
     def _try(self, name, brain):
@@ -458,13 +458,13 @@ def real(folder):
     return Robot(folder, arms, eyes, gap, reach, guard, right=cell["right_foot"], table=cell["room"][2][0])
 
 
-def practice(folder, seed=None, arms="yam"):
+def practice(folder, seed=None, arms="yam", cameras="wrists"):
     from .practice import Cell
     from .yam import Gap, Reach
 
     arm = ARMS[arms]
     gap = Gap(gap=0.04, right=arm.right, room=arm.room, arm=arm)
-    cell = Cell(gap, things(random.Random(seed), arm.work), seed=seed or 0)
+    cell = Cell(gap, things(random.Random(seed), arm.work), seed=seed or 0, cameras=cameras)
     cell.again = lambda: things(random.Random(), arm.work)
     robot = Robot(folder, cell.run().arms, cell, gap, Reach(gap), lambda: cell.shut, right=arm.right, practice=cell)
     if not robot.job.path.is_file():
@@ -490,6 +490,7 @@ def main(words=None):
     parser.add_argument("folder", nargs="?", help="where the job, its tries and cell.json are")
     parser.add_argument("--practice", action="store_true", help="two simulated arms")
     parser.add_argument("--arms", choices=ARMS, help="for --practice: which arms (yam)")
+    parser.add_argument("--cameras", choices=LAYOUTS, help="for --practice: which cameras (wrists, which is above and on both hands)")
     parser.add_argument("--url", help="for Fullshift's own practice: the address of an AI. Its key is read from FULLSHIFT_AI_KEY")
     parser.add_argument("--model", default="", help="for Fullshift's own practice: the name of the model")
     parser.add_argument("--port", type=int, default=0)
@@ -497,15 +498,15 @@ def main(words=None):
     given = parser.parse_args(words)
     if not given.practice and not given.folder:
         parser.error("Name the folder of your robot, or use --practice.")
-    if not given.practice and given.arms:
-        parser.error("Real arms are what cell.json says. --arms is for --practice.")
+    if not given.practice and (given.arms or given.cameras):
+        parser.error("Real arms and cameras are what cell.json says. --arms and --cameras are for --practice.")
     folder = Path(given.folder or Path.home() / ".local/share/fullshift-practice")
     folder.mkdir(parents=True, exist_ok=True)
     if given.practice:
         if given.url:
             brains.keep(folder, dict(name=given.model, kind="chat", url=given.url, model=given.model, key=os.environ.get("FULLSHIFT_AI_KEY", "")))
         try:
-            robot = practice(folder, arms=given.arms or "yam")
+            robot = practice(folder, arms=given.arms or "yam", cameras=given.cameras or "wrists")
         except Missing as problem:
             raise SystemExit(str(problem)) from None
     else:

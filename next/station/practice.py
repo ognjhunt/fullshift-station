@@ -1,6 +1,6 @@
-"""A cell to practise in: two arms, a table, some things on it and three cameras, all simulated.
+"""A cell to practise in: two arms, a table, some things on it and the cameras, all simulated.
 
-Which arms is a choice from `station.arms`. The YAMs are the maker's own model, with the maker's
+Which arms and which cameras is a choice from `station.arms`. The YAMs are the maker's own model, with the maker's
 own gains, so they sag, trail and push much like real ones. Of the others `station.arms` says where they come from.
 Grip, weight and light are only guesses. A job that works here has shown that the connection, the limits and the
 instructions hold together. It has not shown that the job works on real arms.
@@ -12,8 +12,9 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+from .arms import LAYOUTS
+
 GRIP = 40.0  # newtons a finger
-SEES = {"above": ("top_camera", 58.0), "wrist": ("left_camera", 58.0), "wrist2": ("right_camera", 58.0)}
 SIZE = (640, 480)
 COLOURS = {"red": (0.8, 0.12, 0.1, 1), "green": (0.15, 0.55, 0.2, 1), "blue": (0.12, 0.25, 0.75, 1),
            "yellow": (0.9, 0.75, 0.1, 1), "white": (0.9, 0.9, 0.88, 1), "grey": (0.45, 0.47, 0.5, 1)}
@@ -43,16 +44,16 @@ class Arm:
 
 
 class Cell:
-    """The whole cell. `things` are {name: dict(kind, colour, at=(x, y), ...)}."""
+    """The whole cell. `things` are {name: dict(kind, colour, at=(x, y), ...)}, `cameras` a layout of `station.arms`."""
 
-    def __init__(self, gap, things, *, table=0.0, seed=0):
+    def __init__(self, gap, things, *, table=0.0, seed=0, cameras="wrists"):
         import mujoco
         import numpy as np
 
         self.mujoco, self.np, self.lock = mujoco, np, threading.RLock()
         self.random = np.random.default_rng(seed)
         self.table, self.shut, self.again = table, True, None
-        self.arm = gap.arm
+        self.arm, self.words, self.sees = gap.arm, LAYOUTS[cameras]["words"], LAYOUTS[cameras]["views"]
         spec = self._spec(gap, things)
         self.model, self.things = spec.compile(), dict(things)
         self.data = mujoco.MjData(self.model)
@@ -61,7 +62,7 @@ class Cell:
         self.drives = [[m.actuator(f"{side}_{n}").id for n in range(1, 9)] for side in ("left", "right")]
         self.wide = float(m.joint("left_joint7").range[1])
         self.arms = (Arm(self, 0), Arm(self, 1))
-        self.views, self.renderer = tuple(SEES), None
+        self.views, self.renderer = tuple(self.sees), None
         self.studio = ThreadPoolExecutor(max_workers=1, thread_name_prefix="practice-pictures")  # it may only draw in one
         for side in (0, 1):
             self.send(side, [*self.arm.home, 1.0])
@@ -108,12 +109,20 @@ class Cell:
         world.add_geom(name="floor", type=plane, pos=[0, 0, self.table - 0.8], size=[4, 4, 0.1], rgba=[0.35, 0.36, 0.38, 1])
         for name, thing in things.items():
             self._thing(world, name, **thing)
-        for view, (body, fovy) in SEES.items():
-            # The maker's cameras look along their own third axis, MuJoCo's look the other way. Their housings
-            # would hide the view, so no picture shows them.
-            spec.body(body).add_camera(name=view, fovy=fovy, quat=[0, 1, 0, 0])
-            for shape in spec.body(body).geoms:
-                shape.group = 5
+        for stand in ("top_camera", "left_camera", "right_camera"):
+            for shape in spec.body(stand).geoms:
+                shape.group = 5  # the housings would hide the view, so no picture shows them
+                if stand not in (used for used, _ in self.sees.values()):
+                    shape.contype = shape.conaffinity = 0  # there is none. The check of the distance still leaves room for it
+        for view, (stand, fovy) in self.sees.items():
+            if isinstance(stand, str):
+                # The maker's cameras look along their own third axis, MuJoCo's look the other way.
+                spec.body(stand).add_camera(name=view, fovy=fovy, quat=[0, 1, 0, 0])
+            else:
+                place, back = stand[0], self.np.subtract(*stand)
+                side = self.np.cross([0, 0, 1], back)
+                eye = world.add_camera(name=view, fovy=fovy, pos=place)
+                eye.alt.type, eye.alt.xyaxes = mujoco.mjtOrientation.mjORIENTATION_XYAXES, [*side, *self.np.cross(back, side)]
         return spec
 
     def _thing(self, world, name, kind, colour, at, size=0.04, turn=0.0, tall=None, grams=30):

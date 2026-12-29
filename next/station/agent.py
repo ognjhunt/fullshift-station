@@ -23,8 +23,7 @@ ABOUT = """You control two robot arms at one table with a few tools. You are doi
 {place}
 
 Places are in metres from the foot of the left arm: x is ahead, y is to the left, z is up, and the table is at z = {table:g}. \
-The foot of the right arm is at {right}. In the picture "above", up is ahead and left is left. "wrist" is the camera on the left \
-hand, "wrist2" the one on the right hand.
+The foot of the right arm is at {right}. {views}
 
 A hand is a gripper with two fingers that open to {open} mm. Its place is the point between its fingertips. `down` is how far it \
 points down: 90 is straight down, 0 is level. `turn` is where it points, in degrees to the left. Straight down, the fingers close \
@@ -80,6 +79,14 @@ TOOLS = [
 ]
 
 
+def tools(views):
+    """The tools for a robot with these cameras."""
+    where = next(tool for tool in TOOLS if tool["name"] == "where")
+    given = where["inputSchema"]
+    given = {**given, "properties": {**given["properties"], "view": {"type": "string", "enum": list(views)}}}
+    return [{**where, "inputSchema": given} if tool is where else tool for tool in TOOLS]
+
+
 def number(value, low, high, name):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not low <= value <= high:
         raise ValueError(f"{name} must be a number from {low:g} to {high:g}.")
@@ -95,7 +102,7 @@ class Hands:
         self.lock, self.said = threading.Lock(), queue.Queue()
         self.sequence, self.result, self.asked, self.closed = 0, None, None, False
         self.reply, self.last = queue.Queue(), time.monotonic()
-        self.wide = reach.opening * 1000
+        self.wide, self.tools = reach.opening * 1000, tools(eyes.views)
         pair.by_word(attempt)
 
     # ------------------------------------------------------------ what a person does
@@ -372,8 +379,8 @@ def work(hands, brain, *, right, simulated, stopped, seconds=600):
     prompt = ABOUT.format(
         place="It is a simulation: be as careful as with real arms." if simulated else
         "They are real arms and real things. Nobody is inside the guard.",
-        table=hands.table, right="(%g, %g, %g)" % tuple(right), open=int(hands.wide), feel=hands.reach.arm.feel,
-        job=words + photos)
+        table=hands.table, right="(%g, %g, %g)" % tuple(right), open=int(hands.wide), views=hands.eyes.words,
+        feel=hands.reach.arm.feel, job=words + photos)
     try:
         found = brain.run(hands, prompt, stopped, seconds)
     finally:

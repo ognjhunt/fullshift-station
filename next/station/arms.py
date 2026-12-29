@@ -1,4 +1,4 @@
-"""The arms that Station can simulate, as descriptions.
+"""The arms and the camera layouts that Station can simulate, as descriptions.
 
 `station.yam` checks distances and plans with what stands here, and `station.practice` simulates it. To them two
 arms are always one model with the names of the YAM maker's own model of two: `left_base`, `left_joint1` to
@@ -147,3 +147,18 @@ def _hand(mujoco, spec, side, flange, opening):
     spec.add_exclude(bodyname1=side + "_base", bodyname2=side + "_link1")
     spec.add_exclude(bodyname1=side + "_link5", bodyname2=side + "_gripper")
     spec.add_exclude(bodyname1=side + "_gripper", bodyname2=side + "_camera")
+
+
+# Where the cameras are. A view stands on a part of the model of the arms, or fixed in the cell: (its place, the point
+# it looks at). The number is how many degrees it sees from top to bottom. Every layout has a camera above: the photos
+# of the job and the last picture of a try come from it.
+ABOVE = 'In the picture "above", up is ahead and left is left.'
+LAYOUTS = {
+    "wrists": dict(
+        words=ABOVE + ' "wrist" is the camera on the left hand, "wrist2" the one on the right hand.',
+        views={"above": ("top_camera", 58.0), "wrist": ("left_camera", 58.0), "wrist2": ("right_camera", 58.0)}),
+    "above": dict(words=ABOVE + " It is the only camera.", views={"above": ("top_camera", 58.0)}),
+    "side": dict(
+        words=ABOVE + ' "side" stands at the left edge of the table and looks across it to the right: left is ahead there, up is up.',
+        views={"above": ("top_camera", 58.0), "side": (((0.4, 0.75, 0.5), (0.4, -0.25, 0.03)), 58.0)}),
+}
