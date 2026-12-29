@@ -66,9 +66,30 @@ A managed launch locks the station to one job. Use only the dedicated work camer
 
 New photos for a managed job expire according to that job’s retention period. Station checks them while running, even without a network connection. On expiry it removes unchanged photos and keeps the numerical records. Unsent work with expired photos cannot count. Check local files if Station reports a changed or inaccessible photo.
 
-## Start it
+## The app
 
-`python3 desktop.py` opens Station in your browser. It needs Python 3.9 or newer and nothing else. Keep the page open while the robot works.
+**Fullshift Station** is one app for the computer beside a robot, on a Mac, on Windows and on Linux. Its icon opens a page in the browser of that computer. The page is one of three things, by itself: the robot that is set up here, what is still missing (an arm that does not answer, a camera, a key), or "Which robot is this?".
+
+- **Nothing moves because it opens.** Not after a power cut, not when a page is opened, not when a robot is connected. Where a hand closes and opens when its arm is connected, somebody has to press for that and say that nobody is near.
+- **Closing the page ends nothing.** An arm on a desk stops then, because its Stop button is gone. **Close Fullshift**, below every page, ends the program, and refuses while an arm stands out where it would fall. When the computer shuts down, a try ends and the arms go home first. What no program can prevent: a power cut, a pulled plug, somebody who kills the program, and on a Mac or on Windows a shutdown that does not wait. The arms that fall (I2RT YAM) only work with Linux, where the app also asks the computer to wait.
+- **It ends by itself** ten minutes after the last page was closed, so that it does not keep the cameras and the arm. Not on the computer of a site's robot, and not where it opens by itself.
+- **After a power cut:** the line below the robot's page, "Opens by itself when this computer starts", opens the app when somebody signs in. A computer that Fullshift looks after has it on. The computer itself also has to come back, and only a person can set that. Mac: *Start up automatically after a power failure* (System Settings, Energy, desktop Macs only) and automatic sign-in (Users & Groups, which needs FileVault off). Windows and Linux: *Restore on AC power loss* in the BIOS, and automatic sign-in.
+- **Everything lies in one folder:** `~/.local/share/fullshift`. `app.json` says which robot opens, `robots/NAME` is one robot with its job and its tries, `app.log` is for whoever looks after it. An Office of an earlier Fullshift app is noticed, and left exactly as it is.
+- **Watch work with cameras only** opens the older program (`station/server.py`): it watches through the browser, counts jobs and sends their photos. It is part of the app until the robot's page sends the same.
+
+From source: `python app.py`. To build it, on the same kind of computer as it is for:
+
+```bash
+python -m pip install --no-deps -r needs.txt
+python -m PyInstaller --noconfirm app.spec
+"dist/Fullshift Station/Fullshift Station" --check-build
+```
+
+`FULLSHIFT_OWN` names a folder with robots of your own: a file `own_robots.py` with a list `ROBOTS` of `station.app.Kind`, and `check()` for the build. `app.log` and the messages of a packed app are in the folder above.
+
+## Start only the program that watches
+
+`python3 desktop.py` opens it in your browser. It needs Python 3.9 or newer and nothing else. Keep the page open while the robot works.
 
 It sends to a Fullshift on the same computer, `http://127.0.0.1:8750/api/fleet`, unless `FULLSHIFT_ADDRESS` says otherwise.
 
@@ -76,7 +97,8 @@ Only the browser that Station opened gets in. Any other one only tells you to op
 
 ## Test it
 
-- `python3 -m unittest tests.test_station tests.test_safe tests.test_managed`: the program, a few seconds.
+- `python3 -m unittest tests.test_app`: the app, half a minute. `tests.browser.test_app_page` is its page, and `tests.test_app_box` shuts the computer down while two pretend arms that would fall stand out there (it needs `i2rt==1.4.11`).
+- `python3 -m unittest tests.test_station tests.test_safe tests.test_managed`: the program that watches, a few seconds.
 - `python3 -m unittest tests.browser.test_page`: the page with drawn cameras in a real browser, several minutes. It needs Playwright and Pillow.
 
 ## Managed hardware checks
