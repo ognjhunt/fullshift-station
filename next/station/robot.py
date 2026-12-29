@@ -426,7 +426,7 @@ class Line:
 
 
 CELL = {"left": "can0", "right": "can1", "right_foot": [0, -0.61, 0], "right_turn": 0, "gripper": "linear_4310", "gap": 0.05,
-        "room": [[-0.35, 0.75], [-1.0, 0.4], [0.0, 1.1]], "cameras": {"above": "", "wrist": "", "wrist2": ""}, "above": None,
+        "room": [[-0.35, 0.75], [-1.0, 0.4], [0.0, 1.1]], "blocks": [], "cameras": {"above": "", "wrist": "", "wrist2": ""}, "above": None,
         "guard": "/dev/ttyUSB0"}
 
 
@@ -445,7 +445,7 @@ def real(folder):
     cell = read_json(path)
     if not isinstance(cell, dict) or set(cell) != set(CELL):
         raise SystemExit(f"{path} needs exactly these: {', '.join(CELL)}.")
-    gap = Gap(gap=cell["gap"], right=cell["right_foot"], turn=cell["right_turn"], gripper=cell["gripper"], room=cell["room"])
+    gap = Gap(gap=cell["gap"], right=cell["right_foot"], turn=cell["right_turn"], gripper=cell["gripper"], room=cell["room"], blocks=cell["blocks"])
     reach = Reach(gap)
     guard = Line(cell["guard"])
     arms = tuple(Yam(get_yam_robot(channel=cell[side], gripper_type=GripperType(cell["gripper"]))) for side in ("left", "right"))

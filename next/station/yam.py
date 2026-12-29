@@ -61,12 +61,15 @@ class Gap:
     `room` is the inside of the guard as ((x, x), (y, y), (table, ceiling)), in metres from the left arm's base.
     With it no part of an arm but its foot may reach through the table or a wall.
 
+    `blocks` are solid things that stand in the cell for good, each as (name, (x, x), (y, y), (z, z)). A ready-made
+    box has a camera post and a housing between its arms, and the maker's model knows neither. An arm stays 2 cm away.
+
     `right` is where the right arm's base is, seen from the left one, in metres: forward, to the left and up.
     `turn` is how far it is turned to the left, in degrees. The maker's own station has them side by side,
     facing the same way. Wrong values make this check worthless, so measure them.
     """
 
-    def __init__(self, *, gap, right=(0, -0.61, 0), turn=0, gripper="linear_4310", room=None):
+    def __init__(self, *, gap, right=(0, -0.61, 0), turn=0, gripper="linear_4310", room=None, blocks=()):
         if (
             not workcell.number(gap)
             or not 0.01 <= gap <= 0.12
@@ -80,6 +83,8 @@ class Gap:
             raise ValueError("Measure the inside of the guard: from and to, for each of its three directions.")
         if gripper not in ("linear_4310", "crank_4310"):
             raise ValueError("The maker has no two-arm model with this gripper.")
+        if not all(len(b) == 4 and workcell.label(b[0]) and all(workcell.vector(v, 2) and v[0] < v[1] for v in b[1:]) for b in blocks):
+            raise ValueError("Measure each solid thing in the cell: its name, and from and to for each of three directions.")
         import i2rt
         import mujoco
 
@@ -88,6 +93,8 @@ class Gap:
         spec = mujoco.MjSpec.from_file(os.path.join(folder, name + ".xml"))
         self.gap, self.gripper, self.lock, self.mujoco = gap, gripper, threading.Lock(), mujoco
         self.settings = [gap, *right, turn, gripper] + ([[list(v) for v in room]] if room else [])
+        self.settings += [[[b[0], *map(list, b[1:])] for b in blocks]] if blocks else []
+        self.blocks = tuple((b[0], *(tuple(v) for v in b[1:])) for b in blocks)
         self.room = room and tuple(map(tuple, room))
 
         def mark(body, side):
@@ -102,7 +109,7 @@ class Gap:
                 solid = bool(shape.contype)
                 shape.contype = int(solid and side == "left")
                 shape.conaffinity = int(solid and side == "right")
-                if solid and room and side and not body.name.endswith(("_base", "_link1")):
+                if solid and (room or blocks) and side and not body.name.endswith(("_base", "_link1")):
                     shape.contype |= 2
                 shape.margin = gap if side == "left" else 0  # one side is enough, and much faster
             for child in body.bodies:
@@ -117,7 +124,11 @@ class Gap:
             wall = spec.worldbody.add_geom(name=name, type=mujoco.mjtGeom.mjGEOM_PLANE, size=[1, 1, 0.1], pos=place)
             wall.alt.type, wall.alt.zaxis = mujoco.mjtOrientation.mjORIENTATION_ZAXIS, facing
             wall.contype, wall.conaffinity = 0, 2
+        for name, *sides in self.blocks:
+            spec.worldbody.add_geom(name=name, type=mujoco.mjtGeom.mjGEOM_BOX, pos=[(a + b) / 2 for a, b in sides],
+                                    size=[(b - a) / 2 for a, b in sides], contype=0, conaffinity=2, margin=gap)
         self.model = spec.compile()
+        self.solid = [self.model.geom(b[0]).id for b in self.blocks]
         self.edges = [self.model.geom(name).id for name, _, _ in EDGES] if room else []
         self.data = mujoco.MjData(self.model)
         joints = [[self.model.joint(f"{side}_joint{n}") for n in range(1, 9)] for side in ("left", "right")]
@@ -149,7 +160,7 @@ class Gap:
         names = [self.model.body(self.model.geom(int(g)).bodyid[0]).name for g in found]
         parts = ["the " + n.split("_")[0] + (" hand" if n.endswith(("gripper", "left", "right", "camera")) else " arm")
                  for n in names if n != "world"]
-        edge = [self.model.geom(int(g)).name for g in found if int(g) in self.edges]
+        edge = [self.model.geom(int(g)).name for g in found if int(g) in self.edges + self.solid]
         return f"{parts[0]} would touch the {edge[0]}" if edge else "the two arms would come too close to each other"
 
     def _worst(self, pose, share):
@@ -171,6 +182,9 @@ class Gap:
                 # Fingers do touch the table. Arms at work sag a little, and press on it a little.
                 at = (pairs == edge).any(axis=1)
                 over[at] = self.data.contact.dist[at] + (0.002 if share >= 1 else 0.02)
+            for block in self.solid:
+                at = (pairs == block).any(axis=1)
+                over[at] = self.data.contact.dist[at] - (0.02 if share >= 1 else 0.005)
             worst = over.argmin()
             return tuple(pairs[worst]) if over[worst] < 0 else None
 

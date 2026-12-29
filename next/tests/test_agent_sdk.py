@@ -257,6 +257,32 @@ class Whole(unittest.TestCase):
         self.assertEqual(ask(word + "photo/right-1.jpg")[1][:2], b"\xff\xd8")
 
 
+class Cells(unittest.TestCase):
+    def test_nothing_goes_through_the_table_a_wall_or_a_post(self):
+        post = ("camera post", (-0.02, 0.02), (-0.33, -0.28), (0.0, 0.7))
+        gap = Gap(gap=0.04, room=ROOM, blocks=[post])
+        reach, rest = Reach(gap), [0.0] * 6 + [1.0]
+        self.assertIsNone(gap.why(rest * 2))
+        seen = {}
+        for turn in range(-26, 32):  # one arm after the other, stretched out low and high, all the way round
+            for lift, bend in ((1.6, 0.4), (1.2, 0.9), (0.9, 0.2)):
+                for arm in (0, 1):
+                    pose = rest * 2
+                    pose[7 * arm : 7 * arm + 3] = [turn / 10, lift, bend]
+                    why = gap.why(pose)
+                    if why:
+                        seen.setdefault(why.split("touch the ")[-1], set()).add(arm)
+                    tip = reach.hands(pose)[arm][0]
+                    if not all(lo - 0.01 <= x <= hi + 0.01 for x, (lo, hi) in zip(tip, ROOM)):
+                        self.assertTrue(why, (arm, pose))
+        self.assertEqual({k: v for k, v in seen.items() if k == "camera post"}, {"camera post": {0, 1}}, seen)
+        self.assertTrue({"back wall", "table"} <= set(seen), seen)
+        self.assertNotEqual(gap.settings, Gap(gap=0.04, room=ROOM).settings)
+        for wrong in ([("post", (0, 1), (0, 1))], [("post", (1, 0), (0, 1), (0, 1))], [("", (0, 1), (0, 1), (0, 1))]):
+            with self.assertRaises(ValueError):
+                Gap(gap=0.04, blocks=wrong)
+
+
 class Eyes(unittest.TestCase):
     def test_a_camera_is_found_from_a_few_corners(self):
         import numpy as np

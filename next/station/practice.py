@@ -114,6 +114,8 @@ class Cell:
         world.add_geom(name="table", type=box, pos=[0.3, middle, self.table - 0.02], size=[0.6, 0.75, 0.02],
                        rgba=[0.72, 0.66, 0.56, 1], friction=[0.8, 0.01, 0.001])
         world.add_geom(name="floor", type=plane, pos=[0, 0, self.table - 0.8], size=[4, 4, 0.1], rgba=[0.35, 0.36, 0.38, 1])
+        for name, *sides in gap.blocks:
+            world.add_geom(name=name, type=box, pos=[(a + b) / 2 for a, b in sides], size=[(b - a) / 2 for a, b in sides], rgba=[0.12, 0.12, 0.13, 1])
         for name, thing in things.items():
             self._thing(world, name, **thing)
         for view, (body, fovy) in SEES.items():
