@@ -559,9 +559,12 @@ class Station(test_dream_control.Rented):
             turn()
             time.sleep(0.04)
             longest = max(longest, time.monotonic() - began)
-        if run.closed and longest > 0.8:  # a control program that stands still for 0.9 seconds is stopped, and rightly
+        waited = time.monotonic() - run.stamp if run.pending else 0
+        # A control program that stands still for 0.9 seconds is stopped, and an answer to pictures older than
+        # `max_age` is not used. Both hold the arms, and rightly.
+        if run.closed and (longest > 0.8 or waited > run.age):
             self.assertIn("permit", self.pair.fault)
-            raise Slow(f"This computer stood still for {longest:.1f} seconds, so the arms were held.")
+            raise Slow(f"This computer stood still for {longest:.1f} seconds, or an answer took {waited:.1f}. The arms were held.")
         self.assertEqual((self.engine.count, run.closed, self.pair.fault), (1, False, None))
         self.assertEqual([len(s.state) for s in asked], [14] * len(asked))
         self.assertGreaterEqual(len(asked), 2)
