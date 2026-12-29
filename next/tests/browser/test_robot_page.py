@@ -1,9 +1,11 @@
 """The robot's own page in a real browser, with a pretend robot behind it: what a person sees, types and presses."""
 
 import io
+import os
 import threading
 import time
 from types import SimpleNamespace
+from unittest.mock import patch
 
 try:
     from PIL import Image
@@ -160,6 +162,33 @@ class RobotPage(unittest.TestCase):
         self.until(lambda: ("judge", "20261229-180348-e230", False, "Gentler with the glass ones") in self.robot.pressed)
         self.robot.now.update(phase="hands", why="Somebody pressed Stop.")
         tab.get_by_text("Fold both arms back until they rest on their stops").wait_for()
+
+    def test_a_job_that_the_customer_approved_says_so_and_is_not_forced_on_words_written_here(self):
+        words = dict(title="Pack all jars", do="Put each jar in the box.\nLabel facing out.", round="One jar.", over="No jar is left.", right="All stand.", wrong="")
+        at = 1798567428000
+        self.robot.now.update(phase="ready", job=dict(JOB, round="One jar.", over="No jar is left."),
+                              approved=dict(version=1, by="Ana Ruiz", at=at, changed=False, new=None))
+        chosen = []
+        with patch.object(robot.approved, "choose", lambda _, use: chosen.append(use)):
+            tab = self.show(390, 844)
+            tab.get_by_text("New job, approved by Ana Ruiz on").wait_for()
+            self.assertEqual((tab.get_by_label("One round").input_value(), tab.get_by_label("It is over when").input_value()), ("One jar.", "No jar is left."))
+            self.robot.now["approved"] = dict(version=1, by="Ana Ruiz", at=at, changed=True, new=dict(version=2, by="Ben Ito", at=at, words=words, photos=1, kept=False))
+            tab.get_by_text("New job, approved by Ben Ito on").wait_for()
+            tab.get_by_text("Label facing out.").wait_for()
+            self.assertLessEqual(tab.evaluate("document.documentElement.scrollWidth"), 390)
+            if os.environ.get("STATION_SHOTS"):
+                tab.screenshot(path=os.path.join(os.environ["STATION_SHOTS"], "station-two-jobs.png"), full_page=True)
+            tab.get_by_role("button", name="Keep the job that is here").click()
+            self.until(lambda: chosen == [False])
+            self.robot.now["approved"]["new"]["kept"] = True
+            tab.get_by_text("This robot does the one that is written here.").wait_for()
+            tab.get_by_role("button", name="Use the approved job").click()
+            self.until(lambda: chosen == [False, True])
+            self.robot.now.update(approved=dict(version=2, by="Ben Ito", at=at, changed=False, new=None), job=dict(JOB, **words))
+            tab.get_by_text("New job, approved by Ben Ito on").wait_for()
+            if os.environ.get("STATION_SHOTS"):
+                tab.screenshot(path=os.path.join(os.environ["STATION_SHOTS"], "station-new-job.png"), full_page=True)
 
     def until(self, test, seconds=6):
         end = time.monotonic() + seconds

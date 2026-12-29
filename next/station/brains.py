@@ -431,7 +431,7 @@ def cost(price, result, seconds):
 
 def ask_office(folder, phase, tries):
     """Tell Fullshift's Office how the tries went and hear which AI to use. Without an answer everything stays as it is."""
-    from . import fullshift
+    from . import approved, fullshift
 
     there = fullshift.link(SimpleNamespace(home=Path(folder)))
     if not there:
@@ -446,6 +446,7 @@ def ask_office(folder, phase, tries):
         keep(folder, reply["ai"])
         if isinstance(reply.get("setup"), str):
             write_json(Path(folder) / TOLD, {"setup": reply["setup"][:40]}, private=True)
+        approved.heard(folder, reply.get("job"))
         return True
     except (fullshift.Away, Trouble):
         return False

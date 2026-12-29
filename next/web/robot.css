@@ -17,3 +17,4 @@
 #now form .button { align-self: flex-end; }
 .aim img { aspect-ratio: auto; cursor: crosshair; width: 100%; } dialog .line .field { width: 9em; }
 @media (max-width: 900px) { #work { order: -1; } }
+.choice { border-left: .25rem solid var(--focus); background: var(--paper); padding: 1em; width: 100%; } .choice .words-of { white-space: pre-line; overflow-wrap: anywhere; }

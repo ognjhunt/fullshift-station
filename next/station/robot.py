@@ -27,10 +27,10 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import agent, brains, setups
+from . import agent, approved, brains, setups
 from .arms import ARMS, LAYOUTS, YAM, Missing
 from .files import Trouble, add_line, hold, read_json, read_lines, write_json
-from .jobfile import JobFile
+from .jobfile import MOST, JobFile
 from .pair import LEASE, Held, Pair
 
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -391,13 +391,17 @@ class Robot:
                 ready = False
             same = [t for t in tries if t.get("words") == words and "right" in t]
             return dict(
-                phase=self.phase, practice=bool(self.practice), ready=ready, setup=self._setup(), job=job, events=self.events[-40:], ending=bool(self.now) and self.stopped.is_set(),
+                phase=self.phase, practice=bool(self.practice), ready=ready, setup=self._setup(), job=job, approved=self._approved(), events=self.events[-40:], ending=bool(self.now) and self.stopped.is_set(),
                 linked=bool(self.fixed or self.practice or brains.linked(self.home)),
                 seconds=round(time.time() - self.now["at"]) if self.now else 0, question=self.hands.asked if self.hands else None,
                 why=wrong or self.trouble or " ".join(filter(None, (self.pair and self.pair.fault, self._lost()))) or None, tries=[{k: v for k, v in t.items() if k in SHOWN} for t in tries[-20:]],
                 count=dict(same=len(same), right=sum(t["right"] for t in same), all=sum("right" in t for t in tries),
                            allright=sum(t.get("right") is True for t in tries)),
                 views=list(self.eyes.views), warm=self._heat() or None)
+
+    def _approved(self):
+        with contextlib.suppress(OSError, ValueError, KeyError):  # a damaged file here must not hide the rest of the page
+            return approved.shown(self)
 
     def _setup(self):
         if not self.cell:
@@ -411,6 +415,7 @@ class Robot:
             while not self.over.wait(OFFICE):
                 try:
                     brains.ask_office(self.home, self.phase, self.tries())
+                    approved.take(self)
                 except Exception as problem:  # the arms never depend on the Office
                     print(f"The Office check-in failed ({type(problem).__name__}).", flush=True)
         threading.Thread(target=loop, name="office", daemon=True).start()
@@ -523,7 +528,7 @@ class Page:
     def post(self, path, data):
         robot, job = self.robot, self.robot.job
         busy = robot.phase in ("running", "back")
-        if path in ("job", "photo/right", "photo/wrong", "photo/remove", "snap/right", "snap/wrong", "job.zip") and busy:
+        if path in ("job", "job/approved", "photo/right", "photo/wrong", "photo/remove", "snap/right", "snap/wrong", "job.zip") and busy:
             raise Trouble("Wait until this try is over.")
         if path.startswith("photo/") and path != "photo/remove":
             job.add_photo(path[6:], data)
@@ -534,7 +539,9 @@ class Page:
             if not isinstance(body, dict):
                 raise Trouble("Expected one JSON object.")
             if path == "job":
-                job.write(**{key: body[key] for key in ("title", "do", "right", "wrong", "lessons") if key in body})
+                job.write(**{key: body[key] for key in (*MOST, "lessons") if key in body})
+            elif path == "job/approved":
+                approved.choose(robot, body.get("use") is True)
             elif path == "photo/remove":
                 job.photo(str(body.get("name"))).unlink()
             elif path in ("snap/right", "snap/wrong"):

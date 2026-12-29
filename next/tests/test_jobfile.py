@@ -3,7 +3,9 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
+from station import jobfile
 from station.files import Trouble
 from station.jobfile import JobFile
 
@@ -30,6 +32,20 @@ class JobFiles(unittest.TestCase):
         job = self.job.read()
         self.assertEqual((job["lessons"], job["wrong"], job["title"]), ([], "It fell.", "New job"))
         self.assertIn("- not a lesson", job["do"])
+
+    def test_one_round_and_over_when_are_kept_and_an_older_station_loses_no_word(self):
+        words = dict(title="Pack jars", do="Put each jar in the box.", round="One jar in the box.", over="No jar is left.", right="It stands.", wrong="It fell.")
+        self.job.write(**words)
+        self.job.write(wrong="It lies.")
+        self.assertEqual({k: self.job.read()[k] for k in words}, dict(words, wrong="It lies."))
+        with self.assertRaises(Trouble):
+            self.job.write(over="x" * 601)
+        # A Station from before takes a heading that it does not know as more of the part above it.
+        with patch.object(jobfile, "PARTS", tuple(part for part in jobfile.PARTS if part[0] not in ("round", "over"))):
+            old = JobFile(self.job.home).read()
+        self.assertEqual((old["right"], old["wrong"]), ("It stands.", "It lies."))
+        for text in ("Put each jar", "One jar in the box.", "No jar is left."):
+            self.assertIn(text, old["do"])
 
     def test_the_same_lesson_twice_is_one(self):
         self.job.learn("Slower  near the edge")
