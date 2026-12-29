@@ -266,7 +266,7 @@ executor = Executor(
 )
 ```
 
-Call `executor.tick()` immediately after each fresh `runner.tick(...)` at least four times per second. Always call `executor.close()` on exit. The guard is the actual installation's independent controller interface. It must enforce travel, speed, access protection, a non-restarting timeout and a latched fault response. Keep this loop outside the real-time control loop. Leave control off where this integration has not been validated.
+Call `executor.tick()` immediately after each fresh `runner.tick(...)` at least four times per second. Always call `executor.close()` on exit. When it holds, it keeps the reason as a word of `station/stops.json` in its report, and `tick()` goes on writing that report once a second and does nothing else. So keep calling it: the office is then told why, and not only that the setup does not match. The guard is the actual installation's independent controller interface. It must enforce travel, speed, access protection, a non-restarting timeout and a latched fault response. Keep this loop outside the real-time control loop. Leave control off where this integration has not been validated.
 
 - The model runs locally. Align the input fixture and supply a normalized crop [left, top, width, height]. For each allowlisted routine provide either a calibrated RGB centre or a 16 × 16 RGB centroid flattened in row order. Use one format throughout. Include the empty scene as the reserved class **idle**. Fit centroids from labelled images of this installation. Set maximum error and minimum separation using held-out examples. Distances are Euclidean RGB error averaged as root mean square over pixels. Ambiguous or idle frames issue no request. Two consecutive confident readings must agree. After a cycle, Station must observe the empty fixture before starting another. This model requires a fixed presentation and separable classes. Validate changed lighting, obstructions, wrong items and empty inputs in the actual cell.
 - The local guard checks real readiness immediately before any motion. Only start for a fresh item. Accept one named routine and unique attempt ID, enforce the supplied permit duration independently and return True only on actual acknowledgement. Reject duplicate attempts. Renew only that attempt. Inhibit on cancellation or loss of protection. If acknowledgement is uncertain, inspect the equipment. Never replay a command.
@@ -339,7 +339,7 @@ For a model that runs inside the controller itself. One on another computer uses
 
 **The job is a folder**: `job.md`, which anybody can read and change, and photos. **Save this job as a file** makes one zip of it. Open it on the next robot and it starts with what this one learned. Camera places, limits and keys stay with each robot, because they are measured there.
 
-**Which AI thinks for the arms is chosen in Fullshift's Office, never here.** The program checks in every 20 seconds (`POST /robot`), hears its name, kind, address, model, key and price, and uses it from the next try on. The page never shows any of it. Without an answer from the Office the last one stays.
+**Which AI thinks for the arms is chosen in Fullshift's Office, never here.** The program checks in every 20 seconds, and at once when something happens (`POST /robot`), hears its name, kind, address, model, key and price, and uses it from the next try on. The page never shows any of it. Without an answer from the Office the last one stays.
 
 | Kind | What it is |
 | --- | --- |
@@ -350,7 +350,11 @@ For a model that runs inside the controller itself. One on another computer uses
 
 **What an AI can do**: look, ask where a point of a picture is, move the hands in steps, ask the person, finish. It cannot send setpoints. Station plans each way, checks all of it for reach, speed, the other arm, the table and the walls, and refuses with a reason before anything moves. `station.pair` checks it once more and moves only while its permit is renewed.
 
-**When something is wrong both arms hold.** The page says why. Then either somebody looks from outside the shut guard and lets the arms go back by themselves, slowly and under the same checks, or somebody stands at them and folds them back by hand. Arms that stand stretched out get hot, so they also go back while an AI thinks for longer than 40 seconds, and a job ends at 75 °C.
+**When something is wrong both arms hold.** The page says why, and which arm and joint it was. The first rule is always the same: **leave the door shut, because the arms can drop when it opens.** Somebody looks from outside and lets the arms go back by themselves, slowly and under the same checks. Folding them back by hand is only offered on a real robot once the installer has tried it there. Arms that stand stretched out get hot, so they also go back while an AI thinks for longer than 40 seconds, and a job ends at 75 °C.
+
+**Who hears of it.** Fullshift's Office hears within a second why the arms stopped (`station/bell.py`), again and again until it has heard, and once more when the arms are back. Every reason is one word of `station/stops.json`, with its sentence and with who has to come. The Office has a copy of that file and of `station/names.json`, the names that are taken out of what an AI says before the site reads it. While arms hold stretched out, 65 and 70 °C are told as well, and the page says how long it is until 75 °C at that pace. Before the program ends it says goodbye, so that a silent robot is one that lost its power or its internet. Nothing of this waits for an AI, and the arms never wait for the Office. An Office that does not know these words yet still gets the check-in it knows.
+
+**The red button** stands at the top of every page: somebody is hurt, or there is smoke or fire. It says whom to call before anything is sent, so it also helps without internet. The arms stop as with **Stop**, and no try starts until somebody at the robot writes a name and ticks that the emergency is over. The name stays in `alarm.json` on this computer.
 
 **This page protects nobody.** It may only be used with the closed guard, its stop button outside and a person watching. It gives no permission for paid or unattended work: that still needs the approved setup further down.
 
@@ -388,8 +392,9 @@ Station knows whole setups by name, each with its own driver, sizes, cameras and
    ```
 
    The page then asks for the rest before the first try. Somebody holds a ruler to the sizes that differ from site to site, and clicks five or more points of the table for a camera that stands still, so that it can say where things are.
-3. `guard` is a USB serial plug. Its RTS pin goes through a spare contact of the safety relay to its CTS pin, so the program sees whether the guard is shut. **The relay itself has to cut the arms' power.** This wire only tells the program.
-4. Put both arms in their start pose, folded back on their stops, before every start of the program. **They fall when it ends in any other pose.**
+3. `guard` is a USB serial plug. Its RTS pin goes through a spare contact of the safety relay to its CTS pin, so the program sees whether the guard is shut. **The relay itself has to cut the arms' power.** This wire only tells the program. With `"stop": true` a second wire tells a pressed stop button from an open guard: the plug's DTR pin goes through a spare contact of the stop button to its DSR pin. Without it both read as "the guard is open or the stop is pressed".
+4. Write whom to call into `cell.json`, if it is not 911: `"emergency": "112"`. The other numbers come from the Office. Write `"hands": "tried"` only after you have folded the arms by hand here with this relay: until then the page does not offer it.
+5. Put both arms in their start pose, folded back on their stops, before every start of the program. **They fall when it ends in any other pose.**
 
 ### Two YAM arms with an open model
 
@@ -497,7 +502,7 @@ The job, the tools, the limits and the page stay the same. The AI hears where th
 
 #### Check it without arms
 
-- `python -m unittest tests.test_two_arms` uses pretend arms and needs nothing else.
+- `python -m unittest tests.test_two_arms tests.test_stops` uses pretend arms and a pretend Office, and needs nothing else.
 - `python -m unittest tests.test_two_arms_sdk` uses the real protocol on this computer and I2RT's simulated arms.
 - `python -m examples.replay_two_arms --limits demonstrations.parquet run.parquet` replays recorded runs through the same limits, as they were and with trouble put in. On 29 December 2026, with 75 RoboColosseum runs (tray, dustpan and microwave, 25 each):
   - None of the 75 was stopped. The limits of the tray came from people's demonstrations. Those of the other two came from the runs themselves, which proves less.

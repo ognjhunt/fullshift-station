@@ -20,6 +20,8 @@ TWO_YAMS = {
     "driver": "yam", "arm": "yam", "arms": 2, "ports": ["can0", "can1"], "gripper": "linear_4310",
     "right_foot": list(YAM.right), "right_turn": 0, "gap": 0.05, "room": [list(side) for side in YAM.room], "blocks": [],
     "cameras": {"above": {"source": "/dev/video0"}, **HANDS}, "guard": "/dev/ttyUSB0",
+    # Whether a second wire tells the stop button from the guard, "tried" once somebody has folded the arms by hand here, and whom to call.
+    "stop": False, "hands": None, "emergency": None,
 }
 SETUPS = {
     "two-yams": dict(TWO_YAMS, title="Two I2RT YAM arms on a table", tried="simulated"),
