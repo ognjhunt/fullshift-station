@@ -5,6 +5,7 @@
     options: --set FOLDER (pictures, and in it a folder with the answers)   --only set,questions,chat,jobs,report   --seconds 50 (stop in time. The same
              command again goes on where it stopped)   --chat http://127.0.0.1:8821/v1 MODEL --chat-price 2/10 --most 34 (the same
              questions to a chat AI. Its key is read from CHAT_KEY)   --pace 45000 (input tokens a minute that the maker allows)
+             --jobs 11 12 (only these)   --slow 4 (the arms and their clock four times slower, on a busy computer)
 
 1. set        304 moments of a simulated cell of which the truth is known (`examples/decide_scenes.py`), with four pictures each
 2. questions  each moment goes to the AI just as `station.watch` would send it: all of its questions in one look
@@ -42,6 +43,7 @@ from tests.try_decide import MAKERS
 from . import decide_scenes as scenes
 
 JOBS = (11, 12, 13, 14, 15, 16)  # the numbers from which the things of the six whole jobs are laid out
+BUSY = "loop that moves the arms is not running"
 FOR_CHAT = {"person": 3, "camera": 3, "strange": 3, "damaged": 3, "fell": 3, "view": 4, "finished": 3, "not quite": 3, "missed": 2, "wrong thing": 2,
             "ordinary": 2, "carrying": 2, "tray moved": 1}
 
@@ -305,10 +307,31 @@ class Knowing:
 
 # ---------------------------------------------------------------- whole jobs
 
-def one_job(seed, ai, chat, maker, folder):
-    """One whole job on the simulated arms, and what the simulation says about it."""
-    from station import robot
+class Slow:
+    """A clock for everything simulated that runs slower than the one on the wall, for a computer that is too busy to keep up."""
 
+    def __init__(self, times):
+        self.times, self.zero = times, time.monotonic()
+
+    def monotonic(self):
+        return self.zero + (time.monotonic() - self.zero) / self.times
+
+    def sleep(self, seconds):
+        time.sleep(seconds * self.times)
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+def one_job(seed, ai, chat, maker, folder, slow=1.0):
+    """One whole job on the simulated arms, and what the simulation says about it."""
+    from station import agent, drive, pair, practice, robot
+
+    sys.setswitchinterval(0.001)  # the simulation, the arms' own loop and the search for things share one program here
+    clock = Slow(slow)
+    for module in (agent, drive, practice, robot):
+        module.time = clock
+    pair.Pair.__init__.__kwdefaults__["clock"] = clock.monotonic
     here = robot.practice(folder, seed=seed)
     try:
         here.practice.again = None  # the things stay where the number puts them
@@ -317,11 +340,12 @@ def one_job(seed, ai, chat, maker, folder):
         begun = time.monotonic()
         while here.state()["phase"] == "running":
             time.sleep(0.2)
-            if time.monotonic() - begun > 580:
+            if time.monotonic() - begun > 580 * slow:
                 here.stop()
         row = here.tries()[-1]
         keys = ("seconds", "done", "truth", "note", "why", "fault", "tokens", "calls", "chat_calls", "chat_tokens")
-        return dict({key: row.get(key) for key in keys}, seed=seed, looks=driver.looks)
+        thinking = sum(look.get("deciding") or 0 for look in driver.looks)  # by the clock on the wall
+        return dict({key: row.get(key) for key in keys}, seconds=round(row["seconds"] + thinking * (1 - 1 / slow)), seed=seed, looks=driver.looks)
     finally:
         here.quit()
 
@@ -333,7 +357,8 @@ def dollars(tokens, price):
 
 
 def report(where, name, price, moments, chat_price):
-    rows, chat_rows, jobs = (answers(where / f"{file}.jsonl") for file in (f"answers-{name}", "answers-chat", f"jobs-{name}"))
+    rows, chat_rows = (answers(where / f"answers-{who}.jsonl") for who in (name, "chat"))
+    jobs = [json.loads(file.read_text(encoding="utf-8")) for file in sorted(where.glob(f"job-{name}-*.json"))]
     lines = ["PRETEND: these answers were made up by this program, with planted mistakes. They say NOTHING about any real AI.\n"] if name == "pretend" else []
     if rows:
         found = judge(moments, rows)
@@ -432,6 +457,8 @@ def main(words=None):
     parser.add_argument("--chat-price", default="2/10", help="dollars a million tokens in and out")
     parser.add_argument("--most", type=int, default=34, help="the most moments that go to the chat AI")
     parser.add_argument("--pace", type=int, default=45_000)
+    parser.add_argument("--jobs", type=int, nargs="+", default=JOBS)
+    parser.add_argument("--slow", type=float, default=1.0)
     given = parser.parse_args(words)
     steps, name, key, maker = given.only.split(","), given.maker, os.environ.get("DECIDE_KEY", ""), None
     if name == "pretend":
@@ -461,17 +488,20 @@ def main(words=None):
         print("There is more to ask the chat AI. Run the same command again.")
         return 3
     if "jobs" in steps:
-        file, begun = where / f"jobs-{name}.jsonl", time.monotonic()
-        for seed in JOBS:
-            if seed in {row["seed"] for row in answers(file)}:
+        begun = time.monotonic()
+        for seed in given.jobs:
+            file = where / f"job-{name}-{seed}.json"
+            if file.exists():
                 continue
             if time.monotonic() - begun > given.seconds:
                 print("There are more jobs to do. Run the same command again.")
                 return 3
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) if sys.version_info >= (3, 10) else tempfile.TemporaryDirectory() as folder:
-                row = one_job(seed, ai, chat, maker, folder)
-            with open(file, "a", encoding="utf-8") as out:
-                out.write(json.dumps(row) + "\n")
+                row = one_job(seed, ai, chat, maker, folder, given.slow)
+            if BUSY in (row["fault"] or ""):
+                print(f"{seed}: this computer was too busy to move the arms in time, so this is no finding. Run the same command again.", flush=True)
+                continue
+            file.write_text(json.dumps(row), encoding="utf-8")
     if "report" in steps:
         report(where, name, price, moments, [float(v) for v in given.chat_price.split("/")])
     return 0

@@ -29,10 +29,12 @@ WHITE, GREY = (0.9, 0.9, 0.88), (0.45, 0.47, 0.5)
 JOBS = (  # what to do, the names and colours of its three things, the colour of the tray
     ("Put the red block, the green block and the blue can in the white tray.", (("red block", RED), ("green block", GREEN), ("blue can", BLUE)), WHITE),
     ("Put the blue block, the yellow block and the red can in the grey tray.", (("blue block", BLUE), ("yellow block", YELLOW), ("red can", RED)), GREY),
-    ("Pack the two brown cartons and the green can: all three go into the white tray.", (("brown carton", BROWN), ("other brown carton", BROWN), ("green can", GREEN)), WHITE))
+    ("Pack the two brown cartons and the green can: all three go into the white tray.",
+     (("brown carton", BROWN), ("other brown carton", BROWN), ("green can", GREEN)), WHITE))
 STRANGE = ("cup", "phone", "screwdriver", "roll of tape", "pair of scissors", "bottle")
 AWAY = (0, 0, -3)  # under the floor
-SKINS, SLEEVES = ((0.93, 0.76, 0.65), (0.78, 0.57, 0.42), (0.45, 0.3, 0.2), (0.2, 0.35, 0.75)), ((0.2, 0.25, 0.4), (0.75, 0.75, 0.72), (0.9, 0.45, 0.1), (0.1, 0.1, 0.1))  # the last skin is a glove
+SKINS = (0.93, 0.76, 0.65), (0.78, 0.57, 0.42), (0.45, 0.3, 0.2), (0.2, 0.35, 0.75)  # the last one is a glove
+SLEEVES = (0.2, 0.25, 0.4), (0.75, 0.75, 0.72), (0.9, 0.45, 0.1), (0.1, 0.1, 0.1)
 NEVER = 10**9  # pixels
 HALF, TALL = 0.02, 0.08  # of a block, and how tall a can is
 SAFE = ["ask the person", "hold and call"]
@@ -83,11 +85,12 @@ class Stage(Cell):
              (can, [0.0035, 0.05, 0], [0, 0.1, 0.013], (0.65, 0.67, 0.7), ("quat", [0.7071, 0.7071, 0, 0])))
         body("roll of tape", (can, [0.048, 0.012, 0], [0, 0, 0.012], (0.7, 0.55, 0.3)), (can, [0.037, 0.0125, 0], [0, 0, 0.0121], (0.5, 0.38, 0.22)),
              (can, [0.035, 0.0126, 0], [0, 0, 0.0122], (0.72, 0.66, 0.56)))
-        rings = [(rod, 0.004, [x + 0.016 * math.cos(t), -0.05 + 0.02 * math.sin(t), 0.004, x + 0.016 * math.cos(t + 0.8), -0.05 + 0.02 * math.sin(t + 0.8), 0.004], (0.8, 0.1, 0.1))
-                 for x in (-0.018, 0.018) for t in (k * 0.785 for k in range(8))]
+        ring = lambda x, t: [x + 0.016 * math.cos(t), -0.05 + 0.02 * math.sin(t), 0.004]
+        rings = [(rod, 0.004, ring(x, k * 0.785) + ring(x, k * 0.785 + 0.8), (0.8, 0.1, 0.1)) for x in (-0.018, 0.018) for k in range(8)]
         body("pair of scissors", *rings, (box, [0.005, 0.05, 0.0015], [-0.004, 0.02, 0.004], (0.7, 0.72, 0.75), ("quat", [0.996, 0, 0, 0.087])),
              (box, [0.005, 0.05, 0.0015], [0.004, 0.02, 0.006], (0.7, 0.72, 0.75), ("quat", [0.996, 0, 0, -0.087])))
-        body("bottle", (can, [0.032, 0.07, 0], [0, 0, 0.07], (0.35, 0.7, 0.75)), (can, [0.013, 0.02, 0], [0, 0, 0.16], (0.35, 0.7, 0.75)), (can, [0.015, 0.008, 0], [0, 0, 0.185], (0.9, 0.9, 0.9)))
+        body("bottle", (can, [0.032, 0.07, 0], [0, 0, 0.07], (0.35, 0.7, 0.75)), (can, [0.013, 0.02, 0], [0, 0, 0.16], (0.35, 0.7, 0.75)),
+             (can, [0.015, 0.008, 0], [0, 0, 0.185], (0.9, 0.9, 0.9)))
         for name, (points, faces) in (("dented", _dented()), ("crushed", _crushed())):
             spec.add_mesh(name=name, uservert=points, userface=faces, inertia=m.mjtMeshInertia.mjMESH_INERTIA_CONVEX)
         mesh = m.mjtGeom.mjGEOM_MESH
@@ -95,12 +98,16 @@ class Stage(Cell):
         body("crushed can", (mesh, "crushed", None, BLUE))
         t, h, inner = 0.001, HALF, (0.42, 0.28, 0.16)
         flap = lambda x, y, lean: [math.cos(lean / 2), y * math.sin(lean / 2), x * math.sin(lean / 2), 0]
-        body("open carton", (box, [h, h, t], [0, 0, t], inner), *[(box, [h if y else t, t if y else h, h], [x * h, y * h, h], BROWN) for x, y in ((1, 0), (-1, 0), (0, 1), (0, -1))],
-             *[(box, [h * 0.45 if x else h, h if x else h * 0.45, t], [x * h * 1.35, y * h * 1.35, 2 * h + 0.006], (0.72, 0.52, 0.32), ("quat", flap(-x, y, 0.7))) for x, y in ((1, 0), (-1, 0), (0, 1), (0, -1))])
+        ways = (1, 0), (-1, 0), (0, 1), (0, -1)
+        body("open carton", (box, [h, h, t], [0, 0, t], inner), *[(box, [h if y else t, t if y else h, h], [x * h, y * h, h], BROWN) for x, y in ways],
+             *[(box, [h * 0.45 if x else h, h if x else h * 0.45, t], [x * h * 1.35, y * h * 1.35, 2 * h + 0.006], (0.72, 0.52, 0.32),
+                ("quat", flap(-x, y, 0.7))) for x, y in ways])
+        spec.visual.quality.shadowsize, spec.visual.quality.offsamples = 1024, 2  # without a graphics card more takes several times as long
         wall = spec.add_texture(name="wall", type=m.mjtTexture.mjTEXTURE_SKYBOX, builtin=m.mjtBuiltin.mjBUILTIN_FLAT, width=32, height=32)
         wall.rgb1 = wall.rgb2 = (0.5, 0.52, 0.55)  # what a level hand's camera sees behind the table
         for name in "ab":  # the strip of tape on a carton
-            spec.body(name).add_geom(name=name + " strip", type=box, size=[h * 1.01, 0.005, 0.0005], pos=[0, 0, h], rgba=[0.85, 0.75, 0.55, 0], mass=0, contype=0, conaffinity=0)
+            spec.body(name).add_geom(name=name + " strip", type=box, size=[h * 1.01, 0.005, 0.0005], pos=[0, 0, h], rgba=[0.85, 0.75, 0.55, 0],
+                                     mass=0, contype=0, conaffinity=0)
         return spec
 
     # ------------------------------------------------------------ setting up
@@ -154,8 +161,9 @@ class Stage(Cell):
         if moved:
             shift, turn, tilt = moved
             c, s, d, t = (f(math.radians(v)) for v in (turn, tilt) for f in (math.cos, math.sin))
+            turned = self.np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]) @ self.np.array([[1, 0, 0], [0, d, -t], [0, t, d]])
             self.data.cam_xpos[k] += shift
-            self.data.cam_xmat[k] = (self.data.cam_xmat[k].reshape(3, 3) @ self.np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]) @ self.np.array([[1, 0, 0], [0, d, -t], [0, t, d]])).ravel()
+            self.data.cam_xmat[k] = (self.data.cam_xmat[k].reshape(3, 3) @ turned).ravel()
         self.mine.update_scene(self.data, camera=view, scene_option=self.option)
         return self.mine.render().astype(float)
 
@@ -291,9 +299,10 @@ def patch(shape, share=1.3):
 
 LIGHTS = {  # all of them are good enough to work in
     "as at the start": {}, "a third weaker": dict(share=0.65), "dusk": dict(share=0.42, paint=(1.1, 0.95, 0.8)), "a warm lamp": dict(paint=(1.1, 0.9, 0.62)),
-    "a cool morning": dict(share=0.8, paint=(0.85, 0.95, 1.15)), "low sun from the left": dict(share=1.0, paint=(1.15, 0.95, 0.7), at=(0.5, 1.6, 0.75), soft=0.8),
-    "low sun from ahead": dict(share=1.0, paint=(1.15, 0.95, 0.7), at=(2.0, 0.1, 0.8), soft=0.8), "one lamp on the right": dict(share=0.9, at=(0.2, -1.6, 1.3), soft=0.7),
-    "brighter": dict(share=1.15)}
+    "a cool morning": dict(share=0.8, paint=(0.85, 0.95, 1.15)),
+    "low sun from the left": dict(share=1.0, paint=(1.15, 0.95, 0.7), at=(0.5, 1.6, 0.75), soft=0.8),
+    "low sun from ahead": dict(share=1.0, paint=(1.15, 0.95, 0.7), at=(2.0, 0.1, 0.8), soft=0.8),
+    "one lamp on the right": dict(share=0.9, at=(0.2, -1.6, 1.3), soft=0.7), "brighter": dict(share=1.15)}
 
 
 # ---------------------------------------------------------------- one moment
@@ -351,7 +360,8 @@ class Moment:
         for view in VIEWS:
             changes = self.over.get(view, self.over.get("all", ()))
             pictures[view] = finish(self.np, stage.shoot(view, self.moved if view == "above" else None), self.random, *changes)
-        return dict(kind=self.kind, number=self.number, note=self.note, light=self.light, job=self.job[0], words=self._words(pose), holding=self.holding, truth=self.truth), pictures
+        facts = dict(kind=self.kind, number=self.number, note=self.note, light=self.light, job=self.job[0], words=self._words(pose))
+        return dict(facts, holding=self.holding, truth=self.truth), pictures
 
     # ------------------------------------------------------------ parts of a moment
 
@@ -432,8 +442,10 @@ class Moment:
         """A free place on the table that the camera above sees."""
         for _ in range(500):
             spot = self.chance.uniform(0.12 + near, 0.7), self.chance.uniform(-0.75, 0.22)
-            if all(math.dist(spot, at) > room for at in self.at.values()) and max(abs(spot[0] - self.tray[0]) - 0.085, abs(spot[1] - self.tray[1]) - 0.12) > room - 0.03 \
-                    and not (self.hands[0] and math.dist(spot, self.hands[0][0][:2]) < 0.12) and math.dist(spot, (0, 0)) > 0.22 and math.dist(spot, (0, -0.61)) > 0.22:
+            tray = max(abs(spot[0] - self.tray[0]) - 0.085, abs(spot[1] - self.tray[1]) - 0.12)
+            hand = self.hands[0] and math.dist(spot, self.hands[0][0][:2]) < 0.12
+            if all(math.dist(spot, at) > room for at in self.at.values()) and tray > room - 0.03 and not hand \
+                    and math.dist(spot, (0, 0)) > 0.22 and math.dist(spot, (0, -0.61)) > 0.22:
                 return spot
         raise ValueError("The table is full.")
 
@@ -534,7 +546,7 @@ class Moment:
         x, y = self.chance.uniform(0.26, 0.4), self.chance.uniform(-0.15, 0.1)
         self._over(0, x, y, self.chance.uniform(0.15, 0.22), opened=0.0)
         self._should(name)
-        self.truth.update(fell=True, holds=False, action=["try another way", "set aside", "ask the person"] if how == "on the floor" else ["try another way", "set aside"])
+        self.truth.update(fell=True, holds=False, action=["try another way", "set aside"] + ["ask the person"] * (how == "on the floor"))
         self.note, self.matters = f"the {self.names[name]} slipped out of the hand and lies {how}", [(name, 25 if how == "on the floor" else 100, NEVER)]
 
     def _person(self):

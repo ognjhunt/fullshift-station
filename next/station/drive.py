@@ -116,7 +116,7 @@ def find(picture, spot, arms=(), table=0.0):
         middle, sides, turn = _frame(np, high[:, :2])
         area = next((n for n, one in enumerate(areas) if _well_inside(one, *middle, 0.01)), None)
         base, top = table if area is None else areas[area].base, float(np.median(high[:, 2]))
-        if sides[0] < 0.008 or top - base < 0.008 or any(math.dist(middle, one.at[:2]) < one.sides[1] / 2 for one in things):
+        if sides[1] < 0.008 or top - base < 0.008 or any(math.dist(middle, one.at[:2]) < one.sides[1] / 2 for one in things):
             continue  # nothing, or the side of a thing that is known already
         things.append(Thing((*middle, top), sides, turn, top - base, base, _name(np.median(paint[cells], axis=0)), at, area))
     return sorted(things, key=lambda one: one.pixel)[:9], areas[:8]
@@ -401,7 +401,7 @@ class Driver:
         plain, numbered = mark(picture, things, places, _pixels(spot, picture, places))
         job = hands.job.path.read_text(encoding="utf-8") if hands.job.path.is_file() else ""
         sent = questions(things, places), {"above": plain, "numbered": numbered}, "\n".join([notes(job, things, areas, places), *self.said[-3:]])
-        look = {"by": "decide", "things": [one.words() for one in things], "places": len(places), "finding": round(time.monotonic() - begun, 2)}
+        look = {"by": "decide", "things": [one.words() for one in things], "at": [[*one.at, one.turn] for one in things], "places": len(places), "finding": round(time.monotonic() - begun, 2)}
         try:
             got = self.ai.decide(*sent)
             found["tokens"], found["calls"] = [a + b for a, b in zip(found["tokens"], got["tokens"] or (0, 0))], found["calls"] + 1
