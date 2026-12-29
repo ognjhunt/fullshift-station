@@ -119,10 +119,9 @@ class Past:
             folder, rows, taken = self._folder(stop["id"]), [], []
             views = self._open()[:MOST]
             for second in WHEN[: MOST // max(len(views), 1)]:
-                near = min(pictures, key=lambda one: abs(one[0] - stop["at"] - second), default=None)
-                if near and near[0] not in taken:  # a try may be shorter than that
-                    taken.append(near[0])
-            for at, shots in sorted((one for one in pictures if one[0] in taken), key=lambda one: one[0]):
+                if pictures:  # of a short try the next best ones
+                    taken.append(pictures.pop(min(range(len(pictures)), key=lambda k: abs(pictures[k][0] - stop["at"] - second))))
+            for at, shots in sorted(taken, key=lambda one: one[0]):
                 for view in views:
                     picture = shots.get(view) and self._cut(view, shots[view])
                     if picture:
