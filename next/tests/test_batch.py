@@ -271,6 +271,12 @@ class Batches(unittest.TestCase):
         self.press(on=True)  # but a person may
         self.assertEnds(self.robot.until_over(), "all done", "r" * 7 + "urr")
 
+    def test_a_damaged_file_is_no_reason_not_to_start(self):
+        self.run_it()
+        for text in ("{", "[1]", "null", '{"state": "running"}'):
+            (self.robot.batch.home / "20991231-000000-abcd.json").write_text(text)
+            self.assertIsNone(self.world.robot(self.robot.home).batch.row)
+
     def test_a_batch_has_to_be_earned(self):
         robot = self.world.robot(self.folder, earned=False)
         self.assertIn("what one round is", robot.batch.missing())

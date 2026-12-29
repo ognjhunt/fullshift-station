@@ -134,8 +134,10 @@ class Batch:
         self.doing = self.broke = self.before = self.after = None
         self.began, self.first, self.newest, self.off = 0.0, 0, {}, threading.Event()
         self.home.mkdir(parents=True, exist_ok=True)
-        rows = [read_json(path) for path in sorted(self.home.glob("*.json"))[-1:]]
-        self.row = rows[0] if rows and isinstance(rows[0], dict) and "rounds" in rows[0] else None
+        self.row = None
+        with contextlib.suppress(OSError, ValueError, IndexError):  # a damaged file is no reason not to start
+            row = read_json(sorted(self.home.glob("*.json"))[-1])
+            self.row = row if {"id", "at", "words", "seconds", "rounds", "events", "state", "why", "say"} <= set(row or ()) else None
         if self.row and self.row["state"] == "running":
             self._over("program", None)
 
@@ -404,4 +406,4 @@ class Batch:
     def report(self):
         """The last batch, for Fullshift's Office."""
         row = self.row
-        return row and dict({key: row[key] for key in ("id", "at", "state", "why")}, rounds=len(row["rounds"]), seconds=round(self._spent()), **self.count())
+        return row and dict({key: row[key] for key in ("id", "at", "state", "why", "say")}, rounds=len(row["rounds"]), seconds=round(self._spent()), **self.count())
