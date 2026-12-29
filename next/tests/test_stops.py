@@ -3,6 +3,7 @@
 import ast
 import json
 import re
+import shutil
 import tempfile
 import threading
 import time
@@ -227,9 +228,8 @@ class Office:
 
 class Told(unittest.TestCase):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.home = Path(folder.name)
+        self.home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.home, True)  # a try that has just ended may still write its last file
         self.office = Office(self)
         write_json(self.home / ".fullshift.json", {"key": "a" * 64 + ".b"}, private=True)
         write_json(self.home / "job" / "x.json", {})
