@@ -389,7 +389,7 @@ python -m pip install i2rt==1.4.11 pillow
 FULLSHIFT_AI_KEY=... python -m station.robot --practice --url https://address-of-an-ai/v1 --model its-name
 ```
 
-Two simulated arms, a table, three things and a tray, with the maker's own arm model and gains. On a computer without a screen set `MUJOCO_GL=egl`. Grip, weight, light and heat are guesses there, so it shows whether an AI, the instructions and the checks work together, and never that a job works. Robot models have only learned from real pictures and are refused in practice.
+Two simulated arms, a table, three things and a tray, with the maker's own arm model and gains. For a batch add `--things 8 --checker gemini-decision-2`: eight things, one for each round. On a computer without a screen set `MUJOCO_GL=egl`. Grip, weight, light and heat are guesses there, so it shows whether an AI, the instructions and the checks work together, and never that a job works. Robot models have only learned from real pictures and are refused in practice.
 
 #### Set up a real one
 

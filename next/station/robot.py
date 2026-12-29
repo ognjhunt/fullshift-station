@@ -27,7 +27,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import agent, batch, brains, setups
+from . import agent, batch, brains, check, setups
 from .arms import ARMS, LAYOUTS, YAM, Missing
 from .files import Trouble, add_line, hold, read_json, read_lines, write_json
 from .jobfile import MOST, JobFile
@@ -656,16 +656,19 @@ def real(folder):
         raise
 
 
-def practice(folder, seed=None, arms="yam", cameras="wrists", one=False):
+def practice(folder, seed=None, arms="yam", cameras="wrists", one=False, n=None):
     from .practice import Cell
     from .yam import Gap, Reach
 
     arm = ARMS[arms]
     gap = Gap(gap=0.04, right=arm.right, room=arm.room, blocks=arm.blocks, arm=arm, one=one)
-    cell = Cell(gap, things(random.Random(seed), arm.work), seed=seed or 0, cameras=cameras)
-    cell.again = lambda: things(random.Random(), arm.work)
+    lay = lambda chance: many(chance, arm.work, n) if n else things(chance, arm.work)
+    cell = Cell(gap, lay(random.Random(seed)), seed=seed or 0, cameras=cameras)
+    cell.again = lambda: lay(random.Random())
     robot = Robot(folder, cell.run().arms, cell, gap, Reach(gap), lambda: cell.shut, right=arm.right, practice=cell)
-    if not robot.job.path.is_file():
+    if n:
+        robot.job.write(title="Tidy the table", **BATCH)
+    elif not robot.job.path.is_file():
         robot.job.write(title="Three things in the tray", do="Put the red block, the green block and the blue can in the white tray.",
                         right="All three things lie inside the tray.", wrong="Something is left on the table or lies on the rim of the tray.")
     return robot
@@ -681,6 +684,11 @@ def things(chance, work=(0, 0)):
             "green block": dict(kind="block", colour="green", at=near(spots[1]), turn=chance.uniform(-40, 40)),
             "blue can": dict(kind="can", colour="blue", at=near(spots[2]), tall=0.08),
             "tray": dict(kind="tray", colour="white", at=(0.36 + ahead, -0.32 + left), size=0.24)}
+
+
+BATCH = dict(do="Put every block and every can that lies on the table into the white tray.",
+             round="Take one block or one can from the table and put it into the white tray.", over="No block and no can is left on the table outside of the tray.",
+             right="It lies inside the tray, and all the others still lie where they were.", wrong="It lies beside the tray or on its rim, or another thing was pushed off the table.")
 
 
 def many(chance, work=(0, 0), n=8):
@@ -701,15 +709,17 @@ def main(words=None):
     parser.add_argument("--practice", action="store_true", help="two simulated arms")
     parser.add_argument("--arms", choices=ARMS, help="for --practice: which arms (yam)")
     parser.add_argument("--cameras", choices=LAYOUTS, help="for --practice: which cameras (wrists, which is above and on both hands)")
+    parser.add_argument("--things", type=int, choices=range(1, 11), help="for --practice: so many things on the table, one for each round of a batch")
     parser.add_argument("--url", help="for Fullshift's own practice: the address of an AI. Its key is read from FULLSHIFT_AI_KEY")
     parser.add_argument("--model", default="", help="for Fullshift's own practice: the name of the model")
+    parser.add_argument("--checker", help="for Fullshift's own practice: the model of Google's Decisions API that checks a batch, with the same key")
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--no-browser", action="store_true")
     given = parser.parse_args(words)
     if not given.practice and not given.folder:
         parser.error("Name the folder of your robot, or use --practice.")
-    if not given.practice and (given.arms or given.cameras):
-        parser.error("Real arms and cameras are what cell.json says. --arms and --cameras are for --practice.")
+    if not given.practice and (given.arms or given.cameras or given.things):
+        parser.error("Real arms and cameras are what cell.json says. --arms, --cameras and --things are for --practice.")
     folder = Path(given.folder or Path.home() / ".local/share/fullshift-practice")
     folder.mkdir(parents=True, exist_ok=True)
     try:
@@ -719,8 +729,10 @@ def main(words=None):
     if given.practice:
         if given.url:
             brains.keep(folder, dict(name=given.model, kind="chat", url=given.url, model=given.model, key=os.environ.get("FULLSHIFT_AI_KEY", "")))
+        if given.checker:
+            check.keep(folder, dict(name=given.checker, kind="gemini", url="https://generativelanguage.googleapis.com/v1beta", model=given.checker, key=os.environ.get("FULLSHIFT_AI_KEY", "")))
         try:
-            robot = practice(folder, arms=given.arms or "yam", cameras=given.cameras or "wrists")
+            robot = practice(folder, arms=given.arms or "yam", cameras=given.cameras or "wrists", n=given.things)
         except Missing as problem:
             raise SystemExit(str(problem)) from None
     else:
