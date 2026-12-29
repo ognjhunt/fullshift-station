@@ -12,8 +12,9 @@ Each arm is a small object of its maker's module, such as `station.yam.Yam`:
     free()      carry its own weight and give way to a hand, without letting go
     state()     "responding" for a real arm in order, "simulation" for a simulated one, else what is wrong
 
-Any doubt ends in a hold: both arms stay where they are, under power. The way out is `free`, never the end of
-the program: an arm without brakes falls when its program ends, just as when its power is cut. An arm whose own
+Any doubt ends in a hold: both arms stay where they are, under power. The way out is `again`, for somebody who
+has looked from outside the closed guard, or `free`, by hand. It is never the end of the program: an arm without
+brakes falls when its program ends, just as when its power is cut. An arm whose own
 control has failed falls too, and only the other one can be held. This is not a safety controller. The guard
 around the cell and its stop button protect people, whatever happens in here.
 """
@@ -23,6 +24,7 @@ import threading
 import time
 
 from . import workcell
+from .manufacturer import SLACK
 from .timing import digest
 
 GRIPPERS = (6, 13)
@@ -46,9 +48,11 @@ class Pair:
                  bytes}). The time of the picture itself, never the time of this call: a camera that sticks
                  would look alive. The same picture twice is taken for one that stuck.
     interlock()  True only while the guard is closed and the stop is released. It must answer at once.
-    apart(pose, share)  True only while the arms are far enough from each other, such as `station.yam.Gap`.
+    apart(pose, share)  True only while the arms are far enough from each other and from the edges of the cell, such
+                 as `station.yam.Gap`.
     step         the most a value may change from one setpoint to the next. With the rate it is the top speed.
-    A job is over when an arm has left the start pose and both are back in it for `rest` seconds.
+    A job is over when an arm has left the start pose and both are back in it for `rest` seconds, or, after
+    `worded`, only when `done` says so.
     """
 
     def __init__(self, left, right, *, cameras, interlock, apart, home, limits, step, max_age,
@@ -77,8 +81,8 @@ class Pair:
         self.near, self.rest, self.max_age = near, rest, max_age
         self.lock = threading.RLock()
         self.fault = self.reason = self.attempt = self.rows = self.finished = None
-        self.until = self.played = self.sequence = self.hz = 0
-        self.gone, self.back, self.asking, self.used = False, None, False, set()
+        self.until = self.played = self.sequence = self.hz = self.returns = 0
+        self.gone, self.back, self.asking, self.worded, self.used = False, None, False, False, set()
         self.sent, self.changed, self.kept, self.freed = False, [0, 0], [None, None], False
         self.target = self._read()
         self.beaten = clock()
@@ -139,8 +143,40 @@ class Pair:
         self.target = tuple(x for k in (0, 1) for x in self.kept[k] or self.target[7 * k : 7 * k + 7])
         return held
 
+    def again(self, *, confirmed):
+        """The way out of a hold that needs no hand inside: the arms may move again, to go back to the start pose.
+
+        Only for somebody who has read why they stopped and has seen from outside that nothing is caught and
+        nobody is near. Everything is checked as before, and any trouble is a hold again. Returns the name of
+        the attempt that whoever plans the way back has to use, or None.
+        """
+        if confirmed is not True:
+            raise ValueError("Somebody at the arms has to confirm this.")
+        with self.lock:
+            if not self.fault or self.freed or not self.sent:
+                raise ValueError("The arms are not on hold.")
+            try:
+                pose = self._read()
+                if self.interlock() is not True:
+                    return self._refuse("The guard is open or the stop is pressed.") or None
+                if any(arm.state() not in ("responding", "simulation") for arm in self.arms) or self.clock() - self.beaten >= 0.3:
+                    return self._refuse("An arm does not answer.") or None
+                if self.apart(pose, 0.5) is not True:
+                    return self._refuse("The arms are too close to each other or to the edge of the cell to move by themselves.") or None
+                if any(abs(pose[k] - self.target[k]) > self.lag[k] for k in JOINTS):
+                    return self._refuse("Something still holds an arm.") or None
+            except Exception:
+                return self._refuse("An arm or the guard did not answer.") or None
+            self.reason, self.fault, self.kept, self.rows, self.finished = None, None, [None, None], None, None
+            self.returns += 1
+            self.attempt = f"back-{self.returns}"
+            self.gone, self.back, self.asking, self.sequence, self.seen = True, None, True, 0, {}
+            self.still = {k: (self.clock(), pose[k]) for k in JOINTS}
+            self.renew(self.attempt, LEASE)
+            return self.attempt
+
     def free(self, *, confirmed):
-        """The way out of a hold: the arms carry themselves and a person guides them back to the start pose.
+        """The way out of a hold by hand: the arms carry themselves and a person guides them back to the start pose.
 
         Only for somebody who stands at the arms, has read why they stopped and has taken out what the grippers
         hold, as those go loose too. Then make a new `Pair` and a new run with the same arms.
@@ -157,9 +193,9 @@ class Pair:
     def _at_home(self, pose):
         return all(abs(pose[k] - self.home[k]) <= self.near for k in JOINTS)
 
-    def _clear(self, rows):
+    def _clear(self, rows, last=None):
         """Whether the whole way through these setpoints keeps the arms apart, not only its corners."""
-        last = self.target
+        last = last or self.target
         for row in rows:
             parts = max(1, math.ceil(max(abs(row[k] - last[k]) for k in JOINTS) / 0.05))
             if not all(self.apart(between(last, row, n / parts), 1.0) is True for n in range(1, parts + 1)):
@@ -199,7 +235,7 @@ class Pair:
                 if any(abs(pose[k] - self.target[k]) > self.lag[k] for k in JOINTS) or self._stuck(pose, now):
                     return self._hold("An arm does not follow. Look for something in its way.")
                 if self.apart(pose, 0.5) is not True:
-                    return self._hold("The arms came too close to each other.")
+                    return self._hold("The arms came too close to each other or to the edge of the cell.")
                 if self.rows:
                     self.played += min(passed, 3 * BEAT) * self.hz
                     k = int(self.played)
@@ -210,7 +246,7 @@ class Pair:
                         self._send(between(self.rows[k], self.rows[k + 1], self.played - k))
                 if not self._at_home(pose) or not self._at_home(self.target):  # one that is on its way out counts
                     self.gone, self.back = True, None
-                elif self.gone:
+                elif self.gone and not self.worded:
                     self.back = self.back or now
                     # Never while the model still owes an answer: Station would take it for a lost one.
                     if now - self.back >= self.rest and not self.asking:
@@ -277,12 +313,16 @@ class Pair:
                 if any(abs(pose[k] - self.target[k]) > self.near for k in JOINTS):
                     return self._refuse("An arm is not where it was left.")
                 pose = self.target
-            self._send(pose)
+            # An arm that rests on its stop reads a hair outside its range. What it is sent never is.
+            inside = tuple(min(max(x, lo), hi) for x, (lo, hi) in zip(pose, self.limits))
+            if any(abs(inside[k] - pose[k]) > SLACK for k in JOINTS):
+                return self._refuse("An arm reads outside its measured limits.")
+            self._send(inside)
             self.used.add(attempt)
             self.reason = None
             self.attempt, self.finished, self.rows = attempt, None, None
-            self.gone, self.back, self.asking, self.sequence = False, None, False, 0
-            self.still = {k: (self.clock(), pose[k]) for k in JOINTS}
+            self.gone, self.back, self.asking, self.worded, self.sequence = False, None, False, False, 0
+            self.still = {k: (self.clock(), inside[k]) for k in JOINTS}
             return self.renew(attempt, seconds)
 
     def renew(self, attempt, seconds):
@@ -326,12 +366,47 @@ class Pair:
             # Passed on as it came: a time by another clock has to fail Station's check of its age.
             return taken, self._read(), images
 
-    def submit(self, attempt, sequence, captured, hz, rows):
-        """Take one stretch of setpoints, or hold. Checked again here, whatever was checked before."""
+    def measured(self):
+        """Where both arms are now."""
+        with self.lock:
+            return self._read()
+
+    def resting(self):
+        """Whether both arms lie in the start pose, where they do not have to carry themselves."""
+        with self.lock:
+            return self._at_home(self.target)
+
+    def left(self, attempt):
+        """Seconds of movement that are still to come."""
+        with self.lock:
+            self._current(attempt)
+            return (len(self.rows) - 1 - self.played) / self.hz if self.rows else 0
+
+    def by_word(self, attempt, worded=True):
+        """This job ends when somebody says so, and not when the arms happen to pass their start pose."""
+        with self.lock:
+            self._current(attempt)
+            self.worded = worded
+
+    def done(self, attempt):
+        """The word that ends such a job. True once both arms are back in the start pose."""
+        with self.lock:
+            self._current(attempt)
+            if not self.finished and (self.rows or not self._at_home(self._read())):
+                return False
+            self.finished = self.finished or self.clock()
+            return True
+
+    def submit(self, attempt, sequence, captured, hz, rows, *, follow=False):
+        """Take one stretch of setpoints, or hold. Checked again here, whatever was checked before.
+
+        With `follow` it may be given while the one before it is still running, and goes on from its end.
+        """
         rows = tuple(map(tuple, rows))
         with self.lock:
             self._current(attempt)
-            last, sound = self.target, bool(rows)
+            under_way = self.rows if follow and hz == self.hz else None
+            last, sound = under_way[-1] if under_way else self.target, bool(rows)
             for row in rows:
                 sound = sound and workcell.vector(row, 14) and all(
                     lo <= x <= hi and abs(x - was) <= most + 1e-6
@@ -342,7 +417,7 @@ class Pair:
             if (
                 not sound
                 or self.finished
-                or self.rows
+                or (self.rows and not under_way)
                 or sequence != self.sequence
                 or type(hz) is not int
                 or not 1 <= hz <= 100
@@ -352,10 +427,13 @@ class Pair:
             ):
                 self._hold("The next movement was refused.")
                 return False
-            if not self._clear(rows):
-                self._hold("The next movement would bring the arms too close to each other.")
+            if not self._clear(rows, under_way and under_way[-1]):
+                self._hold("The next movement would bring the arms too close to each other or to the edge of the cell.")
                 return False
-            self.rows, self.played, self.hz = (self.target,) + rows, 0, hz
+            if under_way:
+                self.rows = under_way + rows
+            else:
+                self.rows, self.played, self.hz = (self.target,) + rows, 0, hz
             self.asking = False
             self.sequence += 1
             return True

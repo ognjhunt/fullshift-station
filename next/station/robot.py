@@ -1,0 +1,518 @@
+"""The robot's own page: say what the job is, watch an AI try it, and put it right in words.
+
+    python -m station.robot --practice        two simulated arms
+    python -m station.robot FOLDER            the real arms that FOLDER/cell.json describes
+
+This is the one program that holds both arms. Its page opens in a browser on this computer and nowhere else.
+Which AI thinks for the arms is chosen by Fullshift and not here
+(`station.brains`). Each try is one job, started by a person who is there. It is for the first tries. Paid and
+unattended work goes through Station's approved setup, which this page neither gives nor needs.
+"""
+
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+import random
+import re
+import secrets
+import shutil
+import threading
+import time
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from . import agent, brains
+from .files import Trouble, add_line, read_json, read_lines, write_json
+from .jobfile import JobFile
+from .pair import LEASE, Held, Pair
+
+WEB = Path(__file__).resolve().parent.parent / "web"
+HOME = (0, 0, 0, 0, 0, 0, 1.0) * 2  # folded back on their stops, where these arms rest without heating up
+STEP = ([0.08] * 6 + [0.15]) * 2
+SECONDS, QUIET = 600, 40  # the longest try, and how long an AI may think while the arms stand stretched out
+KEEP = 60  # tries with their pictures
+COOL = 60  # degrees Celsius to be under before the next try
+UPLOAD = 30_000_000
+OFFICE = 20  # seconds between two check-ins
+SHOWN = ("id", "at", "seconds", "done", "note", "right", "lesson", "truth")  # of a try, to the site
+
+
+class Robot:
+    """Two arms, their cameras, the job and its tries."""
+
+    def __init__(self, folder, arms, eyes, apart, reach, interlock, *, right, brain=None, table=0.0, practice=None):
+        self.home, self.arms, self.eyes, self.apart, self.reach = Path(folder), arms, eyes, apart, reach
+        self.interlock, self.right, self.table, self.practice = interlock, right, table, practice
+        self.fixed = brain
+        self.job, self.lock = JobFile(self.home / "job"), threading.RLock()
+        self.limits = [tuple(map(float, x)) for side in reach.range for x in [*side, (0, 1.0001)]]
+        self.pair = self.hands = self.now = self.trouble = None
+        self.phase, self.stopped, self.through, self.over, self.events = "ready", *(threading.Event() for _ in range(3)), []
+        self.ready()
+
+    # ------------------------------------------------------------ the arms
+
+    def ready(self):
+        """Take the arms over from the hands of a person, or for the first time. They must be in the start pose."""
+        with self.lock:
+            if self.phase not in ("ready", "hands"):
+                raise Trouble("The arms are still busy.")
+            if self.pair:
+                self.pair.close()
+            self.pair, self.trouble = None, None
+            try:
+                self.pair = Pair(*self.arms, cameras=self.eyes.alive, interlock=self.interlock, apart=self.apart, home=HOME,
+                                 limits=self.limits, step=STEP, max_age=0.8).run()
+                self.phase = "ready"
+            except ValueError as problem:
+                self.phase, self.trouble = "hands", str(problem)
+
+    def _renew(self, attempt):
+        """Keep the permit alive while there is a job, also on the way back after somebody ended it."""
+        stopped, through = self.stopped, self.through
+        while not through.wait(0.4):
+            if not self.pair.renew(attempt, LEASE):
+                return stopped.set()  # the arms are on hold, so there is nothing left to think about
+
+    def start(self):
+        """One try. A person has seen that the guard is shut and the things lie ready."""
+        with self.lock:
+            job = self.job.read()
+            if self.phase != "ready" or not self.pair:
+                raise Trouble("The arms are not ready.")
+            if not job["do"]:
+                raise Trouble("Write down first what it should do.")
+            brain = self.fixed or brains.current(self.home)
+            if not brain:
+                raise Trouble("Fullshift has not connected an AI to this robot yet.")
+            if self.practice and isinstance(brain, brains.Movement):
+                raise Trouble("This kind of AI has only learned from real pictures. Try it on real arms.")
+            if self._heat() > COOL:
+                raise Trouble("The motors are still warm. Give them a few minutes.")
+            if self.practice:
+                self.practice.reset()
+                time.sleep(0.1)
+            name = time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(2)
+            self.stopped, self.through = threading.Event(), threading.Event()
+            if not self.pair.start("job", name, LEASE):
+                raise Trouble(self.pair.fault or self.pair.reason or "The arms did not start.")
+            self.phase, self.events = "running", []
+            self.now = dict(id=name, at=time.time(), words=self._words(), ai=brain.name, practice=bool(self.practice))
+            (self.home / "tries" / name).mkdir(parents=True)
+            threading.Thread(target=self._renew, args=(name,), daemon=True).start()
+            threading.Thread(target=self._try, args=(name, brain), name="try", daemon=True).start()
+
+    def _words(self):
+        """What this try was told. Another job, lesson or photo is another start of the count."""
+        parts = [self.job.path.read_bytes()] + [self.job.photo(name).read_bytes() for name in self.job.photos()]
+        return hashlib.sha256(b"\0".join(hashlib.sha256(part).digest() for part in parts)).hexdigest()[:12]
+
+    def _try(self, name, brain):
+        begun, result = time.monotonic(), None
+        try:
+            self.hands = agent.Hands(self.pair, self.reach, self.eyes, name, self.job, table=self.table, note=self._note, person=True)
+            threading.Thread(target=self._rest, args=(self.hands,), daemon=True).start()
+            result = agent.work(self.hands, brain, right=self.right, simulated=bool(self.practice),
+                                stopped=self.stopped, seconds=SECONDS)
+        except Exception as problem:  # the arms must not be left to themselves, whatever went wrong here
+            self.pair.stop(name)
+            result = dict(done=False, note=f"Something went wrong in this program ({type(problem).__name__}: {problem}).", ended="failed")
+        with self.lock:
+            seconds = round(time.monotonic() - begun)
+            row = dict(self.now, seconds=seconds, fault=self.pair.fault, usd=brains.cost(self.home, result, seconds), **result)
+            if self.practice:
+                row["truth"] = self.practice.judge()
+            with contextlib.suppress(Exception):
+                (self.home / "tries" / name / "after.jpg").write_bytes(self.eyes.look()["above"])
+            write_json(self.home / "tries" / name / "try.json", row)
+            self.now = self.hands = None
+            self.phase = "held" if self.pair.fault else "ready"
+            if not self.pair.fault:
+                self.pair.report()
+                threading.Thread(target=self._settle, daemon=True).start()
+            self._tidy()
+
+    def _settle(self):
+        """A finished job makes way for the next one after two seconds."""
+        time.sleep(2.2)
+        with self.lock, contextlib.suppress(Exception):
+            if self.phase == "ready":
+                self.pair.report()
+                self.through.set()
+
+    def _rest(self, hands):
+        """Arms that stand stretched out heat up. While an AI takes long to think they go back to their start pose."""
+        while not hands.closed and not self.pair.fault:
+            time.sleep(1)
+            if time.monotonic() - hands.last > QUIET and hands.lock.acquire(blocking=False):
+                try:
+                    if not hands.closed and not hands.result and time.monotonic() - hands.last > QUIET and not self.pair.resting():
+                        hands.home()
+                        hands.said.put("(not from a person) The arms went back to their start pose while you were thinking.")
+                    hands.last = time.monotonic()
+                except (Held, ValueError):
+                    hands.last = time.monotonic()
+                finally:
+                    hands.lock.release()
+
+    def _heat(self):
+        return max((h for h in (arm.heat() for arm in self.arms) if h is not None), default=0)
+
+    def stop(self):
+        """Hold both arms where they are, at once."""
+        with self.lock:
+            self.stopped.set()
+            if self.now or self.phase == "back":
+                self.pair.stop(self.pair.attempt)
+                self.phase = "held" if not self.now else self.phase
+
+    def end(self):
+        """End this try without a hold: the arms go back to their start pose."""
+        if not self.now:
+            raise Trouble("No try is running.")
+        self.stopped.set()
+
+    def back(self, confirmed):
+        """After a hold: the arms go back by themselves, slowly, once somebody has looked from outside the shut guard."""
+        with self.lock:
+            if self.phase != "held":
+                raise Trouble("The arms are not on hold.")
+            name = self.pair.again(confirmed=confirmed is True)
+            if not name:
+                raise Trouble(self.pair.reason)
+            self.phase, self.stopped, self.through = "back", threading.Event(), threading.Event()
+        threading.Thread(target=self._renew, args=(name,), daemon=True).start()
+
+        def go():
+            why = None
+            try:
+                hands = agent.Hands(self.pair, self.reach, self.eyes, name, self.job, table=self.table)
+                hands.home(slow=True)
+                if not self.pair.done(name):
+                    raise ValueError("The arms did not reach their start pose.")
+            except (Held, ValueError) as problem:
+                why = str(problem)
+                self.pair.stop(name)
+            with self.lock:
+                self.trouble, self.phase = why, "held" if self.pair.fault else "ready"
+                if not self.pair.fault:
+                    threading.Thread(target=self._settle, daemon=True).start()
+        threading.Thread(target=go, name="back", daemon=True).start()
+
+    def free(self, confirmed):
+        """The other way out, by hand: the arms go loose and somebody folds them back."""
+        with self.lock:
+            if self.phase != "held":
+                raise Trouble("The arms are not on hold.")
+            self.pair.free(confirmed=confirmed is True)
+            self.phase = "hands"
+
+    # ------------------------------------------------------------ what happened
+
+    def _note(self, **event):
+        """What the page shows while it works, and what stays on disk."""
+        folder, pictures = self.home / "tries" / self.now["id"], event.pop("pictures", None) or {}
+        n = len(self.events) + 1
+        event.update(n=n, at=round(time.time() - self.now["at"], 1))
+        if pictures:
+            event["seen"] = sorted(pictures)
+        self.events.append(event)
+        with contextlib.suppress(OSError, ValueError):  # a full disk is no reason to stop the arms half way
+            for view, picture in pictures.items():
+                (folder / f"{n:03d}-{view}.jpg").write_bytes(picture)
+            add_line(folder / "steps.jsonl", event)
+
+    def tell(self, words):
+        hands = self.hands
+        if not hands or not str(words).strip():
+            raise Trouble("Say something while it works.")
+        hands.tell(words)
+        self._note(kind="person", text=" ".join(str(words).split())[:agent.TEXT])
+
+    def tries(self):
+        rows = [read_json(f / "try.json") for f in sorted((self.home / "tries").glob("*")) if NAME.fullmatch(f.name)]
+        return [row for row in rows if isinstance(row, dict)]
+
+    def judge(self, name, right, lesson=""):
+        """What a person says about a try. Only this counts, never what the AI says about itself."""
+        path = self.home / "tries" / str(name) / "try.json"
+        row = read_json(path) if NAME.fullmatch(str(name)) else None
+        if not isinstance(row, dict) or type(right) is not bool:
+            raise Trouble("That try is not here.")
+        lesson = " ".join(str(lesson or "").split())
+        if lesson:
+            self.job.learn(lesson)
+        write_json(path, dict(row, right=right, **({"lesson": lesson} if lesson else {})))
+
+    def _tidy(self):
+        old = sorted(f for f in (self.home / "tries").glob("*") if NAME.fullmatch(f.name))[:-KEEP]
+        for folder in old:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def state(self):
+        with self.lock:
+            tries, words = self.tries(), self._words() if self.job.path.is_file() else ""
+            same = [t for t in tries if t.get("words") == words and "right" in t]
+            return dict(
+                phase=self.phase, practice=bool(self.practice), ready=bool(self.fixed or (self.home / brains.FILE).is_file() and brains.current(self.home)), job=self.job.read(), events=self.events[-40:], now=self.now,
+                seconds=round(time.time() - self.now["at"]) if self.now else 0, question=self.hands.asked if self.hands else None,
+                why=self.trouble or (self.pair.fault if self.pair else None), tries=[{k: v for k, v in t.items() if k in SHOWN} for t in tries[-20:]],
+                count=dict(same=len(same), right=sum(t["right"] for t in same), all=sum("right" in t for t in tries),
+                           allright=sum(t.get("right") is True for t in tries)),
+                views=list(self.eyes.views), warm=self._heat() or None)
+
+    def listen(self):
+        """Check in with Fullshift's Office from time to time. Nothing that comes back moves an arm."""
+        def loop():
+            while not self.over.wait(OFFICE):
+                try:
+                    brains.ask_office(self.home, self.phase, self.tries())
+                except Exception as problem:  # the arms never depend on the Office
+                    print(f"The Office check-in failed ({type(problem).__name__}).", flush=True)
+        threading.Thread(target=loop, name="office", daemon=True).start()
+
+    def quit(self):
+        """The arms fall when this program ends, unless they lie in their start pose."""
+        for event in (self.stopped, self.through, self.over):
+            event.set()
+        if self.pair and self.pair.attempt:
+            self.pair.stop(self.pair.attempt)
+        for thing in (self.pair, self.eyes):
+            if thing:
+                thing.close()
+
+
+NAME = re.compile(r"\d{8}-\d{6}-[0-9a-f]{4}")
+
+
+# ---------------------------------------------------------------- the page
+
+FILES = {"": ("robot.html", "text/html; charset=utf-8"), "robot.js": ("robot.js", "text/javascript"),
+         "ui.js": ("ui.js", "text/javascript"), "app.css": ("app.css", "text/css"), "robot.css": ("robot.css", "text/css"),
+         "mark.svg": ("mark.svg", "image/svg+xml")}
+FONT = "/fonts/schibsted-grotesk-latin-wght-normal.woff2"
+
+
+class Page:
+    """Everything lies under one secret word in the address, and only this computer can ask."""
+
+    def __init__(self, robot, port=0):
+        self.robot, self.word = robot, secrets.token_urlsafe(24)
+        page = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self):
+                self._answer(page.get)
+
+            def do_POST(self):
+                self._answer(page.post)
+
+            def _answer(self, act):
+                port, size = self.server.server_port, self.headers.get("Content-Length", "0")
+                here = self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}")
+                own = self.headers.get("Origin") in (None, f"http://127.0.0.1:{port}", f"http://localhost:{port}")
+                start, _, rest = self.path.partition("?")[0].lstrip("/").partition("/")
+                if here and self.command == "GET" and self.path == FONT:  # the style sheet asks for it by this address
+                    return self._send(200, "font/woff2", (WEB.parent / "assets" / FONT[7:]).read_bytes())
+                if not here or not own or not secrets.compare_digest(start.encode(), page.word.encode()):
+                    return self._send(403, "text/plain", b"Open the address that Station printed.")
+                if not size.isdigit() or int(size) > UPLOAD:
+                    return self._send(413, "text/plain", b"Too large.")
+                try:
+                    kind, data = act(rest, self.rfile.read(int(size)))
+                    self._send(200, kind, data)
+                except (Trouble, ValueError) as problem:
+                    self._send(400, "application/json", json.dumps({"trouble": str(problem)}).encode())
+                except FileNotFoundError:
+                    self._send(404, "text/plain", b"Not here.")
+
+            def _send(self, status, kind, data):
+                self.send_response(status)
+                for name, value in {"Content-Type": kind, "Content-Length": str(len(data)), "Cache-Control": "no-store",
+                                    "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
+                                    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
+                                    "img-src 'self' blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"}.items():
+                    self.send_header(name, value)
+                if status in (403, 413):
+                    self.close_connection = True
+                    self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *_):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        self.server.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.server.server_port}/{self.word}/"
+
+    def get(self, path, _):
+        robot = self.robot
+        if path in FILES:
+            name, kind = FILES[path]
+            return kind, (WEB / name).read_bytes()
+        if path == "state":
+            return "application/json", json.dumps(robot.state()).encode()
+        if path == "job.zip":
+            return "application/zip", robot.job.pack()
+        kind, _, name = path.partition("/")
+        if kind == "view" and name in robot.eyes.views:
+            return "image/jpeg", robot.eyes.peek(name)
+        if kind == "photo":
+            return "image/jpeg", robot.job.photo(name).read_bytes()
+        found = re.fullmatch(r"try/(\d{8}-\d{6}-[0-9a-f]{4})/(\d{3}-[a-z0-9]+\.jpg|after\.jpg|steps)", path)
+        if found:
+            folder = robot.home / "tries" / found[1]
+            if found[2] == "steps":
+                return "application/json", json.dumps(read_lines(folder / "steps.jsonl")).encode()
+            return "image/jpeg", (folder / found[2]).read_bytes()
+        raise FileNotFoundError
+
+    def post(self, path, data):
+        robot, job = self.robot, self.robot.job
+        busy = robot.phase in ("running", "back")
+        if path in ("job", "photo/right", "photo/wrong", "photo/remove", "snap/right", "snap/wrong", "job.zip") and busy:
+            raise Trouble("Wait until this try is over.")
+        if path.startswith("photo/") and path != "photo/remove":
+            job.add_photo(path[6:], data)
+        elif path == "job.zip":
+            job.unpack(data)
+        else:
+            body = json.loads(data or b"{}")
+            if not isinstance(body, dict):
+                raise Trouble("Expected one JSON object.")
+            if path == "job":
+                job.write(**{key: body[key] for key in ("title", "do", "right", "wrong", "lessons") if key in body})
+            elif path == "photo/remove":
+                job.photo(str(body.get("name"))).unlink()
+            elif path in ("snap/right", "snap/wrong"):
+                job.add_photo(path[5:], robot.eyes.peek("above"))
+            elif path == "judge":
+                robot.judge(body.get("id"), body.get("right"), body.get("lesson"))
+            elif path == "tell":
+                robot.tell(body.get("words", ""))
+            elif path in ("back", "free"):
+                getattr(robot, path)(body.get("confirmed"))
+            elif path in ("start", "stop", "end", "ready"):
+                getattr(robot, path)()
+            elif path == "door" and robot.practice:
+                robot.practice.shut = body.get("shut") is True
+            else:
+                raise FileNotFoundError
+        return "application/json", json.dumps(robot.state()).encode()
+
+
+# ---------------------------------------------------------------- starting
+
+class Line:
+    """The guard as one wire: a USB serial plug whose CTS pin is on only while the safety relay is closed.
+
+    A pulled plug or a broken wire reads as open. It only tells Station. The relay itself has to cut the power.
+    """
+
+    def __init__(self, port):
+        import serial
+
+        self.port = serial.Serial(port)
+        self.port.rts = True  # the relay's own contact brings this back to CTS
+
+    def __call__(self):
+        return self.port.cts is True
+
+
+CELL = {"left": "can0", "right": "can1", "right_foot": [0, -0.61, 0], "right_turn": 0, "gripper": "linear_4310", "gap": 0.05,
+        "room": [[-0.35, 0.75], [-1.0, 0.4], [0.0, 1.1]], "cameras": {"above": "", "wrist": "", "wrist2": ""}, "above": None,
+        "guard": "/dev/ttyUSB0"}
+
+
+def real(folder):
+    """The arms, cameras and guard that `cell.json` names. Every number in it was measured at this robot."""
+    from i2rt.robots.get_robot import get_yam_robot
+    from i2rt.robots.utils import GripperType
+
+    from .depth import Depth
+    from .yam import Gap, Reach, Yam
+
+    path = Path(folder) / "cell.json"
+    if not path.is_file():
+        write_json(path, CELL)
+        raise SystemExit(f"Fill in {path} first. Every number in it has to be measured at your robot.")
+    cell = read_json(path)
+    if not isinstance(cell, dict) or set(cell) != set(CELL):
+        raise SystemExit(f"{path} needs exactly these: {', '.join(CELL)}.")
+    gap = Gap(gap=cell["gap"], right=cell["right_foot"], turn=cell["right_turn"], gripper=cell["gripper"], room=cell["room"])
+    reach = Reach(gap)
+    guard = Line(cell["guard"])
+    arms = tuple(Yam(get_yam_robot(channel=cell[side], gripper_type=GripperType(cell["gripper"]))) for side in ("left", "right"))
+    if not gap.fits(arms):
+        raise SystemExit("These are not two standard YAM arms with the gripper that cell.json names.")
+    eyes = Depth(cell["cameras"], reach, lambda: arms[0].read() + arms[1].read(), cell["above"])
+    return Robot(folder, arms, eyes, gap, reach, guard, right=cell["right_foot"], table=cell["room"][2][0])
+
+
+def practice(folder, seed=None):
+    from .practice import Cell
+    from .yam import Gap, Reach
+
+    gap = Gap(gap=0.04, room=CELL["room"])
+    cell = Cell(gap, things(random.Random(seed)), seed=seed or 0)
+    cell.again = lambda: things(random.Random())
+    robot = Robot(folder, cell.run().arms, cell, gap, Reach(gap), lambda: cell.shut, right=(0, -0.61, 0), practice=cell)
+    if not robot.job.path.is_file():
+        robot.job.write(title="Three things in the tray", do="Put the red block, the green block and the blue can in the white tray.",
+                        right="All three things lie inside the tray.", wrong="Something is left on the table or lies on the rim of the tray.")
+    return robot
+
+
+def things(chance):
+    """Two blocks, a can and a tray, somewhere else every time."""
+    spots = [(0.33, 0.08), (0.36, -0.10), (0.29, -0.02)]
+    chance.shuffle(spots)
+    near = lambda spot: tuple(v + chance.uniform(-0.02, 0.02) for v in spot)
+    return {"red block": dict(kind="block", colour="red", at=near(spots[0]), turn=chance.uniform(-40, 40)),
+            "green block": dict(kind="block", colour="green", at=near(spots[1]), turn=chance.uniform(-40, 40)),
+            "blue can": dict(kind="can", colour="blue", at=near(spots[2]), tall=0.08),
+            "tray": dict(kind="tray", colour="white", at=(0.36, -0.32), size=0.24)}
+
+
+def main(words=None):
+    parser = argparse.ArgumentParser(prog="python -m station.robot", description=__doc__.split("\n")[0])
+    parser.add_argument("folder", nargs="?", help="where the job, its tries and cell.json are")
+    parser.add_argument("--practice", action="store_true", help="two simulated arms")
+    parser.add_argument("--url", help="for Fullshift's own practice: the address of an AI. Its key is read from FULLSHIFT_AI_KEY")
+    parser.add_argument("--model", default="", help="for Fullshift's own practice: the name of the model")
+    parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--no-browser", action="store_true")
+    given = parser.parse_args(words)
+    if not given.practice and not given.folder:
+        parser.error("Name the folder of your robot, or use --practice.")
+    folder = Path(given.folder or Path.home() / ".local/share/fullshift-practice")
+    folder.mkdir(parents=True, exist_ok=True)
+    if given.practice:
+        if given.url:
+            brains.keep(folder, dict(name=given.model, kind="chat", url=given.url, model=given.model, key=os.environ.get("FULLSHIFT_AI_KEY", "")))
+        robot = practice(folder)
+    else:
+        robot = real(folder)
+    robot.listen()
+    page = Page(robot, given.port)
+    print(f"The robot's page: {page.url}\nLeave this window open. Ctrl-C ends it.", flush=True)
+    if not robot.practice:
+        print("The arms fall when this program ends, unless they lie in their start pose.", flush=True)
+    if not given.no_browser:
+        webbrowser.open(page.url)
+    try:
+        page.server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        robot.quit()
+
+
+if __name__ == "__main__":
+    main()

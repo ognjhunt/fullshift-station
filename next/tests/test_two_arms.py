@@ -83,6 +83,74 @@ class Driver(unittest.TestCase):
         if rows:
             self.assertTrue(self.pair.submit("job-1", 0, self.now, hz, rows))
 
+    def test_an_agents_job_ends_by_word_and_not_by_passing_the_start_pose(self):
+        self.assertTrue(self.pair.start("job", "one", 1.8))
+        self.pair.by_word("one")
+        self.assertTrue(self.pair.submit("one", 0, self.now, 30, path({0: 0.5}, {0: 0.1}, {0: 0.5}, {})))
+        self.go(6)
+        self.assertEqual((self.pair.finished, self.pair.fault), (None, None))
+        self.assertTrue(self.pair.done("one"))
+        self.assertEqual(self.pair.report()["phase"], "completed")
+
+    def test_done_is_refused_while_an_arm_is_out(self):
+        self.pair.start("job", "one", 1.8)
+        self.pair.by_word("one")
+        self.pair.submit("one", 0, self.now, 30, path({0: 0.5}))
+        self.assertFalse(self.pair.done("one"))
+        self.go(2)
+        self.assertFalse(self.pair.done("one"))
+
+    def test_the_next_stretch_goes_on_from_the_end_of_the_last_and_not_from_elsewhere(self):
+        self.pair.start("job", "one", 1.8)
+        rows = path({0: 1.0})
+        self.assertTrue(self.pair.submit("one", 0, self.now, 30, rows[:10], follow=True))
+        self.go(0.2)
+        self.assertGreater(self.pair.left("one"), 0)
+        self.assertTrue(self.pair.submit("one", 1, self.now, 30, rows[10:], follow=True))
+        self.go(3)
+        self.assertAlmostEqual(self.pair.target[0], 1.0)
+        self.pair.submit("one", 2, self.now, 30, path({0: 1.0}, {0: 0.5})[-10:], follow=True)
+        self.assertFalse(self.pair.submit("one", 3, self.now, 30, rows[:3], follow=True))  # a jump
+        self.assertIn("refused", self.pair.fault)
+
+    def test_the_way_back_needs_a_yes_a_shut_guard_and_nothing_in_the_way(self):
+        self.pair.start("job", "one", 1.8)
+        self.pair.submit("one", 0, self.now, 30, path({0: 1.0}))
+        self.go(1)
+        with self.assertRaises(ValueError):
+            self.pair.again(confirmed=True)  # nothing is on hold
+        self.closed = False
+        self.go(0.1)
+        self.assertIn("guard is open", self.pair.fault)
+        for no in (False, None, "yes", 1):
+            with self.assertRaises(ValueError):
+                self.pair.again(confirmed=no)
+        self.assertIsNone(self.pair.again(confirmed=True))
+        self.closed = True
+        self.near.return_value = False
+        self.assertIsNone(self.pair.again(confirmed=True))
+        self.near.return_value = True
+        self.pair.beat()
+        name = self.pair.again(confirmed=True)
+        self.assertTrue(name and self.pair.fault is None)
+        self.pair.by_word(name)
+        back = [[x * (1 - n / 20) if k % 7 != 6 else x for k, x in enumerate(self.pair.target)] for n in range(1, 21)]
+        self.assertTrue(self.pair.submit(name, 0, self.now, 30, back))
+        self.go(2)
+        self.assertTrue(self.pair.done(name))
+        self.go(2.1)
+        self.pair.report()
+        self.assertTrue(self.pair.start("job", "two", 1.8))
+
+    def test_an_arm_on_its_stop_may_read_a_hair_outside_its_range(self):
+        for far, starts in ((-2.01, True), (-2.05, False)):
+            arms = [yam(), yam()]
+            arms[0].q[0] = arms[0].goal[0] = far
+            pair = self.make(arms, home=[-2.0] + HOME[1:])
+            self.assertEqual(pair.start("job", "one", 1.8), starts, pair.reason)
+            if starts:
+                self.assertEqual(arms[0].told[-1][0], -2.0)
+
     def test_plays_both_arms_at_the_models_pace_and_then_asks_for_more(self):
         rows = path({1: 0.6, 9: -0.3})
         self.begin(rows)

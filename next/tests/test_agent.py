@@ -1,0 +1,184 @@
+"""The AI as a web address: what goes out, what comes back, and what happens when it goes wrong. No arms, no real AI."""
+
+import json
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+
+from station import brains, fullshift
+from station.brains import Chat
+from station.files import Trouble, write_json
+
+PICTURE = b"\xff\xd8picture\xff\xd9"
+
+
+def says(content=None, *calls):
+    return {"choices": [{"message": {"role": "assistant", "content": content, "tool_calls": [
+        {"id": f"c{n}", "type": "function", "function": {"name": name, "arguments": given if isinstance(given, str) else json.dumps(given)}}
+        for n, (name, given) in enumerate(calls)]}}], "usage": {"prompt_tokens": 9, "completion_tokens": 1}}
+
+
+class Hands:
+    """Only remembers what it was asked."""
+
+    def __init__(self):
+        self.result, self.asked, self.notes = None, [], []
+
+    def note(self, **event):
+        self.notes.append(event)
+
+    def call(self, name, given):
+        self.asked.append((name, given))
+        if name == "finish":
+            self.result = given
+            return ["Done."], False
+        return (["left hand: here", "above:", PICTURE], False) if name in ("look", "move") else (["Words"], False)
+
+
+class Brain(unittest.TestCase):
+    def setUp(self):
+        self.answers, self.got, self.stopped, test = [], [], threading.Event(), self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                test.got.append((self.path, self.headers.get("Authorization"), json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+                answer = test.answers.pop(0)
+                status, body = answer if isinstance(answer, tuple) else (200, answer)
+                if callable(body):
+                    body = body()
+                self.send_response(status)
+                if status == 302:
+                    self.send_header("Location", "http://127.0.0.1:9/elsewhere")
+                self.end_headers()
+                self.wfile.write(body if isinstance(body, bytes) else json.dumps(body).encode())
+
+            def log_message(self, *_):
+                pass
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.hands, self.url = Hands(), f"http://127.0.0.1:{server.server_port}/v1"
+
+    def run_it(self, *answers, seconds=20, key="secret"):
+        self.answers = list(answers)
+        return Chat(self.url, "some-model", key).run(self.hands, "THE JOB", self.stopped, seconds)
+
+    def test_look_move_finish(self):
+        found = self.run_it(says("I look.", ("look", {})), says(None, ("where", {"view": "above"}), ("move", {"steps": []})),
+                            says(None, ("finish", {"done": True, "note": "ok"})))
+        self.assertEqual(found, {"ended": "finished", "tokens": [27, 3], "calls": 3})
+        self.assertEqual([name for name, _ in self.hands.asked], ["look", "where", "move", "finish"])
+        self.assertEqual(self.hands.notes, [{"kind": "says", "text": "I look."}])
+        path, key, first = self.got[0]
+        self.assertEqual((path, key, first["model"]), ("/v1/chat/completions", "Bearer secret", "some-model"))
+        self.assertEqual([t["function"]["name"] for t in first["tools"]], ["job", "look", "where", "move", "ask", "finish"])
+        last = self.got[-1][2]["messages"]
+        self.assertEqual([m["role"] for m in last], ["user", "assistant", "tool", "user", "assistant", "tool", "tool", "user"])
+        self.assertEqual(last[3]["content"], "(older pictures)")  # only the newest are sent again
+        self.assertEqual([p["type"] for p in last[-1]["content"]], ["text", "image_url"])
+        self.assertTrue(last[-1]["content"][1]["image_url"]["url"].startswith("data:image/jpeg;base64,/9"))
+
+    def test_an_ai_that_only_talks_is_asked_once_to_go_on(self):
+        self.assertEqual(self.run_it(says("Hello"), says("Still talking"))["ended"], "ended")
+        self.assertIn("Call finish", self.got[1][2]["messages"][-1]["content"])
+
+    def test_arguments_that_are_no_json_go_back_as_a_refusal(self):
+        self.run_it(says(None, ("move", "{oops"), ("move", '{"x": NaN}')), says(None, ("finish", {"done": False, "note": ""})))
+        self.assertEqual(self.hands.asked[:2], [("move", None)] * 2)
+
+    def test_a_busy_computer_is_asked_again_and_a_refusal_is_not(self):
+        with patch.object(brains.time, "sleep"):
+            self.assertEqual(self.run_it((503, b"busy"), (429, b"slow"), says(None, ("finish", {})))["ended"], "finished")
+            self.hands.result = None
+            found = self.run_it((401, b"wrong key secret"))
+        self.assertEqual((found["ended"], len(self.answers)), ("failed", 0))
+        self.assertEqual(found["why"], "The AI's computer answered 401: wrong key (key)")
+
+    def test_pictures_and_key_follow_no_redirect(self):
+        self.assertIn("302", self.run_it((302, b""))["why"])
+
+    def test_nonsense_ends_it_plainly(self):
+        for body in (b"<html>", {}, {"choices": []}, {"choices": [{"message": "x"}]}, {"choices": [{"message": {"tool_calls": [{}]}}]}, []):
+            found = self.run_it(body)
+            self.assertEqual(found["ended"], "failed", body)
+
+    def test_stop_and_time_do_not_wait_for_a_slow_answer(self):
+        def slow():
+            time.sleep(3)
+            return says("late")
+        threading.Timer(0.3, self.stopped.set).start()
+        begun = time.monotonic()
+        self.assertEqual(self.run_it(slow)["ended"], "stopped")
+        self.assertLess(time.monotonic() - begun, 1)
+        self.stopped.clear()
+        found = self.run_it(slow, seconds=1)
+        self.assertEqual(found["ended"], "failed")
+        self.assertLess(time.monotonic() - begun, 4)
+
+    def test_only_an_encrypted_address_or_this_computer(self):
+        for url in ("http://ai.example/v1", "https://user:word@ai.example/v1", "https://ai.example/v1?key=x", "ftp://x", "", None):
+            with self.assertRaises(ValueError, msg=url):
+                Chat(url, "m")
+        for model, key in (("", ""), ("m", "with space"), ("m", "line\nbreak")):
+            with self.assertRaises(ValueError):
+                Chat("https://ai.example/v1", model, key)
+        Chat("https://ai.example/v1", "m", "k")
+
+
+class Choice(unittest.TestCase):
+    """Which AI a robot uses. The Office says so; here it is a pretend one."""
+
+    ONE = dict(name="First", kind="chat", url="https://one.example/v1", model="big", key="word-1", price={"million": [2, 10]})
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name)
+
+    def test_another_ai_takes_its_place_and_brings_its_price(self):
+        self.assertIsNone(brains.current(self.home))
+        brains.keep(self.home, self.ONE)
+        self.assertEqual((brains.current(self.home).name, brains.current(self.home).key), ("First", "word-1"))
+        self.assertEqual(brains.cost(self.home, {"tokens": [1_000_000, 100_000]}, 60), 3.0)
+        self.assertEqual((self.home / brains.FILE).stat().st_mode & 0o77, 0)
+        brains.keep(self.home, dict(name="Ours", kind="movement", url="wss://two.example", model="arms-7", price={"hour": 1.5}))
+        self.assertIsInstance(brains.current(self.home), brains.Movement)
+        self.assertEqual(brains.cost(self.home, {}, 1800), 0.75)
+        brains.keep(self.home, None)
+        self.assertIsNone(brains.current(self.home))
+
+    def test_what_cannot_work_changes_nothing(self):
+        brains.keep(self.home, self.ONE)
+        for change in (dict(kind="magic"), dict(url="http://one.example"), dict(url=None), dict(model=""), dict(key="two words"),
+                       dict(price={"million": [1]}), dict(price={"hour": -1}), dict(price=[3]), dict(kind="movement")):
+            with self.assertRaises(Trouble, msg=change):
+                brains.keep(self.home, {**self.ONE, **change})
+        for nonsense in ([], "x", {}):
+            with self.assertRaises(Trouble):
+                brains.keep(self.home, nonsense)
+        self.assertEqual(brains.current(self.home).name, "First")
+
+    def test_the_office_decides_and_silence_changes_nothing(self):
+        self.assertFalse(brains.ask_office(self.home, "ready", []))  # not paired: nobody is asked
+        write_json(self.home / ".fullshift.json", {"key": "a" * 64 + ".b"}, private=True)
+        tries = [dict(id="1", ai="First", right=True, note="private words", seconds=9), dict(id="2", seconds=1), dict(id="3", right=False, practice=True)]
+        with patch.object(fullshift, "ask", return_value=(200, {"ai": self.ONE})) as asked:
+            self.assertTrue(brains.ask_office(self.home, "ready", tries))
+        method, path, key, body = asked.call_args.args
+        self.assertEqual((path, key, body["using"], [t["id"] for t in body["tries"]]), ("/robot", "a" * 64 + ".b", None, ["1"]))
+        self.assertNotIn("private words", json.dumps(body))
+        for answer in (dict(side_effect=fullshift.Away("x")), dict(return_value=(401, {"connected": False})), dict(return_value=(200, {})),
+                       dict(return_value=(200, {"ai": {"name": "bad"}}))):
+            with patch.object(fullshift, "ask", **answer):
+                self.assertFalse(brains.ask_office(self.home, "ready", tries))
+            self.assertEqual(brains.current(self.home).name, "First")
+
+
+if __name__ == "__main__":
+    unittest.main()

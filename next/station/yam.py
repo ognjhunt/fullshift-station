@@ -1,4 +1,4 @@
-"""What `station.pair` needs to know of I2RT YAM arms: reading them, moving them and keeping two apart.
+"""What Station needs to know of I2RT YAM arms: reading them, moving them, keeping two apart and reaching a place.
 
 Another maker's arm needs a module like this one, once a public test has shown what it can do.
 """
@@ -8,6 +8,10 @@ import os
 import threading
 
 from . import manufacturer, workcell
+
+
+EDGES = (("back wall", 0, 0), ("front wall", 0, 1), ("right wall", 1, 0), ("left wall", 1, 1), ("table", 2, 0),
+         ("ceiling", 2, 1))
 
 
 class Yam:
@@ -38,6 +42,12 @@ class Yam:
     def state(self):
         return manufacturer.state(self.arm)
 
+    def heat(self):
+        """The hottest part of its motors in degrees Celsius, or None for an arm that has none."""
+        chain = getattr(self.arm, "motor_chain", None)
+        found = [x for m in chain.read_states() for x in (m.temp_mos, m.temp_rotor)] if chain else []
+        return max(map(float, found)) if found and any(found) else None
+
 
 class Gap:
     """Whether two YAM arms are at least `gap` metres apart, by the maker's model of its two-arm station.
@@ -45,15 +55,18 @@ class Gap:
     `share` asks for a part of that gap. Arms trail their setpoints, so what is planned needs all of it and
     where they are needs half.
 
-    It knows the arms, their grippers and wrist cameras. It knows nothing of the table, of what a gripper
-    holds or of anything else in the cell, so leave room for those in `gap`, and for the way it takes to stop.
+    It knows the arms, their grippers and wrist cameras. It knows nothing of what a gripper holds or of
+    anything that stands in the cell, so leave room for those in `gap`, and for the way it takes to stop.
+
+    `room` is the inside of the guard as ((x, x), (y, y), (table, ceiling)), in metres from the left arm's base.
+    With it no part of an arm but its foot may reach through the table or a wall.
 
     `right` is where the right arm's base is, seen from the left one, in metres: forward, to the left and up.
     `turn` is how far it is turned to the left, in degrees. The maker's own station has them side by side,
     facing the same way. Wrong values make this check worthless, so measure them.
     """
 
-    def __init__(self, *, gap, right=(0, -0.61, 0), turn=0, gripper="linear_4310"):
+    def __init__(self, *, gap, right=(0, -0.61, 0), turn=0, gripper="linear_4310", room=None):
         if (
             not workcell.number(gap)
             or not 0.01 <= gap <= 0.12
@@ -63,6 +76,8 @@ class Gap:
             or not -180 <= turn <= 180
         ):
             raise ValueError("Measure where the right arm stands, seen from the left one, and choose a gap.")
+        if room is not None and not (len(room) == 3 and all(workcell.vector(v, 2) and v[0] < v[1] for v in room)):
+            raise ValueError("Measure the inside of the guard: from and to, for each of its three directions.")
         if gripper not in ("linear_4310", "crank_4310"):
             raise ValueError("The maker has no two-arm model with this gripper.")
         import i2rt
@@ -72,7 +87,8 @@ class Gap:
         folder = os.path.join(os.path.dirname(i2rt.__file__), "robot_models", "station", name)
         spec = mujoco.MjSpec.from_file(os.path.join(folder, name + ".xml"))
         self.gap, self.gripper, self.lock, self.mujoco = gap, gripper, threading.Lock(), mujoco
-        self.settings = [gap, *right, turn, gripper]
+        self.settings = [gap, *right, turn, gripper] + ([[list(v) for v in room]] if room else [])
+        self.room = room and tuple(map(tuple, room))
 
         def mark(body, side):
             if body.name.startswith(("left_", "right_")):
@@ -86,12 +102,23 @@ class Gap:
                 solid = bool(shape.contype)
                 shape.contype = int(solid and side == "left")
                 shape.conaffinity = int(solid and side == "right")
+                if solid and room and side and not body.name.endswith(("_base", "_link1")):
+                    shape.contype |= 2
                 shape.margin = gap if side == "left" else 0  # one side is enough, and much faster
             for child in body.bodies:
                 mark(child, side)
 
         mark(spec.worldbody, None)
+        for name, axis, end in EDGES if room else ():
+            facing = [0.0, 0.0, 0.0]
+            facing[axis] = 1.0 if end == 0 else -1.0
+            place = [0.0, 0.0, 0.0]
+            place[axis] = room[axis][end]
+            wall = spec.worldbody.add_geom(name=name, type=mujoco.mjtGeom.mjGEOM_PLANE, size=[1, 1, 0.1], pos=place)
+            wall.alt.type, wall.alt.zaxis = mujoco.mjtOrientation.mjORIENTATION_ZAXIS, facing
+            wall.contype, wall.conaffinity = 0, 2
         self.model = spec.compile()
+        self.edges = [self.model.geom(name).id for name, _, _ in EDGES] if room else []
         self.data = mujoco.MjData(self.model)
         joints = [[self.model.joint(f"{side}_joint{n}") for n in range(1, 9)] for side in ("left", "right")]
         self.arms = [[j.qposadr[0] for j in arm[:6]] for arm in joints]
@@ -112,6 +139,21 @@ class Gap:
         return True
 
     def __call__(self, pose, share=1.0):
+        return self._worst(pose, share) is None
+
+    def why(self, pose):
+        """What is wrong with a planned pose, in words, or None."""
+        found = self._worst(pose, 1.0)
+        if found is None:
+            return None
+        names = [self.model.body(self.model.geom(int(g)).bodyid[0]).name for g in found]
+        parts = ["the " + n.split("_")[0] + (" hand" if n.endswith(("gripper", "left", "right", "camera")) else " arm")
+                 for n in names if n != "world"]
+        edge = [self.model.geom(int(g)).name for g in found if int(g) in self.edges]
+        return f"{parts[0]} would touch the {edge[0]}" if edge else "the two arms would come too close to each other"
+
+    def _worst(self, pose, share):
+        """The two shapes that are nearest beyond what is allowed, or None."""
         with self.lock:
             for k in (0, 1):
                 part = pose[7 * k : 7 * k + 7]
@@ -122,4 +164,204 @@ class Gap:
             self.mujoco.mj_kinematics(self.model, self.data)
             self.mujoco.mj_comPos(self.model, self.data)
             self.mujoco.mj_collision(self.model, self.data)
-            return not (self.data.contact.dist < self.gap * share).any()
+            if not self.data.ncon:
+                return None
+            pairs, over = self.data.contact.geom, self.data.contact.dist - self.gap * share
+            for edge in self.edges:
+                # Fingers do touch the table. Arms at work sag a little, and press on it a little.
+                at = (pairs == edge).any(axis=1)
+                over[at] = self.data.contact.dist[at] + (0.002 if share >= 1 else 0.02)
+            worst = over.argmin()
+            return tuple(pairs[worst]) if over[worst] < 0 else None
+
+
+class Unreachable(ValueError):
+    """The hand cannot get there. The message is for whoever asked."""
+
+
+class Reach:
+    """From a place on the table to joint angles and back, by the model of a `Gap`.
+
+    The cell is measured from the left arm's base: x forward, y to the left, z up, in metres. A hand points
+    `down` (90 is straight down, 0 is level), `turn` to the left, and is `twist`ed about its own axis. With no
+    twist its fingers open sideways. All in degrees.
+    """
+
+    def __init__(self, gap):
+        import numpy as np
+
+        self.np, self.mujoco, self.model, self.arms = np, gap.mujoco, gap.model, gap.arms
+        self.fingers, self.data, self.lock = gap.fingers, gap.mujoco.MjData(gap.model), threading.Lock()
+        self.sites = [self.model.site(name).id for name in ("tcp_left", "tcp_right")]
+        self.range = [[self.model.joint(f"{side}_joint{n}").range for n in range(1, 7)] for side in ("left", "right")]
+        self.columns = [[self.model.joint(f"{side}_joint{n}").dofadr[0] for n in range(1, 7)] for side in ("left", "right")]
+        self.opening = 2 * float(self.fingers[0][0][1])
+
+    def _place(self, pose):
+        for k in (0, 1):
+            for place, angle in zip(self.arms[k], pose[7 * k :]):
+                self.data.qpos[place] = angle
+            for place, wide in self.fingers[k]:
+                self.data.qpos[place] = min(max(pose[7 * k + 6], 0), 1) * wide
+        self.mujoco.mj_kinematics(self.model, self.data)
+        self.mujoco.mj_comPos(self.model, self.data)
+
+    def _axes(self, down, turn, twist):
+        """The hand's own axes: across its fingers, the third one, and the way it points."""
+        np = self.np
+        d, t, w = map(math.radians, (down, turn, twist))
+        ahead = np.array([math.cos(d) * math.cos(t), math.cos(d) * math.sin(t), -math.sin(d)])
+        side = np.array([-math.sin(t), math.cos(t), 0.0])
+        across = side * math.cos(w) + np.cross(ahead, side) * math.sin(w)
+        return np.stack([across, np.cross(ahead, across), ahead], axis=1)
+
+    def hands(self, pose):
+        """Where both hands are: (x, y, z), down, turn, twist."""
+        np, found = self.np, []
+        with self.lock:
+            self._place(pose)
+            for site in self.sites:
+                axes = self.data.site_xmat[site].reshape(3, 3)
+                ahead, across = axes[:, 2], axes[:, 0]
+                down = math.degrees(math.asin(min(max(-ahead[2], -1), 1)))
+                # Straight down has no heading of its own, so it is read from the fingers.
+                turn = math.atan2(ahead[1], ahead[0]) if abs(ahead[2]) < 0.985 else math.atan2(-across[0], across[1])
+                side = np.array([-math.sin(turn), math.cos(turn), 0.0])
+                twist = math.degrees(math.atan2(across @ np.cross(ahead, side), across @ side))
+                twist = (twist + 90) % 180 - 90  # two fingers are the same after half a turn
+                turn = math.degrees(turn)
+                if abs(ahead[2]) >= 0.985:
+                    turn = (turn + 90) % 180 - 90
+                found.append((tuple(float(x) for x in self.data.site_xpos[site]), down, turn, twist))
+        return found
+
+    def frame(self, pose, body):
+        """Where a part of the maker's model is, such as `left_camera`: its place and its axes."""
+        with self.lock:
+            self._place(pose)
+            part = self.data.body(body)
+            return part.xpos.copy(), part.xmat.reshape(3, 3).copy()
+
+    def _solve(self, pose, arm, place, axes, rounds=120):
+        """Joint angles of one arm for a place and direction of its hand, near where it is now."""
+        np = self.np
+        joints = np.array(pose[7 * arm : 7 * arm + 6], dtype=float)
+        low, high = np.array(self.range[arm]).T
+        full = list(pose)
+        for _ in range(rounds):
+            full[7 * arm : 7 * arm + 6] = joints
+            self._place(full)
+            site = self.sites[arm]
+            now = self.data.site_xmat[site].reshape(3, 3)
+            off = np.asarray(place) - self.data.site_xpos[site]
+            lean = 0.5 * sum(np.cross(now[:, k], axes[:, k]) for k in range(3))
+            if np.linalg.norm(off) < 0.0008 and np.linalg.norm(lean) < 0.01:
+                return joints
+            move, spin = np.zeros((3, self.model.nv)), np.zeros((3, self.model.nv))
+            self.mujoco.mj_jacSite(self.model, self.data, move, spin, site)
+            jac = np.vstack([move, 0.3 * spin])[:, self.columns[arm]]
+            error = np.concatenate([off, 0.3 * lean])
+            step = jac.T @ np.linalg.solve(jac @ jac.T + 1e-4 * np.eye(6), error)
+            joints = np.clip(joints + np.clip(step, -0.2, 0.2), low, high)
+        return None
+
+    def path(self, pose, goals, *, seconds_each_metre=4.0, rate=30, step=0.05):
+        """Setpoints that take one or both hands to `goals` = {arm: (place, down, turn, twist)}, and whether straight.
+
+        In a straight line where the arm can, else by the shortest swing of its joints. Raises `Unreachable`.
+        """
+        np, start = self.np, [float(x) for x in pose]
+        begins = self.hands(start)
+        with self.lock:
+            far = max(float(np.linalg.norm(np.asarray(goal[0]) - begins[arm][0])) for arm, goal in goals.items())
+            corners = self._straight(start, begins, goals, far)
+            straight = corners is not None
+            if not straight:
+                corners = [list(start)]
+                for arm, (place, *lean) in goals.items():
+                    joints = self._anywhere(start, arm, place, self._axes(*lean))
+                    if joints is None:
+                        raise Unreachable(f"The {('left', 'right')[arm]} hand cannot get there like that.")
+                    corners[0][7 * arm : 7 * arm + 6] = joints
+        return self.timed(start, corners, far * seconds_each_metre, rate, step), straight
+
+    def _straight(self, start, begins, goals, far):
+        np = self.np
+        self._place(start)
+        axes = {arm: self.data.site_xmat[self.sites[arm]].reshape(3, 3).copy() for arm in goals}
+        ends, parts = {}, max(1, math.ceil(far / 0.01))
+        for arm, (_, *lean) in goals.items():
+            wanted = self._axes(*lean)
+            if wanted[:, 0] @ axes[arm][:, 0] < 0:  # the same grip, half a turn nearer
+                wanted = wanted * np.array([-1, -1, 1])
+            ends[arm] = wanted
+            angle = math.acos(min(max((np.trace(wanted @ axes[arm].T) - 1) / 2, -1), 1))
+            parts = max(parts, math.ceil(angle / 0.07))
+        corners, last = [], list(start)
+        for n in range(1, parts + 1):
+            for arm, (place, *_) in goals.items():
+                where = np.asarray(begins[arm][0]) * (1 - n / parts) + np.asarray(place) * n / parts
+                joints = self._solve(last, arm, where, self._between(axes[arm], ends[arm], n / parts))
+                if joints is None or max(abs(joints - np.array(last[7 * arm : 7 * arm + 6]))) > 0.5:
+                    return None
+                last[7 * arm : 7 * arm + 6] = [float(x) for x in joints]
+            corners.append(list(last))
+        return corners
+
+    def _anywhere(self, pose, arm, place, axes):
+        """The nearest joint angles for a place, wherever the arm is now."""
+        np, best = self.np, None
+        low, high = np.array(self.range[arm]).T
+        now = np.array(pose[7 * arm : 7 * arm + 6])
+        for ahead in (now[0], self._bearing(arm, place)):
+            for bend in ((1.2, 1.0, -0.6), (0.8, 1.6, 0.4), (2.0, 1.4, -0.9), (1.6, 0.6, 0.2)):
+                for grip in (1, -1):
+                    trial = list(pose)
+                    trial[7 * arm : 7 * arm + 6] = np.clip([ahead, *bend, 0, 0], low, high)
+                    joints = self._solve(trial, arm, place, axes * np.array([grip, grip, 1]))
+                    if joints is not None and (best is None or abs(joints - now).max() < abs(best - now).max()):
+                        best = joints
+        return None if best is None else [float(x) for x in best]
+
+    def _bearing(self, arm, place):
+        """Which way a place lies from the foot of an arm, in radians to the left of where that arm faces."""
+        foot = self.model.body(("left_base", "right_base")[arm])
+        turned = 2 * math.atan2(foot.quat[3], foot.quat[0])
+        away = math.atan2(place[1] - foot.pos[1], place[0] - foot.pos[0]) - turned
+        return (away + math.pi) % (2 * math.pi) - math.pi
+
+    def bearing(self, arm, place):
+        """The `turn` with which a leaning hand reaches a place most easily."""
+        return math.degrees(self._bearing(arm, place) + 2 * math.atan2(self.model.body(
+            ("left_base", "right_base")[arm]).quat[3], self.model.body(("left_base", "right_base")[arm]).quat[0]))
+
+    def _between(self, a, b, share):
+        """Part of the turn from one set of axes to another."""
+        np = self.np
+        turn = b @ a.T
+        angle = math.acos(min(max((np.trace(turn) - 1) / 2, -1), 1))
+        if angle < 1e-6:
+            return b
+        axis = np.array([turn[2, 1] - turn[1, 2], turn[0, 2] - turn[2, 0], turn[1, 0] - turn[0, 1]]) / (2 * math.sin(angle))
+        x, y, z = axis
+        cross = np.array([[0, -z, y], [z, 0, -x], [-y, x, 0]])
+        part = angle * share
+        return (np.eye(3) + math.sin(part) * cross + (1 - math.cos(part)) * cross @ cross) @ a
+
+    @staticmethod
+    def timed(start, corners, seconds, rate, step):
+        """Setpoints through these poses with a soft start and end, and no joint faster than `step` a setpoint."""
+        points = [start, *corners]
+        way = [0.0]
+        for a, b in zip(points, corners):
+            way.append(way[-1] + max(max(abs(x - y) for x, y in zip(a, b)), 1e-6))
+        count = max(3, math.ceil(max(seconds, 1.5 * way[-1] / step / rate) * rate))
+        rows, k = [], 0
+        for n in range(1, count + 1):
+            share = n / count
+            at = share * share * (3 - 2 * share) * way[-1]
+            while k < len(corners) - 1 and way[k + 1] < at:
+                k += 1
+            part = min(max((at - way[k]) / (way[k + 1] - way[k]), 0), 1)
+            rows.append([a + (b - a) * part for a, b in zip(points[k], points[k + 1])])
+        return rows

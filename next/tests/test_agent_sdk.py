@@ -1,0 +1,327 @@
+"""An agent's tools with the maker's arm model and simulated physics. Needs i2rt and mujoco, draws nothing.
+
+The AI here is a list of calls.
+"""
+
+import http.client
+import json
+import tempfile
+import threading
+import time
+import unittest
+import unittest.mock
+from pathlib import Path
+from types import SimpleNamespace
+
+try:
+    import i2rt  # noqa: F401
+    import mujoco  # noqa: F401
+except ImportError:
+    raise unittest.SkipTest("Needs the maker's SDK")
+
+from station import agent, depth, robot
+from station.files import Trouble
+from station.practice import Cell
+from station.yam import Gap, Reach
+
+ROOM = robot.CELL["room"]
+THINGS = {"red block": dict(kind="block", colour="red", at=(0.35, -0.1)), "tray": dict(kind="tray", colour="white", at=(0.36, -0.32), size=0.24)}
+PICK = [{"left": {"x": 0.35, "y": -0.1, "z": 0.12, "down": 90}}, {"left": {"z": 0.02}}, {"left": {"open": 0}}, {"left": {"z": 0.15}}]
+PLACE = [{"left": {"x": 0.36, "y": -0.32, "z": 0.15, "down": 60}}, {"left": {"z": 0.05}}, {"left": {"open": 94}}, {"left": {"z": 0.17}}]
+
+
+class Blind(Cell):
+    """The practice cell without a graphics card."""
+
+    def look(self):
+        return {view: b"\xff\xd8%d\xff\xd9" % time.monotonic_ns() for view in self.views}
+
+    def peek(self, view):
+        return self.look()[view]
+
+    def spot(self, view, x, y):
+        return self.where("red block") if (x, y) == (1, 1) else None
+
+
+class Script:
+    """In place of an AI: calls the tools one after the other. What goes wrong in it is kept for the test."""
+
+    name = "script"
+
+    def __init__(self, act):
+        self.act, self.wrong = act, None
+
+    def run(self, hands, prompt, stopped, seconds):
+        self.prompt = prompt
+
+        def call(name, **given):
+            return " ".join(a if isinstance(a, str) else "<picture>" for a in hands.call(name, given)[0])
+        try:
+            self.act(call, stopped)
+        except Exception as problem:
+            self.wrong = problem
+        return {"ended": "stopped" if stopped.is_set() else "ended", "tokens": [0, 0]}
+
+
+class Whole(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.gap = Gap(gap=0.04, room=ROOM)
+        cls.reach = Reach(cls.gap)
+
+    def make(self, act):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.cell = Blind(self.gap, THINGS)
+        self.script = Script(act)
+        self.robot = robot.Robot(folder.name, self.cell.run().arms, self.cell, self.gap, self.reach, lambda: self.cell.shut,
+                                 right=(0, -0.61, 0), brain=self.script, practice=self.cell)
+        self.addCleanup(self.robot.quit)
+        self.robot.job.write(title="Tidy", do="Put the red block in the tray.")
+        return self.robot
+
+    def until(self, *phases, seconds=40):
+        end = time.monotonic() + seconds
+        while self.robot.phase not in phases:
+            self.assertLess(time.monotonic(), end, (self.robot.phase, self.robot.pair.fault))
+            if self.script.wrong:
+                raise self.script.wrong
+            time.sleep(0.02)
+
+    def test_a_whole_job(self):
+        def act(call, stopped):
+            call("job")
+            self.assertIn("x 0.350, y -0.100", call("where", view="above", points=[[1, 1]]))
+            self.assertIn("it holds something", call("move", steps=PICK))
+            self.assertIn("still holds something", call("finish", done=True, note="Not yet"))
+            self.assertIn("left hand: x 0.36", call("move", steps=PLACE))
+            self.assertIn("back in their start pose", call("finish", done=True, note="It lies in the tray."))
+            self.assertIn("over", call("look"))
+        robot = self.make(act)
+        robot.start()
+        for busy in (robot.start, robot.ready):
+            with self.assertRaises(Trouble):
+                busy()
+        self.until("ready")
+        last = robot.tries()[-1]
+        self.assertEqual((last["done"], last["ended"], last["fault"], last["truth"]), (True, "finished", None, {"red block": True}))
+        self.assertIn("Put the red block in the tray.", self.script.prompt)
+        self.assertTrue(robot.pair.resting())
+
+        # Only a person's word counts, and a lesson starts the count again.
+        robot.judge(last["id"], True)
+        self.assertEqual(robot.state()["count"], dict(same=1, right=1, all=1, allright=1))
+        robot.judge(last["id"], False, "Gentler")
+        self.assertEqual(robot.state()["count"], dict(same=0, right=0, all=1, allright=0))
+        self.assertEqual(robot.job.read()["lessons"], ["Gentler"])
+        time.sleep(2.5)
+        self.script.act = lambda call, stopped: None  # it says nothing at all
+        robot.start()
+        self.until("ready")
+        self.assertIn("without saying", robot.tries()[-1]["note"])
+
+    def test_what_cannot_be_done_moves_nothing_and_says_why(self):
+        wrong = [
+            ([PICK[0], {"left": {"z": -0.05}}], "would touch the table"),
+            ([{"left": {"x": 0.7, "y": 0.35, "z": 0.05}}], "cannot get to"),
+            ([{"right": {"x": 0.38, "y": -0.32, "z": 0.1, "down": 90}}], "It can with down 70"),
+            ([{"left": {"x": 0.3, "y": -0.3, "z": 0.1, "down": 60}, "right": {"x": 0.3, "y": -0.31, "z": 0.1, "down": 60}}], "the two arms would come too close"),
+            ([*PICK, {"left": {"z": -1}}], "Step 5"), ([], "1 to 12"), ([{}] * 13, "1 to 12"), ([{"middle": {}}], "left"),
+            ([{"left": {"up": 1}}], "you can give"), ([{"left": {"x": "0.3"}}], "must be a number"), ([{"left": {"x": True}}], "must be a number"),
+            ([{"left": {"open": 500}}], "from 0 to 94"), ("up", "1 to 12"), ([None], "left"),
+        ]
+
+        def act(call, stopped):
+            before = self.robot.pair.target
+            for steps, why in wrong:
+                self.assertIn(why, call("move", steps=steps), steps)
+            self.assertIn("not known here", call("move", stairs=[]))
+            self.assertIn("no such tool", call("plan"))
+            self.assertIn("Name one of", call("where", view="door", points=[[1, 1]]))
+            self.assertIn("cannot tell how far", call("where", view="above", points=[[5, 5]]))
+            self.assertEqual(self.robot.pair.target, before)
+            call("finish", done=False, note="Only tried")
+        self.make(act).start()
+        self.until("ready")
+        self.assertEqual((self.robot.tries()[-1]["note"], self.robot.pair.fault), ("Only tried", None))
+
+    def test_a_person_can_break_in_and_answer(self):
+        def act(call, stopped):
+            threading.Timer(0.6, self.robot.tell, ["Not that one"]).start()
+            answer = call("move", steps=PICK, slow=True)
+            self.assertTrue(answer.startswith("The person says: Not that one"), answer)
+            self.assertIn("stopped on the way", answer)
+            threading.Timer(0.6, self.robot.tell, ["The blue one"]).start()
+            self.assertEqual(call("ask", question="Which one?"), "The person answers: The blue one")
+            call("finish", done=False, note="Asked")
+        self.make(act).start()
+        self.until("ready")
+        self.assertEqual(self.robot.tries()[-1]["note"], "Asked")
+
+    def test_an_open_guard_holds_and_the_way_back_needs_nobodys_hands(self):
+        def act(call, stopped):
+            threading.Timer(1.0, setattr, [self.cell, "shut", False]).start()
+            self.assertIn("on hold", call("move", steps=PICK, slow=True))
+            self.assertIn("on hold", call("move", steps=[{"left": {"z": 0.2}}]))
+        robot = self.make(act)
+        robot.start()
+        self.until("held")
+        self.assertIn("guard is open", robot.tries()[-1]["note"])
+        for wrong in (None, "yes", 1):
+            with self.assertRaises(ValueError):
+                robot.back(wrong)
+        with self.assertRaisesRegex(Trouble, "guard is open"):
+            robot.back(True)
+        self.cell.shut = True
+        robot.back(True)
+        time.sleep(0.4)
+        self.cell.shut = False  # and once more on the way back
+        self.until("held")
+        self.cell.shut = True
+        time.sleep(0.5)
+        robot.back(True)
+        self.until("ready")
+        self.assertTrue(robot.pair.resting())
+        time.sleep(2.5)
+        self.script.act = lambda call, stopped: call("finish", done=False, note="Again")
+        robot.start()
+        self.until("ready")
+        self.assertEqual(robot.tries()[-1]["note"], "Again")
+
+    def test_stop_holds_and_end_goes_back(self):
+        def act(call, stopped):
+            call("move", steps=PICK[:1])
+            stopped.wait(20)
+        robot = self.make(act)
+        for press, phase in ((robot.end, "ready"), (robot.stop, "held")):
+            robot.start()
+            while len(robot.events) < 2:
+                time.sleep(0.02)
+            press()
+            self.until(phase)
+            self.assertEqual(robot.pair.resting(), phase == "ready")
+            time.sleep(2.5)
+        robot.free(True)
+        self.cell.data.qpos[[k for side in self.cell.joints for k in side[:6]]] = 0
+        robot.ready()
+        self.assertEqual(robot.phase, "ready")
+
+    def test_arms_do_not_stand_stretched_out_while_an_ai_thinks(self):
+        def act(call, stopped):
+            call("move", steps=PICK[:1])
+            time.sleep(4)
+            self.assertTrue(self.robot.pair.resting())
+            self.assertIn("while you were thinking", call("look"))
+            call("finish", done=False, note="Slow")
+        with unittest.mock.patch.object(robot, "QUIET", 1):
+            self.make(act).start()
+            self.until("ready")
+        self.assertEqual(self.robot.tries()[-1]["note"], "Slow")
+
+    def test_hot_motors_end_the_job(self):
+        def act(call, stopped):
+            self.cell.arms[1].heat = lambda: 66
+            self.assertIn("too hot", call("move", steps=PICK[:1]))
+            self.cell.arms[1].heat = lambda: 80
+            self.assertIn("Call finish now", call("move", steps=PICK[1:]))
+            call("finish", done=False, note="Too hot")
+        robot = self.make(act)
+        robot.start()
+        self.until("ready")
+        with self.assertRaisesRegex(Trouble, "still warm"):
+            time.sleep(2.5)
+            robot.start()
+
+    def test_the_page_answers_only_this_computer_and_its_own_address(self):
+        page = robot.Page(self.make(lambda call, stopped: None))
+        threading.Thread(target=page.server.serve_forever, daemon=True).start()
+        self.addCleanup(page.server.shutdown)
+
+        def ask(path, body=None, **headers):
+            line = http.client.HTTPConnection("127.0.0.1", page.server.server_port, timeout=10)
+            self.addCleanup(line.close)
+            line.request("GET" if body is None else "POST", path, body, headers)
+            reply = line.getresponse()
+            return reply.status, reply.read()
+        word = "/" + page.word + "/"
+        self.assertEqual([ask(word + path)[0] for path in ("", "robot.js", "ui.js", "state", "view/above", "job.zip")], [200] * 6)
+        self.assertEqual([ask(path)[0] for path in ("/", "/state", "/wrong/state", "//state")], [403] * 4)
+        self.assertEqual(ask(word + "state", Host="evil.example")[0], 403)
+        self.assertEqual(ask(word + "start", b"{}", Origin="http://evil.example")[0], 403)
+        for path in ("../station/robot.py", "photo/../job.md", "try/../../cell.json", "view/none", "cell.json"):
+            self.assertIn(ask(word + path)[0], (400, 404), path)
+        self.assertEqual(ask(word + "start", b"[]")[0], 400)
+        self.assertEqual(ask(word + "nothing", b"{}")[0], 404)
+        self.assertEqual(json.loads(ask(word + "job", b'{"do": "Something else"}')[1])["job"]["do"], "Something else")
+        self.assertEqual(ask(word + "snap/right", b"{}")[0], 200)
+        self.assertEqual(ask(word + "photo/right-1.jpg")[1][:2], b"\xff\xd8")
+
+
+class Eyes(unittest.TestCase):
+    def test_a_camera_is_found_from_a_few_corners(self):
+        import numpy as np
+
+        turn = np.array([[0.0, -0.866, 0.5], [-1.0, 0.0, 0.0], [0.0, -0.5, -0.866]])
+        place = np.array([-0.17, -0.3, 0.95])
+        corners = np.array([[0.2, 0.1, 0.0], [0.5, 0.1, 0.0], [0.5, -0.4, 0.0], [0.2, -0.4, 0.05]])
+        seen = (corners - place) @ turn
+        matrix, worst = depth.measure(list(zip(seen, corners)))
+        self.assertLess(worst, 1e-4)
+        self.assertTrue(np.allclose(matrix, np.hstack([turn, place[:, None]]), atol=1e-3))
+        for few in (list(zip(seen, corners))[:3], [(c, c) for c in np.array([[0, 0, 1], [0.1, 0, 1], [0.2, 0, 1], [0.3, 0, 1]])]):
+            with self.assertRaises(ValueError):
+                depth.measure(few)
+
+    def test_the_wrist_cameras_agree_with_the_simulated_ones(self):
+        """The real eyes use the maker's model of the arm. The practice cell draws from the same place."""
+        gap = Gap(gap=0.04, room=ROOM)
+        cell, reach = Blind(gap, THINGS), Reach(gap)
+        self.addCleanup(cell.close)
+        cell.send(0, [0.3, 1.0, 1.2, -0.4, 0.2, 0.1, 1.0])
+        cell.step(2)
+        cell.mujoco.mj_forward(cell.model, cell.data)
+        place, axes = reach.frame(cell.read(0) + cell.read(1), "left_camera")
+        lens = cell.data.camera("wrist")
+        self.assertLess(abs(lens.xpos - place).max(), 0.002)
+        self.assertLess(abs(-lens.xmat.reshape(3, 3)[:, 2] - axes[:, 2]).max(), 0.01)
+
+    def test_a_real_camera_answers_in_the_cell_and_goes_quiet_when_it_sticks(self):
+        import numpy as np
+
+        going = [True]
+        lens = SimpleNamespace(fx=600.0, fy=600.0, ppx=320.0, ppy=240.0)
+        frame = lambda data: SimpleNamespace(get_data=lambda: data, get_units=lambda: 0.001, profile=SimpleNamespace(
+            as_video_stream_profile=lambda: SimpleNamespace(get_intrinsics=lambda: lens)))
+
+        class Pipe:
+            def start(self, config):
+                pass
+
+            stop = lambda self: None
+
+            def wait_for_frames(self, most):
+                time.sleep(0.02)
+                if not going[0]:
+                    raise RuntimeError("no frame")
+                return SimpleNamespace(get_color_frame=lambda: frame(np.random.randint(0, 255, (480, 640, 3), np.uint8)),
+                                       get_depth_frame=lambda: frame(np.full((480, 640), 500, np.uint16)))
+        rs = SimpleNamespace(config=lambda: SimpleNamespace(enable_device=lambda s: None, enable_stream=lambda *a: None), pipeline=Pipe,
+                             stream=SimpleNamespace(color=1, depth=2), format=SimpleNamespace(rgb8=1, z16=2),
+                             align=lambda stream: SimpleNamespace(process=lambda frames: frames))
+        reach = Reach(Gap(gap=0.04))
+        with unittest.mock.patch.dict("sys.modules", pyrealsense2=rs):
+            eyes = depth.Depth({"above": "1", "wrist": "2", "wrist2": "3"}, reach, lambda: [0.0] * 14)
+        self.addCleanup(eyes.close)
+        self.assertEqual(set(eyes.look()), {"above", "wrist", "wrist2"})
+        place, axes = reach.frame([0.0] * 14, "left_camera")
+        self.assertTrue(np.allclose(eyes.spot("wrist", 320, 240), place + axes[:, 2] * 0.5, atol=1e-3))
+        self.assertIsNone(eyes.spot("wrist", 700, 1))
+        with self.assertRaisesRegex(ValueError, "has not been measured"):
+            eyes.spot("above", 320, 240)
+        going[0] = False
+        time.sleep(0.4)
+        self.assertGreater(time.monotonic() - eyes.alive()[0], 0.3)
+
+
+if __name__ == "__main__":
+    unittest.main()
