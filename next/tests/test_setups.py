@@ -3,6 +3,7 @@
 import json
 import sys
 import tempfile
+from importlib.util import find_spec
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -78,6 +79,7 @@ class Setups(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "which camera is which.*realsense:111, realsense:222, realsense:333"):
                 setups.find_cameras(setups.full({"setup": "abc-box"}))
 
+    @unittest.skipUnless(find_spec("numpy"), "The cameras need NumPy")
     def test_what_does_not_start_is_said_in_one_line(self):
         from station import eyes, robot
 
