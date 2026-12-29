@@ -172,10 +172,12 @@ def start(station, body):
         if value["tab"]:
             look(station, {"tab": value["tab"]})     # this window saw it begin
         value["setup"] = passed(station)
+        from . import operations
+        value["production"] = operations.capture(station, facts, value["setup"]["to"])
     with lock(station.home):
         # Setup validation can take time. A second window may have saved
         # different views while it ran.
-        if station.views() != views:
+        if station.views() != views or station.facts.get("job") != facts["job"]:
             raise Trouble("The selected cameras changed. Wait for the new views and start again.")
         home = fresh(station.home / "runs" / datetime.now().strftime("%Y%m%d-%H%M%S"))
         home.mkdir(parents=True)
@@ -524,6 +526,12 @@ def today(station):
     out, day = dict.fromkeys(ANSWERS, 0), when(now()).date()
     out.update(indexed(station, lambda rows: dict(rows.days.get(day, {}))))
     return out
+
+
+def evidence_id(one):
+    """Bind the local receipt to the exact attachment list, attempt and destination, even after expiry."""
+    return timing.digest("work-receipt-1", one["run"], one["sent"], one["views"], one["started"], one["ended"],
+                         [[shot.get(k) for k in ("camera", "when", "at", "file", "sha256")] for shot in one["photos"]])
 
 
 def answer(one):

@@ -172,9 +172,17 @@ def _remember(station, sent):
         facts["setups"] = [one for one in facts.get("setups") or [] if one["made_of"] != sent["made_of"]] + [sent]
 
 
+class _Digests(set):
+    """Unique bytes for office acknowledgement, plus their order for local evidence reconciliation."""
+
+    def __init__(self):
+        super().__init__()
+        self.uploaded = []
+
+
 def _photos(station, one, when=None):
     """A run's photos as the calls want them. A file that is gone, or that nobody can read, is left out, and Fullshift will say it is missing."""
-    out, digests = [], set()
+    out, digests = [], _Digests()
     if retention.due(one):
         return out, digests
     for shot in one["photos"]:
@@ -186,7 +194,9 @@ def _photos(station, one, when=None):
         if data:
             if when is None:
                 # Check the bytes actually sent, even if the file has changed since capture.
-                digests.add(hashlib.sha256(data).hexdigest())
+                actual = hashlib.sha256(data).hexdigest()
+                digests.add(actual)
+                digests.uploaded.append(actual)
             jpeg = base64.b64encode(data).decode("ascii")
             out.append({**({"when": shot["when"]} if when is None else {}), "camera": shot["camera"], "at": shot["at"], "jpeg": jpeg})
     return out, digests
@@ -300,6 +310,24 @@ def _send_job(station, there, one, batch=None):
             _receipt(station, one, sent, status, answer, digests)
 
 
+def same_evidence(one, answer):
+    """Confirm the office names this attempt and the complete set of original files, including repeats."""
+    sent = one.get("sent") or {}
+    hashes, kept = [shot.get("sha256") for shot in one["photos"]], answer.get("kept")
+    return bool(hashes and isinstance(kept, list) and len(hashes) == len(kept)
+                and all(isinstance(h, str) and h for h in hashes + kept) and sorted(hashes) == sorted(kept)
+                and all(type(answer[k]) is int and answer[k] == sent.get("number")
+                        for k in ("number", "job") if k in answer)
+                and ("helped" not in answer or type(answer["helped"]) is bool))
+
+
+def decision(one, answer):
+    """A corrected assistance flag can change a measure without changing the verdict."""
+    helped = answer.get("helped", one.get("office_helped"))
+    return dict(answer=answer["answer"], because=answer["because"],
+                office_helped=helped if type(helped) is bool else None)
+
+
 def _receipt(station, one, sent, status, answer, digests):
     if status == 401:
         _disconnected(station)
@@ -319,7 +347,10 @@ def _receipt(station, one, sent, status, answer, digests):
     elif digests - set(answer.get("kept") or []):
         raise Busy("Fullshift does not have every photo yet")
     else:
-        runs.edit(station, one["run"], lambda value: value.update(kept=now(), answer=answer["answer"], because=answer["because"]))
+        exact = same_evidence(one, answer) and digests.uploaded == [p.get("sha256") for p in one["photos"]]
+        receipt = runs.evidence_id(one) if exact else None
+        runs.edit(station, one["run"], lambda value: value.update(
+            kept=now(), receipt=receipt, **decision(one, answer)))
 
 
 def _ask_again(station, there, batch=None):
@@ -335,10 +366,15 @@ def _ask_again(station, there, batch=None):
     for one in sorted(waiting, key=lambda one: (one["run"] <= last, one["run"]))[:5]:
         memory["asked"] = one["run"]
         status, answer = ask("GET", f"/jobs/{one['sent']['number']}", there["key"], batch=batch)
-        if status == 200 and (answer["answer"], answer["because"]) != (one["answer"], one["because"]):
-            change = {"answer": answer["answer"], "because": answer["because"]}
+        if status == 200:
+            change = decision(one, answer)
+            if not same_evidence(one, answer):
+                # Older receivers can still display an answer without a complete manifest.
+                change["receipt"] = None
+            if all(one.get(k) == value for k, value in change.items()):
+                continue
         elif status == 404:                  # only a still-waiting job may need a retry
-            change = {"kept": None, "answer": None}
+            change = {"kept": None, "answer": None, "receipt": None, "office_helped": None}
         else:
             continue
         with lock(station.home):

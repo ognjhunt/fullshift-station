@@ -29,8 +29,24 @@ export async function call(name, body = {}) {
   const response = await send("/api/" + name, { method: "POST", headers: { "X-Station": pass, "Content-Type": binary ? "application/octet-stream" : "application/json" }, body: binary ? body : JSON.stringify(body) });
   const out = await answer(response);
   // During a shift the server already wakes our long poll on each job edge.
-  if (!polling || !["watch.look", "run.start", "run.finish"].includes(name)) refresh();
+  if (!polling || !["watch.look", "run.start", "run.finish", "records.read"].includes(name)) refresh();
   return out;
+}
+
+/** Exports use the same one-session authorization as every other page action. */
+export async function downloadRecords(body) {
+  const response = await send("/api/records.export", { method: "POST",
+    headers: { "X-Station": pass, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!response.ok) return answer(response);
+  if (response.headers.get("Content-Type") !== "application/zip") throw new Told("No record was downloaded.", 0);
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "Fullshift-" + body.mode + ".zip";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
 /** The same, with a picture or a file as the body and the rest in the address. */

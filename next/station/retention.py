@@ -20,6 +20,9 @@ def policy(facts):
     days = facts.get("v2_retention")
     if type(days) is not int or not 1 <= days <= 3650:
         raise Trouble("Open Station from its Fullshift job to check the photo agreement.")
+    if facts.get("record_limits"):
+        from .ledger import scope
+        days = min(days, facts["record_limits"].get(scope(facts), days))
     return {"v2_job": facts["name"], "v2_until": int(time.time()) + days * 86400}
 
 

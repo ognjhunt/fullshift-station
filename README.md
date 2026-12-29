@@ -12,7 +12,7 @@ It runs on the computer next to your robot, with **any robot, any robot software
 
 ## Already have an assigned job?
 
-Open **Station** from your job or use the install button on your technician visit page. The [managed trial](next/README.md) gets the job and equipment from the assignment. It has its own photo sharing and review rules. The instructions below are for a standalone station.
+Open **Station** from your job or use the install button on your technician visit page. The [managed trial](next/README.md) gets the job and equipment from the assignment. It has its own photo sharing and review rules. See [Production records](next/RECORDS.md) for scheduled hours, independent results, costs and version comparisons in the managed trial. The instructions below are for a standalone station.
 
 ## Get started with your agent
 

@@ -59,7 +59,7 @@ def ur_reading(driver, client, model):
         raise ValueError("Incomplete RTDE output.")
     fault = (packet.robot_mode != 7 or packet.safety_status not in (1, 2)
              or not packet.robot_status_bits & 1 or packet.runtime_state not in (1, 2))
-    return packet.timestamp, packet.payload, [x * 1000 for x in packet.tcp_offset[:3]], fault, False
+    return packet.timestamp, packet.payload, [x * 1000 for x in packet.tcp_offset[:3]], fault, False, list(packet.actual_q), "rad"
 
 
 def xarm_reading(arm):
@@ -74,7 +74,7 @@ def xarm_reading(arm):
         raise ValueError("Need a recent xArm 6 type 6 rich report with simulation status.")
     fault = (data.state not in (1, 2) or data.mode not in (0, 1, 4, 5, 6, 7)
              or data.error_code != 0 or data.warn_code != 0 or data.motor_enable_status & 63 != 63)
-    return stamp, data.tcp_payload[0], data.tcp_offset[:3], fault, data.is_simulation_robot
+    return stamp, data.tcp_payload[0], data.tcp_offset[:3], fault, data.is_simulation_robot, list(data.actual_joint_angle[:6]), "native"
 
 
 class Runner(Controller):
@@ -118,7 +118,7 @@ class Runner(Controller):
                     sample = xarm_reading(client)
                 else:
                     sample = ur_reading(driver, client, live["model"])
-                stamp, kg, tcp, fault, sim = sample
+                stamp, kg, tcp, fault, sim, joints, unit = sample
                 if not number(kg) or kg < 0 or not vector(tcp, 3) or type(sim) is not bool:
                     raise ValueError("Missing tool or simulation reading.")
                 if self._previous is not None and stamp <= self._previous:
@@ -133,6 +133,10 @@ class Runner(Controller):
                     row["protection"] = live["protection"]
             else:
                 kg, tcp = live["kg"], live["tcp"]
+                joints, unit = live.get("joints"), live.get("jointUnit")
+            if joints is not None or "gripper" in live or "jointLimits" in live:
+                from .equipment import measurements
+                row["measurements"] = measurements(joints, unit, live.get("gripper"), live.get("jointLimits"))
             if (not number(kg) or kg < 0 or not vector(tcp, 3) or not 0 <= time.time()-start <= 3
                     or not 0 <= time.time()-live["at"] <= 3):
                 raise ValueError("Tool or program readings are incomplete or stale.")

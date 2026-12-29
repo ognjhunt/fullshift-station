@@ -98,11 +98,11 @@ def _correct(station, there, entry, folder):
         if (not one.get("kept") or one.get("refused") or sent.get("to") != there["id"]
                 or sent.get("number") != entry["number"] or one.get("v2_job") and one["v2_job"] != there.get("job")):
             return
-        hashes = [p.get("sha256") for p in one["photos"]]
-        if not hashes or not all(isinstance(h, str) and h for h in hashes) or set(hashes) != set(entry["kept"]):
+        if not fullshift.same_evidence(one, entry):
             return
-        if (one.get("answer"), one.get("because")) != (entry["answer"], entry["because"]):
-            one.update(answer=entry["answer"], because=entry["because"])
+        changes = fullshift.decision(one, entry)
+        if any(one.get(k) != value for k, value in changes.items()):
+            one.update(changes)
             write_json(path, one)
             if folder.parent.name == "runs":
                 runs.news(station, folder.name)
@@ -238,6 +238,13 @@ def check_in(station):
     else:
         mem.pop("local_shift",None)
     production.receive(station, there, reply)
+    from . import operations
+    try:
+        operations.observe(station, there, reply)
+        mem.pop("record_warning", None)
+    except (OSError, Trouble, ValueError, TypeError, KeyError):
+        # Accounting must never prevent an office correction or reset calibration.
+        mem["record_warning"] = "Station could not save monitoring times. Check the record and disk."
     apply_answers(station, there, reply.get("changes"))
     if number and reply.get("renew") is True and fullshift.setup(station)["sent"] == sent:
         fullshift._remember(station, {**sent, "ready": False, "because": "The setup changed. Take fresh examples for Fullshift."})

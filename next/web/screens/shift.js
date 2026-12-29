@@ -1,4 +1,5 @@
 import { control } from "../production.js";
+import { logEntry } from "../activity.js";
 import { quality } from "../quality.js";
 import { h, put, button, clock, count, fact, facts } from "../ui.js";
 import { screen, go, call } from "../page.js";
@@ -27,7 +28,8 @@ screen("shift", {
   show(root, ctx) {
     const view = live(), number = h("dd"), now = h("div.words.now"), wrong = h("div"), testBox = h("div.stack.test", {role:"status"}), rest = h("div.stack"), film = h("div.film"); let drawn = {}, lastJobs, lastHome;
     const controlBox=h("div.stack"), controls=control(controlBox);
-    put(root, h("div.stage.words-first", {}, h("div.words", {}, h("dl.fact.huge", {}, h("dt", {}, "Finished today"), number), wrong, testBox, controlBox, now, film, rest), view.el));
+    const log = h("div"); let scope;
+    put(root, h("div.stage.words-first", {}, h("div.words", {}, h("dl.fact.huge", {}, h("dt", {}, "Finished today"), number), wrong, testBox, controlBox, now, film, rest, log), view.el));
     const once = (el, key, make) => { key = JSON.stringify(key); if (drawn[el.className] !== key) { drawn[el.className] = key; put(el, make()); } };
 
     const draw = () => {
@@ -39,6 +41,10 @@ screen("shift", {
       once(wrong, [bad && bad.say, bad && bad.because, shift.unsaved], () => [bad && h("div.words", { role: "alert" }, h("h2", {}, bad.say), h("p.muted", {}, bad.because), bad.do && button(...bad.do, { kind: "plain" })),
         shift.unsaved && h("div.words", { role: "alert" }, h("h2", {}, "The last job could not be saved."), h("p.muted", {}, shift.unsaved))]);
       controls.update(state.execution);
+      if (scope !== state.recordScope) {
+        scope = state.recordScope;
+        put(log, typeof scope === "string" && logEntry(scope));
+      }
       const test = state.fullshift.setupTest;
       const offline = state.fullshift.offline;
       once(testBox, [test, offline, step, !!state.execution?.local, state.fullshift.monitoring], () => test ? [

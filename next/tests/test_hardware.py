@@ -241,6 +241,27 @@ class Hardware(Bench):
                                       sample=began.strftime("%Y%m%dT%H%M%S.%fZ-fullshift"),
                                       offset=dict(z=4, pitch=1.2))}
 
+    def test_equipment_snapshot_reuses_only_checked_feedback(self):
+        from station import equipment
+        row = self.bench_status()
+        row["arm"]["pose"]["private"] = "secret"
+        with patch.object(hardware, "local", return_value=row) as get:
+            hardware.report(self.station)
+            snapshot = equipment.snapshot(self.station)
+            get.assert_called_once_with(8737, "/api/status")
+            self.assertEqual(snapshot["toolPose"]["x"], 200)
+            self.assertEqual(snapshot["gripper"], {"value":-49, "unit":"native"})
+            self.assertNotIn("secret",str(snapshot))
+            old = self.station.memory["tool_reading"]
+            self.station.memory["tool_reading"] = (old[0]-4, *old[1:])
+            self.assertIsNone(equipment.snapshot(self.station)["toolPose"])
+            row["arm"]["motion_fault"] = "shoulder"
+            hardware.report(self.station)
+            snapshot = equipment.snapshot(self.station)
+            self.assertIsNone(snapshot["gripper"])
+            self.assertIn("fault", snapshot["faults"])
+            self.assertEqual(get.call_count,2)
+
     def test_nexarm_reports_only_health(self):
         row = self.bench_status()
         with patch.object(hardware, "local", return_value=row) as get:

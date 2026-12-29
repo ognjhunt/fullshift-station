@@ -10,6 +10,10 @@ Allow the work cameras for the local Station page. Station uses the saved device
 
 The page follows the remaining equipment checks. For a preapproved installation with local control, a person presses **Start** at Station for both monitoring and the robot. Monitoring-only setups use a normal example and a separate start in the existing job software. A pairing code remains available for a different browser or an expired visit handoff.
 
+## Review production
+
+Once the job is set up, open **Records**. Confirm the scheduled hours, record help or costs, check attempts against the office decisions and compare approved versions. Use **Download ZIP** for a copy you can read without Station. See [Production records](RECORDS.md) for the counting rules, optional photo permissions and a local fictional example.
+
 ## Installation details
 
 A managed Station opened on Shift follows unfinished setup checks. For a single view with several differently named work cameras, choose the camera by name or compare the live pictures. Station leaves the spare cameras out once you assign the required views. A saved camera or a specific required model still takes priority.
@@ -274,14 +278,16 @@ The included test uses synthetic camera samples and controller telemetry. It qua
 
 The optional `station.dream_control.DreamRun` adapter uses an approved Dream Labs model in the controller environment. Install `dreamlabs-client==1.1.33` there. Fullshift must authorize the provider, billing limit, checkpoint, and camera and state sharing for this installation. The site must agree to the views. No key or model ships in a download. Use a scoped key from the controller's secret store. Keep the SDK pointed at the approved provider. The adapter disables the SDK's additional recording option. Inference still sends the agreed frames and state to the service. Review the provider’s data terms first.
 
-This path supports one commissioned six-joint right arm with a gripper, with a registered checkpoint trained for that exact body, camera layout and units. It accepts `state.right_arm`, `state.right_gripper`, the named video inputs and the corresponding two action parts. The local visual check identifies the part and selects an approved instruction. Dream supplies the movement predictions. A site posting cannot supply instructions, limits, keys or code. Use the normal paired setup and local start. A new model or limit changes the approval fingerprint.
+This path supports one commissioned six-joint right arm with a gripper, with a registered checkpoint trained for that exact body, camera layout and units. It accepts `state.right_arm`, `state.right_gripper`, the named video inputs and the corresponding two action parts. The local visual check identifies the part and selects an approved instruction. Dream supplies the movement predictions. A site posting cannot supply instructions, limits, keys or code. Use the normal paired setup and local start. A new model or limit changes the approval fingerprint. The controller package needs a measured setup reader and a registered, selected profile. The [approval and rollback instructions](RECORDS.md#register-and-select-an-installed-version) also apply to previously installed adapters. An earlier consent flag alone cannot enable inference.
 
 ```python
+from station import deployments
 from station.dream_control import DreamRun
 
-run = DreamRun(
-    runner, guard=commissioned_controller, key=provider_key,
-    consent=approved_provider_and_site, checkpoint=approved_model_id,
+options = dict(
+    guard=commissioned_controller, read_setup=read_measured_setup,
+    checkpoint=approved_model_id, model_version=approved_version,
+    estimate_micro_usd=quoted_microdollars_per_call,
     prompts=approved_instruction_by_class, views=model_role_to_station_view,
     limits=measured_joint_and_grip_bounds, step=allowed_change_per_sample,
     hz=model_sample_rate, horizon=approved_rows_per_buffer,
@@ -290,8 +296,26 @@ run = DreamRun(
     crop=approved_roi, classes=approved_classes, tolerance=validated_distance,
     margin=validated_margin, max_seconds=maximum_cycle_time,
 )
+
+# During installation, after this exact configuration has qualified.
+profile = DreamRun.describe(runner, **options)
+key = deployments.register(
+    station, profile, physical=physical_trial_reference,
+    commercial=commercial_approval_reference, sharing=site_inference_reference,
+    until=earliest_expiry_unix_seconds, by=approver_reference,
+)
+# The trusted controller package maps this key to these installed options.
+# The operator selects a version in Records while the cell is idle.
+
+# At a subsequent controller launch, using only that installed mapping.
+selected, generation = deployments.selected(runner.folder)
+run = DreamRun(
+    runner, key=provider_key, consent=approved_provider_and_site,
+    **installed_options[selected],
+)
 ```
 
+- `read_measured_setup()` returns the current `parts`, `limits` and `settings` dictionaries. Station checks them against the approved setup and view references. Keep the exact installed options available for rollback. For an unknown price use `None`. Store the key in a secret store separate from the mapping.
 - Use this adapter in place of the bare Executor. Run `run.tick()` after each fresh Runner sample, fast enough for the approved buffer and observation age, at least four times per second. Call `run.close()` on exit. The integrator supplies the controller interface described above. Its `start` only arms one empty buffer under the expiring permit. It must never run a second program alongside the predictions.
 - `needs_chunk(attempt)` returns a boolean. `observe(attempt)` returns a monotonic capture timestamp, seven measured values in model order and a dictionary from approved Station view to resized JPEG bytes. Supply synchronized, fresh inputs. Each `limits` pair gives a lower and upper bound in the controller’s verified model units. Include the gripper last. Use the same order for `step`.
 - `submit(attempt, sequence, captured_at, hz, rows)` must atomically recheck the permit, sequence starting at zero, capture age, current pose and all local restrictions before acknowledging with True. It receives at most half a second of setpoints. The controller enforces its own limits, holds on an empty buffer and purges outstanding motion on cancellation. Withhold further requests as the task finishes, and report the cycle through Runner. Results arriving after a stop cannot restart it.

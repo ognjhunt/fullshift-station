@@ -279,17 +279,20 @@ class Handler(BaseHTTPRequestHandler):
             body = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         elif isinstance(body, str):
             body = body.encode("utf-8")
+        self.headers_for(code, kind, len(body), extra)
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def headers_for(self, code, kind, length, extra):
         self.send_response(code)
         self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", "no-store")
         if self.close_connection:                  # say so, or the browser sends its next question into a closed line
             self.send_header("Connection", "close")
         for name, value in list(SAFE.items()) + list(extra):
             self.send_header(name, value)
         self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(body)
 
     def refuse(self, code, words):
         self.close_connection = True
@@ -435,10 +438,20 @@ class Handler(BaseHTTPRequestHandler):
                 body["data"] = data
             else:
                 body = json.loads(data.decode("utf-8")) if data else {}
+            if name == "records.export":
+                from . import portable
+                station = self.app.station
+                with portable.bundle(station, body) as (file, length):
+                    if station is not self.app.station:
+                        raise Trouble("The station changed. Open Records again.")
+                    self.headers_for(200, "application/zip", length, [
+                        ("Content-Disposition", 'attachment; filename="Fullshift-records.zip"')])
+                    shutil.copyfileobj(file, self.wfile, length=128*1024)
+                return
             answer = api.call(name, self.app.station, body)
             # An in-progress photo isn't shown until the run finishes. Calling
             # touch for each one makes every tab reload the entire history.
-            if name != "run.photo":
+            if name not in ("run.photo", "records.read"):
                 self.app.touch()
             self.send(200, {"ok": True, **answer})
         except Trouble as trouble:

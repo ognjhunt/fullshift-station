@@ -3,13 +3,37 @@
 import time
 from unittest.mock import MagicMock, patch
 
-from station import production as engine, dream_control as dc
+from station import (
+    deployments,
+    equipment,
+    jobs,
+    ledger,
+    production as engine,
+    qualification,
+    timing,
+    dream_control as dc,
+)
+from station.files import Trouble, read_json, write_json
 from . import test_execution
+from .bench import Fullshift, JPEG
 
 
 class Rented(test_execution.Controlled):
-    def prepare_cloud(self):
+    def prepare_policy(self):
         self.prepare()
+        self.s.memory.pop("shift_end")
+        self.s.memory.pop("execution")
+        jobs.save(self.s, {"words": "Sort the red piece"})
+        write_json(self.home / qualification.VIEWS, {"features": {"main": {"a": 123}}})
+        self.measured = dict(parts={"tool": "Grip-A"}, settings={"mode": "position"}, limits={"speed": 5})
+        self.scope = ledger.scope(self.s.facts)
+        self.approvals = dict(
+            physical="bench-A",
+            commercial="license-B",
+            sharing="agreement-C",
+            by="Offline fixture",
+            until=int(time.time()) + 300,
+        )
         self.guard, self.client = MagicMock(), MagicMock()
         for name in ("start", "renew", "stop", "protected", "submit", "needs_chunk"):
             getattr(self.guard, name).return_value = True
@@ -33,6 +57,8 @@ class Rented(test_execution.Controlled):
             max_age=0.6,
             calls=1,
             revision="cell-v2",
+            estimate_micro_usd=1300,
+            read_setup=lambda: self.measured,
             asset="Workcell-A",
             camera="main",
             crop=[0, 0, 1, 1],
@@ -40,7 +66,21 @@ class Rented(test_execution.Controlled):
             tolerance=30,
             margin=30,
         )
+
+    def profile(self, **changes):
+        options = {k: v for k, v in self.options.items() if k not in ("key", "consent")}
+        return dc.DreamRun.describe(self.runner, **(options | changes))
+
+    def select(self, key, op="select", generation=None):
+        if generation is None:
+            generation = deployments.summary(self.s)["generation"]
+        return self.do("records.select", scope=self.scope, key=key, op=op, generation=generation, by="Offline")
+
+    def prepare_cloud(self):
+        self.prepare_policy()
         with patch.object(dc, "_open", return_value=self.client) as access:
+            self.select(deployments.register(self.s, self.profile(), **self.approvals))
+            self.s.memory["shift_end"] = self.policy["end"] / 1000
             for change in [
                 dict(consent=False),
                 dict(views={"overhead": "wrong"}),
@@ -55,6 +95,8 @@ class Rented(test_execution.Controlled):
             access.assert_called_once_with("test-only", "example/model-v3", 20, 5, 0.6)
         self.addCleanup(self.cloud.close)
         self.engine = self.cloud.engine
+        # Refresh the simulated controller after fixture setup just as the live runner would.
+        self.publish()
         self.cloud.tick()
         self.policy["key"] = self.engine.key
         engine.receive(self.s, {"id": "local"}, {"execution": self.policy})
@@ -63,6 +105,175 @@ class Rented(test_execution.Controlled):
         self.pulse()
         self.pulse()
         self.cloud.tick()
+
+    def test_consent_cannot_replace_the_three_approvals(self):
+        self.prepare_policy()
+        with patch.object(dc, "_open") as access:
+            profile = self.profile()
+            self.guard.start.assert_not_called()
+            for changes in ({"sharing": ""}, {"physical": ""}, {"commercial": ""}, {"until": int(time.time())}):
+                with self.assertRaises(Trouble):
+                    deployments.register(self.s, profile, **(self.approvals | changes))
+            with self.assertRaises(ValueError):
+                dc.DreamRun(self.runner, **self.options)
+            with self.assertRaises(ValueError):
+                dc.DreamRun(self.runner, **(self.options | dict(read_setup=None)))
+            key = deployments.register(self.s, profile, **self.approvals)
+            with self.assertRaises(Trouble):
+                self.do(
+                    "records.select",
+                    scope=self.scope,
+                    key=key,
+                    generation=0,
+                    op="select",
+                    by="Lab",
+                    commercial=True,
+                )
+            with self.assertRaises(ValueError):
+                dc.DreamRun(self.runner, **self.options)
+            self.select(key)
+            for changes in (
+                dict(model_version="other"),
+                dict(asset="different"),
+                dict(step=[0.2] * 7),
+                dict(views={"other": "main"}),
+                dict(prompts={"red": "Elsewhere", "blue": "Sort"}),
+            ):
+                with self.assertRaises(ValueError):
+                    dc.DreamRun(self.runner, **(self.options | changes))
+            self.measured["limits"]["speed"] = 6
+            with self.assertRaises(ValueError):
+                dc.DreamRun(self.runner, **self.options)
+            access.assert_not_called()
+
+    def test_supervised_rollback_invalidates_prior_permit_and_controller(self):
+        self.prepare_policy()
+        first, second, different = [
+            deployments.register(self.s, self.profile(**change), **self.approvals)
+            for change in ({}, {"model_version": "v4"}, {"asset": "another-arm"})
+        ]
+        self.select(first)
+        with patch.object(dc, "_open", return_value=self.client):
+            old = dc.DreamRun(self.runner, **self.options)
+        self.addCleanup(old.close)
+        with self.assertRaises(Trouble):
+            self.select(second, generation=0)
+        with self.assertRaises(Trouble):
+            self.select(different)
+        self.s.memory["shift_end"] = time.time() + 30
+        with self.assertRaises(Trouble):
+            self.select(second)
+        self.s.memory.pop("shift_end")
+        self.s.memory["execution"] = self.policy
+        self.select(second)
+        self.assertNotIn("execution", self.s.memory)
+        self.assertEqual(deployments.summary(self.s)["previous"], first)
+        self.select(first, "rollback")
+        self.assertEqual(deployments.selected(self.home), (first, 3))
+        old.tick()
+        self.assertTrue(old.closed)
+        self.guard.start.assert_not_called()
+        self.client.get_action.assert_not_called()
+        record = self.do("records.read")["deployments"]
+        self.assertEqual(record["history"][-1]["action"], "rollback")
+        for private in ("bench-A", "license-B", "agreement-C", "Offline", "Workcell-A", "test-only"):
+            self.assertNotIn(private, str(record))
+
+    def test_approval_lost_on_new_camera_job_or_reference(self):
+        self.prepare_policy()
+        key = deployments.register(self.s, self.profile(), **self.approvals)
+        self.select(key)
+        path = self.home / qualification.VIEWS
+        original = read_json(path)
+        write_json(path, {"features": {"main": {"a": 999}}})
+        with self.assertRaises(Trouble):
+            deployments.selected(self.home)
+        write_json(path, original)
+        with self.s.edit() as facts:
+            facts["parts"]["camera:main"]["rev"] = 2
+        with self.assertRaises(Trouble):
+            deployments.selected(self.home)
+        replacement = deployments.register(self.s, self.profile(), **self.approvals)
+        self.select(replacement)
+        with self.s.edit() as facts:
+            facts["job"]["rev"] += 1
+        self.assertFalse(deployments.summary(self.s)["versions"][replacement]["eligible"])
+        with self.assertRaises(Trouble):
+            deployments.selected(self.home)
+
+    def test_revoked_while_result_in_flight_keeps_usage_and_rejects_actions(self):
+        self.prepare_cloud()
+        self.cloud.pending.result(timeout=2)
+        signal = equipment.signal(self.runner, "Workcell-A", self.engine.active)
+        self.publish("running", self.engine.active)
+        self.assertEqual(read_json(self.runner.path)["timing"]["spans"][-1]["id"], signal)
+        deployments.revoke(self.s, self.engine.key, by="Installer")
+        self.cloud.tick()
+        self.assertTrue(self.cloud.closed)
+        self.guard.submit.assert_not_called()
+        with ledger.database(self.home) as db:
+            meter = ledger.versions(db, self.scope, "inference")
+            self.assertEqual(len(meter), 1)
+            row = next(iter(meter.values()))
+        self.assertEqual(row["signal"], signal)
+        self.assertEqual(row["microUsd"], 1300)
+        self.assertEqual(row["basis"], "estimated")
+        self.assertEqual(row["model"], "example/model-v3")
+        self.assertEqual(row["configuration"], self.engine.key)
+        for private in ("test-only", "Sort the red piece", "sample", "0.01, 0.01"):
+            self.assertNotIn(private, str(row))
+
+    def test_qualified_test_grant_times_work_but_inspection_does_not(self):
+        self.prepare_cloud()
+        self.cloud.pending.result(timeout=2)
+        self.publish("running", self.engine.active)
+        grant = dict(
+            link="local",
+            hardware=self.p["id"],
+            setup=2,
+            asset="Workcell-A",
+            qualified=True,
+            recipe=engine.recipe(self.engine.profile),
+        )
+        self.s.memory["one_test"] = grant
+        self.assertTrue(timing._read(self.s, self.p))
+        self.s.memory["inspection"] = grant
+        self.assertFalse(timing._read(self.s, self.p))
+        self.s.memory.pop("inspection")
+        grant["recipe"] = "0" * 64
+        self.assertFalse(timing._read(self.s, self.p))
+
+    def test_unreadable_approval_file_blocks_inference_not_operational_history(self):
+        self.prepare_policy()
+        self.select(deployments.register(self.s, self.profile(), **self.approvals))
+        path = self.home / deployments.FILE
+        before = read_json(path)
+        for invalid in (
+            None,
+            dict(before, selected=[]),
+            dict(before, history=[None]),
+            dict(before, versions={before["selected"]: {"binding": None}}),
+        ):
+            write_json(path, invalid)
+            with self.assertRaises(Trouble):
+                deployments.selected(self.home)
+            with patch.object(dc, "_open") as client, self.assertRaises(Trouble):
+                dc.DreamRun(self.runner, **self.options)
+            client.assert_not_called()
+            self.assertEqual(self.do("records.read")["warnings"]["approvals"], 1)
+
+    def test_reapproval_after_expiry_requires_selection(self):
+        self.prepare_policy()
+        profile = self.profile()
+        key = deployments.register(self.s, profile, **self.approvals)
+        self.select(key)
+        with patch("station.deployments.time.time", return_value=self.approvals["until"]):
+            with self.assertRaises(Trouble):
+                deployments.selected(self.home)
+            approvals = self.approvals | {"until": self.approvals["until"] + 100}
+            self.assertEqual(deployments.register(self.s, profile, **approvals), key)
+            with self.assertRaises(Trouble):
+                deployments.selected(self.home)
 
     def test_inference_and_budget(self):
         self.prepare_cloud()
@@ -115,6 +326,94 @@ class Rented(test_execution.Controlled):
             with self.assertRaises(ValueError):
                 dc._rows(bad, [0] * 7, [(-1, 1)] * 7, [0.1] * 7, 1)
 
+    def test_guarded_attempt_meter_camera_evidence_and_independent_receiver(self):
+        """One fake cycle through the real timing, job upload and reporting paths."""
+        from station import checkin, fullshift, operations, performance, runs
+
+        self.prepare_cloud()
+        self.cloud.pending.result(timeout=1)
+        self.cloud.tick()
+        attempt = self.engine.active
+        self.guard.needs_chunk.return_value = False
+        receiver = Fullshift(self)
+        receiver.setups[2] = {}
+        receiver.answer = "not finished"
+        there = dict(id="local", key=receiver.token, job=self.s.facts["name"])
+        fullshift.link.return_value = there
+        fullshift.setup.return_value["sent"]["made_of"] = ["local"]
+        with self.s.edit() as facts:
+            facts["v2_retention"] = 7
+        operations.observe(self.s, there, dict(monitoring=True, until=self.policy["end"]))
+        self.do(
+            "records.shift",
+            scope=self.scope,
+            kind="production",
+            start=self.policy["start"] - 60000,
+            end=self.policy["end"],
+        )
+        self.s.memory["send_timing"] = "local"
+        run = self.do("run.start", kind="work")["run"]
+        self.do(
+            "run.photo",
+            run=run,
+            when="before",
+            camera="main",
+            data=JPEG + b"before",
+            at=timing.iso(int(time.time() * 1000)),
+        )
+        self.publish("running", attempt)
+        self.cloud.tick()
+        self.publish("completed", attempt)
+        self.cloud.tick()
+        self.do(
+            "run.photo",
+            run=run,
+            when="after",
+            camera="main",
+            data=JPEG + b"after",
+            at=timing.iso(int(time.time() * 1000)),
+        )
+        signal = equipment.signal(self.runner, "Workcell-A", attempt)
+        self.do("run.finish", run=run, signal=signal)
+        self.assertEqual(self.engine.count, 1)
+        self.assertEqual(self.do("records.read")["attempts"][0]["outcome"], "unresolved")
+        fullshift._send_job(self.s, there, runs.read(self.s, run))
+        data, _ = performance.collect(self.s)
+        unit = data["attempts"][0]
+        self.assertEqual((unit["outcome"], unit["calls"], unit["meteredMicroUsd"]), ("failed", 1, 1300))
+        self.assertEqual(data["usage"][0]["run"], run)
+        shift = data["shifts"][0]
+        self.assertFalse(shift["mixed"])
+        self.assertEqual((shift["failed"], shift["accepted"], shift["calls"]), (1, 0, 1))
+        self.assertEqual(shift["configuration"], unit["configuration"])
+        self.assertEqual(
+            data["configurations"][unit["configuration"]]["intelligence"]["model"], "example/model-v3"
+        )
+        self.assertEqual(data["totals"]["production"]["shifts"], 0)
+        self.assertNotIn("production", receiver.jobs[1])
+        self.assertNotIn("test-only", str(data))
+        self.assertNotIn("Sort the red piece.", str(data))
+
+        # The receiver can independently revise its conclusion against the same photos.
+        # That changes accepted output, never the controller or the call meter.
+        receipt = runs.read(self.s, run)
+        revised = dict(
+            sequence=1,
+            number=receipt["sent"]["number"],
+            answer="finished",
+            because="Reviewed both views of the part.",
+            kept=[photo["sha256"] for photo in receipt["photos"]],
+        )
+        checkin.apply_answers(self.s, there, [revised])
+        with patch.object(performance, "time") as clock:
+            clock.time.return_value = self.policy["end"] / 1000 + 1
+            revised_record = self.do("records.read")
+        totals = revised_record["totals"]["production"]
+        self.assertEqual((totals["accepted"], totals["failed"], totals["calls"]), (1, 0, 1))
+        self.assertEqual(totals["inferenceMicroUsd"], 1300)
+        self.assertEqual(revised_record["comparison"][0]["accepted"], 1)
+        self.assertEqual(self.engine.count, 1)
+
     def test_completed(self):
         self.prepare_cloud()
         self.cloud.pending.result(timeout=1)
@@ -129,6 +428,33 @@ class Rented(test_execution.Controlled):
         self.assertEqual(self.engine.count, 1)
         self.assertFalse(self.engine.held)
         self.assertNotIn("answer", engine.report(self.s))
+
+    def test_cancelled_before_worker_dispatch_sends_no_observation(self):
+        from threading import Event
+
+        waiting, release = Event(), Event()
+        usage = ledger.usage
+
+        def wait_for_cancel(*args, **kwargs):
+            waiting.set()
+            if not release.wait(3):
+                raise AssertionError("Worker did not receive the fixture cancellation")
+            return usage(*args, **kwargs)
+
+        with patch.object(ledger, "usage", side_effect=wait_for_cancel):
+            self.prepare_cloud()
+            self.assertTrue(waiting.wait(2))
+            engine.cancel(self.s, "operator withdrew permission")
+            release.set()
+            with self.assertRaises(Trouble):
+                self.cloud.pending.result(timeout=2)
+        self.client.set_observation.assert_not_called()
+        self.client.get_action.assert_not_called()
+        self.cloud.tick()
+        self.guard.submit.assert_not_called()
+        self.assertEqual(self.do("records.read")["unassignedCalls"], 0)
+        with ledger.database(self.home) as db:
+            self.assertEqual(ledger.latest(db, self.scope, "inference")["status"], "withheld")
 
     def test_cloud_failure_holds(self):
         self.prepare_cloud()
