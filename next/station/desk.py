@@ -53,7 +53,7 @@ ROLES = {"above": "looks down on the desk", "side": "stands beside the desk", "w
 ABOUT = """You control one small robot arm on a desk with a few tools. You are doing one real job, once. It is a real arm with \
 real things. A person stands beside it, watches you and can stop you.
 
-Places are in metres from the middle of the arm's foot: x is ahead, y is to the left, z is up, and the desk is at z = 0. {views}
+Places are in metres from the middle of the arm's foot: x is ahead, y is to the {side}, z is up, and the desk is at z = 0. {views}
 
 The hand is a gripper with two fingers. Its place is the point between the ends of its fingertips. `down` is how far it points \
 down: 90 is straight down, 0 is level. `turn` says which way the fingers close when the hand points straight down: sideways (along \
@@ -79,7 +79,7 @@ TELLS = "Use `where` on a picture to get the exact place of a thing. Do not gues
 BLIND = ("No camera here can say where things are. Go by sight: move the hand in small steps, look how far it is from the thing in "
          "at least two pictures, and correct.")
 
-WHAT = {"x": "metres ahead", "y": "metres to the left", "z": "metres up", "down": "0 level to 90 straight down",
+WHAT = {"x": "metres ahead", "y": "metres to the {side}", "z": "metres up", "down": "0 level to 90 straight down",
         "turn": "which way the fingers close when it points straight down: 0 sideways, 90 ahead",
         "open": "0 closed to 100 wide open. Done after the hand has moved"}
 
@@ -104,7 +104,7 @@ JUDGE = {
 def tools(arm, eyes):
     """What an AI can do here. `where` is only there when a camera can tell."""
     mine = agent.tools([view for view in eyes.views if eyes.tells(view)])
-    step = {key: {"type": "number", "description": words} for key, words in WHAT.items() if key in arm.span}
+    step = {key: {"type": "number", "description": words.format(side=eyes.side)} for key, words in WHAT.items() if key in arm.span}
     for tool in mine:
         if tool["name"] == "look":
             tool["description"] = "New pictures of all cameras, and where the hand is."
@@ -122,6 +122,14 @@ class DeskEyes(Eyes):
 
     def __init__(self, cameras, table=0.0, opens=None):
         super().__init__(cameras, None, lambda: None, table, opens)
+
+    @property
+    def side(self):
+        """To which side y grows. An arm's papers may say it wrongly, but a camera that knows the desk from above sees it."""
+        for one in self.cameras.values():
+            if one.get("measured"):
+                return "left" if self.np.linalg.det(one["measured"]) < 0 else "right"
+        return "left"
 
     @property
     def words(self):
@@ -230,7 +238,7 @@ def work(hands, brain, stopped, seconds):
     words = hands.job.path.read_text(encoding="utf-8") if hands.job.path.is_file() else ""
     photos = "\nCall `job` once to see the photos of right and wrong." if hands.job.photos() else ""
     span = ", ".join(f"{key} {low:g} to {high:g}" for key, (low, high) in hands.arm.span.items())
-    prompt = ABOUT.format(views=hands.eyes.words, span=span, feel=hands.arm.feel, job=words + photos,
+    prompt = ABOUT.format(views=hands.eyes.words, side=hands.eyes.side, span=span, feel=hands.arm.feel, job=words + photos,
                           find=TELLS if any(map(hands.eyes.tells, hands.eyes.views)) else BLIND)
     try:
         found = brain.run(hands, prompt, stopped, seconds)

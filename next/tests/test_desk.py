@@ -350,6 +350,9 @@ class OnTheDesk(unittest.TestCase):
         self.assertIn("[y, x]", tools["where"]["description"])
         self.assertNotIn("[y, x]", json.dumps(agent.TOOLS))
         self.assertIn("2 cm over the desk", self.mind.told[0][0][0]["content"])
+        self.assertIn("y is to the left", self.mind.told[0][0][0]["content"])
+        with patch.dict(self.desk.eyes.cameras["above"], measured=eyes.flat([((640 - x, y), place[:2]) for (place, _) in self.desk.shots for x, y in [seen(place)]])[0]):
+            self.assertEqual(self.desk.eyes.side, "right")  # an arm that counts the other way round
         # It is still known after a new start, but not of a camera at another plug.
         self.assertTrue(self.open().eyes.tells("above"))
         self.assertFalse(self.open(("x", "b")).eyes.tells("side"))
