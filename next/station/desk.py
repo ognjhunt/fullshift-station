@@ -270,6 +270,14 @@ class DeskHands(agent.Hands):
         return ["Done. The arm is back in its rest pose."]
 
 
+def reason(why):
+    """Why an AI did not work, for the person at the arm: here that is who pays for it and holds its key."""
+    low = why.lower()
+    if " 402" in why or "credits are depleted" in low or "insufficient" in low and "quota" in low:
+        return "The account of this AI has no money left. Add some with its maker (for Gemini: aistudio.google.com/billing), then start again."
+    return "The AI could not be reached or did not work. " + why
+
+
 def work(hands, brain, stopped, seconds):
     """One whole job by one AI, and how it ended. Unless the AI finished, the arm stays where it is: a person looks first."""
     words = hands.job.path.read_text(encoding="utf-8") if hands.job.path.is_file() else ""
@@ -285,7 +293,7 @@ def work(hands, brain, stopped, seconds):
     with hands.lock:  # until a last move has come to rest
         if hands.result:
             return dict(found, **hands.result, ended="finished")
-    why = {"stopped": "It was stopped.", "out of time": "It took too long.", "failed": "The AI could not be reached or did not work."
+    why = {"stopped": "It was stopped.", "out of time": "It took too long.", "failed": reason(found.get("why", ""))
            }.get(found["ended"], "The AI ended without saying that it was done.")
     return dict(found, done=False, note=hands.arm.fault or why)
 

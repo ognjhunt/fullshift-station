@@ -379,6 +379,17 @@ class OnTheDesk(unittest.TestCase):
         self.assertEqual(row["ended"], "stopped")
         self.assertIn("Keep the page in front", self.desk.state()["why"])
 
+    def test_an_empty_account_is_said_in_plain_words(self):
+        def empty():
+            raise ValueError('The AI\'s computer answered 402: { "error": { "message": "Your prepayment credits are depleted." } }')
+
+        def gone():
+            raise OSError("no route")
+        row = self.go(empty)
+        self.assertEqual((row["done"], row["ended"]), (False, "failed"))
+        self.assertIn("has no money left", self.desk.state()["why"])
+        self.assertIn("no route", self.go(gone)["note"])
+
     def test_a_page_that_goes_away_leaves_the_window_quiet(self):
         """The person reads what the window says, so only a real fault belongs there."""
         page, heard = Page(self.desk), io.StringIO()
