@@ -1,13 +1,14 @@
 """What Station needs to know of I2RT YAM arms: reading them, moving them, keeping two apart and reaching a place.
 
-Another maker's arm needs a module like this one, once a public test has shown what it can do.
+The last two work for every arm that `station.arms` describes. A real arm of another maker also needs a class like
+`Yam`, once a public test has shown what it can do.
 """
 
 import math
-import os
 import threading
 
 from . import manufacturer, workcell
+from .arms import YAM
 
 
 EDGES = (("back wall", 0, 0), ("front wall", 0, 1), ("right wall", 1, 0), ("left wall", 1, 1), ("table", 2, 0),
@@ -20,11 +21,7 @@ class Yam:
     These arms have no brakes. Without power, or 0.4 seconds after their program ends, they sink.
     """
 
-    # Soft arms: in 75 public runs (54,378 readings of two arms) the joints trailed by up to 0.13, 0.22, 0.21, 0.26,
-    # 0.17 and 0.39 rad in normal work.
-    lag = (0.3, 0.3, 0.3, 0.35, 0.5, 0.5)
-    # A part of a kilogram leaves the soft wrist far behind, by the maker's own gains.
-    stuck = (0.15, 0.15, 0.15, 0.3, 0.3, 0.3)
+    lag, stuck = YAM.lag, YAM.stuck
 
     def __init__(self, arm):
         self.arm = arm
@@ -50,7 +47,7 @@ class Yam:
 
 
 class Gap:
-    """Whether two YAM arms are at least `gap` metres apart, by the maker's model of its two-arm station.
+    """Whether two arms are at least `gap` metres apart, by a model of both: for YAMs the maker's own of its two-arm station.
 
     `share` asks for a part of that gap. Arms trail their setpoints, so what is planned needs all of it and
     where they are needs half.
@@ -66,7 +63,7 @@ class Gap:
     facing the same way. Wrong values make this check worthless, so measure them.
     """
 
-    def __init__(self, *, gap, right=(0, -0.61, 0), turn=0, gripper="linear_4310", room=None):
+    def __init__(self, *, gap, right=(0, -0.61, 0), turn=0, gripper=None, room=None, arm=YAM):
         if (
             not workcell.number(gap)
             or not 0.01 <= gap <= 0.12
@@ -78,14 +75,13 @@ class Gap:
             raise ValueError("Measure where the right arm stands, seen from the left one, and choose a gap.")
         if room is not None and not (len(room) == 3 and all(workcell.vector(v, 2) and v[0] < v[1] for v in room)):
             raise ValueError("Measure the inside of the guard: from and to, for each of its three directions.")
-        if gripper not in ("linear_4310", "crank_4310"):
-            raise ValueError("The maker has no two-arm model with this gripper.")
-        import i2rt
+        gripper = gripper or arm.grippers[0]
+        if gripper not in arm.grippers:
+            raise ValueError("There is no two-arm model with this gripper.")
+        spec = arm.load(gripper)
         import mujoco
 
-        name = "yam_station_" + gripper + "_d405"
-        folder = os.path.join(os.path.dirname(i2rt.__file__), "robot_models", "station", name)
-        spec = mujoco.MjSpec.from_file(os.path.join(folder, name + ".xml"))
+        self.arm, self.right, self.turn, foot = arm, tuple(right), turn, tuple("_" + part for part in arm.foot)
         self.gap, self.gripper, self.lock, self.mujoco = gap, gripper, threading.Lock(), mujoco
         self.settings = [gap, *right, turn, gripper] + ([[list(v) for v in room]] if room else [])
         self.room = room and tuple(map(tuple, room))
@@ -102,7 +98,7 @@ class Gap:
                 solid = bool(shape.contype)
                 shape.contype = int(solid and side == "left")
                 shape.conaffinity = int(solid and side == "right")
-                if solid and room and side and not body.name.endswith(("_base", "_link1")):
+                if solid and room and side and not body.name.endswith(foot):
                     shape.contype |= 2
                 shape.margin = gap if side == "left" else 0  # one side is enough, and much faster
             for child in body.bodies:
@@ -127,7 +123,7 @@ class Gap:
             raise ValueError("The maker's model has no shapes to compare.")
 
     def fits(self, arms):
-        """The model is of two standard YAMs. A Pro, Ultra or BIG YAM has another shape.
+        """Whether these real arms are the two standard YAMs of the model. A Pro, Ultra or BIG YAM has another shape.
 
         The arms only repeat the type that the program gave them, so read the type plate as well.
         """
@@ -191,7 +187,7 @@ class Reach:
         import numpy as np
 
         self.np, self.mujoco, self.model, self.arms = np, gap.mujoco, gap.model, gap.arms
-        self.fingers, self.data, self.lock = gap.fingers, gap.mujoco.MjData(gap.model), threading.Lock()
+        self.arm, self.fingers, self.data, self.lock = gap.arm, gap.fingers, gap.mujoco.MjData(gap.model), threading.Lock()
         self.sites = [self.model.site(name).id for name in ("tcp_left", "tcp_right")]
         self.range = [[self.model.joint(f"{side}_joint{n}").range for n in range(1, 7)] for side in ("left", "right")]
         self.columns = [[self.model.joint(f"{side}_joint{n}").dofadr[0] for n in range(1, 7)] for side in ("left", "right")]
@@ -314,10 +310,10 @@ class Reach:
         low, high = np.array(self.range[arm]).T
         now = np.array(pose[7 * arm : 7 * arm + 6])
         for ahead in (now[0], self._bearing(arm, place)):
-            for bend in ((1.2, 1.0, -0.6), (0.8, 1.6, 0.4), (2.0, 1.4, -0.9), (1.6, 0.6, 0.2)):
+            for bend in self.arm.bends:
                 for grip in (1, -1):
                     trial = list(pose)
-                    trial[7 * arm : 7 * arm + 6] = np.clip([ahead, *bend, 0, 0], low, high)
+                    trial[7 * arm : 7 * arm + 6] = np.clip([ahead, *bend], low, high)
                     joints = self._solve(trial, arm, place, axes * np.array([grip, grip, 1]))
                     if joints is not None and (best is None or abs(joints - now).max() < abs(best - now).max()):
                         best = joints

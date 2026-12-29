@@ -1,22 +1,17 @@
-"""A cell to practise in: two YAM arms, a table, some things on it and three cameras, all simulated.
+"""A cell to practise in: two arms, a table, some things on it and three cameras, all simulated.
 
-The arms are the maker's own model, with the maker's own gains, so they sag, trail and push much like real ones.
+Which arms is a choice from `station.arms`. The YAMs are the maker's own model, with the maker's
+own gains, so they sag, trail and push much like real ones. Of the others `station.arms` says where they come from.
 Grip, weight and light are only guesses. A job that works here has shown that the connection, the limits and the
 instructions hold together. It has not shown that the job works on real arms.
 """
 
 import io
 import math
-import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from .yam import Yam
-
-KP = (80.0, 80.0, 80.0, 10.0, 10.0, 10.0)  # the maker's settings for the YAM (i2rt 1.4.11, yam_v1.yml)
-KD = (5.0, 5.0, 5.0, 1.5, 1.5, 1.5)
-TORQUE = (27.0, 27.0, 27.0, 7.0, 7.0, 7.0)
 GRIP = 40.0  # newtons a finger
 SEES = {"above": ("top_camera", 58.0), "wrist": ("left_camera", 58.0), "wrist2": ("right_camera", 58.0)}
 SIZE = (640, 480)
@@ -27,10 +22,9 @@ COLOURS = {"red": (0.8, 0.12, 0.1, 1), "green": (0.15, 0.55, 0.2, 1), "blue": (0
 class Arm:
     """One simulated arm, as `station.pair` wants it."""
 
-    lag, stuck = Yam.lag, Yam.stuck
-
     def __init__(self, cell, side):
         self.cell, self.side = cell, side
+        self.lag, self.stuck = cell.arm.lag, cell.arm.stuck
 
     def read(self):
         return self.cell.read(self.side)
@@ -49,7 +43,7 @@ class Arm:
 
 
 class Cell:
-    """The whole cell. `things` are {name: dict(kind, colour, at=(x, y), ...)}; see `BLOCKS` for one."""
+    """The whole cell. `things` are {name: dict(kind, colour, at=(x, y), ...)}."""
 
     def __init__(self, gap, things, *, table=0.0, seed=0):
         import mujoco
@@ -58,6 +52,7 @@ class Cell:
         self.mujoco, self.np, self.lock = mujoco, np, threading.RLock()
         self.random = np.random.default_rng(seed)
         self.table, self.shut, self.again = table, True, None
+        self.arm = gap.arm
         spec = self._spec(gap, things)
         self.model, self.things = spec.compile(), dict(things)
         self.data = mujoco.MjData(self.model)
@@ -69,7 +64,8 @@ class Cell:
         self.views, self.renderer = tuple(SEES), None
         self.studio = ThreadPoolExecutor(max_workers=1, thread_name_prefix="practice-pictures")  # it may only draw in one
         for side in (0, 1):
-            self.send(side, [0, 0, 0, 0, 0, 0, 1.0])
+            self.send(side, [*self.arm.home, 1.0])
+            self.data.qpos[self.joints[side][:6]] = self.arm.home
             for n in (6, 7):
                 self.data.qpos[self.joints[side][n]] = self.wide
         for _ in range(500):  # let everything come to rest
@@ -77,12 +73,8 @@ class Cell:
         self._stop, self._thread = threading.Event(), None
 
     def _spec(self, gap, things):
-        import i2rt
-
-        mujoco = self.mujoco
-        name = "yam_station_" + gap.gripper + "_d405"
-        folder = os.path.join(os.path.dirname(i2rt.__file__), "robot_models", "station", name)
-        spec = mujoco.MjSpec.from_file(os.path.join(folder, name + ".xml"))
+        mujoco, arm = self.mujoco, gap.arm
+        spec = arm.load(gap.gripper)
         spec.option.timestep = 0.002
         spec.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
         spec.option.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
@@ -92,8 +84,8 @@ class Cell:
         spec.visual.headlight.diffuse = [0.45] * 3
         for body in spec.bodies:
             if body.name == "right_base":
-                body.pos = gap.settings[1:4]
-                turn = math.radians(gap.settings[4]) / 2
+                body.pos = gap.right
+                turn = math.radians(gap.turn) / 2
                 body.quat = [math.cos(turn), 0, 0, math.sin(turn)]
             if body.name.startswith(("left_", "right_")):
                 body.gravcomp = 1  # the maker's software carries the arm's own weight, not what it holds
@@ -104,13 +96,13 @@ class Cell:
             for n in range(1, 9):
                 drive = spec.add_actuator(name=f"{side}_{n}", target=f"{side}_joint{n}")
                 drive.trntype = mujoco.mjtTrn.mjTRN_JOINT
-                kp, kd, most = (KP[n - 1], KD[n - 1], TORQUE[n - 1]) if n < 7 else (800.0, 30.0, GRIP)
+                kp, kd, most = (arm.stiff[n - 1], arm.damp[n - 1], arm.torque[n - 1]) if n < 7 else (800.0, 30.0, GRIP)
                 drive.set_to_position(kp=kp, kv=kd)
                 drive.forcelimited, drive.forcerange = True, [-most, most]
         world = spec.worldbody
         world.add_light(pos=[0.3, 0.6, 1.6], dir=[0, -0.5, -1], castshadow=True)
         box, plane = mujoco.mjtGeom.mjGEOM_BOX, mujoco.mjtGeom.mjGEOM_PLANE
-        middle = gap.settings[2] / 2
+        middle = gap.right[1] / 2
         world.add_geom(name="table", type=box, pos=[0.3, middle, self.table - 0.02], size=[0.6, 0.75, 0.02],
                        rgba=[0.72, 0.66, 0.56, 1], friction=[0.8, 0.01, 0.001])
         world.add_geom(name="floor", type=plane, pos=[0, 0, self.table - 0.8], size=[4, 4, 0.1], rgba=[0.35, 0.36, 0.38, 1])

@@ -25,13 +25,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import agent, brains
+from .arms import YAM
 from .files import Trouble, add_line, read_json, read_lines, write_json
 from .jobfile import JobFile
 from .pair import LEASE, Held, Pair
 
 WEB = Path(__file__).resolve().parent.parent / "web"
-HOME = (0, 0, 0, 0, 0, 0, 1.0) * 2  # folded back on their stops, where these arms rest without heating up
-STEP = ([0.08] * 6 + [0.15]) * 2
 SECONDS, QUIET = 600, 40  # the longest try, and how long an AI may think while the arms stand stretched out
 KEEP = 60  # tries with their pictures
 COOL = 60  # degrees Celsius to be under before the next try
@@ -62,10 +61,10 @@ class Robot:
                 raise Trouble("The arms are still busy.")
             if self.pair:
                 self.pair.close()
-            self.pair, self.trouble = None, None
+            self.pair, self.trouble, arm = None, None, self.reach.arm
             try:
-                self.pair = Pair(*self.arms, cameras=self.eyes.alive, interlock=self.interlock, apart=self.apart, home=HOME,
-                                 limits=self.limits, step=STEP, max_age=0.8).run()
+                self.pair = Pair(*self.arms, cameras=self.eyes.alive, interlock=self.interlock, apart=self.apart, home=(*arm.home, 1.0) * 2,
+                                 limits=self.limits, step=([arm.step] * 6 + [0.15]) * 2, max_age=0.8).run()
                 self.phase = "ready"
             except ValueError as problem:
                 self.phase, self.trouble = "hands", str(problem)
@@ -425,8 +424,8 @@ class Line:
         return self.port.cts is True
 
 
-CELL = {"left": "can0", "right": "can1", "right_foot": [0, -0.61, 0], "right_turn": 0, "gripper": "linear_4310", "gap": 0.05,
-        "room": [[-0.35, 0.75], [-1.0, 0.4], [0.0, 1.1]], "cameras": {"above": "", "wrist": "", "wrist2": ""}, "above": None,
+CELL = {"left": "can0", "right": "can1", "right_foot": list(YAM.right), "right_turn": 0, "gripper": "linear_4310", "gap": 0.05,
+        "room": [list(side) for side in YAM.room], "cameras": {"above": "", "wrist": "", "wrist2": ""}, "above": None,
         "guard": "/dev/ttyUSB0"}
 
 
