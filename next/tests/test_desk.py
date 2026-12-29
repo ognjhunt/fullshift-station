@@ -110,10 +110,10 @@ class Mind(brains.Chat):
         return {"content": "I think.", "tool_calls": calls}, (1000, 100)
 
 
-def second(finished=.99, clear=.98):
+def second(finished=.99, helped=.01):
     rest = lambda x, names: {name: (1 - x) / 2 for name in names}
     return {"answers": {"outcome": {"one": "finished" if finished > .5 else "failed", "chances": {"finished": finished, **rest(finished, ("failed", "unclear"))}},
-                        "evidence": {"one": "clear" if clear > .5 else "unclear", "chances": {"clear": clear, **rest(clear, ("helped", "unclear"))}}},
+                        "evidence": {"one": "helped" if helped > .5 else "clear", "chances": {"helped": helped, **rest(helped, ("clear", "unclear"))}}},
             "usd": .0002, "tokens": [2000, 0], "seconds": .5}
 
 
@@ -219,9 +219,10 @@ class OnTheDesk(unittest.TestCase):
         row = self.go(DONE, ("look", {}), DONE)
         self.assertEqual((row["done"], row["checked"], self.arm.went.count("rest")), (True, True, 2))
         self.assertIn("does not agree", json.dumps(self.mind.told[1][0]))
-        self.answers = [second(.2), second(.95, .5), second(.4)]
+        self.answers = [second(.2), second(.95, .7), second(.85)]
         row = self.go(DONE, DONE, DONE, set_up=False)
         self.assertEqual((row["done"], row["said"], row["checked"]), (False, True, False))
+        self.assertIn("A person seems to have helped", json.dumps(self.mind.told))
         self.answers = [decide.NoAnswer("too long")]
         row = self.go(DONE, set_up=False)
         self.assertEqual((row["done"], row["said"], row["checked"]), (False, True, None))

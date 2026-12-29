@@ -83,7 +83,7 @@ WHAT = {"x": "metres ahead", "y": "metres to the {side}", "z": "metres up", "dow
         "turn": "which way the fingers close when it points straight down: 0 sideways, 90 ahead",
         "open": "0 closed to 100 wide open. Done after the hand has moved"}
 
-# The same two questions, with the same words and the same limit, by which Fullshift's Office judges finished work
+# The same two questions, with the same words and the same limit for the first, by which Fullshift's Office judges finished work
 # (operations/decisions.mjs there).
 JUDGE = {
     "outcome": {
@@ -437,12 +437,11 @@ class Desk(Robot):
         outcome, evidence = (found["answers"][key] for key in ("outcome", "evidence"))
         if not outcome or not evidence:
             return dict(agrees=None, say="The second look gave no clear answer.", usd=found["usd"])
-        sure = outcome["one"] == "finished" and evidence["one"] == "clear" and min(
-            outcome["chances"]["finished"], evidence["chances"]["clear"]) >= SURE
-        chance = outcome["chances"]["finished"]
-        say = f"By the pictures it is {'done' if sure else 'not clearly done'} (finished: {chance * 100:.0f}%, help or doubt: " \
-              f"{(1 - evidence['chances']['clear']) * 100:.0f}%)."
-        return dict(agrees=sure, say=say, usd=found["usd"], chances=[round(chance, 3), round(evidence["chances"]["clear"], 3)])
+        chance, helped = outcome["chances"]["finished"], evidence["chances"]["helped"]
+        # For a bill the second question has to be clear as well. Here a person stands by, and it only counts when it saw help.
+        sure = outcome["one"] == "finished" and chance >= SURE and helped < 0.5
+        say = f"By the pictures it is {'done' if sure else 'not clearly done'} ({chance * 100:.0f}% sure)." + (" A person seems to have helped." if helped >= 0.5 else "")
+        return dict(agrees=sure, say=say, usd=found["usd"], chances=[round(chance, 3), round(helped, 3)])
 
     @staticmethod
     def _keep_all(folder, when, pictures):
