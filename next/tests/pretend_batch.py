@@ -51,11 +51,11 @@ class World:
             raise NoAnswer("Nothing came.")
         then = self.then if before else self.things
         done = self.things.count("tray") - then.count("tray") == 1 and self.things.count("rim") == 0
-        says = dict(person=self.hand, view=self.dark, strange="strange" in self.things, left=self.left())
+        says = dict(person=self.hand, view=self.dark, strange="strange" in self.things)
         if before:
-            says.update(camera=self.knocked, fell=self.things.count("floor") > then.count("floor"), right=done)
-        if again:
-            says.update(over=not self.left(), **({"wrong": not done} if before else {}))
+            says.update(left=self.left(), camera=self.knocked, fell=self.things.count("floor") > then.count("floor"), right=done)
+        if before and again:
+            says.update(over=not self.left(), wrong=not done)
         if self.sees:
             says = self.sees(says, again, bool(before)) or says
         return dict(says=says, chances={}, tokens=[2000, 0], usd=0.0002, seconds=0.5)

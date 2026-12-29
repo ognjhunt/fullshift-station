@@ -18,7 +18,7 @@ CLEAN = dict(person=False, view=False, camera=False, strange=False, fell=False)
 
 def answers(again, turn):
     """Every look that a checker can come back with. Four of the five signs are treated alike, so one stands for them."""
-    names = ["person", "strange", "left"] + ["right"] * bool(turn) + ["over"] * again + ["wrong"] * (again and bool(turn))
+    names = ["person", "strange"] + ["left", "right"] * bool(turn) + ["over", "wrong"] * (again and bool(turn))
     yield None
     for values in itertools.product(ANY, repeat=len(names)):
         yield {**CLEAN, **dict(zip(names, values))}
@@ -60,6 +60,8 @@ class Decisions(unittest.TestCase):
                 self.assertTrue(went == "right" and last["left"] is False and turn["left"] is not True, case)
             if went == "right":
                 self.assertTrue(turn["done"] is not False and last["right"] and last.get("wrong", False) is False, case)
+            if why == "nothing there":
+                self.assertTrue(turn["done"] is False and turn["left"] is False and last["left"] is False and len(looks) == 2, case)
             if turn and turn["done"] is None and what == "go on":
                 self.assertEqual(len(looks), 2, case)  # one that says nothing about its own work is looked at twice
             if not turn:
@@ -188,8 +190,8 @@ class Batches(unittest.TestCase):
         self.assertEnds(self.run_it(things=3, when={2: lambda: self.world.things.append("table")}), "all done", "rrrr")
 
     def test_an_empty_table_starts_nothing(self):
-        self.assertEnds(self.run_it(things=0), "nothing there", "")
-        self.assertEqual(self.robot.n, 1)
+        self.assertEnds(self.run_it(things=0), "nothing there", "n")
+        self.assertEqual({k: self.world.told[-1][k] for k in ("right", "wrong", "unsure")}, dict(right=0, wrong=0, unsure=0))
 
     def test_a_guard_that_was_open_for_a_moment_between_two_rounds_ends_it(self):
         def blink(says, again, begun):

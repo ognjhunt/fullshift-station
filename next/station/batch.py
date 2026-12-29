@@ -67,7 +67,7 @@ def decide(turn, looks, before=(), limit=None, enough=False):
     `before` is how the rounds since the last press went, `limit` one of WHY when a limit is reached, `enough` when a person asked it to stop.
 
     "look" once more, "go on" with the next round, "again" the same thing with a fresh start, "ask" the person about this one, or
-    "end", all well if `why` is in GOOD. How the round went: "right", "wrong" or "unsure".
+    "end", all well if `why` is in GOOD. How the round went: "right", "wrong", "unsure", or "nothing" when there was nothing to do.
     """
     look, last = looks[-1] if looks else None, len(looks) > 1
     if turn and turn["end"] not in ("finished", "short"):
@@ -83,9 +83,11 @@ def decide(turn, looks, before=(), limit=None, enough=False):
         if look.get(sign, False) is not False:
             return ("end", went, sign) if last else ("look", went, None)
 
-    if not turn:  # nobody has worked yet, so only the checker can say whether there is anything to do
-        return ("go on", None, None) if look["left"] or last and look["left"] is None else ("end", None, "nothing there") if last else ("look", None, None)
+    if not turn:  # whoever pressed Start says that there is something to do, and the AI that works sees whether it is so
+        return "go on", None, None
     if went == "wrong":  # the AI itself says that it did not work
+        if not before and turn["left"] is False and look["left"] is False:
+            return ("end", "nothing", "nothing there") if last else ("look", went, None)
         if before and before[-1] == "wrong":
             return "end", went, "twice"
         if [*before, went][-LAST:].count("wrong") > WRONG:

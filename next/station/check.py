@@ -72,7 +72,7 @@ def current(folder):
 
 def asked(before, again):
     """What is asked at one look. Without a picture from before there was no round yet."""
-    return {**CELL, "left": LEFT, **(SINCE if before else {}), **({"over": OVER} if again else {}), **(AGAIN if before and again else {})}
+    return {**CELL, **({"left": LEFT, **SINCE} if before else {}), **({"over": OVER, **AGAIN} if before and again else {})}
 
 
 def notes(job, before):
