@@ -260,6 +260,13 @@ def word(key, *what):
     return hmac.new(key.encode(), " ".join(map(str, what)).encode(), "sha256").hexdigest()
 
 
+def _sharing_error(error):
+    # Python's file object can report a Windows sharing violation as EACCES
+    # without the native error number. A second open still requires permission.
+    return (sys.platform == "win32" and isinstance(error, PermissionError)
+            and getattr(error, "winerror", None) in (None, 32, 33))
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     # Headers and body are separate writes. A small reply on a reused
@@ -377,16 +384,33 @@ class Handler(BaseHTTPRequestHandler):
         if not hmac.compare_digest(said.encode(), self.word("files", self.app.run).encode()):
             return self.refuse(401, "Open Station again from its icon.")
         station = self.app.station
-        file = station and inside(station.home, unquote(name))
+        try:
+            data = self._picture(station, name, first=True)
+        except PermissionError as error:
+            if not _sharing_error(error):
+                raise
+            # A writer can briefly hold either the photo or its record.
+            # Check the station, path and retention again before reading.
+            time.sleep(0.02)
+            data = self._picture(station, name, first=False)
+        self.send(200, data, TYPES[".jpg"])
+
+    def _picture(self, station, name, *, first):
+        file = station and station is self.app.station and inside(station.home, unquote(name))
         if not file or file.suffix != ".jpg" or not file.is_file():
             raise Trouble("That picture is not here.")
         if file.relative_to(station.home).parts[0] in ("runs", "older"):
-            run = read_json(file.parent / "run.json")
+            try:
+                run = read_json(file.parent / "run.json", require_read=first)
+            except OSError as error:
+                if _sharing_error(error):
+                    raise
+                run = None
             if (not isinstance(run, dict) or retention.due(run)
                     or not isinstance(run.get("withheld", []), list)
                     or any(not isinstance(p, dict) or p.get("file") == file.name for p in run.get("withheld", ()))):
                 raise Trouble("That picture is not here.")
-        self.send(200, file.read_bytes(), TYPES[".jpg"])
+        return file.read_bytes()
 
     def gone(self):
         """Whether the browser hung up while it waited."""
