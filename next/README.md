@@ -356,6 +356,29 @@ For a model that runs inside the controller itself. One on another computer uses
 
 **This page protects nobody.** It may only be used with the closed guard, its stop button outside and a person watching. It gives no permission for paid or unattended work: that still needs the approved setup further down.
 
+#### One press, a whole batch
+
+Once a job says what **one round** is and when it is **over** (`## One round` and `## Over when` in `job.md`), and a person has marked three tries in a row right with these words, cameras and arms, the page offers **Start a batch**. A batch is a row of rounds (`station/batch.py`). Each round is a fresh start of the AI with the job and the newest pictures, so an old mistake is not carried along.
+
+After each round the program decides, and no AI alone. It believes that a round went right only when the AI that worked says so **and** a second AI, the checker, sees it in the pictures. It begins another round only when both see something left.
+
+| After a round | What follows |
+| --- | --- |
+| Right, and something is left | The next round |
+| Right, and nothing is left | The end, all well |
+| The AI says that it did not work | Once more with a fresh start. Twice in a row: it stops |
+| The checker says no, or is not sure | A second look, with new pictures of all cameras and the question the other way round. Still not yes: it stops and asks a person, with the picture |
+| A hand, something strange, something fallen, a moved camera, no clear picture | It stops, after a second look. A hand that is plainly there: at once |
+| The guard was opened (also for a moment between two rounds), a hold, Stop, no answer from an AI, no new picture | It stops |
+| More than 2 of the last 10 not right, 60 minutes, 100 rounds, or as much as it may use | It stops |
+| Warm motors | They rest until they are down to 50 °C, then it goes on by itself |
+
+**A batch that has stopped never starts again by itself.** Somebody looks and presses **Go on**, also after the program ended in the middle. **Stop** holds both arms at once. **Stop after this one** lets the round end first. Every round is kept as a try with what the checker said, and every batch in `batches/`. Whoever rings a phone sets `robot.batch.tell`.
+
+**The checker** is one of the AIs that only decide (`station/decide.py`). Fullshift's Office sends it with the check-in as `"checker"`, beside `"ai"`, and the page never shows it. Its questions and the lines between yes, no and not sure are in `station/check.py`. They were set with pictures of the simulated table, so they have to be measured again with real ones. **No batch has run on real arms yet.**
+
+`python -m examples.batch_troubles FOLDER --url ... --model ... --trouble tape` runs a whole batch on the simulated table with trouble in the middle, and counts what went through and what stopped it.
+
 #### Try it without a robot
 
 ```bash
