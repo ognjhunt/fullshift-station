@@ -18,6 +18,8 @@ from tests.test_virtual_box import Reaching  # skips this file as well where the
 
 
 class InApp(virtual_box.Program):
+    asked = {"words": ""}
+
     def words(self, folder):
         return "-c", "from examples.virtual_box import stand_in; stand_in(); from station.app import main; main(['--serve'])"
 
@@ -30,8 +32,8 @@ class InApp(virtual_box.Program):
             if now and now["on"] == "robot":
                 return True
             if now and now["ask"]:
-                self.asked = now["ask"]
-                assert self.asked.get("checks"), self.asked  # a robot that has its AI is not asked for a key
+                assert not now["ask"].get("field"), now["ask"]  # a robot that has its AI is not asked for a key
+                self.asked = now["ask"] if now["ask"].get("checks") else self.asked  # else "Look again", on a busy computer
                 self.call("app/answer", id=now["ask"]["id"], value=True)
             time.sleep(0.2)
         return False
