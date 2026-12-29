@@ -16,4 +16,7 @@
 #now form { display: flex; gap: 10px; width: 100%; } #now form .field { flex: 1; }
 #now form .button { align-self: flex-end; }
 .aim img { aspect-ratio: auto; cursor: crosshair; width: 100%; } dialog .line .field { width: 9em; }
+.tally { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 0 .5rem; } .tally strong { font-size: clamp(4.5rem, 9vw, 7rem); line-height: 1; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.tally span { font-size: 1.6rem; font-weight: 600; } .tally p { grid-column: 1 / -1; font-size: 1.125rem; color: var(--muted); margin: 0; }
+.shots { display: grid; gap: 10px; width: 100%; } .shots img { width: 100%; }
 @media (max-width: 900px) { #work { order: -1; } }

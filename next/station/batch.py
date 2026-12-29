@@ -272,7 +272,7 @@ class Batch:
         if time.monotonic() - taken > FRESH or any(self.newest.get(view) == picture for view, picture in newest.items()):
             raise Ended("silent", None)
         self.newest = newest
-        still = [view for view in eyes.views if not eyes.cameras[view].get("on")] or list(eyes.views)
+        still = self._still()
         self.after, shown = pictures[still[0]], pictures if again else {view: pictures[view] for view in still}
         try:
             found = check.look(self.checker, self.robot.job.read(), shown, before or None, again)
@@ -287,6 +287,11 @@ class Batch:
                 for view, picture in shown.items():
                     (self.robot.home / "tries" / one["id"] / f"{900 + len(looks)}-{view}.jpg").write_bytes(picture)
         return found["says"]
+
+    def _still(self):
+        """The cameras that do not move with a hand. The first of them is the one whose pictures are compared."""
+        eyes = self.robot.eyes
+        return [view for view in eyes.views if not eyes.cameras[view].get("on")] or list(eyes.views)
 
     def _moved(self):
         """Whether a camera or the table is no longer where it was. Then the robot measures itself again, and only if it cannot the batch ends."""
@@ -383,11 +388,10 @@ class Batch:
         """What the page shows. It holds no price and no name of an AI."""
         row = self.row or {}
         asks, last = row.get("state") == "asks", (row.get("rounds") or [None])[-1]
-        pictures = sorted(path.name for path in (self.robot.home / "tries" / last["id"]).glob("9??-*.jpg")) if asks else []
-        newest = pictures and pictures[-1][:4]
-        return dict(running=self.running, doing=self.doing, ending=bool(self.broke or self.enough) and self.running, state=row.get("state"), why=row.get("why"),
+        shots = [f"902-{view}.jpg" for view in self._still()] if asks else ()
+        return dict(id=row.get("id"), running=self.running, doing=self.doing, ending=bool(self.broke or self.enough) and self.running, state=row.get("state"), why=row.get("why"),
                     say=row.get("say"), round=len(row.get("rounds") or ()), minutes=round(self._spent() / 60) if row else 0, **self.count(),
-                    asks=dict(id=last["id"], pictures=[name for name in pictures if name.startswith(newest)]) if asks else None,
+                    asks=dict(id=last["id"], pictures=[shot for shot in shots if (self.robot.home / "tries" / last["id"] / shot).is_file()]) if asks else None,
                     missing=None if self.running else self.missing(tries), on=not self.running and self._may_go_on())
 
     def report(self):

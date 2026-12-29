@@ -144,7 +144,7 @@ class Batches(unittest.TestCase):
         row = self.run_it("right", "rim")
         self.assertEnds(row, "is it right", "ru")
         state = self.robot.batch.state(self.robot.tries())
-        self.assertEqual((state["state"], state["asks"]["pictures"]), ("asks", ["902-above.jpg", "902-wrist.jpg"]))
+        self.assertEqual((state["state"], state["asks"]["pictures"]), ("asks", ["902-above.jpg"]))
         for on in (True, False):
             with self.assertRaisesRegex(Trouble, "First say"):
                 self.robot.batch.start(on)

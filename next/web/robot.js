@@ -1,4 +1,5 @@
 /* The robot's own page. It asks `state` once a second and says what a person presses. Nothing here decides anything. */
+import * as batch from "./batch.js";
 import { h, put, headline, button, quiet, field, rows, choices, mark, ask, say, clock, lasting, trouble } from "./ui.js";
 
 const $ = id => document.getElementById(id);
@@ -24,7 +25,7 @@ function part(id, key, make) {
 // ---------------------------------------------------------------- the job
 
 function job() {
-  const { job } = state, busy = ["running", "back"].includes(state.phase);
+  const { job } = state, busy = BUSY.includes(state.phase);
   const edit = (key, label, hint, tag = "textarea") => {
     const el = field(label, { placeholder: hint, disabled: busy, maxlength: { title: 90, do: 4000 }[key] || 600 }, tag);
     el.input.value = job[key];
@@ -40,6 +41,8 @@ function job() {
   return [headline(job.title || "The job."),
     edit("title", "Name of the job", "Pack jars", "input"),
     edit("do", "What should it do?", "Say it as you would to somebody new. Put each jar in the box, label facing out."),
+    edit("round", "One round", "What it does from one start to its finish. Put one jar in the box."),
+    edit("over", "It is over when", "No jar is left on the table."),
     edit("right", "It is right when", "Every jar stands in the box and the lid is shut."),
     edit("wrong", "It is wrong when", "A jar is left over, or a label faces the wrong way."),
     h("div.kinds", {}, prints("right"), prints("wrong")),
@@ -51,7 +54,8 @@ function job() {
         await act("job.zip", file, "application/zip"); say("This robot has the job now. Its cameras and limits stay its own."); })),
     h("p.small", {}, "The file holds the words, photos and lessons. Give it to the next robot, and it starts with what this one learned.")];
 }
-const jobKey = () => JSON.stringify([state.job, ["running", "back"].includes(state.phase)]);
+const BUSY = ["running", "between", "back"];
+const jobKey = () => JSON.stringify([state.job, BUSY.includes(state.phase)]);
 
 function pick(label, accept, use) {
   const input = h("input", { type: "file", accept, hidden: true }), press = quiet(label, () => input.click());
@@ -71,7 +75,8 @@ async function jpeg(file) {
 
 function now() {
   const { phase, why } = state, last = state.tries[state.tries.length - 1];
-  const open = last && !("right" in last) && phase === "ready" ? last : null;
+  const open = unjudged(last), hands = { act, stop, talk, leave: () => { left = state.batch.id + state.batch.round; draw(true); } };
+  if (state.batch?.running && phase !== "held") return batch.working(state, hands);
   if (phase === "running" && state.ending) return [headline("Going back."), h("p.lead", {}, "This try is over. The arms go back to their start pose."), stop()];
   if (phase === "running") return [headline("Working."),
     h("div.line", {}, stop(), quiet("End this try and go back", () => act("end"))),
@@ -86,6 +91,7 @@ function now() {
   if (phase === "hands") return [headline("Fold the arms."), h("p.lead", {}, "Fold both arms back until they rest on their stops, open the hands and step away."),
     refused && h("p.bad", {}, refused), button("They are folded", async () => { refused = ""; await act("ready"); if (state.phase === "hands") { refused = state.why; draw(true); } })];
   if (open) return judge(open);
+  if (state.batch && !state.batch.running && state.batch.state && newest(last) && left !== state.batch.id + state.batch.round) return batch.ended(state, hands);
   const todo = state.setup && Object.entries(state.setup.measure);
   if (todo?.length) return sizes(...todo[0]);
   const { same, right, all, allright } = state.count;
@@ -95,7 +101,8 @@ function now() {
     all > same && h("p.small", {}, `${allright} of ${all} right in all.`),
     same >= 10 && right === same && h("p.good", {}, "Ten in a row and more. That is a good start, not yet a proof."),
     why && h("p.bad", {}, why),
-    button("Start one try", () => act("start"), { disabled: !state.ready }),
+    state.batch && batch.offer(state, hands),
+    button("Start one try", () => act("start"), { disabled: !state.ready, kind: state.batch && !state.batch.missing ? "plain" : "" }),
     h("p.small", {}, state.practice ? "This is a practice robot. Its table, arms and weights are simulated." : "Start only when the guard is shut, the things lie ready and nobody is near."),
     ...(state.setup?.cameras || []).map(name => quiet(`Show it where the camera “${name}” stands`, () => stand(name))),
     state.practice && door()];
@@ -161,7 +168,10 @@ async function stand(view) {
 const draw_ = () => { shown.now = ""; draw(); };
 
 const door = () => { return quiet(doorShut ? "Open the guard, to see what happens" : "Shut the guard", async () => { doorShut = !doorShut; await act("door", { shut: doorShut }); shown.now = ""; draw(); }); };
-let doorShut = true, refused = "";
+let doorShut = true, refused = "", left = "";
+/** A try that a person still has to judge. The rounds of a batch are checked by the robot itself, and it asks when it is not sure. */
+const unjudged = last => last && !("right" in last) && !last.batch && state.phase === "ready" ? last : null;
+const newest = last => !last || last.batch === state.batch.id || last.id < state.batch.id;      // nothing was tried since the batch
 const stop = () => button("Stop", halt, { kind: "stop" });
 
 function talk(label, press) {
@@ -203,7 +213,7 @@ function feed() {
 
 const tries = () => state.tries.length > 0 && h("details", {}, h("summary", {}, `Tries so far (${state.count.all})`), rows([...state.tries].reverse().map(one => [
   h("span", {}, clock(one.at * 1000), h("span.small", {}, " · " + (one.lesson ? `You said: ${one.lesson}` : one.note || ""))),
-  h("span.line", {}, lasting(one.seconds), "right" in one ? mark(one.right ? "yes" : "no") : mark("ask"))])));
+  h("span.line", {}, lasting(one.seconds), mark({ true: "yes", false: "no", right: "yes", wrong: "no" }[one.right ?? one.went] || "ask"))])));
 
 const views = { above: "Above", side: "Side", wrist: "Left hand", wrist2: "Right hand" };
 let picture = null;
@@ -229,8 +239,8 @@ function draw(all) {
   $("which").textContent = state.practice ? "Practice robot" : "Robot";
   drawPicture();
   if (shown.job !== jobKey() && !$("job").contains(document.activeElement?.closest?.("textarea, input"))) { shown.job = jobKey(); put($("job"), job()); }
-  const last = state.tries[state.tries.length - 1], open = state.phase === "ready" && last && !("right" in last) && last.id;
-  part("now", open || [state.phase, state.why, state.ending, state.count, state.tries.length, doorShut, state.ready, state.linked, state.setup], now);
+  const last = state.tries[state.tries.length - 1], open = unjudged(last)?.id;
+  part("now", state.batch?.running && state.phase !== "held" ? [state.batch, state.question] : open || [state.batch, state.phase, state.why, state.ending, state.count, state.tries.length, doorShut, state.ready, state.linked, state.setup], now);
   const asks = $("asks");      // only this line changes, so that nobody loses the words they are typing
   if (asks) { asks.hidden = !state.question; asks.lastChild.textContent = state.question || ""; }
   part("feed", state.phase === "ready" && !state.events.length ? 0 : state.events.length + (state.events[0]?.n || 0), feed);
