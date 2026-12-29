@@ -220,7 +220,7 @@ class DeskHands(agent.Hands):
         except OSError as problem:
             raise Held(str(problem)) from None
         text = "hand: x {x:.3f}, y {y:.3f}, z {z:.3f}, down {down:.0f}, turn {turn:.0f}, open {open:.0f}".format(**at)
-        return text + (": it holds something" if self.arm.holds() else "")
+        return text + (": it holds something" if self.arm.holds() else ": it holds nothing" if at["open"] < 90 else "")
 
     def _finish(self, done, note):
         if type(done) is not bool or not isinstance(note, str):

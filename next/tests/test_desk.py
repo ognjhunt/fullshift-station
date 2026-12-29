@@ -231,9 +231,10 @@ class OnTheDesk(unittest.TestCase):
 
     def test_a_hand_that_still_holds_is_not_done(self):
         self.arm.thing = 40
-        row = self.go(("move", {"steps": [{"open": 10}]}), DONE, ("move", {"steps": [{"open": 90}]}), DONE)
+        row = self.go(("look", {}), ("move", {"steps": [{"open": 10}]}), DONE, ("move", {"steps": [{"open": 90}]}), DONE)
         said = json.dumps(self.mind.told)
         self.assertIn("it holds something", said)
+        self.assertIn("it holds nothing", said)  # half open at the start, with nothing in it
         self.assertIn("Put it down first", said)
         self.assertTrue(row["done"])
 
