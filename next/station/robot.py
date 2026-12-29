@@ -138,11 +138,11 @@ class Robot:
             result = agent.work(self.hands, brain, right=self.right, simulated=bool(self.practice),
                                 stopped=self.stopped, seconds=SECONDS)
         except Exception as problem:  # the arms must not be left to themselves, whatever went wrong here
-            self.pair.stop(name)
+            self.pair.stop(name, "program")
             result = dict(done=False, note="Something went wrong in this program.", ended="failed", why=f"{type(problem).__name__}: {problem}"[:300])
         with self.lock:
             if not self.pair.fault and not self.pair.finished:  # still out there, and nobody is left to bring them back
-                self.pair.stop(name)
+                self.pair.stop(name, "not-home")
             seconds = round(time.monotonic() - begun)
             row = dict(self.now, seconds=seconds, fault=self.pair.fault, usd=brains.cost(self.price, result, seconds), **result)
             if self.practice:
@@ -191,8 +191,7 @@ class Robot:
         with self.lock:
             self.stopped.set()
             if self.now or self.phase == "back":
-                self.pair.reason = "Somebody pressed Stop."
-                self.pair.stop(self.pair.attempt)
+                self.pair.stop(self.pair.attempt, "stopped")
                 self.phase = "held" if not self.now else self.phase
 
     def end(self):
@@ -223,7 +222,7 @@ class Robot:
                     raise ValueError("The arms did not reach their start pose.")
             except (Held, ValueError) as problem:
                 why = str(problem)
-                self.pair.stop(name)
+                self.pair.stop(name, "not-home")
             with self.lock:
                 self.trouble, self.phase = why, "held" if self.pair.fault else "ready"
                 if not self.pair.fault:
@@ -377,8 +376,8 @@ class Robot:
         """The arms fall when this program ends, unless they lie in their start pose."""
         for event in (self.stopped, self.through, self.over):
             event.set()
-        if self.pair and self.pair.attempt:
-            self.pair.stop(self.pair.attempt)
+        if self.pair and self.pair.attempt and not self.pair.finished:
+            self.pair.stop(self.pair.attempt, "ended")
         for thing in (self.pair, self.eyes, *self.arms):
             if hasattr(thing, "close"):
                 thing.close()

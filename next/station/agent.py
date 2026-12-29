@@ -406,7 +406,7 @@ def work(hands, brain, *, right, simulated, stopped, seconds=600):
             if not hands.pair.done(hands.attempt):
                 raise ValueError("The arms did not reach their start pose.")
         except (Held, ValueError) as problem:
-            hands.pair.stop(hands.attempt)
+            hands.pair.stop(hands.attempt, "not-home")
             found.setdefault("why", str(problem))
     why = {"stopped": "It was stopped.", "out of time": "It took too long.", "failed": "The AI could not be reached or did not work. Fullshift can see why."
            }.get(found["ended"], "The AI ended without saying that it was done.")

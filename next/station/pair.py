@@ -23,7 +23,7 @@ import math
 import threading
 import time
 
-from . import workcell
+from . import stops, workcell
 from .manufacturer import SLACK
 from .timing import digest
 
@@ -80,7 +80,7 @@ class Pair:
         self.cameras, self.interlock, self.apart, self.clock = cameras, interlock, apart, clock
         self.near, self.rest, self.max_age = near, rest, max_age
         self.lock = threading.RLock()
-        self.fault = self.reason = self.attempt = self.rows = self.finished = None
+        self.fault = self.cause = self.reason = self.doubt = self.attempt = self.rows = self.finished = None
         self.until = self.played = self.sequence = self.hz = self.returns = 0
         self.gone, self.back, self.asking, self.worded, self.used = False, None, False, False, set()
         self.sent, self.changed, self.kept, self.freed = False, [0, 0], [None, None], False
@@ -114,13 +114,24 @@ class Pair:
             arm.send(list(pose[part]))
         self.target, self.sent = tuple(pose), True
 
-    def _hold(self, why):
+    def _blame(self, code, **facts):
+        """Why the arms are on hold, by a word of `station.stops`: `fault` is the sentence, `cause` the facts. The first one is kept."""
+        if not self.fault:
+            self._refuse(code, **facts)
+            self.fault, self.cause = self.reason, dict(self.doubt, at=time.time())
+
+    def _where(self, k):
+        """The arm and the joint of one of the values."""
+        arm, joint = divmod(k, len(self.home) // 2)
+        return dict(arm=("left", "right")[arm], joint=joint + 1, joints=len(self.home) // 2 - 1)
+
+    def _hold(self, code, **facts):
         """Stop both arms where they are. The first reason is kept. Returns whether both took it.
 
         An arm on the move stops at its measured pose. One that already rests keeps its setpoint: the little
         by which it trails is what carries the part it holds, and without that it sinks by centimetres.
         """
-        self.fault = self.fault or why
+        self._blame(code, **facts)
         self.rows, self.until = None, 0
         if self.freed or not self.sent:
             return True  # a person has them in their hands, or they were never moved
@@ -158,16 +169,17 @@ class Pair:
             try:
                 pose = self._read()
                 if self.interlock() is not True:
-                    return self._refuse("The guard is open or the stop is pressed.") or None
+                    return self._refuse("guard") or None
                 if any(arm.state() not in ("responding", "simulation") for arm in self.arms) or self.clock() - self.beaten >= 0.3:
-                    return self._refuse("An arm does not answer.") or None
+                    return self._refuse("arm-silent", how="arm") or None
                 if self.apart(pose, 0.5) is not True:
-                    return self._refuse("The arms are too close to each other or to the edge of the cell to move by themselves.") or None
+                    return self._refuse("too-close", how="back") or None
                 if any(abs(pose[k] - self.target[k]) > self.lag[k] for k in JOINTS):
-                    return self._refuse("Something still holds an arm.") or None
+                    return self._refuse("no-follow", how="still") or None
             except Exception:
-                return self._refuse("An arm or the guard did not answer.") or None
+                return self._refuse("arm-silent") or None
             self.reason, self.fault, self.kept, self.rows, self.finished = None, None, [None, None], None, None
+            self.cause = self.doubt = None
             self.returns += 1
             self.attempt = f"back-{self.returns}"
             self.gone, self.back, self.asking, self.sequence, self.seen = True, None, True, 0, {}
@@ -184,7 +196,7 @@ class Pair:
         if confirmed is not True:
             raise ValueError("Somebody at the arms has to confirm this.")
         with self.lock:
-            self.fault = self.fault or "The arms were freed by hand."
+            self._blame("freed")
             self.rows, self.until, self.freed = None, 0, True
             for arm in self.arms:
                 arm.free()
@@ -226,16 +238,18 @@ class Pair:
                 return
             try:
                 if passed > 0.5:
-                    return self._hold("The control program was interrupted.")
+                    return self._hold("interrupted")
                 if self.interlock() is not True:
-                    return self._hold("The guard is open or the stop is pressed.")
+                    return self._hold("guard")
                 if now >= self.until:
-                    return self._hold("Station stopped renewing the permit.")
+                    return self._hold("interrupted", how="permit")
                 pose = self._read()
-                if any(abs(pose[k] - self.target[k]) > self.lag[k] for k in JOINTS) or self._stuck(pose, now):
-                    return self._hold("An arm does not follow. Look for something in its way.")
+                late = next((k for k in JOINTS if abs(pose[k] - self.target[k]) > self.lag[k]), None)
+                late = self._stuck(pose, now) if late is None else late
+                if late is not None:
+                    return self._hold("no-follow", **self._where(late))
                 if self.apart(pose, 0.5) is not True:
-                    return self._hold("The arms came too close to each other or to the edge of the cell.")
+                    return self._hold("too-close", how="came")
                 if self.rows:
                     self.played += min(passed, 3 * BEAT) * self.hz
                     k = int(self.played)
@@ -252,32 +266,34 @@ class Pair:
                     if now - self.back >= self.rest and not self.asking:
                         self.rows, self.finished = None, now
             except Exception:
-                self._hold("An arm or the guard did not answer.")
+                self._hold("arm-silent")
 
     def _stuck(self, pose, now):
-        """A joint that stays behind and no longer moves presses on something, long before it is `lag` behind."""
+        """Which joint stays behind and no longer moves, or None. It presses on something, long before it is `lag` behind."""
         for k in JOINTS:
             since, where = self.still[k]
             if abs(pose[k] - self.target[k]) <= self.stuck[k] or abs(pose[k] - where) >= 0.01:
                 self.still[k] = now, pose[k]
             elif now - since >= 0.5:
-                return True
-        return False
+                return k
+        return None
 
     def close(self):
         """End the loop. The arms keep holding for as long as the program that holds them runs."""
         with self.lock:
             if self.attempt and not self.finished:
-                self._hold("The control program ended.")
+                self._hold("ended")
         self._stop.set()
         if self._thread and self._thread is not threading.current_thread():
             self._thread.join(timeout=2)
 
     # ------------------------------------------------------------ what Station's executor asks
 
-    def _refuse(self, why):
+    def _refuse(self, code, **facts):
         """Station only hears no, and then stops the pair. This keeps the reason for the person who asks."""
-        self.reason = why
+        if code == "guard":  # with a second wire the stop button is told apart from the guard
+            code = getattr(self.interlock, "code", lambda: code)()
+        self.reason, self.doubt = stops.sentence(code, **facts), dict(facts, code=code)
         return False
 
     def protected(self):
@@ -286,17 +302,17 @@ class Pair:
                 return False
             try:
                 if self.interlock() is not True:
-                    self._hold("The guard is open or the stop is pressed.")
+                    self._hold("guard")
                     return False
                 if self.clock() - self.beaten >= 0.3:
-                    return self._refuse("The loop that moves the arms is not running.")
+                    return self._refuse("interrupted", how="loop")
                 for name, arm in zip(("left", "right"), self.arms):
                     state = arm.state()
                     if state not in ("responding", "simulation"):
-                        return self._refuse(f"The {name} arm reports a problem ({state}).")
+                        return self._refuse("arm-fault", how="state", arm=name, state=state)
                 return True
             except Exception:
-                return self._refuse("An arm or the guard did not answer.")
+                return self._refuse("arm-silent")
 
     def start(self, label, attempt, seconds):
         with self.lock:
@@ -304,22 +320,22 @@ class Pair:
                 return False
             pose = self._read()
             if not self._at_home(pose):
-                return self._refuse("Both arms must be in the start pose.")
+                return self._refuse("not-home", how="start")
             if self.apart(pose, 1.0) is not True:
-                return self._refuse("The arms are too close to each other to start.")
+                return self._refuse("too-close", how="start")
             if not self.protected():
                 return False
             if self.sent:  # it holds already, and may hold something
                 if any(abs(pose[k] - self.target[k]) > self.near for k in JOINTS):
-                    return self._refuse("An arm is not where it was left.")
+                    return self._refuse("not-home", how="left")
                 pose = self.target
             # An arm that rests on its stop reads a hair outside its range. What it is sent never is.
             inside = tuple(min(max(x, lo), hi) for x, (lo, hi) in zip(pose, self.limits))
             if any(abs(inside[k] - pose[k]) > SLACK for k in JOINTS):
-                return self._refuse("An arm reads outside its measured limits.")
+                return self._refuse("arm-fault", how="range")
             self._send(inside)
             self.used.add(attempt)
-            self.reason = None
+            self.reason = self.doubt = None
             self.attempt, self.finished, self.rows = attempt, None, None
             self.gone, self.back, self.asking, self.worded, self.sequence = False, None, False, False, 0
             self.still = {k: (self.clock(), inside[k]) for k in JOINTS}
@@ -332,9 +348,12 @@ class Pair:
             self.until = self.clock() + seconds
             return True
 
-    def stop(self, attempt):
+    def stop(self, attempt, code=None):
+        """`code` is why, for a caller who knows it. Else it is what was refused last."""
         with self.lock:
-            return self._hold(self.reason or "Station withdrew the permit.")
+            if code or not self.doubt:
+                self._refuse(code or "interrupted", how=None if code else "withdrawn")
+            return self._hold(**self.doubt)
 
     # ------------------------------------------------------------ what the AI connection asks
 
@@ -365,8 +384,9 @@ class Pair:
         taken, images = self.cameras()
         with self.lock:
             self._current(attempt)
-            if any(self.seen.get(view) == picture for view, picture in images.items()):
-                self._hold("A camera sent the same picture twice. Look whether it is stuck.")
+            same = next((view for view, picture in images.items() if self.seen.get(view) == picture), None)
+            if same is not None:
+                self._hold("camera-stuck", camera=same)
                 raise Held(self.fault)
             self.seen = dict(images)
             # Passed on as it came: a time by another clock has to fail Station's check of its age.
@@ -431,10 +451,10 @@ class Pair:
                 or not 0 <= now - captured <= self.max_age
                 or now >= self.until
             ):
-                self._hold("The next movement was refused.")
+                self._hold("refused-move")
                 return False
             if not self._clear(rows, under_way and under_way[-1]):
-                self._hold("The next movement would bring the arms too close to each other or to the edge of the cell.")
+                self._hold("too-close", how="next")
                 return False
             if under_way:
                 self.rows = under_way + rows

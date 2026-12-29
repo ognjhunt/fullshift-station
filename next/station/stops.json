@@ -1,0 +1,48 @@
+{
+  "guard": {"say": "The guard is open or the stop is pressed.", "needs": "site", "level": "soon", "look": false},
+  "stop-button": {"say": "The stop button is pressed.", "needs": "site", "level": "soon", "look": false},
+  "stopped": {"say": "Somebody pressed Stop on the page.", "needs": "site", "level": "soon", "look": false},
+  "no-follow": {"say": "An arm does not follow.", "known": "The {arm} arm does not follow at its {joint}.", "needs": "both", "level": "now", "look": true, "do": "Look for something in its way.", "also": {
+    "still": "Something still holds an arm."}},
+  "too-close": {"say": "The arms came or would come too close to each other or to the edge of the cell.", "needs": "both", "level": "now", "look": true, "also": {
+    "came": "The arms came too close to each other or to the edge of the cell.",
+    "next": "The next movement would bring the arms too close to each other or to the edge of the cell.",
+    "start": "The arms are too close to each other to start.",
+    "back": "The arms are too close to each other or to the edge of the cell to move by themselves."}},
+  "refused-move": {"say": "The next movement was refused.", "needs": "site", "level": "soon", "look": true},
+  "camera-stuck": {"say": "A camera sent the same picture twice.", "known": "The camera “{camera}” sent the same picture twice.", "needs": "site", "level": "soon", "look": true, "do": "Look whether it is stuck."},
+  "arm-silent": {"say": "An arm or the guard did not answer.", "needs": "fullshift", "level": "now", "look": true, "also": {
+    "arm": "An arm does not answer."}},
+  "arm-fault": {"say": "An arm reports a problem.", "known": "The {arm} arm reports a problem.", "needs": "fullshift", "level": "now", "look": true, "also": {
+    "state": "The {arm} arm reports a problem ({state}).",
+    "range": "An arm reads outside its measured limits."}},
+  "interrupted": {"say": "The control program was interrupted.", "needs": "fullshift", "level": "now", "look": false, "also": {
+    "permit": "Station stopped renewing the permit.",
+    "withdrawn": "Station withdrew the permit.",
+    "loop": "The loop that moves the arms is not running."}},
+  "not-home": {"say": "The arms did not reach their start pose.", "needs": "both", "level": "now", "look": true, "also": {
+    "start": "Both arms must be in the start pose.",
+    "left": "An arm is not where it was left."}},
+  "program": {"say": "Something went wrong in the robot’s program.", "needs": "fullshift", "level": "now", "look": false},
+  "ended": {"say": "The control program ended with a job open.", "needs": "fullshift", "level": "now", "look": false},
+  "freed": {"say": "The arms were freed by hand.", "needs": "nobody", "level": "note", "look": false},
+  "warm": {"say": "The motors are warm and the arms are not resting.", "needs": "site", "level": "now", "look": false},
+  "hot": {"say": "The motors are hot and the arms are not resting.", "needs": "both", "level": "now", "look": false},
+  "ai-lost": {"say": "The arms’ AI could not be reached.", "needs": "fullshift", "level": "soon", "look": false},
+  "silent": {"say": "The robot is silent.", "needs": "fullshift", "level": "now", "look": false},
+  "hurt": {"say": "Somebody is hurt.", "needs": "everybody", "level": "danger", "look": false},
+  "smoke": {"say": "Smoke or fire.", "needs": "everybody", "level": "danger", "look": false},
+  "not-live": {"say": "The robot, its setup or its program is not what was approved.", "needs": "fullshift", "level": "now", "look": false},
+  "unprotected": {"say": "The guard is open, the stop is pressed or an arm reports a problem.", "needs": "both", "level": "now", "look": false},
+  "changed": {"say": "The measured setup has changed.", "needs": "fullshift", "level": "now", "look": false},
+  "slow": {"say": "The robot’s program was too slow.", "needs": "fullshift", "level": "now", "look": false},
+  "permit": {"say": "The permission to move ran out.", "needs": "fullshift", "level": "now", "look": false},
+  "too-long": {"say": "One piece took too long.", "needs": "both", "level": "now", "look": true},
+  "wrong-routine": {"say": "Another movement ran than the one that was asked for.", "needs": "fullshift", "level": "now", "look": false},
+  "unconfirmed": {"say": "The robot did not confirm the end of a piece.", "needs": "fullshift", "level": "now", "look": false},
+  "not-ready": {"say": "The robot was asked to start before it was ready.", "needs": "fullshift", "level": "now", "look": false},
+  "not-started": {"say": "The robot did not start when it was asked to.", "needs": "fullshift", "level": "now", "look": false},
+  "ai-late": {"say": "The answer of the arms’ AI came too late.", "needs": "fullshift", "level": "now", "look": false},
+  "stale": {"say": "A picture or a reading was too old or not complete.", "needs": "fullshift", "level": "now", "look": true},
+  "error": {"say": "Something went wrong in the program for paid work.", "needs": "fullshift", "level": "now", "look": false}
+}
