@@ -43,7 +43,7 @@ class Bell:
         with self.lock:
             fresh, self.phase = phase != self.phase, phase
             cause = pair and pair.cause
-            if cause and cause is not self.seen and phase in ("running", "back", "held"):
+            if cause and cause is not self.seen and phase != "ready":
                 self._stopped(pair, cause)
                 self.seen, fresh = cause, True
             for one in self.stops if phase == "ready" else ():
