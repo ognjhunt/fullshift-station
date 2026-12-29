@@ -57,7 +57,7 @@ class Pair:
     """
 
     def __init__(self, left, right, *, cameras, interlock, apart, home, limits, step, max_age,
-                 near=0.25, rest=1.0, clock=time.monotonic):
+                 near=0.25, rest=1.0, wrist=0.0, clock=time.monotonic):
         self.arms = (left, right)
         self.lag = tuple(x for arm in self.arms for x in (*arm.lag, math.inf))  # a gripper trails what it holds
         self.stuck = tuple(x for arm in self.arms for x in (*arm.stuck, math.inf))
@@ -74,12 +74,12 @@ class Pair:
             or len(self.lag) != 14
             or len(self.stuck) != 14
             or not all(0 < self.stuck[k] <= self.lag[k] <= 1 for k in JOINTS)
-            or not all(workcell.number(x) for x in (near, rest, max_age))
-            or not (0 < near <= 0.5 and 0.5 <= rest <= 10 and 0 < max_age <= 0.8)
+            or not all(workcell.number(x) for x in (near, rest, max_age, wrist))
+            or not (0 < near <= 0.5 and 0 <= wrist <= 0.15 and 0.5 <= rest <= 10 and 0 < max_age <= 0.8)
         ):
             raise ValueError("Check both arms and their measured limits.")
         self.cameras, self.interlock, self.apart, self.clock = cameras, interlock, apart, clock
-        self.near, self.rest, self.max_age = near, rest, max_age
+        self.near, self.rest, self.max_age, self.wrist = near, rest, max_age, wrist  # `wrist`: how much further a loose fourth joint may hang
         self.lock = threading.RLock()
         self.fault = self.reason = self.attempt = self.rows = self.finished = None
         self.until = self.played = self.sequence = self.hz = self.returns = 0
@@ -93,7 +93,7 @@ class Pair:
         self._stop, self._thread = threading.Event(), None
         # Part of what is approved: another distance check or start pose is another setup.
         self.settings = digest("two-arms-1", self.home, [(self.lag[k], self.stuck[k]) for k in JOINTS], near, rest,
-                               getattr(apart, "settings", None))
+                               getattr(apart, "settings", None), *([wrist] if wrist else []))
 
     # ------------------------------------------------------------ the arms
 
@@ -192,7 +192,7 @@ class Pair:
         self.close()
 
     def _at_home(self, pose):
-        return all(abs(pose[k] - self.home[k]) <= self.near for k in JOINTS)
+        return all(abs(pose[k] - self.home[k]) <= self.near + self.wrist * (k % 7 == 3) for k in JOINTS)
 
     def _clear(self, rows, last=None):
         """Whether the whole way through these setpoints keeps the arms apart, not only its corners."""

@@ -142,6 +142,16 @@ class Driver(unittest.TestCase):
         self.pair.report()
         self.assertTrue(self.pair.start("job", "two", 1.8))
 
+    def test_only_a_wrist_may_hang_lower_when_it_is_folded(self):
+        for joint, far, wrist, folded in ((3, 0.33, 0.1, True), (3, 0.33, 0, False), (2, 0.29, 0.1, False), (3, 0.37, 0.1, False)):
+            arms = [yam(), yam()]
+            arms[1].q[joint] = arms[1].goal[joint] = HOME[joint] + far
+            if folded:
+                self.assertNotEqual(self.make(arms, wrist=wrist).settings, self.pair.settings)  # another rule is another approval
+                continue
+            with self.assertRaisesRegex(ValueError, "start pose"):
+                self.make(arms, wrist=wrist)
+
     def test_an_arm_on_its_stop_may_read_a_hair_outside_its_range(self):
         for far, starts in ((-2.01, True), (-2.05, False)):
             arms = [yam(), yam()]
