@@ -6,6 +6,7 @@ The last two work for every arm that `station.arms` describes. A real arm of ano
 
 import math
 import threading
+import time
 
 from . import manufacturer, workcell
 from .arms import YAM
@@ -15,6 +16,40 @@ OUTER = ("_link4", "_link5", "_link6", "_gripper", "_tip_left", "_tip_right", "_
 INNER = ("_base", "_link1", "_link2")
 EDGES = (("back wall", 0, 0), ("front wall", 0, 1), ("right wall", 1, 0), ("left wall", 1, 1), ("table", 2, 0),
          ("ceiling", 2, 1))
+
+
+def ask(port):
+    """Ask every motor of an arm, before the maker's software switches it on, for two things that it does not look at.
+
+    It waits without end for a fault that stays, such as a motor that is still too hot. And it takes a motor that never
+    lets go, which would go on pushing after this program has ended. This leaves the motors off and their faults cleared.
+    """
+    from i2rt.motor_config_tool.dm_motor_registers import read_register
+    from i2rt.motor_config_tool.utils import RawCanInterface
+    from i2rt.motor_drivers.dm_driver import DMSingleMotorCanInterface
+    from i2rt.motor_drivers.utils import DM_DISABLE, MotorErrorCode
+
+    line = RawCanInterface(channel=port, bustype="socketcan")
+    try:
+        endless = [n for n in range(1, 8) if not read_register(line, n, "TIMEOUT")]
+    finally:
+        line.close()
+    if endless:
+        raise ValueError(f"motor {endless[0]} would go on pushing without this program. Call Fullshift: its TIMEOUT is 0.")
+    line = DMSingleMotorCanInterface(channel=port)
+    try:
+        for n in range(1, 8):
+            for _ in range(3):
+                line.clean_error(n)
+                time.sleep(0.01)
+                line._drain_bus()  # whether or not it answers that
+                code = line._send_message_get_response(n, n, DM_DISABLE).data[0] >> 4
+                if code < 2:
+                    break
+            else:
+                raise ValueError(f"its motor {n} reports: {MotorErrorCode.get_error_message(code)}. If it is hot, wait some minutes.")
+    finally:
+        line.close()
 
 
 class Yam:
@@ -54,6 +89,14 @@ class Yam:
         """Whether its own control has ended: its power was cut, a cable came out or a motor failed. It holds nothing any
         more, and the maker's software only takes it back as a new arm."""
         return getattr(getattr(self.arm, "motor_chain", None), "running", True) is False
+
+    def pinched(self):
+        """Whether its hand found less than its whole way when it measured itself. Something was between its fingers then,
+        and it would take that for closed from now on."""
+        info = self.arm.get_robot_info()
+        way = getattr(info["gripper_type"].get_gripper_limiter_params(info["arm_type"])[3], "keywords", {}).get("motor_stroke")
+        closed, opened = info["gripper_limits"]
+        return bool(way) and not abs(opened - closed) > 0.93 * way
 
     def heat(self):
         """The hottest part of its motors in degrees Celsius, or None for an arm that has none."""

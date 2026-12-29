@@ -96,7 +96,10 @@ class Nobody:
 
 def open_arm(cell, k):
     """One real arm: 0 is the left one."""
-    return (DRIVERS.get(cell["driver"]) or plug(cell["driver"]))(cell["ports"][k], cell)
+    try:
+        return (DRIVERS.get(cell["driver"]) or plug(cell["driver"]))(cell["ports"][k], cell)
+    except ValueError as problem:
+        raise ValueError(f"The {('left', 'right')[k]} arm: {problem}") from None
 
 
 def open_arms(cell, gap):
@@ -120,9 +123,18 @@ def _yam(port, cell):
     from i2rt.robots.get_robot import get_yam_robot
     from i2rt.robots.utils import GripperType
 
-    from .yam import Yam
+    from .yam import Yam, ask
 
-    return Yam(get_yam_robot(channel=port, gripper_type=GripperType(cell["gripper"])))
+    ask(port)
+    arm = Yam(get_yam_robot(channel=port, gripper_type=GripperType(cell["gripper"])))
+    lost, pinched = arm.gone(), arm.pinched()
+    if lost or pinched:
+        arm.close()
+    if lost:  # the maker's software gives an arm all the same when its power went meanwhile
+        raise RuntimeError(f"The arm at {port} stopped answering while its hand measured itself.")
+    if pinched:
+        raise ValueError("its hand did not close and open all the way. Take out what it holds or what is in its way.")
+    return arm
 
 
 DRIVERS = {"yam": _yam}

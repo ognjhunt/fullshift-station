@@ -65,6 +65,8 @@ class Robot:
         """What the page says about such arms, or an empty text."""
         names = " and ".join(f"the {agent.SIDES[k]} arm" for k in self._gone())
         words = names and names[0].upper() + names[1:] + (" have" if " and " in names else " has") + " no power, no connection or a failed motor."
+        if words and " and " not in names and self.phase == "held" and self.cell["arms"] == 2:
+            words += " The other arm still holds, and falls when the guard opens. Stay clear of both until they lie still."
         return words + " Shut the guard. That comes back when you start." if words and self.phase == "ready" else words
 
     def _reconnect(self):
@@ -80,6 +82,8 @@ class Robot:
                     self.arms[k].close()
                 try:
                     self.arms[k] = setups.open_arm(self.cell, k)
+                except ValueError as problem:
+                    raise Trouble(str(problem)) from None
                 except Exception as problem:  # whatever the maker's software raises
                     print(f"The {agent.SIDES[k]} arm: {problem}", flush=True)
                     raise Trouble(f"The {agent.SIDES[k]} arm does not answer. Look at its power and its cable, then try again.") from None
@@ -116,7 +120,10 @@ class Robot:
     def start(self):
         """One try. A person has seen that the guard is shut and the things lie ready."""
         if self.phase == "ready" and self._gone():
+            pressed = time.monotonic()
             self.ready()
+            if time.monotonic() - pressed > 20:  # the page has given up by then, and so has whoever pressed it
+                raise Trouble("The arms are connected again. Look at them, then press Start one try.")
         with self.lock:
             job = self.job.read()
             if self.phase != "ready" or not self.pair:
@@ -206,6 +213,9 @@ class Robot:
         """Arms that stand stretched out heat up. While an AI takes long to think they go back to their start pose."""
         while not hands.closed and not self.pair.fault:
             time.sleep(1)
+            if self._heat() >= agent.HOT and not self.stopped.is_set():
+                self.stopped.set()  # it was asked to finish, and has not
+                hands.tell("The motors are too hot. This try is over.")
             if time.monotonic() - hands.last > QUIET and hands.lock.acquire(blocking=False):
                 try:
                     if not hands.closed and not hands.result and time.monotonic() - hands.last > QUIET and not self.pair.resting():

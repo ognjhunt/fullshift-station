@@ -49,7 +49,7 @@ SERIALS = {"above": "130322270001", "wrist": "130322270002", "wrist2": "13032227
 SIZE, UNITS = (640, 480), 0.0001  # a D405 counts in tenths of a millimetre
 FOCAL = 433.0  # pixels, at 640 x 480
 FRAME = struct.Struct("<HB8s")
-LOST, STROKE = 0.4, 6.57  # seconds without a message until a motor lets go, and how far the gripper's motor turns
+STROKE = 6.57  # how far the gripper's motor turns
 KINDS = ["DM4340"] * 3 + ["DM4310"] * 4
 INERTIA, FRICTION, RATED = {"DM4340": 0.03, "DM4310": 0.0018}, {"DM4340": 0.3, "DM4310": 0.06}, {"DM4340": 9.0, "DM4310": 3.0}
 BLOCKS = [["camera post", [-0.24, -0.17], [-0.335, -0.275], [-0.03, 1.0]], ["housing", [-0.17, 0.04], [-0.5, -0.11], [-0.03, 0.12]]]
@@ -194,6 +194,7 @@ class Motor:
         self.asked, self.heard = (0.0,) * 5, 0.0  # position, speed, kp, kd, torque
         self.angle = self.speed = self.torque = self.turns = 0.0
         self.warm, self.hot = 30.0, None
+        self.stays = self.answers = False  # a fault that clearing does not take away, and an answer to the clearing
 
     def hear(self, number, data):
         """The answer to one message: (its number, its bytes), or None."""
@@ -209,10 +210,11 @@ class Motor:
             if data[7] == 0xFC and self.code < 2:
                 self.code, self.asked = 1, (0.0,) * 5
             elif data[7] == 0xFD:
-                self.code = 0
-            elif data[7] == 0xFB:  # a fault is cleared without an answer: the maker's software expects none
-                self.code = 0
-                return None
+                self.code = self.code if self.stays else 0
+            elif data[7] == 0xFB:  # by the maker's software a cleared fault is not answered. Nobody has seen it on a real one
+                self.code = self.code if self.stays else 0
+                if not self.answers:
+                    return None
         else:
             c, back = self.scale, self.utils.uint_to_float
             p, v, kp = data[0] << 8 | data[1], data[2] << 4 | data[3] >> 4, (data[3] & 15) << 8 | data[4]
@@ -236,7 +238,8 @@ class Motor:
 
     def pull(self):
         """What it does with its last message: a torque, and how much of it goes with its place and its speed."""
-        if self.power and self.code == 1 and time.monotonic() - self.heard > LOST:
+        lost = self.registers[9] * 5e-5  # 8000 is 0.4 seconds, by README and tool of the maker. 0 is never
+        if self.power and self.code == 1 and lost and time.monotonic() - self.heard > lost:
             self.code = 0xD
         if not self.power or self.code != 1:
             return 0.0, 0.0, 0.0
@@ -330,6 +333,11 @@ class Box:
             file.unlink()
         if self.relay and how != "pulled":
             self.power(how == "shut")
+
+    def between(self, side, wide):
+        """A thing of this width between the fingers of a hand, in metres. It stays there also without power."""
+        for n in (7, 8):
+            self.cell.model.joint(f"{SIDES[side]}_joint{n}").range[0] = wide / 2
 
     def camera(self, view, how):
         """on, off (unplugged) or stuck (it sends its last picture again and again)."""

@@ -124,7 +124,7 @@ class Box(unittest.TestCase):
         self.assertLess(left, 0.15)
         self.assertGreater(right, 0.2)
         told = self.robot.until("held")["why"]
-        self.assertIn("The left arm has no power", told)
+        self.assertRegex(told, "The left arm has no power.* The other arm still holds, and falls when the guard opens")
         self.assertNotIn("right", told)
         self.robot.call("free", confirmed=True)
         self.fold()
@@ -133,6 +133,43 @@ class Box(unittest.TestCase):
         self.box.motors[0][2].silent = False
         self.assertEqual(self.robot.call("ready")["phase"], "ready")
         self.assertEqual(self.robot.call("start")["phase"], "running")
+
+    def test_an_arm_is_only_taken_back_when_it_is_whole(self):
+        """The maker's software waits without end for a motor that stays too hot, and takes a hand that holds something
+        for a closed one. And nothing may start long after somebody pressed the button."""
+        self.reach_out()
+        self.robot.call("end")
+        self.robot.until("ready")
+        first = self.box.motors[0][0]
+        first.stays, first.code = True, 0xC
+        time.sleep(1.5)
+        begun = time.monotonic()
+        self.assertIn("motor 1 reports: motor over temperature", self.robot.call("start")["trouble"])
+        self.assertLess(time.monotonic() - begun, 5)
+        first.stays = False
+        self.box.between(0, 0.04)  # a block that the hand never let go of
+        self.assertIn("Take out what it holds", self.robot.call("start")["trouble"])
+        self.box.between(0, 0)
+        for motor in self.box.motors[0]:  # nobody knows whether a real one answers this
+            motor.answers, motor.code = True, 0xD
+        self.assertEqual(self.robot.call("start")["phase"], "running")
+        # An AI that does not listen when a motor is too hot
+        time.sleep(3)
+        self.box.motors[1][2].hot = 80
+        self.robot.until("ready", seconds=20)
+        time.sleep(1)
+        self.assertLess(max(self.high()), 0.2)
+
+    def test_motors_that_never_let_go_are_refused(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        box = virtual_box.Box(virtual_box.THINGS, draw=False)
+        self.addCleanup(box.close)
+        box.motors[1][3].registers[9] = 0
+        robot = virtual_box.Program(box, folder.name)
+        self.addCleanup(robot.end)
+        self.assertFalse(robot.open())
+        self.assertIn("The right arm: motor 4 would go on pushing", robot.window())
 
     def test_only_a_killed_program_drops_the_arms(self):
         self.reach_out()
