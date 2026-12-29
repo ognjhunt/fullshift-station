@@ -16,6 +16,9 @@ from .vendor_report import publish
 
 YAMS = {"yam": 6, "yam_pro": 6, "yam_ultra": 6, "yam_ultra_2": 6, "big_yam": 6,
         "yam_7dof_left": 7, "yam_7dof_right": 7}
+# Arms at rest or at work read a hair outside the model's range: up to 0.009 rad in 54,378 readings of two
+# YAMs (RoboColosseum, October 2026). The maker's own start-up check allows 0.1.
+SLACK = 0.02
 
 
 def _class(obj):
@@ -62,9 +65,14 @@ def _joint_snapshot(arm):
     if limits is None or len(limits) < axes:
         return "incomplete", axes
     for angle, bounds in zip(joints[:axes], limits):
-        if len(bounds) != 2 or not _finite(bounds) or not bounds[0] <= angle <= bounds[1]:
+        if len(bounds) != 2 or not _finite(bounds) or not bounds[0] - SLACK <= angle <= bounds[1] + SLACK:
             return "limits", axes
     return "responding", axes
+
+
+def state(arm):
+    """One word for the health of a running I2RT arm. Only "responding" is a real arm that answers."""
+    return _joint_snapshot(arm)[0]
 
 
 def _assigned(folder, job, setup, drivers):

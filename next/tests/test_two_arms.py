@@ -1,0 +1,376 @@
+"""Two arms, from the prediction to the last setpoint. Pretend arms, no model, no network, nothing moves."""
+
+import time
+from unittest.mock import MagicMock, patch
+
+from station import deployments, equipment, hardware, intelligence, manufacturer, open_model, production as engine, workcell
+from station.files import read_json
+from station.yam_pair import Held, Pair
+from . import test_dream_control
+from .bench import unittest
+from .test_robot_check import RobotCheck
+
+HOME = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0] * 2
+LIMITS = [(-2.0, 2.5)] * 6 + [(0.0, 1.0)]
+PICTURE = b"\xff\xd8sample\xff\xd9"
+
+
+def yam(stiff=0.5):
+    """An arm that trails what it was told, as the soft real ones do."""
+    arm = RobotCheck.yam()
+    arm.info["joint_limits"] = [(-2, 2.5)] * 6
+    arm.q, arm.goal, arm.told, arm.stiff = HOME[:7], HOME[:7], [], stiff
+
+    def command(goal):
+        arm.told.append(list(goal))
+        arm.goal = list(goal)
+
+    def read():
+        arm.q = [q + (g - q) * arm.stiff for q, g in zip(arm.q, arm.goal)]
+        return list(arm.q)
+
+    def states():
+        for motor in arm.motor_chain.rows:
+            motor.timestamp = time.time()
+        return arm.motor_chain.rows
+
+    arm.command_joint_pos, arm.get_joint_pos, arm.motor_chain.read_states = command, read, states
+    return arm
+
+
+def path(*corners, step=0.05):
+    """Setpoints between poses given as {place: value}. Everything else stays in the start pose."""
+    rows, last = [], list(HOME)
+    for corner in corners:
+        goal = [corner.get(k, HOME[k]) for k in range(14)]
+        count = max(1, round(max(abs(a - b) for a, b in zip(goal, last)) / step))
+        rows += [[a + (b - a) * n / count for a, b in zip(last, goal)] for n in range(1, count + 1)]
+        last = goal
+    return rows
+
+
+class Driver(unittest.TestCase):
+    def setUp(self):
+        self.now, self.closed = 100.0, True
+        self.arms = [yam(), yam()]
+        self.near = MagicMock(return_value=True)
+        self.pair = self.make()
+
+    def make(self, arms=None, **changes):
+        options = dict(
+            cameras=lambda: (self.now, {"above": PICTURE}), interlock=lambda: self.closed, apart=self.near,
+            home=HOME, limits=LIMITS * 2, step=[0.15] * 14, max_age=0.6, clock=lambda: self.now,
+        )
+        return Pair(*(arms or self.arms), **{**options, **changes})
+
+    def go(self, seconds, renew=True, pair=None):
+        pair = pair or self.pair
+        for n in range(round(seconds * 100)):
+            self.now += 0.01
+            if renew and n % 50 == 0 and not pair.fault:
+                pair.renew(pair.attempt, 1.8)
+            pair.beat()
+
+    def begin(self, rows=None, hz=30):
+        self.assertTrue(self.pair.start("tray", "job-1", 1.8))
+        if rows:
+            self.assertTrue(self.pair.submit("job-1", 0, self.now, hz, rows))
+
+    def test_plays_both_arms_at_the_models_pace_and_then_asks_for_more(self):
+        rows = path({1: 0.6, 9: -0.3})
+        self.begin(rows)
+        self.assertFalse(self.pair.needs_chunk("job-1"))
+        self.go(len(rows) / 30 - 0.05)
+        self.assertFalse(self.pair.needs_chunk("job-1"))
+        self.go(0.1)
+        self.assertTrue(self.pair.needs_chunk("job-1"))
+        self.assertAlmostEqual(self.arms[0].told[-1][1], 0.6)
+        self.assertAlmostEqual(self.arms[1].told[-1][2], -0.3)
+        for arm in self.arms:
+            for a, b in zip(arm.told, arm.told[1:]):
+                self.assertLess(max(abs(x - y) for x, y in zip(a, b)), 0.03)
+        self.assertEqual(self.pair.commanded("job-1"), tuple(self.arms[0].told[-1] + self.arms[1].told[-1]))
+
+    def test_every_doubt_holds_both_arms_where_they_are(self):
+        def permit():
+            self.go(2, renew=False)
+
+        def guard():
+            self.closed = False
+            self.go(0.01)
+
+        def blocked():
+            self.arms[1].stiff = 0
+            self.go(1)
+
+        def close():
+            self.near.return_value = False
+            self.go(0.01)
+
+        def dead():
+            self.arms[0].get_joint_pos = MagicMock(side_effect=RuntimeError("control loop died"))
+            self.go(0.01)
+
+        def paused():
+            self.now += 0.6
+            self.pair.renew("job-1", 1.8)
+            self.pair.beat()
+
+        def withdrawn():
+            self.assertTrue(self.pair.stop("job-1"))
+
+        for trouble in (permit, guard, blocked, close, dead, paused, withdrawn):
+            with self.subTest(trouble.__name__):
+                self.setUp()
+                self.begin(path({1: 1.6, 6: 0.0, 8: 1.6}))
+                self.go(0.4)
+                self.assertIsNone(self.pair.fault)
+                trouble()
+                self.assertTrue(self.pair.fault)
+                self.assertFalse(self.pair.protected())
+                self.assertEqual(self.arms[1].told[-1][1], self.arms[1].q[1])
+                self.assertAlmostEqual(self.arms[0].told[-1][6], self.pair.target[6])
+                told = [len(arm.told) for arm in self.arms]
+                self.closed, self.near.return_value = True, True
+                self.go(1)
+                self.assertEqual(told, [len(arm.told) for arm in self.arms])
+                for call in (self.pair.needs_chunk, self.pair.commanded, self.pair.observe):
+                    with self.assertRaises(Held):
+                        call("job-1")
+                self.assertFalse(self.pair.start("tray", "job-2", 1.8))
+
+    def test_an_arm_that_cannot_take_the_hold_does_not_keep_the_other_moving(self):
+        self.begin(path({1: 1.6, 8: 1.6}))
+        self.go(0.4)
+        self.arms[0].command_joint_pos = MagicMock(side_effect=RuntimeError("gone"))
+        self.assertFalse(self.pair.stop("job-1"))
+        self.assertEqual(self.arms[1].told[-1][:6], self.arms[1].q[:6])
+
+    def test_refuses_movement_that_was_not_checked(self):
+        good = path({1: 0.6})
+        far = [list(row) for row in good]
+        far[3][8] = 2.6
+        jump = [list(row) for row in good]
+        jump[5][0] += 0.2
+        broken = [list(row) for row in good]
+        broken[2][4] = float("nan")
+        for name, arguments in dict(
+            order=(1, 0, 30, good), late=(0, 0.7, 30, good), ahead=(0, -0.1, 30, good), long=(0, 0, 30, good * 6),
+            range=(0, 0, 30, far), jump=(0, 0, 30, jump), broken=(0, 0, 30, broken), one=(0, 0, 30, [r[:7] for r in good]),
+            none=(0, 0, 30, []), pace=(0, 0, 0, good), quick=(0, 0, 101, good),
+        ).items():
+            with self.subTest(name):
+                self.setUp()
+                self.begin()
+                sequence, age, hz, rows = arguments
+                self.assertIs(self.pair.submit("job-1", sequence, self.now - age, hz, rows), False)
+                self.assertTrue(self.pair.fault)
+
+    def test_refuses_a_way_past_the_other_arm_even_when_it_starts_and_ends_well(self):
+        self.near.side_effect = lambda pose, share: not 0.30 < pose[1] < 0.36
+        self.begin()
+        self.assertFalse(self.pair.submit("job-1", 0, self.now, 30, [HOME[:1] + [0.14 * n] + HOME[2:] for n in range(1, 6)]))
+        self.assertIn("too close", self.pair.fault)
+
+    def test_a_job_ends_when_both_arms_are_back_at_rest(self):
+        rows = path({1: 0.6}, {}, {8: 0.6}, {})
+        self.begin(rows)
+        self.go(0.2)
+        self.assertEqual(self.pair.report()["phase"], "running")
+        self.go(len(rows) / 30)
+        self.assertIsNone(self.pair.finished)  # the pause between the two arms is not the end
+        self.go(1)
+        self.assertEqual((self.pair.report()["phase"], self.pair.report()["attempt"]), ("completed", "job-1"))
+        self.assertFalse(self.pair.needs_chunk("job-1"))
+        self.assertTrue(self.pair.renew("job-1", 1.8))
+        self.now += 2.1
+        self.assertEqual(self.pair.report()["phase"], "ready")
+        self.pair.beat()
+        self.assertFalse(self.pair.start("tray", "job-1", 1.8))
+        self.assertTrue(self.pair.start("tray", "job-2", 1.8))
+
+    def test_starts_only_at_rest_behind_a_closed_guard(self):
+        self.closed = False
+        self.assertFalse(self.pair.start("tray", "job-1", 1.8))
+        self.closed = True
+        self.arms[1].goal = [0, 1, 0, 0, 0, 0, 1]
+        self.go(0.1)
+        self.assertFalse(self.pair.start("tray", "job-1", 1.8))
+        with self.assertRaises(ValueError):
+            self.make()
+        with self.assertRaises(ValueError):
+            self.make([self.arms[0]] * 2)
+        for change in (dict(step=[0.1] * 7), dict(limits=LIMITS), dict(lag=0.2), dict(rest=0), dict(interlock=None)):
+            with self.assertRaises(ValueError):
+                self.make([yam(), yam()], **change)
+
+    def test_the_loop_runs_by_itself_and_ends_with_a_hold(self):
+        pair = Pair(*self.arms, cameras=lambda: (time.monotonic(), {}), interlock=lambda: True, apart=lambda *_: True,
+                    home=HOME, limits=LIMITS * 2, step=[0.15] * 14, max_age=0.6).run()
+        self.addCleanup(pair.close)
+        time.sleep(0.05)
+        self.assertTrue(pair.protected() and pair.start("tray", "job-1", 1.8))
+        self.assertTrue(pair.submit("job-1", 0, time.monotonic(), 30, path({1: 0.3})))
+        time.sleep(0.1)
+        pair.close()
+        self.assertTrue(pair.fault and self.arms[0].told)
+        with self.assertRaises(ValueError):
+            pair.run()
+
+    def test_a_hair_outside_the_makers_range_is_a_healthy_arm(self):
+        arm = yam()
+        arm.info["joint_limits"] = [(0, 1)] * 6
+        arm.goal = [-0.009] * 6 + [1]
+        arm.stiff = 1
+        self.assertEqual(manufacturer.state(arm), "responding")
+        arm.goal = [-0.03] * 6 + [1]
+        self.assertEqual(manufacturer.state(arm), "limits")
+
+
+class Prediction(unittest.TestCase):
+    limits, step = LIMITS * 2, [0.15] * 14
+
+    def paced(self, rows, sent=HOME):
+        return intelligence.paced(rows, tuple(sent), self.limits, self.step, len(rows))
+
+    def test_a_gripper_is_slowed_and_a_joint_is_refused(self):
+        shut = [HOME[:6] + [-0.02] + HOME[7:] for _ in range(8)]
+        rows = self.paced(shut)
+        self.assertEqual([round(row[6], 2) for row in rows], [0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0.0, 0.0])
+        self.assertEqual(intelligence.bounded(rows, tuple(HOME), self.limits, [0.1501] * 14, 8), rows)
+        for place, value in ((1, 0.31), (8, 2.6), (3, float("inf"))):
+            row = list(HOME)
+            row[place] = value
+            with self.assertRaises(ValueError):
+                self.paced([row])
+        for bad in (None, [], [[0] * 7], [HOME] * 257):
+            with self.assertRaises(ValueError):
+                intelligence.paced(bad, tuple(HOME), self.limits, self.step, 1)
+
+    def test_a_quick_joint_is_slowed_and_catches_up(self):
+        rows = self.paced([[0.2] + HOME[1:], [0.3] + HOME[1:], [0.3] + HOME[1:]])
+        self.assertEqual([round(row[0], 2) for row in rows], [0.15, 0.3, 0.3])
+
+
+class Station(test_dream_control.Rented):
+    """A pair on the paired Station of the other tests, with its own reader, driver and approval."""
+
+    def setUp(self):
+        super().setUp()
+        self.assign(driver="i2rt", armCount=2)
+        self.controller = manufacturer.Controller(self.s.facts["name"], self.p["id"], folder=self.home)
+        self.arms = [yam(), yam()]
+
+    def publish(self, phase="ready", attempt=None):
+        self.runner.tick(lambda: dict(
+            workcell_facts(self.p), phase=phase, attempt=attempt, at=time.time(), simulated=False))
+
+    def check(self):
+        self.do("hardware.check", id=self.p["id"])
+        self.controller.tick(self.arms, results=lambda: [True, True])
+        return hardware.report(self.station)
+
+    def prepare_pair(self):
+        self.prepare_policy()
+        shared = dict(limits=LIMITS * 2, step=[0.15] * 14, max_age=0.6)
+        self.pair = Pair(*self.arms, cameras=lambda: (time.monotonic(), {"main": PICTURE}), interlock=lambda: True,
+                         apart=lambda *_: True, home=HOME, rest=0.5, **shared).run()
+        self.addCleanup(self.pair.close)
+        for name in ("key", "consent", "checkpoint", "estimate_micro_usd"):
+            self.options.pop(name)
+        self.options.update(shared, guard=self.pair, server="wss://model.example", model="pi05/yam-tray",
+                            model_version="tray-1", views={"cam_high": "main"}, hz=30, horizon=30, calls=20)
+        return open_model.OpenRun.describe(self.runner, **self.options)
+
+    def test_a_whole_job_with_two_arms(self):
+        profile = self.prepare_pair()
+        self.assertEqual(profile["intelligence"]["arms"], 2)
+        self.assertEqual(profile["intelligence"]["receiver"], "model.example")
+        self.select(deployments.register(self.s, profile, **self.approvals))
+        self.s.memory["shift_end"] = self.policy["end"] / 1000
+        plan = path({1: 0.6, 6: 0.0}, {8: 0.6}, {}, step=0.04)
+        plan += [HOME] * 120
+        asked = []
+
+        class Model:
+            def predict(self, sample):
+                asked.append(sample)
+                rows = plan[30 * (len(asked) - 1):][:30]
+                return intelligence.Prediction([list(row) for row in rows])
+
+            def close(self):
+                pass
+
+        with patch.object(open_model, "OpenProvider", return_value=Model()) as access:
+            run = open_model.OpenRun(self.runner, consent=True, key="test-only", **self.options)
+        access.assert_called_once_with("wss://model.example", "test-only", "tray-1", 0.6)
+        self.addCleanup(run.close)
+        self.engine = run.engine
+
+        def turn():
+            told = self.pair.report()
+            self.publish(told["phase"], told["attempt"])
+            run.tick()
+
+        turn()
+        self.policy["key"] = self.engine.key
+        engine.receive(self.s, {"id": "local"}, {"execution": self.policy})
+        self.token = self.do("production.start", tab="main", confirm=True)["token"]
+        until = time.monotonic() + 15
+        while not self.engine.count and not run.closed and time.monotonic() < until:
+            self.pulse()
+            turn()
+            time.sleep(0.04)
+        self.assertEqual((self.engine.count, run.closed, self.pair.fault), (1, False, None))
+        self.assertEqual([len(s.state) for s in asked], [14] * len(asked))
+        self.assertGreaterEqual(len(asked), 2)
+        self.assertEqual((asked[0].first, asked[1].first), (True, False))
+        self.assertAlmostEqual(min(told[6] for told in self.arms[0].told), 0, places=1)
+        self.assertGreater(max(told[1] for told in self.arms[1].told), 0.55)
+        saved = equipment.identity(self.s, self.s.facts)["intelligence"]
+        self.assertEqual((len(saved["maxStep"]), len(saved["bounds"]), saved["arms"]), (14, 14, 2))
+        for private in ("test-only", "Sort the red piece", "model.example"):
+            self.assertNotIn(private, str(saved))
+        # A guard that opens in the next job ends the run for good.
+        self.pair.interlock = lambda: False
+        turn()
+        self.assertTrue(run.closed and self.engine.held)
+        self.assertEqual(read_json(self.home / engine.REPORT)["state"], "held")
+
+    def test_a_model_for_two_arms_never_runs_one_and_the_other_way_round(self):
+        self.prepare_pair()
+        with patch.object(open_model, "OpenProvider") as access:
+            for change in (dict(horizon=61), dict(limits=LIMITS), dict(step=[0.1] * 7), dict(server="ws://model.example"),
+                           dict(server="wss://a:b@model.example"), dict(server="https://model.example"), dict(server=None)):
+                with self.assertRaises(ValueError):
+                    open_model.OpenRun.describe(self.runner, **{**self.options, **change})
+            self.assign(armCount=1)
+            with self.assertRaises(ValueError):
+                open_model.OpenRun.describe(self.runner, **self.options)
+            access.assert_not_called()
+        self.assign(armCount=2)
+        self.setUp()
+        self.prepare_policy()
+        self.runner.profile["armCount"] = 2
+        with self.assertRaises(ValueError):
+            self.profile()
+
+    def test_an_approval_of_one_arm_keeps_its_fingerprint(self):
+        self.assign(driver="ur5e", armCount=1)
+        self.publish = lambda *a, **k: test_dream_control.Rented.publish(self, *a, **k)
+        self.check = lambda: test_dream_control.Rented.check(self)
+        self.prepare_policy()
+        self.assertEqual(self.profile()["revision"], ONE_ARM)
+
+
+def workcell_facts(profile):
+    plan = profile["workcell"]
+    return dict({k: plan[k] for k in workcell.LABELS}, asset="Workcell-A", kg=plan["grams"] / 1000, tcp=plan["tcp"])
+
+
+ONE_ARM = "Policy-f288c2f95ada8317fcfde4c3aa4e00fc6f79840213108e9fa738e58b33141c81"  # from before two arms were possible
+# The tests of one arm run in their own file.
+for name in dir(test_dream_control.Rented):
+    if name.startswith("test_"):
+        setattr(Station, name, None)
+del name

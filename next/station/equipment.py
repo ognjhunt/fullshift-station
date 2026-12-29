@@ -12,7 +12,7 @@ from .files import read_json
 
 
 def measurements(joints=None, unit=None, gripper=None, limits=None):
-    """Optional manufacturer telemetry for a single arm, in the stated units."""
+    """Optional manufacturer telemetry, in the stated units. For a pair, the left arm's joints, then the right's."""
     if joints is not None and (
         unit not in ("rad", "deg", "native")
         or not isinstance(joints, (tuple, list))
@@ -115,7 +115,7 @@ def public(version):
     intelligence = None
     if isinstance(model, dict):
         intelligence = _fields(
-            model, "provider model version sdk controller input output hz horizon callLimit maxAgeSeconds"
+            model, "provider model version sdk controller input output hz horizon callLimit maxAgeSeconds arms"
         )
         views = model.get("views")
         roles = {v.get("role") for v in inventory["cameras"]}
@@ -125,12 +125,13 @@ def public(version):
                 for k, v in views.items()
                 if isinstance(v, str) and v in roles and re.fullmatch("[A-Za-z0-9_]{1,64}", k)
             }
-        if workcell.vector(model.get("maxStep"), 7):
+        size = 14 if model.get("arms") == 2 else 7
+        if workcell.vector(model.get("maxStep"), size):
             intelligence["maxStep"] = model["maxStep"]
         bounds = model.get("bounds")
         if (
             isinstance(bounds, (list, tuple))
-            and len(bounds) == 7
+            and len(bounds) == size
             and all(workcell.vector(p, 2) for p in bounds)
         ):
             intelligence["bounds"] = bounds

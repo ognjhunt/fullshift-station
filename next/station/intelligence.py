@@ -18,7 +18,7 @@ from .workcell import label, number, vector
 @dataclass(frozen=True)
 class Observation:
     captured: float  # local monotonic seconds
-    state: tuple  # six joint readings, then gripper
+    state: tuple  # six joint readings, then gripper. A pair gives the left arm, then the right
     images: Mapping[str, bytes]  # approved view aliases only
     instruction: str  # installed controller program only
     first: bool
@@ -42,6 +42,9 @@ class Model:
     version: str
     sdk: str
     drivers: tuple
+    arms: tuple = (1,)  # how many arms its checkpoint may have been trained for
+    seconds: float = 0.5  # the longest stretch of movement one prediction may cover
+    paced: bool = False  # slow its setpoints to the allowed change, as `paced` below explains
 
 
 def authorized(folder, selection):
@@ -77,13 +80,40 @@ def bounded(rows, initial, limits, step, horizon):
     output = []
     previous = initial
     for row in rows[:horizon]:
-        if not vector(row, 7) or any(
+        if not vector(row, len(limits)) or any(
             not lo <= x <= hi or abs(x - last) > delta
             for x, last, (lo, hi), delta in zip(row, previous, limits, step)
         ):
             raise ValueError("Predicted movement exceeds this installation's limits.")
         previous = tuple(row)
         output.append(previous)
+    return tuple(output)
+
+
+def paced(rows, sent, limits, step, horizon):
+    """Setpoints no faster than `step` a sample, from where the arms were last sent.
+
+    Policies learned from people close a gripper in one jump and count on the controller to slow it.
+    The grippers (every seventh value) are therefore only slowed and kept in range. A joint outside its
+    range, or one that asks for more than twice its step, is a prediction nobody should follow.
+    """
+    if hasattr(rows, "tolist"):
+        rows = rows.tolist()
+    if not isinstance(rows, (list, tuple)) or not horizon <= len(rows) <= 256:
+        raise ValueError("Wrong prediction length.")
+    output, asked, last = [], sent, sent
+    for row in rows[:horizon]:
+        if not vector(row, len(limits)) or any(
+            k % 7 != 6 and (not lo <= x <= hi or abs(x - before) > 2 * delta)
+            for k, (x, before, (lo, hi), delta) in enumerate(zip(row, asked, limits, step))
+        ):
+            raise ValueError("Predicted movement exceeds this installation's limits.")
+        asked = tuple(row)
+        last = tuple(
+            min(max(x, lo, was - delta), hi, was + delta)
+            for x, was, (lo, hi), delta in zip(row, last, limits, step)
+        )
+        output.append(last)
     return tuple(output)
 
 
@@ -109,8 +139,11 @@ class PolicyRun:
         revision,
         estimate_micro_usd=None,
         describe_only=False,
+        receiver=None,
         **recipe,
     ):
+        arms = runner.profile.get("armCount", 1)
+        size = 7 * arms
         if (
             (not describe_only and consent is not True)
             or not label(model.provider)
@@ -127,7 +160,8 @@ class PolicyRun:
                 and (type(estimate_micro_usd) is not int or not 0 <= estimate_micro_usd <= 10**12)
             )
             or not label(revision)
-            or runner.profile.get("armCount", 1) != 1
+            or arms not in model.arms
+            or (receiver is not None and not label(receiver))
             or runner.profile["driver"] not in model.drivers
             or set(prompts) != set(recipe["classes"]) - {"idle"}
             or not all(isinstance(p, str) and p.strip() and len(p) <= 512 for p in prompts.values())
@@ -135,13 +169,13 @@ class PolicyRun:
             or not set(views.values()) <= set(read_json(runner.folder / "station.json")["equipment"]["views"])
             or len(set(views.values())) != len(views)
             or not all(re.fullmatch(r"[a-zA-Z0-9_]{1,64}", name) for name in views)
-            or not vector(step, 7)
-            or len(limits) != 7
+            or not vector(step, size)
+            or len(limits) != size
             or not all(vector(v, 2) and v[0] < v[1] and 0 < d <= v[1] - v[0] for v, d in zip(limits, step))
             or type(hz) is not int
             or not 1 <= hz <= 100
             or type(horizon) is not int
-            or not 1 <= horizon <= hz * 0.5
+            or not 1 <= horizon <= hz * model.seconds
             or not number(max_age)
             or not 0.01 <= max_age <= 0.8
             or type(calls) is not int
@@ -156,6 +190,7 @@ class PolicyRun:
         self.last_stamp, self.sequence = 0, 0
         self.folder = runner.folder
         self.provider, self.estimate = model.provider, estimate_micro_usd
+        self.size, self.paced = size, model.paced
         description = dict(
             provider=model.provider,
             model=model.model,
@@ -172,6 +207,15 @@ class PolicyRun:
             bounds=self.limits,
             maxStep=self.step,
         )
+        # Only what differs is added, so an approval of a single arm keeps its fingerprint.
+        if arms == 2:
+            description.update(
+                arms=2, input="jpeg-left-right-joints6-grip-instruction.v1", output="left-right-joints6-grip.v1"
+            )
+        if model.paced:
+            description["paced"] = True
+        if receiver is not None:
+            description["receiver"] = receiver
         signature = digest("policy-1", description, prompts, limits, step, max_age, calls)
         self.engine = production.Executor(
             runner,
@@ -241,7 +285,13 @@ class PolicyRun:
                     return
                 result = self.pending.result()
                 self.pending = None
-                rows = bounded(result.rows, self.position, self.limits, self.step, self.horizon)
+                if self.paced:
+                    sent = self.guard.commanded(attempt)
+                    if not vector(sent, self.size):
+                        return self.close()
+                    rows = paced(result.rows, tuple(sent), self.limits, self.step, self.horizon)
+                else:
+                    rows = bounded(result.rows, self.position, self.limits, self.step, self.horizon)
                 if (
                     not authorized(self.folder, self.selection)
                     or self.guard.protected() is not True
@@ -261,7 +311,7 @@ class PolicyRun:
                 not number(stamp)
                 or stamp <= self.last_stamp
                 or not 0 <= time.monotonic() - stamp <= self.age
-                or not vector(position, 7)
+                or not vector(position, self.size)
                 or any(not lo <= x <= hi for x, (lo, hi) in zip(position, self.limits))
                 or set(images) != set(self.views.values())
                 or not all(

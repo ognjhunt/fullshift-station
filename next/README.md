@@ -278,7 +278,7 @@ The included test uses synthetic camera samples and controller telemetry. It qua
 
 The optional `station.dream_control.DreamRun` adapter uses an approved Dream Labs model in the controller environment. Install `dreamlabs-client==1.1.33` there. Fullshift must authorize the provider, billing limit, checkpoint, and camera and state sharing for this installation. The site must agree to the views. No key or model ships in a download. Use a scoped key from the controller's secret store. Keep the SDK pointed at the approved provider. The adapter disables the SDK's additional recording option. Inference still sends the agreed frames and state to the service. Review the provider’s data terms first.
 
-This path supports one commissioned six-joint right arm with a gripper, with a registered checkpoint trained for that exact body, camera layout and units. It accepts `state.right_arm`, `state.right_gripper`, the named video inputs and the corresponding two action parts. The local visual check identifies the part and selects an approved instruction. Dream supplies the movement predictions. A site posting cannot supply instructions, limits, keys or code. Use the normal paired setup and local start. A new model or limit changes the approval fingerprint. The controller package needs a measured setup reader and a registered, selected profile. The [approval and rollback instructions](RECORDS.md#register-and-select-an-installed-version) also apply to previously installed adapters. An earlier consent flag alone cannot enable inference.
+This path supports one commissioned six-joint right arm with a gripper ([two arms](#two-yam-arms-with-an-open-model) use another), with a registered checkpoint trained for that exact body, camera layout and units. It accepts `state.right_arm`, `state.right_gripper`, the named video inputs and the corresponding two action parts. The local visual check identifies the part and selects an approved instruction. Dream supplies the movement predictions. A site posting cannot supply instructions, limits, keys or code. Use the normal paired setup and local start. A new model or limit changes the approval fingerprint. The controller package needs a measured setup reader and a registered, selected profile. The [approval and rollback instructions](RECORDS.md#register-and-select-an-installed-version) also apply to previously installed adapters. An earlier consent flag alone cannot enable inference.
 
 ```python
 from station import deployments
@@ -320,3 +320,63 @@ run = DreamRun(
 - `needs_chunk(attempt)` returns a boolean. `observe(attempt)` returns a monotonic capture timestamp, seven measured values in model order and a dictionary from approved Station view to resized JPEG bytes. Supply synchronized, fresh inputs. Each `limits` pair gives a lower and upper bound in the controller’s verified model units. Include the gripper last. Use the same order for `step`.
 - `submit(attempt, sequence, captured_at, hz, rows)` must atomically recheck the permit, sequence starting at zero, capture age, current pose and all local restrictions before acknowledging with True. It receives at most half a second of setpoints. The controller enforces its own limits, holds on an empty buffer and purges outstanding motion on cancellation. Withhold further requests as the task finishes, and report the cycle through Runner. Results arriving after a stop cannot restart it.
 - `calls` limits inference requests over this adapter's lifetime. Configure billing limits with the provider too. On expired input, unexpected output, missing acknowledgment, request failure or exhausted allowance, the adapter withdraws permission. Investigate before a fresh start. It never resends an uncertain command. No physical setup or live cloud call was used to validate this release.
+
+### Two YAM arms with an open model
+
+`station.open_model.OpenRun` and `station.yam_pair.Pair` run one commissioned pair of I2RT YAM arms with an open policy on a computer that Fullshift runs. The policy answers with short stretches of setpoints. `Pair` checks them and plays them on the arms. The model's computer never reaches an arm, and Station starts nothing before the usual approvals and the local start.
+
+**No real arm has been moved with this yet.** It was run against I2RT's own simulated arms in MuJoCo, and against the recordings of 75 public runs of π0.5 on two YAMs (see [Check it without arms](#check-it-without-arms)). Neither shows a grasp. The first real installation needs the physical trial that every new setup needs, with somebody at the stop button.
+
+**The model.** Serve a fine-tuned checkpoint with openpi's `scripts/serve_policy.py`, behind TLS and a key unless it runs on the same computer. Give its training configuration `policy_metadata={"version": "..."}`, and a new version for every new set of weights. A server that names another version gets no picture. The expected input is openpi's Aloha format with `adapt_to_pi=False`: `cam_high`, `cam_left_wrist` and `cam_right_wrist`, and 14 values, the left arm first, six joints in radians and the gripper from 0 (closed) to 1 (open).
+
+**The arms.** Use two standard YAMs with a `linear_4310` or `crank_4310` gripper. The maker marks this arm with a warning for high duty-cycle production, so check the hours of the job with them first. The controller computer needs `i2rt==1.4.11 msgpack pillow websockets`. The openpi client package cannot be installed beside I2RT's.
+
+```python
+import time
+
+from i2rt.robots.get_robot import get_yam_robots
+from station import deployments
+from station.manufacturer import Controller
+from station.open_model import OpenRun
+from station.workcell import Runner
+from station.yam_pair import Gap, Pair
+
+left, right = get_yam_robots([{"channel": left_bus}, {"channel": right_bus}])
+apart = Gap(gap=0.05, spacing=measured_metres_between_the_bases)
+assert apart.fits([left, right])
+health, job = Controller.from_package(), Runner.from_package()
+
+shared = dict(limits=measured_ranges, step=[0.15] * 14, max_age=0.6)
+pair = Pair(left, right, cameras=newest_pictures, interlock=guard_is_closed, apart=apart,
+            home=start_pose_of_the_demonstrations, **shared).run()
+options = dict(guard=pair, server=approved_wss_address, model=approved_model, model_version=approved_version,
+               views={"cam_high": "above", "cam_left_wrist": "wrist", "cam_right_wrist": "wrist2"},
+               hz=30, horizon=50, calls=maximum_calls, **shared, **the_rest_as_for_one_arm)
+
+# Once, after the physical trial: OpenRun.describe(job, **options) and deployments.register, as above.
+deployments.selected(job.folder)
+run = OpenRun(job, key=model_key, consent=approved_provider_and_site, **options)
+try:
+    while not run.closed:
+        health.tick([left, right], results=read_service_results)
+        job.tick(lambda: {**installed_tool_and_program, **pair.report()})
+        run.tick()
+        time.sleep(0.05)
+finally:
+    run.close()
+    pair.close()
+```
+
+- **`interlock`** is read a hundred times a second and must answer at once. It is True only while the guard is closed and the stop is released. It backs up the hardware stop and never replaces it.
+- **Any doubt holds both arms where they are, under power**: an open guard, a permit that Station stopped renewing, an arm that trails its setpoint by more than `lag`, arms closer than half of `gap`, a refused movement, or an arm that does not answer. The gripper keeps its last setpoint, so nothing is dropped. A hold stays until somebody finds the cause and restarts the program. YAM arms have no brakes: cutting their power drops them.
+- **Start pose.** Both arms must be in it, put there by hand, before the program starts. A job is over when both have left it and are back for `rest` seconds. Use this only for a task whose demonstrations end there.
+- **`limits`** are the ranges of the demonstrations with a little room. A joint outside them, or one that asks for more than twice `step` at once, is refused. A gripper is only slowed, as people close it in one jump.
+- **`Gap`** knows the two arms. It knows nothing of the table, the fixture or what a gripper holds.
+- **Which arm is which.** Nothing here can tell a swapped cable. Prove `wrongArm` in the physical trial.
+- **Cost.** A rented computer costs money for every hour it is on, also while the arms wait. Record that as a cost, not per call.
+
+#### Check it without arms
+
+- `python -m unittest tests.test_two_arms` uses pretend arms and needs nothing else.
+- `python -m unittest tests.test_two_arms_sdk` uses the real protocol on this computer and I2RT's simulated arms.
+- `python -m examples.replay_two_arms --limits demonstrations.parquet run.parquet` replays recorded runs through the same limits, once as they were and once with each kind of trouble. On 29 December 2026 it let all 75 RoboColosseum runs go on (tray, dustpan and microwave, 25 each) and stopped all 375 with trouble put in. Those arms trailed their setpoints by up to 0.39 rad in normal work.
