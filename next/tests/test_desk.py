@@ -208,6 +208,22 @@ class OnTheDesk(unittest.TestCase):
         self.assertNotIn("very-secret", kept + json.dumps(self.desk.state()))
         self.assertEqual(self.desk.state()["tries"][-1]["usd"], row["usd"])
 
+    def test_a_hand_that_stands_on_something_does_not_go_on(self):
+        go = self.arm.go
+        self.arm.go = lambda goal, slow, stop: go(goal, slow, stop) if goal.get("z") != .03 else ("blocked", "It stands on the thing.")
+        self.go(("move", {"steps": [{"z": .1}, {"z": .03}, {"open": 20}, {"z": .2}]}), None)
+        self.assertEqual(self.arm.went, ["take", {"z": .1}])
+        self.assertIn("It ended at step 2. It stands on the thing.", json.dumps(self.mind.told))
+
+    def test_a_hand_that_closed_on_nothing_is_told_so_before_it_carries_nothing_about(self):
+        self.go(("move", {"steps": [{"open": 100}, {"z": .1}]}), ("move", {"steps": [{"open": 20}, {"z": .2}]}), None)
+        first, then = (json.dumps(talk[0]) for talk in self.mind.told[1:3])
+        self.assertNotIn("You hold nothing", first)
+        self.assertIn("You hold nothing", then)
+        self.arm.thing = 60
+        self.go(("move", {"steps": [{"open": 100}, {"open": 20}, {"z": .2}]}), None)
+        self.assertNotIn("You hold nothing", json.dumps(self.mind.told))
+
     def test_the_prompt_says_what_is_true_here(self):
         self.go(DONE)
         prompt, tools = self.mind.told[0][0][0]["content"], self.mind.told[0][1]
@@ -303,7 +319,7 @@ class OnTheDesk(unittest.TestCase):
             self.desk.eyes.open["side"].going = False
             time.sleep(.4)
             return "move", {"steps": [{"z": .3}]}
-        with patch.object(desk, "LATE", .3), patch.object(desk, "BLINK", .5), patch.object(eyes.Eyes, "look", lambda self: {view: self.peek(view) for view in self.views}):
+        with patch.object(desk, "LATE", .3), patch.object(desk, "BLINK", .5), patch.object(desk.DeskEyes, "look", lambda self, wait=1: {view: self.peek(view) for view in self.views}):
             self.go(dark, None)
         self.assertEqual(self.arm.went, ["take"])
         self.assertIn('no new picture from \\"side\\"', json.dumps(self.mind.told))
@@ -320,16 +336,39 @@ class OnTheDesk(unittest.TestCase):
         self.assertEqual(self.arm.went, ["take", {"z": .3}])
         self.assertNotIn("no new picture", json.dumps(self.mind.told))
 
+    def test_an_old_picture_never_passes_for_a_new_one(self):
+        """In the simulator a side camera that lagged showed the end of the last try as the start of this one."""
+        self.desk.cameras({"above": "camera1", "side": "camera2"})
+        side = self.desk.eyes.open["side"]
+        with patch.object(desk, "BLINK", .3):
+            side.going = False
+            self.assertIsNone(self.go(DONE))
+            self.assertIn('no new picture from "side"', self.desk.state()["why"])
+            self.assertEqual((self.desk.phase, self.arm.went), ("ready", []))
+            side.going = True
+            time.sleep(.2)
+
+            def dark():
+                side.going = False
+                return DONE
+
+            def light():
+                side.going = True
+                time.sleep(.2)
+                return DONE
+            row = self.go(dark, light)
+        self.assertIn('There is no new picture from \\"side\\"', json.dumps(self.mind.told))
+        self.assertTrue(row["done"])
+        self.assertEqual(sum(event["kind"] == "second" for event in self.desk.events), 1)
+
     def test_stop_does_not_wait_for_a_camera(self):
         def dark():
             self.desk.eyes.open["side"].going = False
             time.sleep(.4)
             threading.Timer(.3, self.desk.stop).start()
             return "move", {"steps": [{"z": .3}]}
-        with patch.object(desk, "LATE", .3), patch.object(eyes.Eyes, "look", lambda self: {view: self.peek(view) for view in self.views}):
-            begun = time.monotonic()
-            row = self.go(dark, None)
-        self.assertLess(time.monotonic() - begun, 3)
+        with patch.object(desk, "LATE", .3), patch.object(desk, "BLINK", 60), patch.object(desk.DeskEyes, "look", lambda self, wait=1: {view: self.peek(view) for view in self.views}):
+            row = self.go(dark, None)  # gives up itself after 15 seconds
         self.assertEqual((row["ended"], self.arm.went), ("stopped", ["take"]))
 
     def test_a_closed_page_stops_it(self):

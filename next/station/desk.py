@@ -15,7 +15,8 @@ The arm is a small object of its own module. Places are in metres from the middl
     show            the places for `Desk.show`, each a list of steps as an AI gives them. The hand stays there at the last one
     read()          where it says that it is, by the same six names. OSError when it does not answer
     plan(steps)     [(number of the step, what `go` needs)]. A ValueError says which step cannot be done and why. Moves nothing
-    go(goal, slow, stop)   goes there and waits. Gives how that ended, "there", "near" or "stopped", and a remark or "".
+    go(goal, slow, stop)   goes there and waits. Gives how that ended, "there", "near", "blocked" or "stopped", and a remark or "".
+                    After "blocked" nothing more of the same call is done
                     ValueError when it was refused, and `Held` when nobody knows any more what the arm does
     holds()         whether something keeps its fingers apart
     take()          begin a try from where it is, so that nothing is left over from the last one
@@ -125,6 +126,9 @@ class DeskEyes(Eyes):
     def __init__(self, cameras, table=0.0, opens=None):
         super().__init__(cameras, None, lambda: None, table, opens)
 
+    def look(self, wait=None):
+        return super().look(wait or BLINK)
+
     @property
     def side(self):
         """To which side y grows. An arm's papers may say it wrongly, but a camera that knows the desk from above sees it."""
@@ -203,8 +207,14 @@ class DeskHands(agent.Hands):
             done += 1
             if ended == "stopped":
                 raise Held("This try was stopped.")
+            if ended == "blocked":
+                notes.append(f"It ended at step {n}. {remark}")
+                break
             if remark:
                 notes.append(f"Step {n}: {remark}")
+        grips = [step["open"] for step in steps if "open" in step]
+        if grips and grips[-1] < 90 and not self.arm.holds():
+            notes.append("You hold nothing. See in the pictures where the thing is now, and grip it again before you go on.")
         return notes + self._look()
 
     def _gripped(self, steps):
@@ -227,6 +237,12 @@ class DeskHands(agent.Hands):
         text = "hand: x {x:.3f}, y {y:.3f}, z {z:.3f}, down {down:.0f}, turn {turn:.0f}, open {open:.0f}".format(**at)
         return text + (": it holds something" if self.arm.holds() else ": it holds nothing" if at["open"] < 90 else "")
 
+    def _look(self):
+        answer = super()._look()
+        if self.eyes.old:
+            answer[0] += f"\nThere is no new picture from {_and(self.eyes.old)}: what you see of it is from before. Look again."
+        return answer
+
     def _finish(self, done, note):
         if type(done) is not bool or not isinstance(note, str):
             raise ValueError("Say with true or false whether it is done, and add a note.")
@@ -239,6 +255,9 @@ class DeskHands(agent.Hands):
         self.result = {"done": done, "note": " ".join(note.split())[: agent.TEXT]}
         if done:
             answer = self._look()
+            if self.eyes.old:  # nobody can judge the work by what was before it
+                self.result = None
+                raise ValueError(answer[0] + " Then finish again.")
             seen = self.judge(self.seen) if self.judge else dict(agrees=None, say="Nobody looked a second time.")
             self.note(kind="second", **seen)
             if seen["agrees"] is False and self.doubts < DOUBTS:
@@ -412,7 +431,7 @@ class Desk(Robot):
 
     def _work(self, name, brain, job, stopped):
         folder, begun = self.home / "tries" / name, time.monotonic()
-        before = self.eyes.look()
+        before = self._pictures()
         self._keep_all(folder, "before", before)
         self.arm.take()
         with contextlib.suppress(OSError, ImportError, TypeError):
@@ -429,7 +448,7 @@ class Desk(Robot):
         finally:
             seconds = round(time.monotonic() - begun)
             with contextlib.suppress(Exception):
-                self._keep_all(folder, "after", self.eyes.look())
+                self._keep_all(folder, "after", self.eyes.look(1.0))
             time.sleep(TAIL)
             filmed = bool(self.film and self.film.close())
             self.film = None
@@ -443,6 +462,13 @@ class Desk(Robot):
             print(f"This try could not be saved ({type(problem).__name__}).", flush=True)
         self._tidy()
         return None if result["ended"] == "finished" else result["note"]
+
+    def _pictures(self):
+        """What all cameras see now. An old picture would teach the desk wrongly, or show the second look another try."""
+        pictures = self.eyes.look()
+        if self.eyes.old:
+            raise ValueError(f"There is no new picture from {_and(self.eyes.old)}. Look at that camera and its cable, then start again.")
+        return pictures
 
     def _second(self, job, before, after):
         """Whether another AI, which only decides, sees in the pictures that the job is done."""
@@ -528,7 +554,7 @@ class Desk(Robot):
             for _, goal in self.arm.plan(steps):
                 if stopped.is_set() or self.arm.go(goal, False, stopped)[0] == "stopped":
                     return "It was stopped."
-            pictures, at = self.eyes.look(), self.arm.read()
+            pictures, at = self._pictures(), self.arm.read()
             shots.append(((at["x"], at["y"], at["z"]), pictures))
         if not self.arm.rest(stopped):
             return "The arm did not get back to its rest pose."
