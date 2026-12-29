@@ -44,7 +44,7 @@ class Arm:
         for n, step in enumerate(steps, 1):
             if step.get("x", 0) > .38:
                 raise ValueError(f"Nothing moved. Step {n}: the hand cannot get there.")
-        return [(n, dict(step)) for n, step in enumerate(steps, 1)]
+        return [(n, dict(step)) for n, step in enumerate(steps, 1) if step]
 
     def go(self, goal, slow, stop):
         self.went.append(goal)
@@ -236,6 +236,11 @@ class OnTheDesk(unittest.TestCase):
         self.assertIn("it holds something", said)
         self.assertIn("Put it down first", said)
         self.assertTrue(row["done"])
+
+    def test_as_wide_as_the_thing_does_not_let_it_go(self):
+        self.arm.thing = 72
+        self.go(("move", {"steps": [{"open": 25}]}), ("move", {"steps": [{"z": .15, "open": 72}, {"open": 70}, {"x": .3, "open": 100}, {"z": .2, "open": 72}]}), DONE)
+        self.assertEqual(self.arm.went[1:5], [{"open": 25}, {"z": .15}, {"x": .3, "open": 100}, {"z": .2, "open": 72}])
 
     def test_what_cannot_be_done_moves_nothing(self):
         bad = [{"steps": []}, {"steps": [{"x": .2}, {"x": .39}]}, {"steps": [{"x": .9}]}, {"steps": [{"q": 1}]}, {"steps": [{"left": {"x": .2}}]},
