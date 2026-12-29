@@ -2,19 +2,14 @@ import { h, put, headline, button, quiet, field } from "../ui.js";
 import { screen, call, go } from "../page.js";
 import { beside } from "../runs.js";
 
-/** The code from Fullshift, and then what Fullshift makes of the example photos. */
+/** What Fullshift makes of the example photos. Before that a code, only in the trial on one computer: a robot's own computer connects in join.js. */
 screen("connect", {
   title: "Fullshift",
   show(root, ctx) {
     let drawn = "";
     const update = state => {
       const { connected, away, page, setup } = state.fullshift, code = !connected || ctx.rest === "again";
-      const key = code ? (state.fullshift.installing ? "visit" : "code") : JSON.stringify([away, setup]); if (key === drawn) return; drawn = key;
-      if (code && state.fullshift.installing && ctx.rest !== "again") {
-        return void put(root, h("div.words", {}, headline("Waiting for Fullshift."),
-          h("p.lead", {}, "Station will connect automatically when Fullshift accepts this installation. Leave this window open."),
-          quiet("Use a pairing code instead", () => go("connect/again"))));
-      }
+      const key = code ? "code" : JSON.stringify([away, setup]); if (key === drawn) return; drawn = key;
       if (code) {
         const box = field("The code", { autocomplete: "off", spellcheck: "false", maxlength: "24" });
         return void put(root, h("div.words", {}, headline("Connect it to Fullshift."), h("p.lead", {}, "Get a code from Fullshift and type it here. It works for 10 minutes."),

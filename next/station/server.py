@@ -20,7 +20,7 @@ from socketserver import TCPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import VERSION, api, place, retention, runs, timing
+from . import VERSION, api, join, place, retention, runs, timing
 from .facts import Station
 from .files import Trouble, hold, inside, let_go, now, read_json, write_json
 
@@ -51,6 +51,7 @@ class App:
         self.pages = {}                            # tab → when it last asked
         self.station = None
         self.server = None
+        self.join = None                           # how this computer gets connected to its robot, when the program came from Fullshift's Office
         self.trouble = None                        # what the page shows about the station that was used last when it did not open
         self.run = secrets.token_hex(8)            # this run of the program: its clock says which of two answers is the newer one, and the words for the browser end with it
         if home:
@@ -120,9 +121,6 @@ class App:
             times.append(str(api.PIECES["execution"](station)))
         # The receiver starts and ends monitoring without touching a file. Wake a long poll at expiry, too.
         times.append(str((station.memory.get("shift_end", 0) > time.time(), bool(station.memory.get("unreachable")))))
-        if os.environ.get("FULLSHIFT_INSTALL_ID"):
-            from .enrollment import waiting
-            times.append(str(waiting(station)))
         times.append(str((station.memory.get("away"), station.memory.get("tries", 0) > 1, self.full())))
         return f"{self.turn}-{abs(hash((str(station.home), *times))):x}"
 
@@ -172,7 +170,7 @@ class App:
     def state(self, mark=None):
         """Everything the page shows, in one piece. Of a station that cannot be read, because its disk was pulled out for instance, it is what the trouble is."""
         read = [self.run, int(time.perf_counter() * 1e6)]
-        out = {"n": mark or self.mark(), "read": read, "full": self.full(), "app": {"version": VERSION, "stations": place.known(), "now": now()}}
+        out = {"n": mark or self.mark(), "read": read, "full": self.full(), "join": self.join and self.join.look(), "app": {"version": VERSION, "stations": place.known(), "now": now()}}
         trouble = self.trouble
         if self.station:
             try:
@@ -333,6 +331,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if target.path == "/open":
                 return self.first(query)
+            if target.path.startswith("/joined/") and self.app.join:        # the browser comes back from Fullshift's page
+                if self.app.join.receive(target.path[8:]):
+                    return self.send(303, b"", "text/plain", [("Location", "/")])
+                return self.send(200, join.BACK, TYPES[".html"])
             if target.path == "/alive":            # lets a second launch find the running one, which shows that it is Station. It tells nobody anything else
                 return self.send(200, {"it": self.word("alive", query.get("n", "")[:64])})
             if target.path.startswith("/api/") and not self.known():
@@ -360,8 +362,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(401, "<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width'>"
                                   "<title>Fullshift Station</title><link rel=stylesheet href=/app.css><main class=stranger><h1>Open Station from its icon.</h1>"
                                   "<p>This page only answers the browser window that Station opened.</p></main></html>", TYPES[".html"])
-        from .enrollment import start
-        activate = escape(start(self.app.station, self.server.server_address[1]) or "", quote=True)
+        activate = escape(self.app.join and self.app.join.visit(self.server.server_address[1]) or "", quote=True)
         self.send(200, f"<!doctype html><html lang=en><meta charset=utf-8><title>Fullshift Station</title><meta name=station data-visit=\"{activate}\" content={self.word('page', self.app.run)} data-files={self.word('files', self.app.run)}>"
                        "<script src=/open.js></script></html>", TYPES[".html"])
 
@@ -581,13 +582,18 @@ def _first(seconds=20):
             return None, None
 
 
-def serve(home=None, port=None, ready=None):
-    """Run Station here until it is told to stop or nobody needs it. Returns at once when another one is running."""
+def serve(home=None, port=None, ready=None, office=False):
+    """Run Station here until it is told to stop or nobody needs it. Returns at once when another one is running.
+
+    `office`: the program came from Fullshift's Office and belongs beside one robot. Somebody has to say which one."""
     there, alone = _first() if port is None else (None, None)
     if there:
         return there
     from . import everything                       # noqa: F401  every module that offers something to the page
     app, home = App(), home or place.home()
+    if office:
+        join.resume(home)
+        app.join = join.of_station(app)
     if home:
         try:
             app.open(place.adopt(home))
@@ -602,6 +608,8 @@ def serve(home=None, port=None, ready=None):
     except OSError:                                # a full disk. The page says so
         log(traceback.format_exc())
     threading.Thread(target=_housekeeping, args=(app,), daemon=True).start()
+    if app.join:
+        threading.Thread(target=app.join.listen, args=(app.done,), daemon=True).start()
     for seconds, function in api.BACKGROUND:
         threading.Thread(target=_again, args=(app, seconds, function), daemon=True).start()
     if ready:
@@ -705,6 +713,12 @@ def _housekeeping(app):
         if quiet > QUIET_MINUTES * 60:
             app.server.shutdown()
             return
+
+
+@api.offer("join.press", needs_station=False)
+def press_join(station, body):
+    api.running.join.press(body.get("do"))
+    return {}
 
 
 @api.offer("station.make", needs_station=False)
