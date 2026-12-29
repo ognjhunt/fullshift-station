@@ -1,5 +1,6 @@
 """An arm on a desk that takes a place and a time: its tools, its tries, every way to stop it, and who is believed."""
 
+import io
 import json
 import subprocess
 import tempfile
@@ -8,6 +9,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
@@ -313,6 +315,23 @@ class OnTheDesk(unittest.TestCase):
             row = self.wait()
         self.assertEqual(row["ended"], "stopped")
         self.assertIn("Keep the page in front", self.desk.state()["why"])
+
+    def test_a_page_that_goes_away_leaves_the_window_quiet(self):
+        """The person reads what the window says, so only a real fault belongs there."""
+        page, heard = Page(self.desk), io.StringIO()
+        self.addCleanup(page.server.server_close)
+        with redirect_stderr(heard):
+            for problem in (ConnectionResetError(), BrokenPipeError()):
+                try:
+                    raise problem
+                except OSError:
+                    page.server.handle_error(None, None)
+            self.assertEqual(heard.getvalue(), "")
+            try:
+                raise KeyError("a real one")
+            except KeyError:
+                page.server.handle_error(None, None)
+        self.assertIn("a real one", heard.getvalue())
 
     def test_an_ai_that_breaks_ends_the_try_and_not_the_program(self):
         def broken():
