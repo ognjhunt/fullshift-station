@@ -92,7 +92,10 @@ class Rented(test_execution.Controlled):
                     dc.DreamRun(self.runner, **(self.options | change))
             access.assert_not_called()
             self.cloud = dc.DreamRun(self.runner, **self.options)
-            access.assert_called_once_with("test-only", "example/model-v3", 20, 5, 0.6)
+            access.assert_not_called()
+        opener = patch.object(dc, "_open", return_value=self.client)
+        self.access = opener.start()
+        self.addCleanup(opener.stop)
         self.addCleanup(self.cloud.close)
         self.engine = self.cloud.engine
         # Refresh the simulated controller after fixture setup just as the live runner would.
@@ -100,6 +103,7 @@ class Rented(test_execution.Controlled):
         self.cloud.tick()
         self.policy["key"] = self.engine.key
         engine.receive(self.s, {"id": "local"}, {"execution": self.policy})
+        self.access.assert_not_called()
         self.assertFalse(self.client.set_observation.called)
         self.token = self.do("production.start", tab="main", confirm=True)["token"]
         self.pulse()
@@ -280,6 +284,7 @@ class Rented(test_execution.Controlled):
         self.cloud.pending.result(timeout=1)
         self.assertFalse(self.guard.submit.called)
         self.cloud.tick()
+        self.access.assert_called_once_with("test-only", "example/model-v3", 20, 5, 0.6)
         self.client.reset_episode.assert_called_once_with()
         images, state = self.client.set_observation.call_args.args
         self.assertEqual(set(images), {"video.overhead"})
@@ -298,6 +303,38 @@ class Rented(test_execution.Controlled):
         self.assertTrue(self.engine.held)
         self.client.get_action.assert_called_once_with()
         self.guard.stop.assert_called_once_with(attempt)
+
+    def test_releases_provider_on_idle_and_does_not_reset_budget(self):
+        self.prepare_cloud()
+        self.cloud.pending.result(timeout=1)
+        self.cloud.tick()
+        self.guard.needs_chunk.return_value = False
+        attempt = self.engine.active
+        self.publish("running", attempt)
+        self.cloud.tick()
+        self.publish("completed", attempt)
+        self.cloud.tick()
+        self.cloud.disconnecting.result(timeout=2)
+        self.client.close.assert_called_once_with()
+        self.assertFalse(self.cloud.closed)
+        self.assertIsNone(self.engine.active)
+        self.cloud.tick()
+        self.assertEqual(self.cloud.remaining, 0)
+        self.assertIsNone(self.cloud.disconnecting)
+        self.access.assert_called_once()
+        self.cloud.close()
+        self.cloud.worker.shutdown(wait=True)
+        self.client.close.assert_called_once_with()
+
+    def test_permission_lost_while_opening_sends_no_sample(self):
+        client = MagicMock()
+        from station.intelligence import _Session
+        session = _Session(lambda: client)
+        confirm = MagicMock(side_effect=[True, False])
+        self.assertFalse(session.prepare(confirm))
+        client.close.assert_called_once()
+        client.predict.assert_not_called()
+        self.assertIsNone(session.provider)
 
     def test_expired(self):
         self.prepare_cloud()
@@ -448,6 +485,7 @@ class Rented(test_execution.Controlled):
             release.set()
             with self.assertRaises(Trouble):
                 self.cloud.pending.result(timeout=2)
+        self.access.assert_not_called()
         self.client.set_observation.assert_not_called()
         self.client.get_action.assert_not_called()
         self.cloud.tick()

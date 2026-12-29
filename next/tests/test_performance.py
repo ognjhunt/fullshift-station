@@ -91,6 +91,50 @@ class Recorded(Served):
 
 
 class Records(Recorded):
+    def test_office_file_carries_only_the_closed_shift_and_unique_controller_evidence(self):
+        self.grant()
+        self.attempt(mutate=lambda row: row.update(timing=dict(source="robot", id="b" * 64)))
+        self.shift(assistanceMinutes=0, downtimeMinutes=0, incident="Private-incident")
+        report = self.read()
+        row = report["shifts"][0]
+        self.assertEqual(row["activeMs"], 1000, row.get("meterIssue"))
+        self.assertEqual(row["configuration"], report["current"]["configuration"]["id"])
+        receipt = self.do("records.shiftReceipt", scope=self.scope, shift=row["id"])["receipt"]
+        self.assertEqual(receipt["version"], "fullshift.station-shift.v1")
+        self.assertEqual(receipt["configuration"], row["configuration"])
+        self.assertEqual(receipt["job"], report["stationJob"])
+        self.assertEqual(receipt["start"], self.start)
+        self.assertEqual(receipt["end"], self.end)
+        self.assertEqual(receipt["assistanceMinutes"], 0)
+        self.assertEqual(len(receipt["attempts"]), 1)
+        self.assertEqual(receipt["attempts"][0]["signal"], "b" * 64)
+        self.assertEqual(receipt["attempts"][0]["result"], "accepted")
+        self.assertNotIn("Private-", json.dumps(receipt))
+        self.assertNotIn("dev-above", json.dumps(receipt))
+        self.assertNotIn(self.there["id"], json.dumps(receipt))
+        self.assertEqual(json.loads(self.download()["office/" + row["id"] + ".json"]), receipt)
+        with self.assertRaises(Trouble):
+            self.do("records.shiftReceipt", scope=self.scope, shift="missing")
+        with self.assertRaises(Trouble):
+            self.do("records.shiftReceipt", scope="wrong", shift=row["id"])
+
+    def test_only_reconciled_production_has_an_office_receipt(self):
+        self.attempt()
+        self.shift(assistanceMinutes=0, downtimeMinutes=0)
+        row = self.read()["shifts"][0]
+        self.assertIsNone(row["activeMs"])
+        with self.assertRaises(Trouble):
+            self.do("records.shiftReceipt", scope=self.scope, shift=row["id"])
+        self.assertFalse(any(name.startswith("office/") for name in self.download()))
+
+    def test_station_minutes_are_union_of_controller_time_less_overlapping_downtime(self):
+        from station import usage
+        self.assertEqual(usage.elapsed([(10, 20), (15, 30), (31, 50)], [(0, 13), (11, 18), (22, 34)]), 20)
+        self.assertEqual(usage.elapsed([(0, 100), (0, 100)], []), 100)
+        self.assertEqual(usage.elapsed([], [(10, 70)]), 0)
+        with self.assertRaises(Trouble):
+            usage.elapsed([(10, 0)], [])
+
     def test_plain_text_summary_keeps_absent_costs_and_test_runs_separate(self):
         empty = self.download()["Summary.txt"].decode()
         self.assertIn("Closed shifts", empty)

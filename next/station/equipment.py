@@ -125,12 +125,13 @@ def public(version):
                 for k, v in views.items()
                 if isinstance(v, str) and v in roles and re.fullmatch("[A-Za-z0-9_]{1,64}", k)
             }
-        if workcell.vector(model.get("maxStep"), 7):
+        channels = 14 if inventory.get("arms") == 2 and model.get("output") == "left-right-joints6-grip.v1" else 7
+        if workcell.vector(model.get("maxStep"), channels):
             intelligence["maxStep"] = model["maxStep"]
         bounds = model.get("bounds")
         if (
             isinstance(bounds, (list, tuple))
-            and len(bounds) == 7
+            and len(bounds) == channels
             and all(workcell.vector(p, 2) for p in bounds)
         ):
             intelligence["bounds"] = bounds
