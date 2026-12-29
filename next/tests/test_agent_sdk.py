@@ -311,6 +311,24 @@ class Whole(unittest.TestCase):
         self.until("ready")
         self.assertGreater(took[True], 1.8 * took[False])
 
+    def test_one_arm_alone_does_a_whole_job(self):
+        def act(call, stopped):
+            self.assertNotIn("right hand", call("look"))
+            self.assertIn("only this one arm", call("move", steps=[{"right": {"z": 0.2}}]))
+            call("move", steps=PICK)
+            call("move", steps=PLACE)
+            call("finish", done=True, note="Alone")
+        both = self.gap, self.reach
+        self.gap = Gap(gap=0.04, room=ROOM, one=True)
+        self.reach = Reach(self.gap)
+        self.assertNotEqual(self.gap.settings, both[0].settings)
+        robot = self.make(act)
+        robot.start()
+        self.until("ready")
+        self.assertEqual((robot.tries()[-1]["done"], robot.tries()[-1]["truth"]), (True, {"red block": True}))
+        self.assertIn("one robot arm", self.script.prompt)
+        self.assertNotIn("right arm", self.script.prompt)
+
     def test_arms_do_not_stand_stretched_out_while_an_ai_thinks(self):
         def act(call, stopped):
             call("move", steps=PICK[:1])

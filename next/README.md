@@ -360,8 +360,24 @@ Two simulated arms, a table, three things and a tray, with the maker's own arm m
 
 The arms' maker talks to them over Linux only, so this needs a computer with Ubuntu beside the robot. I2RT's ready-made [ABC Box](https://i2rt.com/products/abc-box) and [YAM Box](https://doc.i2rt.com/products/yam-box.html) have one inside. Neither has been tried with this. Both come without a guard and with their stop button between the arms, so a second one outside is needed. The YAM Box ships with the password `root` or `123`: change it on the first day.
 
-1. Install `i2rt==1.4.11 pillow pyrealsense2 pyserial` on the robot's Ubuntu computer, and start `python -m station.robot FOLDER` once. It writes `FOLDER/cell.json` and stops.
-2. Measure and fill in: the two CAN names, where the right arm's foot is from the left one (metres: ahead, left, up) and how far it is turned, the inside of the guard (`room`: from and to ahead, from and to the left, table and ceiling), every solid thing that stands between or beside the arms (`blocks`: a name and the same three pairs, such as the camera post and the housing of a ready-made box), the serial numbers of the cameras, and `above`, the place of the camera above (`station.depth.measure` finds it from four or more corners that a wrist camera sees too).
+Station knows whole setups by name, each with its own driver, sizes, cameras and limits (`station/setups.py`):
+
+| Name | Setup | Tried |
+| --- | --- | --- |
+| `two-yams` | Two I2RT YAM arms on a table | simulated |
+| `abc-box` | I2RT ABC Box | simulated |
+| `yam-box` | I2RT YAM Box | simulated |
+| `one-yam` | One I2RT YAM arm on a table | simulated |
+| `own` | Anything else, written down whole | nothing |
+
+1. Install `i2rt==1.4.11 pillow pyserial opencv-python-headless`, and `pyrealsense2` for RealSense cameras, on the robot's Ubuntu computer. Connect the folder to Fullshift's Office, then start `python -m station.robot FOLDER`. **The Office says which setup this site bought**, and the program compares it with what is plugged in. Without the Office, write `FOLDER/cell.json` with `{"setup": "abc-box"}`.
+2. `cell.json` holds only what differs here. **Any camera will do**: a USB one (`"/dev/video0"`), one on the network (`"rtsp://..."`), a RealSense (`"realsense:serial"`), or your own (`"module:function"`). Add as many as you like, and set one that the setup has to `null` to leave it out. Another maker's arms need a driver: a function `"module:function"` that opens one port and gives an object as `station.pair` describes it. For example:
+
+   ```json
+   {"setup": "two-yams", "cameras": {"above": {"source": "/dev/video2"}, "wrist2": null}}
+   ```
+
+   The page then asks for the rest before the first try. Somebody holds a ruler to the sizes that differ from site to site, and clicks five or more points of the table for a camera that stands still, so that it can say where things are.
 3. `guard` is a USB serial plug. Its RTS pin goes through a spare contact of the safety relay to its CTS pin, so the program sees whether the guard is shut. **The relay itself has to cut the arms' power.** This wire only tells the program.
 4. Put both arms in their start pose, folded back on their stops, before every start of the program. **They fall when it ends in any other pose.**
 
