@@ -14,6 +14,7 @@ mujoco==4.2.0
 mujoco-core==4.2.0
 absl-py==2.5.1
 pyopengl==4.0.0
+glfw==2.11.1; sys_platform == "win32"
 # real I2RT arms and RealSense cameras, which only work on Linux
 python-can==4.5.0; sys_platform == "linux"
 crcmod-plus==2.3.7; sys_platform == "linux"

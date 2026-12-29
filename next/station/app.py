@@ -531,11 +531,17 @@ def check():
             with brains.HERE.open(app.page.url + name, timeout=20) as answer:
                 assert answer.read(), f"{name} is empty"
         cell = robot.practice(Path(folder) / "practice")  # the arms' own model and physics
+        try:
+            draws = f"It draws the arms ({len(cell.eyes.look()['above'])} bytes)."
+        except ImportError:  # something was not packed
+            raise
+        except Exception as problem:  # a build machine without a graphics card, for example
+            draws = f"This computer cannot draw the arms: {problem}"
         cell.quit()
         app.page.server.shutdown()
         if importlib.util.find_spec("own_robots"):
             importlib.import_module("own_robots").check()
-    print(f"The app is complete: {', '.join(app.kinds)}. OpenCV {cv2.__version__}, MuJoCo {mujoco.__version__}, Pillow {PIL.__version__}, pyserial {serial.__version__}.")
+    print(f"The app is complete: {', '.join(app.kinds)}. OpenCV {cv2.__version__}, MuJoCo {mujoco.__version__}, Pillow {PIL.__version__}, pyserial {serial.__version__}. {draws}")
 
 
 def main(words):
@@ -544,6 +550,8 @@ def main(words):
         os.environ.pop("LD_LIBRARY_PATH", None)
         if os.environ.get("LD_LIBRARY_PATH_ORIG"):
             os.environ["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH_ORIG"]
+    if sys.platform == "linux":
+        os.environ.setdefault("MUJOCO_GL", "egl")  # the drawn arms need no window of their own
     certificates()
     if "--check-build" in words:
         log = data() / "app.log"
