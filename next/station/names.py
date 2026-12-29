@@ -16,8 +16,11 @@ def hider(own, job=""):
 
     `own` are the name and the model of the AI at work. What the job itself speaks of stays: a llama can be a toy.
     """
-    parts = {part for name in own for part in (name, *re.split("[/:]", name)) if len(part) > 2}
-    words = sorted(parts | {name for name in NAMES if name.lower() not in job.lower()}, key=len, reverse=True)
+    parts = set(own)
+    for name in own:  # a model is often written as maker/model:version, or with a longer way to it
+        path = name.partition(":")[0].split("/")
+        parts.update(path if len(path) == 2 else path[-1:])
+    words = sorted({part for part in parts if len(part) > 2} | {name for name in NAMES if name.lower() not in job.lower()}, key=len, reverse=True)
     one = f"(?:{'|'.join(map(re.escape, words))}){REST}"
     found = re.compile(rf"(?<!\w){one}(?: +(?:{one}|\d+(?:\.\d+)*(?!\w)))*", re.IGNORECASE)
 

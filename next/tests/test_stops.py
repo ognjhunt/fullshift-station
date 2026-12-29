@@ -97,6 +97,7 @@ class Words(unittest.TestCase):
             self.assertEqual(hide(said), shown)
         self.assertEqual(hide({"given": {"question": "Shall Claude go on?", "x": 1.5}, "n": [1, "Qwen"]}), {"given": {"question": "Shall the robot go on?", "x": 1.5}, "n": [1, "the robot"]})
         self.assertEqual(names.hider(("A", ""))("A block and Mistral"), "A block and the robot")
+        self.assertEqual(names.hider(("Fast", "accounts/x/models/beta-1:latest"))("beta-1 took the latest of the models"), "the robot took the latest of the models")
 
     def test_a_second_wire_tells_the_stop_button_from_the_guard(self):
         plug = SimpleNamespace(cts=True, dsr=True)
