@@ -136,11 +136,12 @@ class AnyCamera(unittest.TestCase):
                 self.make(wrong if isinstance(wrong, dict) else {})
 
     def test_the_kinds(self):
-        rs, cv2 = SimpleNamespace(), SimpleNamespace(CAP_PROP_BUFFERSIZE=1, INTER_AREA=3, resize=lambda p, size, interpolation: p[: size[1], : size[0]])
+        rs, cv2 = SimpleNamespace(), SimpleNamespace(CAP_PROP_BUFFERSIZE=1, CAP_PROP_FOURCC=2, CAP_PROP_FRAME_WIDTH=3, CAP_PROP_FRAME_HEIGHT=4, CAP_DSHOW=5,
+                                                      CAP_AVFOUNDATION=6, CAP_V4L2=7, CAP_ANY=0, VideoWriter_fourcc=lambda *_: 8, INTER_AREA=3, resize=lambda p, size, interpolation: p[: size[1], : size[0]])
         opened = []
 
         class Film:
-            def __init__(self, source):
+            def __init__(self, source, how):
                 opened.append(source)
 
             set, isOpened, release = lambda *_: None, lambda self: True, lambda self: None
@@ -162,6 +163,26 @@ class AnyCamera(unittest.TestCase):
         self.assertEqual((opened[-1], float(depth[0, 0]), lens), ("128422271347", 0.5, (1, 2, 3, 4)))
         with self.assertRaisesRegex(ValueError, "cannot be loaded"):
             eyes._open("no_such_module:open")
+
+    def test_the_cameras_of_this_computer_that_give_a_picture(self):
+        class Film:
+            def __init__(self, source):
+                if source not in ("/dev/v4l/by-path/a-index0", "/dev/v4l/by-path/b-index0", "0", "1"):
+                    raise ValueError
+                self.source = source
+
+            def read(self):
+                if self.source in ("/dev/v4l/by-path/b-index0", "0"):
+                    raise OSError
+
+            close = lambda self: None
+        there = ["/dev/v4l/by-path/a-index0", "/dev/v4l/by-path/a2-index0", "/dev/v4l/by-path/b-index0", "/dev/v4l/by-path/c-index0"]
+        with patch.object(eyes, "Video", Film):
+            with patch.object(eyes.sys, "platform", "linux"), patch.object(eyes.glob, "glob", lambda pattern: there), \
+                    patch.object(eyes.os.path, "realpath", lambda path: path.replace("a2", "a")):
+                self.assertEqual(eyes.find(), ["/dev/v4l/by-path/a-index0"])
+            with patch.object(eyes.sys, "platform", "win32"):
+                self.assertEqual(eyes.find(), ["1"])
 
     def test_the_sums(self):
         marks = [(0.2, 0.1, 0.0), (0.5, 0.1, 0.0), (0.5, -0.4, 0.0), (0.2, -0.4, 0.05)]
