@@ -50,6 +50,11 @@ class Yam:
     def close(self):
         self.arm.close()
 
+    def gone(self):
+        """Whether its own control has ended: its power was cut, a cable came out or a motor failed. It holds nothing any
+        more, and the maker's software only takes it back as a new arm."""
+        return getattr(getattr(self.arm, "motor_chain", None), "running", True) is False
+
     def heat(self):
         """The hottest part of its motors in degrees Celsius, or None for an arm that has none."""
         chain = getattr(self.arm, "motor_chain", None)

@@ -68,6 +68,10 @@ class Box(unittest.TestCase):
             self.robot.end()
         self.fail(now)
 
+    def fold(self):
+        self.box.fold()
+        time.sleep(0.5)
+
     def high(self):
         return [round(self.box.hand(side)[2], 2) for side in (0, 1)]
 
@@ -86,6 +90,49 @@ class Box(unittest.TestCase):
         x, y, _ = virtual_box.THINGS["red block"]["at"] + (0,)
         self.assertLess(max(abs(self.ai.guess[0] - x), abs(self.ai.guess[1] - y)), 0.05)
         self.assertLess(max(abs(self.ai.found[0] - x), abs(self.ai.found[1] - y)), 0.012)
+
+    def test_shutting_an_opened_guard_is_enough_to_go_on(self):
+        """An opened guard cuts the motors' power. So the arms fall, and the maker's software gives both of them up."""
+        self.reach_out()
+        self.box.door("open")
+        time.sleep(1.5)
+        self.assertLess(max(self.high()), 0.15)
+        self.assertRegex(self.robot.until("held")["why"], "guard is open.* The left arm and the right arm have no power")
+        self.assertIn("by hand", self.robot.call("back", confirmed=True)["trouble"])
+        self.assertEqual(self.robot.call("free", confirmed=True)["phase"], "hands")
+        self.fold()
+        self.assertIn("Shut the guard", self.robot.call("ready")["trouble"])
+        self.box.door("shut")
+        self.assertEqual(self.robot.call("ready")["phase"], "ready")
+        self.assertEqual(self.robot.call("start")["phase"], "running")
+        # Between two tries somebody opens it to lay the next things ready. The arms are folded, so nothing falls.
+        self.robot.call("end")
+        self.robot.until("ready")
+        self.box.door("open")
+        time.sleep(3)
+        self.assertIn("have no power", self.robot.call()["why"])
+        self.assertIn("Shut the guard", self.robot.call("start")["trouble"])
+        self.box.door("shut")
+        self.assertEqual(self.robot.call("start")["phase"], "running")
+        self.assertIsNone(self.robot.call()["why"])
+
+    def test_an_arm_whose_motor_fails_falls_alone(self):
+        self.reach_out()
+        self.box.motors[0][2].code = 0xE
+        time.sleep(1.5)
+        left, right = self.high()
+        self.assertLess(left, 0.15)
+        self.assertGreater(right, 0.2)
+        told = self.robot.until("held")["why"]
+        self.assertIn("The left arm has no power", told)
+        self.assertNotIn("right", told)
+        self.robot.call("free", confirmed=True)
+        self.fold()
+        self.box.motors[0][2].silent = True
+        self.assertIn("The left arm does not answer", self.robot.call("ready")["trouble"])
+        self.box.motors[0][2].silent = False
+        self.assertEqual(self.robot.call("ready")["phase"], "ready")
+        self.assertEqual(self.robot.call("start")["phase"], "running")
 
     def test_only_a_killed_program_drops_the_arms(self):
         self.reach_out()

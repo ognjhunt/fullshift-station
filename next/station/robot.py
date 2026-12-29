@@ -48,7 +48,7 @@ class Robot:
     def __init__(self, folder, arms, eyes, apart, reach, interlock, *, right, brain=None, cell=None, table=0.0, practice=None):
         self.home, self.arms, self.eyes, self.apart, self.reach = Path(folder), arms, eyes, apart, reach
         self.interlock, self.right, self.table, self.practice, self.cell = interlock, right, table, practice, cell
-        self.fixed = brain
+        self.fixed, self.wiring = brain, threading.Lock()
         self.job, self.lock = JobFile(self.home / "job"), threading.RLock()
         self.limits = [tuple(map(float, x)) for side in reach.range for x in [*side, (0, 1.0001)]]
         self.pair = self.hands = self.now = self.trouble = self.price = self.still = None
@@ -57,8 +57,39 @@ class Robot:
 
     # ------------------------------------------------------------ the arms
 
+    def _gone(self):
+        """The arms that nobody controls any more, such as both of them once an open guard has cut their power."""
+        return [k for k, arm in enumerate(self.arms) if self.cell and getattr(arm, "gone", lambda: False)()]
+
+    def _lost(self):
+        """What the page says about such arms, or an empty text."""
+        names = " and ".join(f"the {agent.SIDES[k]} arm" for k in self._gone())
+        words = names and names[0].upper() + names[1:] + (" have" if " and " in names else " has") + " no power, no connection or a failed motor."
+        return words + " Shut the guard. That comes back when you start." if words and self.phase == "ready" else words
+
+    def _reconnect(self):
+        """Take such arms back. Each hand closes and opens once then, so the guard has to be shut. It takes some seconds,
+        and the page goes on meanwhile."""
+        if not self.wiring.acquire(blocking=False):
+            raise Trouble("The arms are being connected again. Wait ten seconds.")
+        try:
+            for k in self._gone():
+                if self.interlock() is not True:
+                    raise Trouble("Shut the guard first. The hands close and open once when the arms get their power back.")
+                with contextlib.suppress(Exception):
+                    self.arms[k].close()
+                try:
+                    self.arms[k] = setups.open_arm(self.cell, k)
+                except Exception as problem:  # whatever the maker's software raises
+                    print(f"The {agent.SIDES[k]} arm: {problem}", flush=True)
+                    raise Trouble(f"The {agent.SIDES[k]} arm does not answer. Look at its power and its cable, then try again.") from None
+        finally:
+            self.wiring.release()
+
     def ready(self):
         """Take the arms over from the hands of a person, or for the first time. They must be in the start pose."""
+        if self.phase in ("ready", "hands"):
+            self._reconnect()
         with self.lock:
             if self.phase not in ("ready", "hands"):
                 raise Trouble("The arms are still busy.")
@@ -84,10 +115,12 @@ class Robot:
 
     def start(self):
         """One try. A person has seen that the guard is shut and the things lie ready."""
+        if self.phase == "ready" and self._gone():
+            self.ready()
         with self.lock:
             job = self.job.read()
             if self.phase != "ready" or not self.pair:
-                raise Trouble("The arms are not ready.")
+                raise Trouble(self.trouble or "The arms are not ready.")
             if not job["do"]:
                 raise Trouble("Write down first what it should do.")
             if self.cell and setups.unmeasured(self.cell):
@@ -209,6 +242,8 @@ class Robot:
         with self.lock:
             if self.phase != "held":
                 raise Trouble("The arms are not on hold.")
+            if self._gone():
+                raise Trouble(self._lost() + " Fold both arms by hand.")
             name = self.pair.again(confirmed=confirmed is True)
             if not name:
                 raise Trouble(self.pair.reason)
@@ -349,7 +384,7 @@ class Robot:
                 phase=self.phase, practice=bool(self.practice), ready=ready, setup=self._setup(), job=job, events=self.events[-40:], ending=bool(self.now) and self.stopped.is_set(),
                 linked=bool(self.fixed or self.practice or brains.linked(self.home)),
                 seconds=round(time.time() - self.now["at"]) if self.now else 0, question=self.hands.asked if self.hands else None,
-                why=wrong or self.trouble or (self.pair.fault if self.pair else None), tries=[{k: v for k, v in t.items() if k in SHOWN} for t in tries[-20:]],
+                why=wrong or self.trouble or " ".join(filter(None, (self.pair and self.pair.fault, self._lost()))) or None, tries=[{k: v for k, v in t.items() if k in SHOWN} for t in tries[-20:]],
                 count=dict(same=len(same), right=sum(t["right"] for t in same), all=sum("right" in t for t in tries),
                            allright=sum(t.get("right") is True for t in tries)),
                 views=list(self.eyes.views), warm=self._heat() or None)
@@ -579,7 +614,7 @@ def real(folder):
         setups.find_cameras(cell)
         gap = gap_of(cell)
         reach, guard = Reach(gap), setups.plug(cell["guard"])() if ":" in cell["guard"] else Line(cell["guard"])
-        arms = setups.open_arms(cell, gap)
+        arms = list(setups.open_arms(cell, gap))  # the cameras and the page keep using this list when an arm is connected anew
         eyes = Eyes(cell["cameras"], reach, lambda: arms[0].read() + arms[1].read(), gap.room[2][0])
         return Robot(folder, arms, eyes, gap, reach, guard, right=gap.right, cell=cell, table=gap.room[2][0])
     except (ValueError, ImportError) as problem:

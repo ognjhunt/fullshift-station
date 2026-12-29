@@ -94,14 +94,18 @@ class Nobody:
 
 # ---------------------------------------------------------------- the drivers
 
+def open_arm(cell, k):
+    """One real arm: 0 is the left one."""
+    return (DRIVERS.get(cell["driver"]) or plug(cell["driver"]))(cell["ports"][k], cell)
+
+
 def open_arms(cell, gap):
     """The real arms of a setup, left first. A driver is a function that gives objects as `station.pair` describes them,
     with close() too. Raises ValueError, with nothing left open, when what is plugged in is not this setup."""
-    driver = DRIVERS.get(cell["driver"]) or plug(cell["driver"])
     arms = []
     try:
-        for port in cell["ports"]:
-            arms.append(driver(port, cell))
+        for k in range(len(cell["ports"])):
+            arms.append(open_arm(cell, k))
         wrong = next((why for why in (getattr(arm, "wrong", lambda cell: None)(cell) for arm in arms) if why), None)
         if wrong:
             raise ValueError(f"This is not the setup {cell['title']}: {wrong}")
