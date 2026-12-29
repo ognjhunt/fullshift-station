@@ -147,7 +147,7 @@ class Choice(unittest.TestCase):
         self.assertEqual((brains.current(self.home).name, brains.current(self.home).key), ("First", "word-1"))
         self.assertEqual(brains.cost(self.home, {"tokens": [1_000_000, 100_000]}, 60), 3.0)
         self.assertEqual((self.home / brains.FILE).stat().st_mode & 0o77, 0)
-        brains.keep(self.home, dict(name="Ours", kind="movement", url="wss://two.example", model="arms-7", price={"hour": 1.5}))
+        brains.keep(self.home, dict(name="Ours", kind="openpi", url="wss://two.example", model="arms-7", price={"hour": 1.5}))
         self.assertIsInstance(brains.current(self.home), brains.Movement)
         self.assertEqual(brains.cost(self.home, {}, 1800), 0.75)
         brains.keep(self.home, None)
@@ -156,7 +156,8 @@ class Choice(unittest.TestCase):
     def test_what_cannot_work_changes_nothing(self):
         brains.keep(self.home, self.ONE)
         for change in (dict(kind="magic"), dict(url="http://one.example"), dict(url=None), dict(model=""), dict(key="two words"),
-                       dict(price={"million": [1]}), dict(price={"hour": -1}), dict(price=[3]), dict(kind="movement")):
+                       dict(price={"million": [1]}), dict(price={"hour": -1}), dict(price=[3]), dict(kind="openpi"),
+                       dict(kind="act", url="https://one.example/?key=x"), dict(kind="dream", key="")):
             with self.assertRaises(Trouble, msg=change):
                 brains.keep(self.home, {**self.ONE, **change})
         for nonsense in ([], "x", {}):

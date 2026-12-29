@@ -355,6 +355,12 @@ class Pair:
             self._current(attempt)
             return self.target
 
+    def ends(self, attempt):
+        """The last setpoint that the arms have been given, played or not. What follows starts there."""
+        with self.lock:
+            self._current(attempt)
+            return self.rows[-1] if self.rows else self.target
+
     def observe(self, attempt):
         taken, images = self.cameras()
         with self.lock:

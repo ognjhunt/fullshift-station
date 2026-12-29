@@ -3,12 +3,22 @@
 Fullshift chooses it in the Office and the robot takes it over at its next check-in, from the next job on. The
 arms, their limits, the job and the record stay as they are. The site neither chooses it nor sees it.
 
-    chat       any AI behind the usual chat API that can see and call tools: a maker's own, or an open one we host
-    movement   an open model for robot arms on a computer we rent, by openpi's protocol (`station.open_model`). It
-               gives the movement itself, many times a second, and knows only one short sentence of the job
+    chat     any AI behind the usual chat API that can see and call tools: a maker's own, or an open one we host
+
+The others are robot models. They give the movement itself, many times a second, and get only one short sentence
+of the job: no photos and no lessons.
+
+    act      open models behind the `/act` address of Amazon FAR's Ora and Ai2's MolmoAct2, on a computer we rent
+             near the robot. Ora answers with a sixth of a second of movement at a time, and says when it is done
+    openpi   open models behind openpi's websocket, such as our own trained pi0.5 (`station.open_model`)
+    dream    Dream Labs' Dream-1. Its public terms (10.7, read on 29 December 2026) allow research and tests only,
+             so it must not work at a customer before they have signed something else with us
+
+No robot model has moved a real arm through this yet. Their formats are written after their own code and pages.
 """
 
 import base64
+import io
 import json
 import queue
 import re
@@ -37,10 +47,7 @@ class Chat:
     """
 
     def __init__(self, url, model, key="", wait=120, name=None):
-        parts = urlsplit(url if isinstance(url, str) else "")
-        if not parts.hostname or parts.username or parts.query or not (
-                parts.scheme == "https" or parts.scheme == "http" and parts.hostname in ("127.0.0.1", "localhost")):
-            raise ValueError("Give the https address of the AI, up to and with /v1.")
+        _address(url)  # up to and with /v1
         if not isinstance(model, str) or not model or not re.fullmatch(r"[\x21-\x7e]{0,1000}", key or ""):
             raise ValueError("Give the name of the model, and a key without spaces.")
         self.url, self.model, self.key, self.wait = url.rstrip("/") + "/chat/completions", model, key, wait
@@ -141,54 +148,205 @@ OPENER = urllib.request.build_opener(_Stay)
 
 
 class Movement:
-    """An open model that turns pictures and one sentence into movement, on a computer that we rent."""
+    """A robot model that turns pictures and one sentence into movement."""
 
-    def __init__(self, url, model, key="", name=None, connect=None, hz=30, horizon=30, wait=0.6):
-        from . import open_model
-
-        open_model._address(url)
-        self.model, self.name, self.hz, self.horizon = model, name or model, hz, horizon
-        self.connect = connect or (lambda: open_model.OpenProvider(url, key or None, model, wait, tuple(VIEWS.values())))
+    def __init__(self, client, name):
+        self.client, self.name = client, name
 
     def run(self, hands, prompt, stopped, seconds):
-        """Movement after movement until both arms lie in their start pose again, which is how these models end."""
+        """Movement after movement, until the model says that it is done or both arms rest in their start pose again."""
         pair, attempt = hands.pair, hands.attempt
         until, found = time.monotonic() + seconds, {"ended": "ended", "tokens": [0, 0], "calls": 0}
-        words = " ".join(hands.job.read()["do"].split())[:SENTENCE]
-        try:
-            client = self.connect()
-        except Exception as problem:  # whatever its library raises, nothing has moved yet
-            return dict(found, ended="failed", why=str(problem)[:300])
+        words, looked, model = " ".join(hands.job.read()["do"].split())[:SENTENCE], 0.0, None
         pair.by_word(attempt, False)
         try:
+            model = self.client(words)
             while not pair.finished:
                 if stopped.is_set() or time.monotonic() > until:
                     return dict(found, ended="stopped" if stopped.is_set() else "out of time")
-                if not pair.needs_chunk(attempt):
-                    time.sleep(0.005)
-                    continue
                 while not hands.said.empty():
                     words = hands.said.get()[:SENTENCE]
+                free = pair.left(attempt) <= model.ahead / model.hz
+                if free and not model.ahead:
+                    free = pair.needs_chunk(attempt)
+                if not free and time.monotonic() - looked < 0.2:
+                    time.sleep(0.004)
+                    continue
                 taken, pose, images = pair.observe(attempt)
-                answer = client.predict(intelligence.Observation(
-                    taken, pose, {name: images[view] for view, name in VIEWS.items()}, words, not found["calls"]))
-                rows = intelligence.paced(answer.rows, pair.commanded(attempt), pair.limits, pair.step, self.horizon)
-                if not pair.submit(attempt, hands.sequence, taken, self.hz, rows):
+                looked = time.monotonic()
+                sample = intelligence.Observation(taken, pose, images, words, not found["calls"])
+                if not free:
+                    model.see(sample)
+                    continue
+                answer = model.predict(sample)
+                if answer is None:
+                    pair.by_word(attempt)
+                    while not pair.needs_chunk(attempt):
+                        time.sleep(0.01)
+                    hands.home()
+                    if not pair.done(attempt):
+                        raise ValueError("The arms are not back in their start pose.")
+                    hands.result = {"done": True, "note": "The robot says that it is done."}
+                    return dict(found, ended="finished")
+                rows = intelligence.paced(answer, pair.ends(attempt), pair.limits, pair.step, model.horizon)
+                if not pair.submit(attempt, hands.sequence, taken, model.hz, rows, follow=True):
                     raise Held(pair.fault)
                 hands.sequence += 1
                 hands.last = time.monotonic()
                 found["calls"] += 1
         except Held:
             return found
-        except Exception as problem:
-            return dict(found, ended="failed", why=str(problem)[:300])
+        except Exception as problem:  # whatever its library raises
+            return dict(found, ended="failed", why=f"{type(problem).__name__}: {problem}"[:300])
         finally:
-            client.close()
-        hands.result = {"done": None, "note": "The arms are back in their start pose. This AI does not say how it went."}
+            if model:
+                model.close()
+        hands.result = {"done": None, "note": "The arms are back in their start pose."}
         return dict(found, ended="finished")
 
 
-VIEWS = {"above": "top", "wrist": "left", "wrist2": "right"}  # as the open YAM models name their cameras
+class Act:
+    """`/act` of Ora's own two-YAM server (serving/sglang/omni_yam/act_server.py, December 2026): joints of the left
+    arm, its gripper (1 is open), then the right one, just as here. Its server plans from the end of what it sent
+    last, so the next question goes out while the last answer still plays."""
+
+    hz, horizon, ahead = 30, 5, 5
+
+    def __init__(self, url, key, words, wait=0.7):
+        self.url, self.wait = url.rstrip("/"), wait
+        self.headers = {"Content-Type": "application/json", **({"Authorization": "Bearer " + key} if key else {})}
+        self._post("/reset", {"instruction": words}, 30)
+
+    def _post(self, path, body, wait):
+        try:
+            with OPENER.open(urllib.request.Request(self.url + path, json.dumps(body).encode(), self.headers), timeout=wait) as reply:
+                answer = json.loads(reply.read(4_000_000))
+        except urllib.error.HTTPError as problem:
+            raise ValueError(f"The model's computer answered {problem.code}.") from None
+        if not isinstance(answer, dict):
+            raise ValueError("The model's answer is not in its usual form.")
+        return answer
+
+    def predict(self, sample):
+        import numpy as np
+
+        state = [min(max(x, 0.0), 1.0) if k % 7 == 6 else x for k, x in enumerate(sample.state)]
+        picture = lambda view: {"__jpeg__": base64.b64encode(sample.images[view]).decode()}
+        answer = self._post("/act", {"top_cam": picture("above"), "left_cam": picture("wrist"), "right_cam": picture("wrist2"),
+                                     "state": state, "instruction": sample.instruction, "execution": "client_pipelined"}, self.wait)
+        if answer.get("done") is True:
+            return None
+        rows = answer["actions"]
+        kind = np.dtype(rows["dtype"])
+        if kind.kind != "f" or len(rows["shape"]) != 2 or rows["shape"][1] != 14:
+            raise ValueError("The model gave no movement for two arms.")
+        return np.frombuffer(base64.b64decode(rows["__numpy__"]), kind).reshape(rows["shape"]).astype(float).tolist()
+
+    def see(self, sample):
+        pass
+
+    def close(self):
+        pass
+
+
+class Openpi:
+    """`station.open_model` for a server that announces `model` as its version."""
+
+    hz, horizon, ahead = 30, 30, 0
+    names = {"above": "top", "wrist": "left", "wrist2": "right"}
+
+    def __init__(self, url, key, model):
+        from .open_model import OpenProvider
+
+        self.line = OpenProvider(url, key or None, model, 0.7, tuple(self.names.values()))
+
+    def predict(self, sample):
+        images = {self.names[view]: picture for view, picture in sample.images.items()}
+        return self.line.predict(intelligence.Observation(sample.captured, sample.state, images, sample.instruction, sample.first)).rows
+
+    def see(self, sample):
+        pass
+
+    def close(self):
+        self.line.close()
+
+
+class Dream:
+    """Dream Labs' client 1.1.35 as its page "Your own control loop" shows it. It keeps nine pictures, 0.2 s apart."""
+
+    SDK = "1.1.35"
+    hz, horizon, ahead = 20, 40, 0
+    names = {"above": "overhead", "wrist": "wrist_l", "wrist2": "wrist_r"}
+    PARTS = {"right_arm": [0, 6], "right_gripper": [6, 7], "left_arm": [7, 13], "left_gripper": [13, 14]}
+
+    def __init__(self, key, model, warm=120):
+        import dream
+
+        if dream.__version__ != self.SDK:
+            raise ValueError(f"This was written for Dream's client {self.SDK}.")
+        self.client, self.trouble = dream.DreamClient(api_key=key), dream.DreamServerError
+        try:
+            self.client.policy({"checkpoint": model, "embodiment": {
+                "state": self.PARTS, "action": self.PARTS, "video": {v: f"observation.images.{v}" for v in self.names.values()}},
+                "ik": {"arm": "yam", "head": "joint"}})
+            until = time.monotonic() + warm  # a model that sleeps wakes up at the first question, before any arm moves
+            while True:
+                try:
+                    self._tell([0.0] * 6 + [1.0] + [0.0] * 6 + [1.0], {view: _black() for view in self.names}, "wait")
+                    self.client.get_action()
+                    break
+                except self.trouble as problem:
+                    if not problem.retryable or time.monotonic() > until:
+                        raise ValueError(f"Dream-1 is not awake: {problem.reason}.") from None
+                    time.sleep(min(problem.retry_after_s or 1.0, 10))
+            self.client.reset_episode()
+        except BaseException:
+            self.client.close()
+            raise
+
+    def _tell(self, state, images, words):
+        state = list(state)
+        self.client.set_observation(
+            {"video." + self.names[view]: base64.b64encode(_wide(picture)).decode() for view, picture in images.items()},
+            {"prompt": words, "state.left_arm": state[:6], "state.left_gripper": [min(max(state[6], 0.0), 1.0)],
+             "state.right_arm": state[7:13], "state.right_gripper": [min(max(state[13], 0.0), 1.0)]})
+
+    def see(self, sample):
+        self._tell(sample.state, sample.images, sample.instruction)
+
+    def predict(self, sample):
+        self.see(sample)
+        answer = self.client.get_action()
+        left, right = ([[float(x) for x in row] for row in answer[side]] for side in ("q_l_chunk", "q_r_chunk"))
+        if len(left) != len(right) or any(len(row) != 7 for row in left + right):
+            raise ValueError("The model gave no movement for two arms.")
+        return [a + b for a, b in zip(left, right)]
+
+    def close(self):
+        self.client.close()
+
+
+def _wide(picture):
+    """The middle of a picture as 640 x 360."""
+    from PIL import Image
+
+    with Image.open(io.BytesIO(picture), formats=["JPEG"]) as image:
+        image = image.convert("RGB")
+        tall = round(image.width * 9 / 16)
+        top = max((image.height - tall) // 2, 0)
+        return _jpeg(image.crop((0, top, image.width, top + tall)).resize((640, 360)))
+
+
+def _black():
+    from PIL import Image
+
+    return _jpeg(Image.new("RGB", (640, 480)))
+
+
+def _jpeg(image):
+    out = io.BytesIO()
+    image.save(out, "JPEG", quality=85)
+    return out.getvalue()
 
 
 def keep(folder, entry):
@@ -251,9 +409,28 @@ def _money(value):
 
 
 def _make(row):
+    kind, name, url, model, key = (row[k] for k in ("kind", "name", "url", "model", "key"))
     try:
-        return {"chat": Chat, "movement": Movement}[row["kind"]](row["url"], row["model"], row["key"], name=row["name"])
-    except KeyError:
-        raise Trouble("This kind of AI is not known here.") from None
+        if kind == "chat":
+            return Chat(url, model, key, name=name)
+        if kind == "act":
+            _address(url)
+            return Movement(lambda words: Act(url, key, words), name)
+        if kind == "openpi":
+            from .open_model import _address as line
+
+            line(url)
+            return Movement(lambda words: Openpi(url, key, model), name)
+        if kind == "dream" and key and model:
+            return Movement(lambda words: Dream(key, model), name)
     except ValueError as problem:
         raise Trouble(str(problem)) from None
+    raise Trouble("This AI is not described completely, or its kind is not known here.")
+
+
+def _address(url):
+    """Pictures and keys travel encrypted, or not at all."""
+    parts = urlsplit(url if isinstance(url, str) else "")
+    if not parts.hostname or parts.username or parts.query or not (
+            parts.scheme == "https" or parts.scheme == "http" and parts.hostname in ("127.0.0.1", "localhost")):
+        raise ValueError("Give an https address, without a key in it.")
