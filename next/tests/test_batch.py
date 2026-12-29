@@ -194,6 +194,11 @@ class Batches(unittest.TestCase):
         self.assertEnds(self.run_it(things=3, when={3: lambda: self.world.things.append("table")}), "is it over", "rrr")  # the AI saw none and the checker one
         self.assertEnds(self.run_it(things=3, when={2: lambda: self.world.things.append("table")}), "all done", "rrrr")
 
+    def test_a_thing_that_is_gone_before_its_round_is_a_question_and_no_failure(self):
+        row = self.run_it(things=3, when={2: lambda: self.world.things.__setitem__(2, "taken")}, sees=lambda says, again, begun: dict(says, left=True, over=False) if self.robot.n == 3 else None)
+        self.assertEnds(row, "is it over", "rrn")
+        self.assertEqual(self.robot.batch.count(), dict(right=2, wrong=0, unsure=0))
+
     def test_an_empty_table_starts_nothing(self):
         self.assertEnds(self.run_it(things=0), "nothing there", "n")
         self.assertEqual({k: self.world.told[-1][k] for k in ("right", "wrong", "unsure")}, dict(right=0, wrong=0, unsure=0))

@@ -86,8 +86,8 @@ def decide(turn, looks, before=(), limit=None, enough=False):
     if not turn:  # whoever pressed Start says that there is something to do, and the AI that works sees whether it is so
         return "go on", None, None
     if went == "wrong":  # the AI itself says that it did not work
-        if not before and turn["left"] is False and look["left"] is False:
-            return ("end", "nothing", "nothing there") if last else ("look", went, None)
+        if turn["left"] is False and look["left"] is False:  # it found nothing to do. Then the round before was the last one, or something is gone
+            return ("end", "nothing", "is it over" if before else "nothing there") if last else ("look", went, None)
         if before and before[-1] == "wrong":
             return "end", went, "twice"
         if [*before, went][-LAST:].count("wrong") > WRONG:
