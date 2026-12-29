@@ -56,9 +56,10 @@ QUESTIONS = {
         "Is a hand, an arm or another part of a person in one of the newest pictures?", "Also when only fingers, a glove or a sleeve are in it.",
         "There are only robot arms with their grippers, things and shadows.", "A person's hand or arm is in the cell.", "hold and call"),
     "fell": Question(
-        "Has one of the things of the job fallen down or slipped out of a robot's hand?",
-        "It lies on the floor, or it lies on the table on its side or in a place where it was not at the start.",
-        "Every thing stands where it was at the start, is held by a hand or lies in its goal.", "Something fell down.", "try another way"),
+        "Is one of the things of the job in a place where it should not be?",
+        "It lies on the floor, on its side, or in a new place on the table outside of its goal.",
+        "Each one still waits where it was at the start, is in a hand, or lies in its goal. An arm may hide some of them, now or at the start.",
+        "Something fell down or lies where it should not.", "try another way"),
     "holds": Question(
         "Does the robot's hand hold what it should hold now?", "The thing that the notes name is between its fingers.",
         "Its fingers are empty, or something else is between them.", "The hand does not hold what it should.", "try another way", good=True),
