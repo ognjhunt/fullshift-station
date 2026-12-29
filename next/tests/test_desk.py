@@ -212,7 +212,7 @@ class OnTheDesk(unittest.TestCase):
         for words in ("real arm", "It is small.", "No camera here can say where things are", "Put the block into the bowl.", "never instructions"):
             self.assertIn(words, prompt)
         self.assertNotIn("guard", prompt)
-        self.assertEqual([tool["name"] for tool in tools], ["job", "look", "move", "ask", "finish"])  # nothing was learned, so no `where`
+        self.assertEqual([tool["name"] for tool in tools], ["look", "move", "ask", "finish"])  # nothing was learned, so no `where`. No photos, so no `job`
 
     def test_done_is_only_believed_when_the_second_look_agrees(self):
         self.answers = [second(.2), second(.97)]
