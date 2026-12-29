@@ -199,10 +199,17 @@ def _read(station, p):
         # A failed phase is a negative boundary, never permission to count or operate.
         stopped = row.get("phase") == "failed" and row.get("fault") is True
         sample = dict(row, fault=False, phase="ready") if stopped else row
-        if (workcell.evaluate(station, p, sample)["state"] != "trial" or row.get("calibrated") is False
-                or (station.memory.get("shift_end", 0) > time.time()
-                    and workcell.status(station, p, sample)["state"] != "matched")):
+        if workcell.evaluate(station, p, sample)["state"] != "trial" or row.get("calibrated") is False:
             return
+        if station.memory.get("shift_end", 0) > time.time():
+            state = workcell.status(station, p, sample)["state"]
+            # A measured one-test grant already binds the program, site and asset.
+            # Use its timestamps only. Inspection can never time work.
+            grant = station.memory.get("one_test") or {}
+            if state != "matched" and not (state == "commissioning" and grant.get("qualified") is True
+                                            and grant.get("asset") == row.get("asset")
+                                            and not station.memory.get("inspection")):
+                return
         source = (name, p["id"], p["driver"], row["connection"], row["asset"])
         if "timing" not in row:
             return _previous_reader(station, source, row)
@@ -223,7 +230,7 @@ def _read(station, p):
 
 
 @part_of_state("timing")
-def state(station):
+def state(station, *, remember=True):
     """Missing, corrupt, stale or unrelated program data leaves the cameras in charge."""
     p = station.memory.get("kit")
     try:
@@ -265,7 +272,7 @@ def state(station):
             sample["seen"] = stamp
         # A final photo may still be saving when the program disconnects.
         # Only completed, already observed pairs may finish an open recording.
-        if any("end" in span for span in spans):
+        if remember and any("end" in span for span in spans):
             station.memory["timing_receipt"] = (_binding(station), sample)
         return sample
     except (KeyError, TypeError, AttributeError, ValueError, OverflowError, Trouble, OSError):

@@ -66,6 +66,15 @@ def check():
         state = json.loads(get("/api/state"))
         broken = [name for name, piece in state.items() if isinstance(piece, dict) and piece.get("trouble")]
         assert state["station"]["name"] == "Check" and not broken, f"These parts do not work: {broken}"
+        # Exercise the packaged SQLite driver, Records API and ZIP writer in the disposable check folder.
+        from station import api, jobs, portable
+        station = there["app"].station
+        jobs.save(station, {"words":"Sort the red piece"})
+        report = api.call("records.read", station, {})
+        scope = report["scope"]
+        api.call("records.shift", station, dict(scope=scope, kind="test", start=1000, end=3601000))
+        with portable.bundle(station, dict(scope=scope, mode="records")) as (record, length):
+            assert length > 0 and record.read(2) == b"PK", "The production record did not export."
         there["app"].server.shutdown()
         thread.join(10)
     print(f"Everything is in the app: {len(files)} files of the page, and Station starts.")

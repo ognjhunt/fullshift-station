@@ -30,7 +30,7 @@ def fingerprint(profile):
 
 def recipe(profile):
     """Digest supplied by the integrator before the physical serial is known."""
-    return digest("approved-recipe-1", {k:v for k,v in profile.items() if k not in ("asset","job","hardware")})
+    return digest("approved-recipe-1", {k:v for k,v in profile.items() if k not in ("asset","job","hardware","installation")})
 
 
 def decision(profile, pixels):
@@ -296,6 +296,13 @@ def check(station, r):
     permit = mem.get("execution") or {}
     assignment = fullshift.link(station)
     setup = fullshift.setup(station).get("sent") or {}
+    if r and r["profile"].get("intelligence"):
+        from . import deployments
+        try:
+            if deployments.selected(station.home)[0] != r["key"]:
+                return False
+        except (OSError, Trouble, TypeError, KeyError):
+            return False
     return bool(
         r
         and permit

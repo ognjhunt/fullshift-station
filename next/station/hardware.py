@@ -317,6 +317,13 @@ def reading(station, driver, sample=None):
         data = local(8737, "/api/status")
         observe_timing(station, data)
         mem = station.memory
+        mem.pop("tool_reading", None)
+        connection, measured = feedback(data)
+        pose = hiwonder.pose(data) if connection and measured is not None else None
+        if pose:
+            # Reuse this status packet only. Do not retain any other part of the bench response.
+            mem["tool_reading"] = (time.monotonic() - data["arm"]["feedback_age_s"], connection, mem["kit"]["id"],
+                                   {k: pose[k] for k in ("x", "y", "z", "pitch", "roll", "claw")})
         if mem["kit"].get("calibration") == "manufacturer":
             connection, measured = feedback(data)
             arm, detail = hiwonder.observe(station, data, connection, measured, sample)

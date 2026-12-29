@@ -17,6 +17,7 @@ const NEXT = { testing: "connect", failed: "connect", watch: "shift" };
 const place = () => {
   if (page.state.trouble) return { name: "closed", rest: "" };                     // the station cannot be read, whatever the address says
   const [name, ...rest] = decodeURIComponent(location.hash.replace(/^#\/?/, "")).split("/"), next = page.state.step;
+  if (name === "records" && page.state.execution?.active) return {name:"shift", rest:""};
   // A saved Shift link follows an outstanding installation check back
   // to Shift. Never interrupt an active session or an explicit inspection.
   const follow = name === "shift" && page.state.fullshift?.managed &&
@@ -42,7 +43,8 @@ const place = () => {
 function show() {
   if (!page.state) return;                         // an address typed before the first answer is here: opened as soon as it is
   const { name, rest } = place();
-  const key = [name, rest, page.state.hardware?.id, ["practice", "mistake"].includes(name) ? cameraKey(page.state) : ""].join("/");
+  const key = [name, rest, page.state.hardware?.id, ["practice", "mistake"].includes(name) ? cameraKey(page.state) : "",
+    name === "records" ? JSON.stringify([page.state.home, page.state.station?.job]) : ""].join("/");
   if (showing && showing.key === key) return;
   if (showing && showing.leave) { try { showing.leave(); } catch (error) { report(error); } }
   document.querySelectorAll("dialog").forEach(box => box.close());
@@ -71,11 +73,13 @@ function navigate(event) {
 
 function drawTop() {
   const state = page.state, here = showing && showing.name, menu = settled(state), name = state.station && state.station.name;
-  const seen = JSON.stringify([here, menu, name, state.hardware?.id, state.job?.title, state.fullshift?.managed]); if (drawTop.seen === seen) return; drawTop.seen = seen;
+  const records = !!state.job && !state.execution?.active;
+  const seen = JSON.stringify([here, menu, name, state.hardware?.id, state.job?.title, state.fullshift?.managed, records]); if (drawTop.seen === seen) return; drawTop.seen = seen;
   const link = (to, text) => h("a", { href: "#/" + to, onclick: navigate, "aria-current": here === to ? "page" : null }, text);
   put(top, h("a.brand", { href: "#/", "aria-label": "Fullshift Station" }, h("img", { src: "/mark.svg", alt: "" }), "Fullshift"),
     name && (state.fullshift.managed ? h("span.where", { title: name }, state.job?.title || name) : h("button.where", { type: "button", onclick: stations, title: "Change station" }, name)),
-    (menu || state.hardware) && h("nav", { "aria-label": "Station" }, state.hardware && link("hardware", "Hardware"), menu && link("shift", "Shift"), menu && link("setup", "Setup")));
+    (menu || state.hardware || records) && h("nav", { "aria-label": "Station" }, state.hardware && link("hardware", "Hardware"),
+      menu && link("shift", "Shift"), records && link("records", "Records"), menu && link("setup", "Setup")));
 }
 
 /** The stations on this computer: open one, make one, rename this one. */

@@ -89,6 +89,33 @@ class Installation(Bench):
         self.runner.disconnect()
         self.assertEqual(self.check()["arm"], "offline")
 
+    def test_shared_equipment_interface_and_untrusted_readings(self):
+        from station import equipment
+        limits = [[-2,2]]*6
+        self.tick(gripper={"unit":"mm","value":32}, jointLimits=limits)
+        data = equipment.snapshot(self.station)
+        self.assertEqual(data["position"],[0]*6)
+        self.assertEqual(data["positionUnit"], "rad")
+        self.assertEqual(data["gripper"]["value"],32)
+        self.assertEqual(data["limits"],limits)
+        self.assertEqual(data["controller"]["phase"],"ready")
+        self.assertEqual(data["completedActions"],[])
+        self.tick(SimpleNamespace(receive=lambda:packet(timestamp=14)),phase="running",attempt="private-order")
+        self.tick(SimpleNamespace(receive=lambda:packet(timestamp=15)),phase="completed",attempt="private-order")
+        observed = equipment.snapshot(self.station)
+        self.assertEqual(len(observed["completedActions"]),1)
+        self.assertNotIn("private-order", str(observed))
+        self.assertNotIn("Workcell-A", str(observed))
+        self.tick(SimpleNamespace(receive=lambda:packet(timestamp=16)), simulated=True)
+        data = equipment.snapshot(self.station)
+        self.assertEqual(data["faults"],["simulation"])
+        self.assertIsNone(data["position"])
+        self.assertFalse(data["completedActions"])
+        for values in (dict(gripper={"unit":"mm","value":float("nan")}),dict(joints=[0],unit="unspecified"),
+                       dict(joints=[1,2],unit="rad",limits=[[4,2],[1,3]])):
+            with self.assertRaises(ValueError):
+                equipment.measurements(**values)
+
     def test_ur10e(self):
         self.assign(driver="ur10e")
         with self.assertRaises(ValueError):
