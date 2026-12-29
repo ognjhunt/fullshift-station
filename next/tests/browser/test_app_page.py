@@ -118,7 +118,7 @@ class AppPage(AppCase):
         tab.get_by_role("button", name="Start one try").wait_for()
         self.robot.fine = False
         close.click()
-        tab.get_by_text("An arm stands out there and would fall.").wait_for()
+        tab.get_by_text("An arm is still out there").wait_for()
         self.shot("would-fall")
         self.robot.fine = True
         close.click()

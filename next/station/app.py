@@ -50,7 +50,7 @@ GOOGLE = "https://generativelanguage.googleapis.com/v1beta"
 # Who thinks for a robot without Fullshift's Office. Dollars for a million tokens in and out, and for repeated text, by
 # ai.google.dev/gemini-api/docs/pricing on 29 December 2026.
 AI = dict(name="Gemini 4 Helium", kind="gemini", url=GOOGLE, model="gemini-helium", price={"million": [1.5, 7.5], "cached": 0.075}, think="low", points="yx1000")
-FALLS = "An arm stands out there and would fall. End the try, or bring the arm back first. Then close Fullshift."
+OUT = "An arm is still out there, and may fall when nobody holds it any more. End the try, or bring the arm back first."
 
 
 def data():
@@ -133,9 +133,6 @@ def _real(app, folder):
 
 def ai(app, folder):
     """The AI of a robot without an Office, and its key. The key is typed once, kept for this account only, and goes to its maker."""
-    if brains.current(folder):
-        return
-
     def look():
         path = data() / KEY
         key = path.read_text().strip() if path.is_file() else ""
@@ -152,6 +149,8 @@ def ai(app, folder):
                 raise Trouble("Google does not take this key. A new key can need a minute.") from None
             raise Trouble(f"Google answered {problem.code}. Look again in a minute.") from None
         except OSError:
+            if brains.current(folder):  # the page and Stop work without the internet
+                return None, "Google does not answer now. Is this computer on the internet?"
             raise Trouble("Google does not answer. Is this computer on the internet?") from None
         write_bytes(path, key.encode())
         brains.keep(folder, dict(AI, key=key))
@@ -354,7 +353,7 @@ class App:
             self.wanted = body["name"]
         elif path == "other":
             if not self.safe():
-                raise Trouble(FALLS.replace("Then close Fullshift.", "Then choose another robot."))
+                raise Trouble(OUT)
             self._remember(open=None)
             self.other = True
         elif path == "starts":
@@ -364,7 +363,7 @@ class App:
             return {"open": self.watch()}
         elif path == "quit":
             if not self.safe():
-                raise Trouble(FALLS)
+                raise Trouble(OUT)
             if self._watched() and api.running.watched():
                 raise Trouble("Work is being watched in another window of Fullshift. End that and close its window first.")
             self.leaving = True

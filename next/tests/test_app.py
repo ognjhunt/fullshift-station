@@ -11,6 +11,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -259,6 +260,65 @@ class Program(Case):
         self.assertTrue(url)
         urllib.request.build_opener(urllib.request.ProxyHandler({})).open(urllib.request.Request(url + "app/quit", b"{}"), timeout=5).close()
         self.until(lambda: not app.running(), 20)
+
+
+class Google(ThreadingHTTPServer):
+    """Knows one key."""
+
+    def __init__(self):
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200 if self.headers["x-goog-api-key"] == "right" else 400)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *_):
+                pass
+        super().__init__(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server_port}/v1beta"
+
+
+class Key(Case):
+    def setUp(self):
+        super().setUp()
+        self.google = Google()
+        threading.Thread(target=self.google.serve_forever, daemon=True).start()
+        self.addCleanup(self.google.server_close)
+        self.addCleanup(self.google.shutdown)
+        change = mock.patch.dict(app.AI, url=self.google.url)
+        change.start()
+        self.addCleanup(change.stop)
+
+    def say(self, value, field=None):
+        self.until(lambda: self.app.ask and self.app.ask.get("field") == field)
+        self.app.post("answer", {"id": self.app.ask["id"], "value": value})
+        self.until(lambda: not self.app.ask or self.app.ask.get("field") != field)
+
+    def test_a_key_is_typed_once_and_again_only_when_google_refuses_it(self):
+        def make(app_, folder):
+            app.ai(app_, folder)
+            return self.robot
+        self.run_app(make)
+        self.app.post("choose", {"name": "one"})
+        self.say("wrong", "Paste the key")
+        self.until(lambda: self.app.ask)
+        self.assertIn("does not take this key", self.app.state()["steps"][0]["words"])
+        self.assertFalse((app.data() / app.KEY).exists())
+        self.say(True)
+        self.say("right", "Paste the key")
+        self.until(lambda: self.app.robot)
+        self.assertNotIn("right", json.dumps(self.app.state()))
+        kept = app.data() / "robots/one/.ai.json"
+        self.assertEqual(read_json(kept)["key"], "right")
+        if os.name != "nt":
+            self.assertEqual([one.stat().st_mode & 0o077 for one in (kept, app.data() / app.KEY)], [0, 0])
+        self.app.leave()
+        self.main.join(5)
+        self.google.shutdown()
+        self.google.server_close()  # no internet
+        self.robot = Robot()
+        self.run_app(make)
+        self.until(lambda: self.app.robot)
 
 
 class Older(Case):

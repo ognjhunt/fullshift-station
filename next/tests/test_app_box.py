@@ -76,8 +76,8 @@ class Box(unittest.TestCase):
         while min(self.high()) < 0.24 and time.monotonic() < until:
             time.sleep(0.05)
         self.assertGreaterEqual(min(self.high()), 0.24, self.robot.call())
-        self.assertIn("would fall", self.robot.call("app/quit")["trouble"])
-        self.assertIn("would fall", self.robot.call("app/other")["trouble"])
+        self.assertIn("still out there", self.robot.call("app/quit")["trouble"])
+        self.assertIn("still out there", self.robot.call("app/other")["trouble"])
         for _ in range(2):  # an impatient computer
             self.robot.process.send_signal(signal.SIGTERM)
         begun = time.monotonic()
