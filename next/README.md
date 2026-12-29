@@ -321,6 +321,48 @@ run = DreamRun(
 - `submit(attempt, sequence, captured_at, hz, rows)` must atomically recheck the permit, sequence starting at zero, capture age, current pose and all local restrictions before acknowledging with True. It receives at most half a second of setpoints. The controller enforces its own limits, holds on an empty buffer and purges outstanding motion on cancellation. Withhold further requests as the task finishes, and report the cycle through Runner. Results arriving after a stop cannot restart it.
 - `calls` limits inference requests over this adapter's lifetime. Configure billing limits with the provider too. On expired input, unexpected output, missing acknowledgment, request failure or exhausted allowance, the adapter withdraws permission. Investigate before a fresh start. It never resends an uncertain command. No physical setup or live cloud call was used to validate this release.
 
+### The robot's own page: say it, watch it, put it right
+
+`python -m station.robot FOLDER` is the program that holds two YAM arms for the first tries. Its page opens on the robot's computer and nowhere else. A person writes the job down in plain words, adds photos of right and wrong, starts one try, watches it, says something in between, and then says whether it was right and what should change. That sentence is a lesson for the next try.
+
+**No real arm has been moved with this yet.** It ran with simulated arms and with real AIs. The camera, guard and arm connections for real hardware are written after their makers' documents and tested against stand-ins only.
+
+**The job is a folder**: `job.md`, which anybody can read and change, and photos. **Save this job as a file** makes one zip of it. Open it on the next robot and it starts with what this one learned. Camera places, limits and keys stay with each robot, because they are measured there.
+
+**Which AI thinks for the arms is chosen in Fullshift's Office, never here.** The program checks in every 20 seconds (`POST /robot`), hears its name, kind, address, model, key and price, and uses it from the next try on. The page never shows any of it. Without an answer from the Office the last one stays.
+
+| Kind | What it is |
+| --- | --- |
+| `chat` | Any AI behind the usual chat API that can see and call tools. It reads the whole job with its photos and lessons, and says in metres where a hand should go |
+| `act` | Open robot models behind an `/act` address, such as Amazon FAR's Ora (Apache 2.0). They give the movement itself and get one short sentence of the job. The computer must be near: Ora sends a sixth of a second at a time |
+| `openpi` | Open robot models behind openpi's websocket, such as our own trained π0.5 |
+| `dream` | Dream-1, for our own tests only: its [API terms](https://platform.dreamlabs.ai/legal/api-terms) (10.7) do not allow paid work without another agreement |
+
+**What an AI can do**: look, ask where a point of a picture is, move the hands in steps, ask the person, finish. It cannot send setpoints. Station plans each way, checks all of it for reach, speed, the other arm, the table and the walls, and refuses with a reason before anything moves. `station.pair` checks it once more and moves only while its permit is renewed.
+
+**When something is wrong both arms hold.** The page says why. Then either somebody looks from outside the shut guard and lets the arms go back by themselves, slowly and under the same checks, or somebody stands at them and folds them back by hand. Arms that stand stretched out get hot, so they also go back while an AI thinks for longer than 40 seconds, and a job ends at 75 °C.
+
+**This page protects nobody.** It may only be used with the closed guard, its stop button outside and a person watching. It gives no permission for paid or unattended work: that still needs the approved setup further down.
+
+#### Try it without a robot
+
+```bash
+python -m pip install i2rt==1.4.11 pillow
+```
+
+```bash
+FULLSHIFT_AI_KEY=... python -m station.robot --practice --url https://address-of-an-ai/v1 --model its-name
+```
+
+Two simulated arms, a table, three things and a tray, with the maker's own arm model and gains. On a computer without a screen set `MUJOCO_GL=egl`. Grip, weight, light and heat are guesses there, so it shows whether an AI, the instructions and the checks work together, and never that a job works. Robot models have only learned from real pictures and are refused in practice.
+
+#### Set up a real one
+
+1. Install `i2rt==1.4.11 pillow pyrealsense2 pyserial` on the robot's Linux computer, and start `python -m station.robot FOLDER` once. It writes `FOLDER/cell.json` and stops.
+2. Measure and fill in: the two CAN names, where the right arm's foot is from the left one (metres: ahead, left, up) and how far it is turned, the inside of the guard (`room`: from and to ahead, from and to the left, table and ceiling), the serial numbers of the cameras, and `above`, the place of the camera above (`station.depth.measure` finds it from four or more corners that a wrist camera sees too).
+3. `guard` is a USB serial plug. Its RTS pin goes through a spare contact of the safety relay to its CTS pin, so the program sees whether the guard is shut. **The relay itself has to cut the arms' power.** This wire only tells the program.
+4. Put both arms in their start pose, folded back on their stops, before every start of the program. **They fall when it ends in any other pose.**
+
 ### Two YAM arms with an open model
 
 `station.open_model.OpenRun` and `station.pair.Pair` run one commissioned pair of I2RT YAM arms with an open policy on a computer that Fullshift runs. The policy answers with short stretches of setpoints. `Pair` checks them and plays them on the arms. The model's computer never reaches an arm, and no job starts before the usual approvals and the local start.
