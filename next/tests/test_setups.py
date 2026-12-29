@@ -22,6 +22,7 @@ class Setups(unittest.TestCase):
         self.assertEqual(cell["cameras"]["wrist"]["on"], "left")
         self.assertEqual(list(setups.unmeasured(cell)), ["right_foot", "blocks"])
         self.assertEqual(list(setups.unmeasured(setups.full({"setup": "one-yam"}))), ["room"])
+        self.assertEqual(list(setups.unmeasured(setups.full({"setup": "abc-box"}))), ["right_foot", "room", "blocks"])  # it has a post too
         self.assertEqual(setups.SETUPS["yam-box"]["cameras"]["above"]["source"], "/dev/video0")  # the list itself stays as it is
 
     def test_every_setup_is_whole(self):

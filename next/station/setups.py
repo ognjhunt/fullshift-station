@@ -23,7 +23,9 @@ TWO_YAMS = {
 }
 SETUPS = {
     "two-yams": dict(TWO_YAMS, title="Two I2RT YAM arms on a table", tried="simulated"),
-    "abc-box": dict(TWO_YAMS, title="I2RT ABC Box", tried="simulated", cameras={"above": {"source": "realsense"}, **HANDS}),
+    # Its post stands behind the arms and is a metre high. These sizes are guessed from the maker's pictures, so the page asks for a ruler.
+    "abc-box": dict(TWO_YAMS, title="I2RT ABC Box", tried="simulated", cameras={"above": {"source": "realsense"}, **HANDS},
+                    blocks=[["camera post", [-0.24, -0.17], [-0.335, -0.275], [0.0, 1.0]], ["housing", [-0.17, 0.04], [-0.5, -0.11], [0.0, 0.12]]]),
     "yam-box": dict(TWO_YAMS, title="I2RT YAM Box", tried="simulated", arm="yambox", blocks=[[b[0], *map(list, b[1:])] for b in YAMBOX.blocks]),
     "one-yam": dict(TWO_YAMS, title="One I2RT YAM arm on a table", tried="simulated", arms=1, ports=["can0"],
                     cameras={"above": {"source": "/dev/video0"}, "wrist": HANDS["wrist"]}),
