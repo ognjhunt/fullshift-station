@@ -1,4 +1,5 @@
 /* The robot's own page. It asks `state` once a second and says what a person presses. Nothing here decides anything. */
+import { red, held } from "./bell.js";
 import { h, put, headline, button, quiet, field, rows, choices, mark, ask, say, clock, lasting, trouble } from "./ui.js";
 
 const $ = id => document.getElementById(id);
@@ -79,9 +80,9 @@ function now() {
     talk("Tell it something, or answer", "Say it"),
     h("p.small", {}, "Stop holds both arms where they are. In danger use the red button on the guard, never this one.")];
   if (phase === "back") return [headline("Going back."), h("p.lead", {}, "The arms go slowly back to their start pose. Keep the guard shut."), stop()];
-  if (phase === "held") return [headline("On hold."), h("p.lead", {}, why || "The arms stay where they are."),
+  if (phase === "held") return [headline("On hold."), h("p.lead", {}, why || "The arms stay where they are."), ...held(state),
     button("Bring the arms back", async () => { if (await sure("Look from outside first", ["The guard is shut and nobody is near.", "Nothing is caught in the arms or pressed by them."], "Bring them back")) await act("back", { confirmed: true }); }),
-    quiet("Fold them by hand instead", async () => { if (await sure("The arms go loose", ["I stand at the arms and hold both of them.", "I have taken out what the hands hold."], "Let them go loose")) await act("free", { confirmed: true }); }),
+    state.byhand !== false && quiet("Fold them by hand instead", async () => { if (await sure("The arms go loose", ["I stand at the arms and hold both of them.", "I have taken out what the hands hold."], "Let them go loose")) await act("free", { confirmed: true }); }),
     state.practice && door()];
   if (phase === "hands") return [headline("Fold the arms."), h("p.lead", {}, "Fold both arms back until they rest on their stops, open the hands and step away."),
     refused && h("p.bad", {}, refused), button("They are folded", async () => { refused = ""; await act("ready"); if (state.phase === "hands") { refused = state.why; draw(true); } })];
@@ -227,10 +228,11 @@ async function fresh() {
 function draw(all) {
   if (all) shown = { ...shown, now: "" };
   $("which").textContent = state.practice ? "Practice robot" : "Robot";
+  red(state);
   drawPicture();
   if (shown.job !== jobKey() && !$("job").contains(document.activeElement?.closest?.("textarea, input"))) { shown.job = jobKey(); put($("job"), job()); }
   const last = state.tries[state.tries.length - 1], open = state.phase === "ready" && last && !("right" in last) && last.id;
-  part("now", open || [state.phase, state.why, state.ending, state.count, state.tries.length, doorShut, state.ready, state.linked, state.setup], now);
+  part("now", open || [state.phase, state.why, state.ending, state.count, state.tries.length, doorShut, state.ready, state.linked, state.setup, state.bell, state.help], now);
   const asks = $("asks");      // only this line changes, so that nobody loses the words they are typing
   if (asks) { asks.hidden = !state.question; asks.lastChild.textContent = state.question || ""; }
   part("feed", state.phase === "ready" && !state.events.length ? 0 : state.events.length + (state.events[0]?.n || 0), feed);

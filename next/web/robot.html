@@ -8,10 +8,12 @@
 <link rel="icon" href="mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="robot.css">
+<script type="module" src="bell.js"></script>
 <script type="module" src="robot.js"></script>
 </head>
 <body>
-<header class="top"><span class="brand"><img src="mark.svg" alt="">Fullshift</span><span class="where" id="which">Robot</span></header>
+<header class="top"><span class="brand"><img src="mark.svg" alt="">Fullshift</span><span class="where" id="which">Robot</span><button class="button stop less" id="red" type="button">Somebody is hurt, smoke or fire</button></header>
+<section class="stack" id="alarm" role="alert" aria-label="Emergency" hidden></section>
 <main id="main" class="stage" tabindex="-1">
   <section class="words" id="job" aria-label="The job"></section>
   <section class="stack" id="work" aria-label="The robot">
