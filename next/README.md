@@ -339,7 +339,7 @@ For a model that runs inside the controller itself. One on another computer uses
 
 **The job is a folder**: `job.md`, which anybody can read and change, and photos. **Save this job as a file** makes one zip of it. Open it on the next robot and it starts with what this one learned. Camera places, limits and keys stay with each robot, because they are measured there.
 
-**Which AI thinks for the arms is chosen in Fullshift's Office, never here.** The program checks in every 20 seconds (`POST /robot`), hears its name, kind, address, model, key and price, and uses it from the next try on. The entry may also say how long it thinks (`"think": "low"`) and how it points (`"points": "yx1000"` for Google's models, which always give [y, x] from 0 to 1000). The page never shows any of it. Without an answer from the Office the last one stays.
+**Which AI thinks for the arms is chosen in Fullshift's Office, never here.** The program checks in every 20 seconds (`POST /robot`), hears its name, kind, address, model, key and price, and uses it from the next try on. The entry may also say how long it thinks (`"think": "low"`) and how it points (`"points": "yx1000"` for Google's models, which always give [y, x] from 0 to 1000). A price may say what repeated text costs (`"cached": 0.1`). The page never shows any of it. Without an answer from the Office the last one stays.
 
 | Kind | What it is |
 | --- | --- |

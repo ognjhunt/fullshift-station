@@ -76,6 +76,8 @@ class Chat:
             if said is None:
                 return dict(found, ended="stopped")
             found["tokens"] = [a + b for a, b in zip(found["tokens"], tokens)]
+            if any(tokens[2:]):  # of those that went in, what the maker still knew from the last question
+                found["cached"] = found.get("cached", 0) + tokens[2]
             found["calls"] += 1
             if said.get("content"):
                 hands.note(kind="says", text=str(said["content"]).strip()[:1500])
@@ -147,7 +149,8 @@ class Chat:
                 raise TypeError
             used = answer.get("usage") or {}
             read, wrote = (int(used.get(k) or 0) for k in ("prompt_tokens", "completion_tokens"))
-            return said, (read, max(wrote, int(used.get("total_tokens") or 0) - read))  # some count what it thought only in the total
+            known = (used.get("prompt_tokens_details") or {}).get("cached_tokens")
+            return said, (read, max(wrote, int(used.get("total_tokens") or 0) - read), int(known or 0))  # some count what it thought only in the total
         except (KeyError, IndexError, TypeError, AttributeError, OverflowError):
             raise ValueError("The AI's answer is not in the usual form.") from None
 
@@ -404,7 +407,7 @@ def keep(folder, entry):
     good = isinstance(price, dict) and (
         "hour" in price and _money(price["hour"]) or not price
         or isinstance(price.get("million"), list) and len(price["million"]) == 2 and all(map(_money, price["million"])))
-    if not good:
+    if not good or not _money(price.get("cached", 0)):
         raise Trouble("Write prices as plain numbers, in dollars.")
     row = {**{k: entry[k] for k in ("name", "kind", "url", "model")}, "key": str(entry.get("key") or ""), "price": price,
            **{k: entry[k] for k in ("think", "points") if entry.get(k)}}
@@ -441,7 +444,8 @@ def cost(price, result, seconds):
     if "hour" in price:
         return price["hour"] * seconds / 3600
     if "million" in price and result.get("tokens"):
-        return sum(n * dollars for n, dollars in zip(result["tokens"], price["million"])) / 1e6
+        less = result.get("cached", 0) * (price["million"][0] - price.get("cached", price["million"][0]))
+        return (sum(n * dollars for n, dollars in zip(result["tokens"], price["million"])) - less) / 1e6
     return None
 
 

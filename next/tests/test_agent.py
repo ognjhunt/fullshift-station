@@ -95,10 +95,12 @@ class Brain(unittest.TestCase):
 
     def test_how_long_it_thinks_and_what_that_costs(self):
         answer = says(None, ("finish", {}))
-        answer["usage"]["total_tokens"] = 60  # Google counts what it thought only here
+        answer["usage"].update(total_tokens=60, prompt_tokens_details={"cached_tokens": 4})  # Google counts what it thought only here
         self.answers = [answer]
         found = Chat(self.url, "m", think="low").run(self.hands, "THE JOB", self.stopped, 20)
         self.assertEqual((self.got[0][2]["reasoning_effort"], found["tokens"]), ("low", [9, 51]))
+        self.assertAlmostEqual(brains.cost({"million": [1, 5], "cached": .1}, found, 1) * 1e6, 5 + 4 * .1 + 51 * 5)
+        self.assertAlmostEqual(brains.cost({"million": [1, 5]}, found, 1) * 1e6, 9 + 51 * 5)
         self.hands.result = None
         self.run_it(says(None, ("finish", {})))
         self.assertNotIn("reasoning_effort", self.got[-1][2])
