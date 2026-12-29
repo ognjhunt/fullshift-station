@@ -1,4 +1,5 @@
 /* The robot's own page. It asks `state` once a second and says what a person presses. Nothing here decides anything. */
+import * as desk from "./desk.js";
 import { h, put, headline, button, quiet, field, rows, choices, mark, ask, say, clock, lasting, trouble } from "./ui.js";
 
 const $ = id => document.getElementById(id);
@@ -12,7 +13,8 @@ async function call(path, body, kind = "application/json") {
   return answer;
 }
 const act = async (path, body = {}, kind) => { state = await call(path, body, kind); draw(!/^(job|photo|snap|tell)/.test(path)); };
-const halt = () => act("stop").catch(error => { throw error.told ? error : Object.assign(new Error("The robot's program does not answer. Press the red button on the guard."), { told: true }); });
+const halt = () => act("stop").catch(error => { throw error.told ? error : Object.assign(new Error("The robot's program does not answer. " + danger()), { told: true }); });
+const danger = () => state?.desk ? "Switch the arm off." : "Press the red button on the guard.";
 
 /** Draw a part again only when what it shows has changed, so that nobody loses the place where they type. */
 function part(id, key, make) {
@@ -72,6 +74,7 @@ async function jpeg(file) {
 function now() {
   const { phase, why } = state, last = state.tries[state.tries.length - 1];
   const open = last && !("right" in last) && phase === "ready" ? last : null;
+  if (state.desk && !open) return desk.now(state, { act, call, stop, talk, sure, redo: draw_, take: answer => { state = answer; draw_(); } });
   if (phase === "running" && state.ending) return [headline("Going back."), h("p.lead", {}, "This try is over. The arms go back to their start pose."), stop()];
   if (phase === "running") return [headline("Working."),
     h("div.line", {}, stop(), quiet("End this try and go back", () => act("end"))),
@@ -183,7 +186,7 @@ function judge(one) {
   const lesson = field("What should it do differently? It remembers this.", { maxlength: 300, placeholder: "Gentler with the glass ones" }, "textarea");
   const say = right => act("judge", { id: one.id, right, lesson: lesson.input.value });
   return [headline("Was it right?"),
-    h("p.lead", {}, h("strong", {}, one.done ? "The robot says it is done. " : one.done === null ? "" : "It did not finish. "), one.note),
+    state.desk ? desk.told(one) : h("p.lead", {}, h("strong", {}, one.done ? "The robot says it is done. " : one.done === null ? "" : "It did not finish. "), one.note),
     one.truth && h("p.small", {}, "In the tray, by the simulation itself: " + (Object.entries(one.truth).filter(([, yes]) => yes).map(([name]) => name).join(", ") || "nothing") + "."),
     lesson, h("div.line", {}, button("Right", () => say(true)), button("Not right", () => say(false), { kind: "plain" }))];
 }
@@ -195,6 +198,7 @@ function feed() {
     if (event.kind === "call" && event.tool === "ask") return h("p", {}, "It asks: " + (event.given?.question || ""));
     if (event.kind === "call" && event.tool === "move") return h("p.doing", {}, `Moves in ${event.given?.steps?.length || 0} steps`);
     if (event.kind === "call" && event.tool === "look") return h("p.doing", {}, "Looks");
+    if (event.kind === "second") return h("p", {}, "Second look: " + event.say);
     if (event.kind === "answer" && event.wrong) return h("p.doing", {}, "Was refused: " + event.text);
     return null;
   };
@@ -202,16 +206,20 @@ function feed() {
 }
 
 const tries = () => state.tries.length > 0 && h("details", {}, h("summary", {}, `Tries so far (${state.count.all})`), rows([...state.tries].reverse().map(one => [
-  h("span", {}, clock(one.at * 1000), h("span.small", {}, " · " + (one.lesson ? `You said: ${one.lesson}` : one.note || ""))),
+  h("span", {}, clock(one.at * 1000), h("span.small", {}, " · " + (one.lesson ? `You said: ${one.lesson}` : one.note || "")),
+    state.desk && desk.sums(one), one.film && h("a", { href: `try/${one.id}/film.mp4`, target: "_blank", rel: "noopener" }, "Watch the film")),
   h("span.line", {}, lasting(one.seconds), "right" in one ? mark(one.right ? "yes" : "no") : mark("ask"))])));
 
 const views = { above: "Above", side: "Side", wrist: "Left hand", wrist2: "Right hand" };
 let picture = null;
 function drawPicture() {
-  if (!picture) {
+  const seen = state.views.join(), words = state.desk ? desk.names : views;
+  $("picture").hidden = !!state.desk && desk.busy(state);
+  if (!picture || picture.seen !== seen) {
+    if (!state.views.includes(view)) view = state.views[0];
     const image = h("img", { alt: "What the robot sees now" });
-    picture = { image, at: h("figcaption", {}, "Above") };
-    put($("picture"), h("div.stack.tight", {}, h("figure.photo.live", {}, image, picture.at), choices(Object.entries(views).filter(([key]) => state.views.includes(key)), view, key => { view = key; picture.at.textContent = views[key]; fresh(); }, "Camera")));
+    picture = { image, seen, at: h("figcaption", {}, words[view] || view) };
+    put($("picture"), h("div.stack.tight", {}, h("figure.photo.live", {}, image, picture.at), choices(Object.entries(words).filter(([key]) => state.views.includes(key)), view, key => { view = key; picture.at.textContent = words[key]; fresh(); }, "Camera")));
   }
 }
 let loading = false;
@@ -226,22 +234,25 @@ async function fresh() {
 
 function draw(all) {
   if (all) shown = { ...shown, now: "" };
-  $("which").textContent = state.practice ? "Practice robot" : "Robot";
+  $("which").textContent = state.desk ? state.desk.name : state.practice ? "Practice robot" : "Robot";
   drawPicture();
   if (shown.job !== jobKey() && !$("job").contains(document.activeElement?.closest?.("textarea, input"))) { shown.job = jobKey(); put($("job"), job()); }
   const last = state.tries[state.tries.length - 1], open = state.phase === "ready" && last && !("right" in last) && last.id;
-  part("now", open || [state.phase, state.why, state.ending, state.count, state.tries.length, doorShut, state.ready, state.linked, state.setup], now);
+  part("now", open || [state.phase, state.why, state.ending, state.count, state.tries.length, doorShut, state.ready, state.linked, state.setup, state.desk], now);
   const asks = $("asks");      // only this line changes, so that nobody loses the words they are typing
   if (asks) { asks.hidden = !state.question; asks.lastChild.textContent = state.question || ""; }
   part("feed", state.phase === "ready" && !state.events.length ? 0 : state.events.length + (state.events[0]?.n || 0), feed);
   part("tries", [state.tries.length, state.count], tries);
 }
 
+// Without a guard the keyboard is one more way to stop.
+addEventListener("keydown", event => { if (event.key === "Escape" && ["running", "back", "showing"].includes(state?.phase) && state.desk) { event.preventDefault(); halt().catch(error => say(error.message)); } });
+
 let lost = 0;
 async function beat() {
   try { state = await call("state"); lost = 0; draw(); fresh(); }
   catch (error) {
-    if (++lost === 2) { put($("now"), headline("No answer."), h("p.lead", {}, "The robot's program has ended or does not answer. In danger press the red button on the guard. Then look at the program's window. Real arms may have fallen."), stop()); shown.now = ""; }
+    if (++lost === 2) { put($("now"), headline("No answer."), h("p.lead", {}, "The robot's program has ended or does not answer. In danger: " + danger() + " Then look at the program's window. A real arm may have fallen."), stop()); shown.now = ""; }
     console.error(error);
   }
   setTimeout(beat, document.hidden ? 4000 : 1000);

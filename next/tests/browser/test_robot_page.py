@@ -161,6 +161,41 @@ class RobotPage(unittest.TestCase):
         self.robot.now.update(phase="hands", why="Somebody pressed Stop.")
         tab.get_by_text("Fold both arms back until they rest on their stops").wait_for()
 
+    def test_an_arm_on_a_desk_has_its_own_words_and_the_keyboard_stops_it(self):
+        out = io.BytesIO()
+        Image.new("RGB", (640, 480), "grey").save(out, "JPEG")
+        self.robot.shots = [((0.2, 0, 0.02), {"above": out.getvalue()})] * 5
+        self.robot.eyes = SimpleNamespace(views=("camera1", "camera2"), peek=lambda view: out.getvalue())
+        about = dict(name="Pretend arm", confirmed=False, roles={}, ai="One", ais=["One", "Two"], second=True, shots=0, places=5, film=True, learned={}, blind=["above"])
+
+        def cameras(given):
+            self.robot.pressed.append(("cameras", given))
+            self.robot.eyes.views = ("above",)
+            self.robot.now.update(views=["above"], desk=dict(about, confirmed=True, shots=5))
+        self.robot.cameras = cameras
+        self.robot.now.update(phase="ready", views=["camera1", "camera2"], desk=about)
+        tab = self.show(1366, 900)
+        tab.get_by_text("Which camera is which").wait_for()
+        for box in tab.locator("select").all():
+            box.select_option("above")
+        tab.get_by_role("button", name="This is right").click()
+        tab.get_by_text("Two pictures have the same place.").wait_for()
+        tab.locator("select").nth(1).select_option("")
+        tab.get_by_role("button", name="This is right").click()
+        for n in range(5):  # the tip of the hand in five pictures
+            tab.wait_for_function("n => { const i = document.querySelector('.aim img'); return i?.src.includes(`shot/${n}/above`) && i.naturalWidth }", arg=n)
+            tab.locator(".aim img").click(position={"x": 100, "y": 120})
+        tab.get_by_role("button", name="Learn it").click()
+        tab.get_by_text("knows the desk now, to 4 mm.").wait_for()
+        _, view, marks = next(one for one in self.robot.pressed if one[0] == "learn")
+        self.assertEqual((view, [one["n"] for one in marks]), ("above", [0, 1, 2, 3, 4]))
+        self.assertEqual(self.robot.pressed[0], ("cameras", {"above": "camera1"}))
+        self.robot.now.update(phase="running", desk=dict(about, confirmed=True))
+        tab.get_by_text("Working").wait_for()
+        self.assertFalse(tab.get_by_text("guard").count())
+        tab.get_by_label("Tell it something, or answer").press("Escape")
+        self.until(lambda: ("stop",) in self.robot.pressed)
+
     def until(self, test, seconds=6):
         end = time.monotonic() + seconds
         while not test():
