@@ -260,6 +260,7 @@ class PolicyRun:
             start=self._start,
             renew=guard.renew,
             stop=guard.stop,
+            blame=lambda: getattr(guard, "cause", None) or getattr(guard, "doubt", None),
             **recipe,
         )
         self.engine.profile["intelligence"] = description
@@ -288,13 +289,13 @@ class PolicyRun:
         self.active, self.sequence = attempt, 0
         return self.guard.start(label, attempt, lease)
 
-    def close(self):
+    def close(self, why=None):
         if self.closed:
             return
         self.closed = True
         self.stopped.set()
         try:
-            self.engine.close()
+            self.engine.close(why)
         finally:
             if self.pending:
                 self.pending.cancel()
@@ -303,20 +304,22 @@ class PolicyRun:
 
     def tick(self):
         if self.closed:
+            if self.engine.held:
+                self.engine.tick()  # it only goes on telling why it holds
             return
         try:
             if not authorized(self.folder, self.selection):
-                return self.close()
+                return self.close("permit")
             if self.disconnecting and self.disconnecting.done():
                 self.disconnecting.result()
                 self.disconnecting = None
             self.engine.tick()
             if self.engine.held:
-                return self.close()
+                return self.close(self.engine.why)
             attempt = self.engine.active
             if not attempt:
                 if self.pending:
-                    return self.close()
+                    return self.close("unconfirmed")
                 if self.active is not None:
                     # The controller completed the attempt. Keep the local guard and
                     # remaining call budget, but release any billable remote session.
@@ -325,10 +328,10 @@ class PolicyRun:
                         self.disconnecting = self.worker.submit(self.client.close)
                 return
             if attempt != self.active:
-                return self.close()
+                return self.close("error")
             if self.pending:
                 if not 0 <= time.monotonic() - self.stamp <= self.age:
-                    return self.close()
+                    return self.close("ai-late")
                 if not self.pending.done():
                     return
                 result = self.pending.result()
@@ -336,7 +339,7 @@ class PolicyRun:
                 if self.paced:
                     sent = self.guard.commanded(attempt)
                     if not vector(sent, len(self.limits)):
-                        return self.close()
+                        return self.close("arm-silent")
                     rows = paced(result.rows, tuple(sent), self.limits, self.step, self.horizon)
                 else:
                     rows = bounded(result.rows, self.position, self.limits, self.step, self.horizon)
@@ -346,14 +349,16 @@ class PolicyRun:
                     or not 0 <= time.monotonic() - self.stamp <= self.age
                     or self.guard.submit(attempt, self.sequence, self.stamp, self.hz, rows) is not True
                 ):
-                    return self.close()
+                    return self.close("refused-move")
                 self.sequence += 1
                 return
             needed = self.guard.needs_chunk(attempt)
             if needed is False:
                 return
-            if needed is not True or self.remaining <= 0:
-                return self.close()
+            if needed is not True:
+                return self.close("error")
+            if self.remaining <= 0:
+                return self.close("too-long")
             stamp, position, images = self.guard.observe(attempt)
             if (
                 not number(stamp)
@@ -371,7 +376,7 @@ class PolicyRun:
                 )
                 or self.guard.protected() is not True
             ):
-                return self.close()
+                return self.close("stale")
             self.stamp, self.last_stamp, self.position = stamp, stamp, tuple(position)
             sample = Observation(
                 stamp,
@@ -409,5 +414,5 @@ class PolicyRun:
                 controller=self.engine.profile["intelligence"]["controller"],
             )
         except Exception:
-            self.close()
+            self.close("error")
             raise

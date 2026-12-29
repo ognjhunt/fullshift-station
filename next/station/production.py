@@ -6,6 +6,7 @@ The browser and office can withdraw permission but cannot reset a fault.
 """
 
 import math
+import re
 import secrets
 import threading
 import time
@@ -81,6 +82,7 @@ class Executor:
     selected routine and enforce a controller-side timeout. renew(attempt, seconds)
     extends only that same local permit. stop(attempt) cancels and inhibits it.
     Each must return True only after controller acknowledgement.
+    blame() may say more exactly why the arms hold: {"code": a word of `station.stops`}, or None.
     """
 
     def __init__(
@@ -100,6 +102,7 @@ class Executor:
         stop,
         max_seconds=60,
         read_setup=None,
+        blame=lambda: None,
     ):
         if (
             not workcell.label(asset)
@@ -148,10 +151,12 @@ class Executor:
         self.session = secrets.token_hex(16)
         self.active, self.last, self.count = None, None, 0
         self.held, self.deadline = False, 0
+        self.blame, self.why, self.stopped, self.said = blame, None, None, 0
         self.last_tick = time.monotonic()
         self.edge = None
 
     def _report(self):
+        self.said = time.monotonic()
         write_json(
             self.runner.folder / REPORT,
             dict(
@@ -164,11 +169,19 @@ class Executor:
                 attempt=self.active,
                 last=self.last,
                 state="held" if self.held else "running" if self.active else "ready",
+                why=self.why,
+                stopped=self.stopped,
             ),
             private=True,
         )
 
-    def close(self):
+    def close(self, why=None):
+        """Withdraw the permission for good. `why` is a word of `station.stops`, and the first one is kept. A program that
+        ends between two jobs needs none."""
+        if not self.held:
+            cause = self.blame()
+            self.why = cause["code"] if isinstance(cause, dict) else why or ("ended" if self.active else None)
+            self.stopped = time.time() if self.why else None
         self.held = True
         try:
             if self.active and self.stop(self.active) is not True:
@@ -177,21 +190,29 @@ class Executor:
             self._report()
 
     def tick(self):
-        """After each fresh Runner.tick, at least four times per second. A fault latches."""
+        """After each fresh Runner.tick, at least four times per second. A fault latches, and is then only told."""
         if self.held:
+            if time.monotonic() - self.said >= 1:
+                try:
+                    self._report()
+                except (OSError, Trouble):  # a full disk must not end the program that holds the arms
+                    pass
             return
         try:
             now = time.monotonic()
             row = read_json(self.runner.path)
+            if not live(row, self.profile, self.runner.connection):
+                return self.close("not-live")
+            if self.protected() is not True:
+                return self.close("unprotected")
             if (
-                not live(row, self.profile, self.runner.connection)
-                or self.protected() is not True
-                or (self.read_setup is not None
-                    and qualification.measured(self.read_setup) != self.profile["qualification"]["machine"])
+                self.read_setup is not None
+                and qualification.measured(self.read_setup) != self.profile["qualification"]["machine"]
                 or self.key != fingerprint(self.profile)
-                or (self.active and now - self.last_tick > 0.9)
             ):
-                return self.close()
+                return self.close("changed")
+            if self.active and now - self.last_tick > 0.9:
+                return self.close("slow")
             self.last_tick = now
             cmd = read_json(self.runner.folder / COMMAND) or {}
             valid = (
@@ -203,15 +224,17 @@ class Executor:
                 and workcell.label(cmd.get("attempt"))
             )
             if self.active:
-                if not valid or cmd["attempt"] != self.active or now >= self.deadline:
-                    return self.close()
+                if not valid or cmd["attempt"] != self.active:
+                    return self.close("permit")
+                if now >= self.deadline:
+                    return self.close("too-long")
                 if row["phase"] == "running":
                     if self.runner._running != (self.profile["asset"], self.active):
-                        return self.close()
+                        return self.close("wrong-routine")
                     self.edge = True
                 elif self.edge:
                     if row.get("completed") != self.active:
-                        return self.close()
+                        return self.close("unconfirmed")
                     self.last, self.active = self.active, None
                     self.count += 1
                 if (
@@ -221,7 +244,7 @@ class Executor:
                     )
                     is not True
                 ):
-                    return self.close()
+                    return self.close("permit")
             elif valid and cmd["attempt"] != self.last:
                 if (
                     row["phase"] != "ready"
@@ -230,15 +253,15 @@ class Executor:
                     or cmd.get("after") != self.count
                     or cmd["until"] - time.time() < LEASE
                 ):
-                    return self.close()
+                    return self.close("not-ready")
                 self.active, self.edge = cmd["attempt"], False
                 self.deadline = now + self.profile["limit"]
                 if self.start(cmd["action"], self.active, LEASE) is not True:
-                    return self.close()
+                    return self.close("not-started")
             self._report()
         except Exception:
             if not self.held:
-                self.close()
+                self.close("error")
             raise
 
 
@@ -278,6 +301,17 @@ def report(station):
             if qualification.managed(station) and r["profile"].get("qualification"):
                 info["qualified"] = True
         return info
+
+
+def stopped(station):
+    """Why the program for paid work holds, also when its last report has grown old: {"code", "at"} in seconds, or None."""
+    r = read_json(station.home / REPORT)
+    if not isinstance(r, dict) or r.get("state") != "held" or not workcell.number(r.get("stopped")):
+        return None
+    kit, profile = station.memory.get("kit") or {}, r.get("profile") or {}
+    if not kit.get("id") or profile.get("hardware") != kit["id"] or not re.fullmatch("[a-z][a-z-]{1,30}", str(r.get("why"))):
+        return None
+    return {"code": r["why"], "at": round(r["stopped"], 1)}
 
 
 def setup_current(station):

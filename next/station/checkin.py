@@ -156,6 +156,10 @@ def report_changes(station):
         marker = ("inspection", mem.get("inspection", {}).get("recipe"))
     if mem.get("local_shift"):
         marker = (marker, bool(mem.get("production")), bool((mem.get("watch") or {}).get("hidden")))
+    from . import production
+    stop = production.stopped(station)
+    if stop:
+        marker = (marker, stop["at"])
     now = time.monotonic()
     previous, due = mem.setdefault("heartbeat", (None, now + 9))
     if marker == previous and now < due:
@@ -200,8 +204,15 @@ def check_in(station):
             mem = station.memory
             mem.pop("execution", None)
         status["hardware"] = report
+        stop = production.stopped(station)
+        if stop and not station.memory.get("old_office"):
+            report["stop"] = stop
     try:
         code, reply = fullshift.ask("POST", "/live", there["key"], status, timeout=5)
+        if code == 400 and report and report.pop("stop", None):
+            # An Office that does not know this word yet refuses all of it. It must hear the rest.
+            code, reply = fullshift.ask("POST", "/live", there["key"], status, timeout=5)
+            station.memory["old_office"] = code == 200
     except fullshift.Away:
         if station.memory.get("production"):
             production.cancel(station, "Office connection lost. Check the robot locally.")
