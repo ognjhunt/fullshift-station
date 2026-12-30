@@ -154,15 +154,39 @@ class Opens(Case):
         folder.mkdir(parents=True)
         write_json(folder / ".fullshift.json", {"key": "a.b"})
         self.until(lambda: self.app.state()["on"] == "robot")
-        self.assertEqual((self.saved()["open"], self.app.state()["starts"]), ("fullshift", True))
-        self.app.post("starts", {"on": False})  # a person's no stays a no
+        self.assertEqual((self.saved()["open"], autostart.on()), ("fullshift", True))
+        autostart.turn(False)  # a no in the computer's own settings stays a no
         self.app.leave()
         self.main.join(5)
         self.robot = Robot()
         self.run_app()
         self.until(lambda: self.app.state()["on"] == "robot")
-        self.assertFalse(self.app.state()["starts"])
+        self.assertFalse(autostart.on())
 
+    def test_a_robot_that_is_plugged_in_opens_by_itself_and_stays_closed_when_somebody_closes_it(self):
+        cable = []
+        kind = app.Kind("one", "One arm", "", lambda app_, folder: self.robot, there=lambda: cable)
+        self.run_app()
+        self.app.kinds["one"] = kind
+        time.sleep(1.5)
+        self.assertIsNone(self.app.robot)
+        cable.append(1)
+        self.until(lambda: self.app.robot)
+        self.app.post("other", {})
+        self.until(lambda: not self.app.robot)
+        time.sleep(1.5)
+        self.assertIsNone(self.app.robot)
+        cable.clear()
+        time.sleep(1.5)
+        cable.append(1)
+        self.until(lambda: self.app.robot)
+
+    def test_two_robots_that_are_plugged_in_are_a_question(self):
+        self.run_app()
+        for name in ("one", "two"):
+            self.app.kinds[name] = app.Kind(name, name, "", lambda app_, folder: self.robot, there=lambda: True)
+        time.sleep(1.5)
+        self.assertIsNone(self.app.wanted)
 
     def test_a_sites_robot_waits_for_fullshift_by_itself_and_then_for_a_person(self):
         folder, answers = self.home / "robot", []
@@ -179,7 +203,7 @@ class Opens(Case):
             said = lambda: " ".join(one["words"] for one in self.app.state()["steps"])
             self.until(lambda: "on the internet" in said())
             answers.append(1)
-            self.until(lambda: self.app.ask and self.app.ask.get("checks"))  # it never connects arms whose hands move by itself
+            self.until(lambda: self.app.ask and "Connect the arms" in self.app.ask["yes"])  # it never connects arms whose hands move by itself
             self.assertIsNone(self.app.robot)
             self.app.post("answer", {"id": self.app.ask["id"]})
             self.until(lambda: self.app.robot)
@@ -187,7 +211,8 @@ class Opens(Case):
             self.until(lambda: not self.app.robot and not self.app.wanted)
             write_json(folder / ".fullshift.json", {})  # cut off in the Office
             self.app.post("choose", {"name": "fullshift"})
-            self.until(lambda: "any more" in said())
+            self.until(lambda: not self.app.wanted)  # and its first page shows a new picture
+            self.assertIsNone(self.app.state()["trouble"])
 
 
 class Ends(Case):
@@ -378,19 +403,7 @@ class Key(Case):
         self.until(lambda: self.app.robot)
 
 
-class Older(Case):
-    def test_an_old_office_is_found_and_left_alone(self):
-        self.assertIsNone(app.old())
-        folder = self.home / ".local/share/fullshift-v2"
-        folder.mkdir(parents=True)
-        (folder / "office.sqlite").write_bytes(b"jobs")
-        before = sorted((one.name, one.stat().st_mtime_ns) for one in folder.iterdir())
-        self.run_app()
-        self.assertEqual(self.app.state()["old"], str(folder))
-        self.app.leave()
-        self.main.join(5)
-        self.assertEqual(sorted((one.name, one.stat().st_mtime_ns) for one in folder.iterdir()), before)
-
+class Office(Case):
     def test_the_office_is_only_linked_where_somebody_set_it_up(self):
         self.assertIsNone(app.office())
         write_json(self.home / ".config/fullshift-v2/remote-office.json", {"origin": "https://office.example", "key": "secret"})

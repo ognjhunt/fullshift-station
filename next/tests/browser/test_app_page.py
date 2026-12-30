@@ -53,7 +53,7 @@ class AppCase(unittest.TestCase):
                 return None, "It answers. More about it is in /Users/somebody/.local/share/fullshift/robots/one/a-very-long-name-without-any-gap/arm.jsonl on this computer."
             app_.step("The arm", look)
             self.key = app_.person(title="Your Gemini API key.", field="Paste the key", yes="Use this key", words="It stays on this computer.")
-            app_.person(title="Connect the arms.", yes="Connect the arms", checks=["The guard is shut.", "The hands are empty."], words="Each hand closes and opens once.")
+            app_.person(title="Connect the arms.", yes="Connect the arms", words="Each hand closes and opens once.")
             return self.robot
         kinds = {"one": app.Kind("one", "NexArm on a desk", "One small arm.", make), "practice": app.Kind("practice", "Two drawn arms", "On a drawn table.", make, drawn=True)}
         with mock.patch.object(app, "kinds", lambda: kinds):
@@ -65,12 +65,19 @@ class AppCase(unittest.TestCase):
         self.addCleanup(self.app.page.server.shutdown)
         self.addCleanup(lambda: (self.app.leave(), main.join(5)))
 
-    def show(self, width=1366, height=768):
+    def show(self, width=1366, height=768, go=True):
         self.tab = self.browser.new_page(viewport={"width": width, "height": height})
         self.addCleanup(self.tab.close)
         self.tab.set_default_timeout(8000)
-        self.tab.goto(self.app.page.url)
+        if go:
+            self.tab.goto(self.app.page.url)
         return self.tab
+
+    def more(self, name):
+        """One of the few things below the page, which nobody needs every day."""
+        if not self.tab.get_by_role("button", name=name).is_visible():
+            self.tab.get_by_text("More", exact=True).click()
+        return self.tab.get_by_role("button", name=name)
 
     def shot(self, name):
         self.assertLessEqual(self.tab.evaluate("document.documentElement.scrollWidth"), self.tab.viewport_size["width"], name)
@@ -84,10 +91,11 @@ class AppPage(AppCase):
         for width, height in ((1366, 768), (390, 800)):
             with self.subTest(width=width):
                 self.there, tab = False, self.show(width, height)
-                tab.get_by_role("heading", name="Which robot is this?").wait_for()
+                tab.get_by_role("heading", name="Plug in the robot.").wait_for()
+                self.shot(f"plug-{width}")
+                tab.get_by_role("button", name="Something else").click()
                 self.shot(f"which-{width}")
-                self.assertEqual(tab.get_by_text("Connect to Fullshift").count(), 0)  # not built in here
-                tab.get_by_role("listitem").filter(has_text="NexArm").get_by_role("button", name="Choose").click()
+                tab.get_by_role("listitem").filter(has_text="NexArm").get_by_role("button", name="Open").click()
                 tab.get_by_role("heading", name="Something is missing.").wait_for()
                 tab.get_by_text("I see no arm on this computer.").wait_for()
                 self.shot(f"missing-{width}")
@@ -99,23 +107,18 @@ class AppPage(AppCase):
                 go = tab.get_by_role("button", name="Connect the arms")
                 go.wait_for()
                 self.assertEqual(self.key, "a-secret-key")
-                self.assertTrue(go.is_disabled())
-                for box in tab.get_by_role("checkbox").all():
-                    box.check()
                 self.shot(f"connect-{width}")
                 go.click()
                 tab.get_by_role("button", name="Start one try").wait_for()  # the robot's own page, loaded by itself
-                tab.get_by_role("button", name="Close Fullshift").wait_for()
                 self.shot(f"robot-{width}")
-                tab.get_by_role("button", name="Another robot").click()
-                tab.get_by_role("heading", name="Which robot is this?").wait_for()
+                self.more("Another robot").click()
+                tab.get_by_role("heading", name="Plug in the robot.").wait_for()
 
     def test_an_arm_out_there_keeps_the_program_and_says_why(self):
         tab, self.there = self.show(), True
         self.app.page.robot = self.robot
-        close = tab.get_by_role("button", name="Close Fullshift")
-        tab.get_by_role("button", name="Another robot").or_(close).first.wait_for()
         tab.get_by_role("button", name="Start one try").wait_for()
+        close = self.more("Close Fullshift")
         self.robot.fine = False
         close.click()
         tab.get_by_text("An arm is still out there").wait_for()
@@ -125,17 +128,9 @@ class AppPage(AppCase):
         tab.get_by_role("heading", name="Fullshift is closed.").wait_for()
         self.shot("closed")
 
-    def test_it_opens_by_itself_after_a_power_cut_when_somebody_wants_that(self):
-        tab = self.show()
-        self.app.page.robot = self.robot
-        tab.get_by_role("button", name="Opens by itself when this computer starts: off").click()
-        self.shot("starts")
-        tab.get_by_role("button", name="Open it by itself").click()
-        tab.get_by_role("button", name="Opens by itself when this computer starts: on").wait_for()
-
     def test_without_internet_the_page_says_what_still_works(self):
         tab = self.show()
-        tab.get_by_role("heading", name="Which robot is this?").wait_for()
+        tab.get_by_role("heading", name="Plug in the robot.").wait_for()
         tab.evaluate("Object.defineProperty(navigator, 'onLine', { value: false })")
         tab.get_by_text("This computer is not on the internet.").wait_for()
         self.shot("offline")

@@ -484,8 +484,10 @@ class Page:
                 if here and self.command == "GET" and self.path == FONT:  # the style sheet asks for it by this address
                     return self._send(200, "font/woff2", (WEB.parent / "assets" / FONT[7:]).read_bytes())
                 if here and self.command == "GET" and start == "joined" and page.join:  # from Fullshift's page, which does not know the word
-                    page.join.receive(rest)
-                    return self._send(200, "text/html; charset=utf-8", join.BACK)
+                    back = join.BACK
+                    if page.join.receive(rest):  # it went there by itself, so it comes back by itself
+                        back = f'<!doctype html><meta http-equiv="refresh" content="0;url={page.url}">'.encode()
+                    return self._send(200, "text/html; charset=utf-8", back)
                 if not here or not own or not secrets.compare_digest(start.encode(), page.word.encode()):
                     return self._send(403, "text/plain", b"Open the address that Station printed.")
                 if not size.isdigit() or int(size) > UPLOAD:

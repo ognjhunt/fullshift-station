@@ -64,14 +64,14 @@ class Join:
         self.changed()
         self.wake.set()
 
-    def visit(self, port):
+    def visit(self, port, wait=8):
         """Where the browser goes first, once: is the private link of a visit open in it, then nobody has to press anything."""
         if self.quietly is not None or self.linked() or not self.on:
             return None
-        self.quietly = True
-        until = time.monotonic() + 8
+        until = time.monotonic() + wait
         while not self.code and not self.why and time.monotonic() < until:
             time.sleep(0.05)
+        self.quietly = bool(self.code) or None
         return self.code and f"{origin()}/join/{self.code}/{port}"
 
     def receive(self, receipt):

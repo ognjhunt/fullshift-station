@@ -20,10 +20,10 @@ export function joining(join, press) {
   if (!join.words) return { words: [headline(join.why ? "Not connected yet." : "One moment."), why || h("p.lead", {}, "Asking Fullshift for a picture to scan.")] };
   const address = `${join.office}/join/${join.code}`;
   return {
-    words: [headline("Scan this with your phone."), h("p.lead", {}, "Use the phone on which you opened your private link. It asks which words you see here:"),
+    words: [headline("Scan this with your phone."), h("p.lead", {}, "Use the phone with your private link. It asks which words you see here:"),
       h("p.two-words", {}, join.words), why,
       h("a.quiet", { href: `${address}/${location.port}`, target: "_blank", rel: "noopener" }, "My private link is open on this computer"), join.note && h("p.bad", { role: "status" }, join.note),
-      h("p.small", {}, "No phone and no link? Call Fullshift and read out the two words. The picture is good for ten minutes, then a new one comes by itself.")],
+      h("p.small", {}, "No phone? Call Fullshift and read out the two words.")],
     side: picture(address),
   };
 }

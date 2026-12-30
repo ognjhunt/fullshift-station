@@ -4,8 +4,8 @@
     --serve          the program itself, with --open also its page. So a computer starts it after a power cut
     --check-build    whether everything was packed into the app
 
-It opens to one of three things by itself. A robot is set up here: its page (`station.robot`). Something needs a person, such as an arm
-that does not answer: that first. Nothing is set up yet: "Which robot is this?".
+It opens to the right thing by itself. A robot is set up here, or its cable is plugged in: its page (`station.robot`). Something needs a
+person, such as an arm that does not answer: that first. Neither: the picture that connects this computer to a site's robot.
 
 The program owns the arm, the cameras and the page, so there is only one of it. STARTING IT, OPENING THE PAGE AND CONNECTING A
 ROBOT NEVER MOVE AN ARM: where a hand moves when its arm is connected, a person presses for that first. Closing the page ends
@@ -38,7 +38,7 @@ import webbrowser
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import api, autostart, brains, robot, server, setups
+from . import api, autostart, brains, fullshift, robot, server, setups
 from .files import Trouble, hold, let_go, read_json, write_bytes, write_json
 from .robot import WEB, Page
 
@@ -73,6 +73,7 @@ class Kind:
     make: object
     drawn: bool = False  # nothing real is behind it
     folder: Path = None  # where it keeps its things, when that is not `robots/NAME`
+    there: object = None  # whether its cable is in this computer now. Then it opens by itself, because opening it moves nothing
 
 
 # ---------------------------------------------------------------- the robots that can be chosen here
@@ -88,7 +89,7 @@ def kinds():
     if sys.platform == "linux":  # the makers' software for these arms runs nowhere else
         found += [Kind(name, one["title"], "Behind a closed guard. So far only tried with simulated arms.", _own) for name, one in setups.SETUPS.items() if name != "own"]
     found.append(Kind("fullshift", "The robot of this site", "Fullshift looks after it.", _fullshift))
-    found.append(Kind("practice", "Two drawn arms", "On a drawn table, with a real AI that thinks for them.", _practice, drawn=True))
+    found.append(Kind("practice", "Two arms, drawn", "The same page and the real AI, but nothing real moves.", _practice, drawn=True))
     return {one.name: one for one in found}
 
 
@@ -110,7 +111,7 @@ def _fullshift(app, folder):
     def ask():
         answers = brains.ask_office(folder, "ready", [])
         if not brains.linked(folder):
-            raise Trouble("Fullshift does not know this computer any more. Press “Another robot” below and connect it again.")
+            raise Left  # Fullshift cut this computer off, or another one took its place. The first page shows a new picture
         if not brains.told(folder) and not (folder / "cell.json").is_file():
             raise Trouble("Fullshift has not chosen the setup of this robot yet. Please call Fullshift. I ask again by myself." if answers
                           else "Fullshift does not answer. Is this computer on the internet? I ask again by myself.")
@@ -124,8 +125,7 @@ def _fullshift(app, folder):
 
 def _real(app, folder):
     def connect():
-        app.person(title="Connect the arms.", yes="Connect the arms", checks=["The arms have power and lie folded in their start pose.", "The guard is shut and nobody is near.", "The hands hold nothing."],
-                   words="Each hand closes and opens once when its arm is connected. The arms themselves do not move.")
+        app.person(title="Look at the robot.", yes="All of this is so. Connect the arms", words="Each hand closes and opens once now. The arms lie folded, the hands are empty, the guard is shut and nobody is near.")
         try:
             return robot.real(folder), "They answer."
         except SystemExit as problem:  # the words of `station.robot` for its own window
@@ -172,12 +172,6 @@ def office():
     return there if isinstance(there, str) and there.startswith("https://") else None
 
 
-def old():
-    """Where the Office of the earlier app keeps its things on this computer, or None. Nothing here opens, moves or deletes it."""
-    folder = Path.home() / ".local/share/fullshift-v2"
-    return str(folder) if any(folder.glob("*.sqlite")) else None
-
-
 def also(name):
     """`station.join` connects a computer to Fullshift, `station.move` takes an old Office to the website. None where that is not built in."""
     return importlib.import_module(f"{__package__}.{name}") if importlib.util.find_spec(f"{__package__}.{name}") else None
@@ -191,11 +185,14 @@ class App:
     def __init__(self):
         self.kinds, self.steps, self.asks, self.ask, self.answers = kinds(), [], 0, None, queue.Queue()
         self.site = data() / "robots/fullshift"  # the robot of a site that works with Fullshift
-        self.wanted, self.joined, self.done = (read_json(data() / "app.json") or {}).get("open"), False, threading.Event()
+        self.wanted, self.joined, self.done = self.saved("open"), False, threading.Event()
+        self.aside, self.looked = set(), 0  # robots whose cable is in, but that somebody closed. They wait until it was out
         there = also("join")
         if there:
             there.resume(self.site)
         self.join = there and getattr(there, "of_app", there.of_robot)(self.site)  # how this computer gets connected to Fullshift
+        if self.join and fullshift.GIVEN:
+            self.join.on = True
         self.trouble = self.told = self.lock = self.awake = None
         self.leaving = self.other = False
         self.seen = time.monotonic()
@@ -214,7 +211,8 @@ class App:
         while True:
             try:
                 found, words = look()
-                row.update(how="there", words=words)
+                row.update(how="there")
+                print(f"{name}: {words}", flush=True)  # what it found is for the log. The page only says that it is there
                 return found
             except (Trouble, *missing) as problem:
                 row.update(how="missing", words=str(problem))
@@ -244,16 +242,31 @@ class App:
         while not self._over():
             if self.other and self.safe():
                 self._close()
+                self.aside.add(self.wanted)
                 self.wanted = None
             self.other = False
-            joined, self.joined = self.joined, brains.linked(self.site) and not getattr(self.join, "where", None)
-            if self.joined and not joined and not self.wanted:  # it is connected, and a person has seen to which robot
-                self.wanted = "fullshift"
+            joined, self.joined = self.joined, brains.linked(self.site)
+            if self.joined and not joined:  # its page says from now on where this computer belongs
+                if getattr(self.join, "where", None) is not None:
+                    self._remember(place=self.join.where)
+                    self.join.press("right")
+                self.wanted = self.wanted or "fullshift"
+            if not self.wanted:
+                self._plugged()
             if self.wanted and not self.robot:
                 self._open(self.kinds.get(self.wanted))
             time.sleep(0.2)
         self.done.set()
         self._close()
+
+    def _plugged(self):
+        """The one robot whose cable is in opens without a question."""
+        if time.monotonic() - self.looked < 1:
+            return
+        there = {one.name for one in self.kinds.values() if one.there and one.there()}
+        self.aside, self.looked = self.aside & there, time.monotonic()
+        if len(there - self.aside) == 1:
+            (self.wanted,) = there - self.aside
 
     def _over(self):
         """Whether to end now. Somebody asked for it, or nobody needs this any more, and nothing can fall."""
@@ -296,7 +309,7 @@ class App:
             made.listen()
             made.join = self.join if kind.name == "fullshift" else None
             self._remember(open=kind.name)
-            if kind.name == "fullshift" and "starts" not in (read_json(data() / "app.json") or {}):
+            if kind.name == "fullshift" and self.saved("starts") is None:  # once. Who does not want it says so in the settings of the computer
                 self._remember(starts=True)
                 with contextlib.suppress(Trouble, OSError):
                     autostart.turn(True)
@@ -310,6 +323,7 @@ class App:
             print(traceback.format_exc(), flush=True)
             self.trouble = str(problem) if isinstance(problem, SystemExit) else f"Something went wrong in this program. More is in {data() / 'app.log'}"
         self._close()
+        self.aside.add(self.wanted)
         self.wanted = None
 
     def _close(self):
@@ -318,6 +332,10 @@ class App:
         if made:
             made.quit()
         self.lock = let_go(self.lock)
+
+    @staticmethod
+    def saved(name):
+        return (read_json(data() / "app.json") or {}).get(name)
 
     def _remember(self, **change):
         write_json(data() / "app.json", {**(read_json(data() / "app.json") or {}), **change}, private=True)
@@ -347,8 +365,9 @@ class App:
     def state(self):
         self.seen, move, home = time.monotonic(), also("move"), not self.wanted and not self.robot
         return dict(on="robot" if self.robot else "home", choices=[dict(name=one.name, title=one.title, words=one.words, drawn=one.drawn) for one in self.kinds.values() if one.name != "fullshift" or self.joined],
-                    chosen=self.wanted and getattr(self.kinds.get(self.wanted), "title", None), site=self.wanted == "fullshift", steps=self.steps, ask=self.ask, trouble=self.trouble, told=self.told,
-                    leaving=self.leaving, starts=autostart.on(), office=office(), old=old(), join=self.join.look() if self.join and home else None, move=move.state() if move and home else None)
+                    chosen=self.wanted and getattr(self.kinds.get(self.wanted), "title", None), site=self.wanted == "fullshift", place=self.saved("place") if self.joined else None,
+                    steps=self.steps, ask=self.ask, trouble=self.trouble, told=self.told, leaving=self.leaving, office=office(), move=move and move.state(), moved=self.saved("moved"),
+                    visit=self.join.visit(self.page.server.server_port, 0) if self.join and home else None, join=self.join.look() if self.join and home else None)
 
     def post(self, path, body):
         if path == "answer":
@@ -364,9 +383,12 @@ class App:
                 raise Trouble(OUT)
             self._remember(open=None)
             self.other = True
-        elif path == "starts":
-            autostart.turn(body.get("on") is True)
-            self._remember(starts=body.get("on") is True)
+        elif path == "leave":  # somebody at this computer says that this is not its robot
+            if not self.safe():
+                raise Trouble(OUT)
+            self.join.press("leave")
+            self._remember(open=None)
+            self.other = True
         elif path == "watch":
             return {"open": self.watch()}
         elif path == "quit":
@@ -426,7 +448,10 @@ class Front(Page):
             if not isinstance(body, dict):
                 raise Trouble("Expected one JSON object.")
             if there:
-                return "application/json", json.dumps(there.post(rest, body)).encode()
+                answer = there.post(rest, body)
+                if path == "move/open":
+                    self.app._remember(moved=True)  # the first page does not ask again
+                return "application/json", json.dumps(answer).encode()
             self.app.join.press(body.get("do"))
             return "application/json", json.dumps(self.app.state()).encode()
         if not self.robot:
