@@ -76,6 +76,7 @@ class Robot:
             self.job.write(**JOB)
             self.rows = [dict(id=f"t{n}", words=self._words(), right=True) for n in range(3)]
             write_json(home / check.FILE, dict(name="c", kind="gemini", url="https://example.com/v1beta", model="m", key="", price={}))
+        self.health = SimpleNamespace(look=lambda: [])
         self.batch = batch.Batch(self, 60)
         self.batch.tell = world.told.append
 
@@ -110,7 +111,7 @@ class Robot:
     def judge(self, name, right, lesson=""):
         self.rows = [dict(row, right=right) if row["id"] == name else row for row in self.rows]
 
-    def start(self, turn=None):
+    def start(self, turn=None, saw=None):
         if self.phase != "between":
             raise Trouble("The arms are not ready.")
         if self.world.shut is not True:

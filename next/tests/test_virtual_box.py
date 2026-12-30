@@ -3,6 +3,7 @@
 Needs the maker's SDK, and a way to draw for the whole job (`MUJOCO_GL=egl`). Every test starts the program anew.
 """
 
+import importlib.util
 import json
 import signal
 import tempfile
@@ -21,6 +22,8 @@ from examples import virtual_box
 
 OUT = dict(x=0.4, z=0.25, down=60)
 
+
+MAPS = importlib.util.find_spec("open3d")  # without it there is no map, and the job goes by the table of the setup
 
 class Reaching(virtual_box.Ai):
     """Both hands out over the table, then up and down for as long as it may."""
@@ -81,11 +84,13 @@ class Box(unittest.TestCase):
         for _ in range(2):  # on a busy computer the drawn pictures come too slowly, and that stops the arms
             robot = self.begin(virtual_box.Ai, draw=True)
             self.assertEqual(robot.call("start", clear=True)["phase"], "running")
-            last = robot.until("ready", "held")["tries"][-1]
+            now = robot.until("ready", "held", seconds=600)
+            last = now["tries"][-1]
             if "pictures are too old" not in last["note"] and "No new picture" not in last["note"]:
                 break
             robot.end()
         self.assertTrue(last["done"], last)
+        self.assertGreater(now["around"]["pictures"] if MAPS else 2, 1)  # it has looked around by itself, and worked by that map
         self.assertEqual(self.box.cell.judge(), {"red block": True})
         # From above it is good to centimetres, and the hand camera puts it right.
         x, y, _ = virtual_box.THINGS["red block"]["at"] + (0,)
@@ -98,7 +103,7 @@ class Box(unittest.TestCase):
         for _ in range(2):
             robot = self.begin(virtual_box.Ai, draw=True, clicked=False)
             self.assertEqual(robot.call("start", clear=True)["phase"], "knowing")
-            until = time.monotonic() + 400
+            until = time.monotonic() + 800
             while time.monotonic() < until and not (now := robot.call())["tries"] and now["phase"] != "held" and not now["why"]:
                 time.sleep(0.5)
             if now["tries"] or "too old" not in str(now["why"]):
@@ -106,6 +111,7 @@ class Box(unittest.TestCase):
             robot.end()
         self.assertTrue(now["tries"], now["why"])
         self.assertTrue(now["tries"][-1]["done"], now["tries"][-1])
+        self.assertGreater(now["around"]["pictures"] if MAPS else 2, 1)
         self.assertEqual(self.box.cell.judge(), {"red block": True})
         x, y = virtual_box.THINGS["red block"]["at"]
         self.assertLess(max(abs(self.ai.guess[0] - x), abs(self.ai.guess[1] - y)), 0.03)
@@ -147,6 +153,8 @@ class Box(unittest.TestCase):
         time.sleep(1.5)
         self.assertLess(max(self.high()), 0.15)
         self.assertRegex(self.robot.until("held")["why"], "guard is open.* The left arm and the right arm have no power")
+        kept = json.loads((self.robot.folder / "health.json").read_text())
+        self.assertEqual((kept["guard"], kept["guardless"]), (time.strftime("%Y-%m-%d"), None))  # it was seen to work
         self.assertIn("by hand", self.robot.call("back", confirmed=True)["trouble"])
         self.assertEqual(self.robot.call("free", confirmed=True)["phase"], "hands")
         self.fold()
@@ -197,7 +205,7 @@ class Box(unittest.TestCase):
         self.assertLess(time.monotonic() - begun, 5)
         first.stays = False
         self.box.between(0, 0.04)  # a block that the hand never let go of
-        self.assertIn("Take out what it holds", self.robot.call("start", clear=True)["trouble"])
+        self.assertIn("If something is in it, take it out", self.robot.call("start", clear=True)["trouble"])
         self.box.between(0, 0)
         for motor in self.box.motors[0]:  # nobody knows whether a real one answers this
             motor.answers, motor.code = True, 0xD

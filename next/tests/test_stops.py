@@ -244,7 +244,7 @@ class Told(unittest.TestCase):
         real = [Yam(arm) for arm in self.arms]
         for arm in real:
             arm.heat, arm.close = lambda: self.warm, lambda: None
-        eyes = SimpleNamespace(views=("above", "wrist", "wrist2"), words="", alive=self.see, look=lambda: self.see()[1],
+        eyes = SimpleNamespace(sits=lambda view: None, views=("above", "wrist", "wrist2"), words="", alive=self.see, look=lambda: self.see()[1],
                                cameras={"above": {}, "wrist": {}, "wrist2": {}}, unmeasured=lambda: [], tells=lambda view: True)
         cell = setups.full({"setup": "two-yams"})
         cell["measured"] = list(setups.MEASURE)
@@ -339,11 +339,37 @@ class Told(unittest.TestCase):
                 self.arms[0].get_joint_pos = lambda: here
                 stopped.wait(9)
             self.script.act = act
+            self.robot.pair.quick = [False, False]  # these readings jump, and here that is not what counts
             self.robot.start()
             self.until(lambda: self.office.stops())
             stop = self.office.stops()[0]
             self.assertEqual((stop["code"], stop["arm"], stop["joint"]), ("no-follow", "left", joint))
             self.assertIn({3: "at its elbow", 2: "at its shoulder"}[joint], self.office.heard[-1][1]["why"])
+
+    def test_no_way_back_with_an_arm_that_is_not_where_it_says(self):
+        def slip(hands, stopped):
+            self.script.go(hands, {1: 0.6})
+            real = self.arms[0].get_joint_pos
+            self.arms[0].get_joint_pos = lambda: [x + 0.25 * (k == 1) for k, x in enumerate(real())]
+            stopped.wait(9)
+        self.script.act = slip
+        self.robot.start()
+        self.until(lambda: self.robot.phase == "held")
+        why = self.robot.state()["why"]
+        self.assertIn("A reading of the left arm jumped at its shoulder", why.replace("joint 2", "shoulder"))
+        for again in range(2):
+            with self.assertRaisesRegex(Trouble, "jumped.*Keep the guard shut and call Fullshift"):
+                self.robot.back(True)
+            self.assertEqual(self.robot.phase, "held")
+        with self.assertRaises(Trouble):
+            self.robot.start()
+
+    def test_on_hold_nobody_is_sent_to_the_arms_by_hand(self):
+        """The page says beside it that the arms drop when somebody opens the door, and most robots have no button for the way by hand."""
+        for code, how in (("no-follow", "still"), ("too-close", "back"), ("arm-fault", "jump")):
+            words = stops.sentence(code, how, arm="left", joint=2)
+            self.assertIn("Keep the guard shut and call Fullshift.", words)
+            self.assertNotRegex(words, "(?i)by hand|take it away")
 
     def test_every_other_reason_has_its_word(self):
         def stuck(hands, stopped):
@@ -376,7 +402,7 @@ class Told(unittest.TestCase):
             self.script.go(hands, {1: 0.6})
             hands.home = lambda: (_ for _ in ()).throw(ValueError("No free way."))
 
-        for act, code, more in ((stuck, "camera-stuck", {"camera": "above"}), (fault, "arm-fault", {"arm": "right"}), (silent, "arm-silent", {}), (asked, "arm-silent", {}),
+        for act, code, more in ((stuck, "camera-stuck", {"camera": "above"}), (fault, "arm-fault", {"arm": "right"}), (silent, "arm-silent", {"arm": "right"}), (asked, "arm-silent", {"arm": "right"}),
                                 (pressed, "stopped", {}), (lost, "not-home", {})):
             with self.subTest(code):
                 self.doCleanups()
@@ -536,6 +562,22 @@ class Told(unittest.TestCase):
         self.until(lambda: not self.robot.bell.alarm)
         self.robot.start()
         self.assertIsNone(bell.Bell(self.robot).alarm)
+
+    def test_why_a_start_was_refused_is_told_only_as_long_as_it_may_be_so(self):
+        told = lambda: (self.robot.bell.more().get("why"), self.robot.bell.more()["needs"])
+        self.robot.bell.press("smoke")
+        with self.assertRaisesRegex(Trouble, "emergency"):
+            self.robot.start()
+        self.assertIn("emergency", told()[0])
+        self.robot.bell.calm("Ana", True)
+        self.assertEqual(told(), (None, "nobody"))
+        self.warm = 62.0
+        for _ in range(2):  # the same once more is told once more
+            with self.assertRaisesRegex(Trouble, "still warm"):
+                self.robot.start()
+            self.assertRegex(" ".join(told()), "still warm.* site")
+            with patch.object(bell, "time", SimpleNamespace(time=time.time, monotonic=lambda: time.monotonic() + 301)):
+                self.assertEqual(told(), (None, "nobody"))
 
     def test_what_the_office_says_reaches_the_page_and_stays_without_it(self):
         self.office.answer.update(people={"emergency": "112", "site": "Ana · +1 555 0100", "fullshift": "+1 555 0199", "other": "x"}, call={"called": 1798567429, "taken": None})

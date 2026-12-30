@@ -1,31 +1,36 @@
 {
-  "guard": {"say": "The guard is open or the stop is pressed.", "needs": "site", "level": "soon", "look": false},
+  "guard": {"say": "The guard is open or the stop is pressed.", "needs": "site", "level": "soon", "look": false, "also": {
+    "gone": "The guard’s plug is out of this computer, so the guard counts as open. Push it in again."}},
   "stop-button": {"say": "The stop button is pressed.", "needs": "site", "level": "soon", "look": false},
   "stopped": {"say": "Somebody pressed Stop on the page.", "needs": "site", "level": "soon", "look": false},
   "hand": {"say": "The AI that watches along saw a hand near the robot and stopped it. Do not count on that: it looks only every few seconds and can miss you.", "needs": "site", "level": "soon", "look": false},
   "no-follow": {"say": "An arm does not follow.", "known": "The {arm} arm does not follow at its {joint}.", "needs": "both", "level": "now", "look": true, "do": "Look for something in its way.", "also": {
-    "still": "Something still holds an arm."}},
+    "still": "Something still holds an arm. Keep the guard shut and call Fullshift."}},
   "too-close": {"say": "The arms came or would come too close to each other or to the edge of the cell.", "needs": "both", "level": "now", "look": true, "also": {
-    "came": "The arms came too close to each other or to the edge of the cell.",
-    "next": "The next movement would bring the arms too close to each other or to the edge of the cell.",
-    "start": "The arms are too close to each other to start.",
-    "back": "The arms are too close to each other or to the edge of the cell to move by themselves."}},
-  "refused-move": {"say": "The next movement was refused.", "needs": "site", "level": "soon", "look": true},
+    "came": "The arms came too close to each other or to the edge of the cell. Bring them back, and watch the next try.",
+    "next": "The next movement would bring the arms too close to each other or to the edge of the cell. Bring them back and try once more.",
+    "start": "The arms are too close to each other to start. Look whether an arm was moved. If not, call Fullshift.",
+    "back": "The arms are too close to each other or to the edge of the cell to move by themselves. Keep the guard shut and call Fullshift."}},
+  "refused-move": {"say": "The next movement was refused.", "needs": "site", "level": "soon", "look": true, "do": "The AI asked for something that this robot may not do. Bring the arms back and try once more."},
   "camera-stuck": {"say": "A camera sent the same picture twice.", "known": "The camera “{camera}” sent the same picture twice.", "needs": "site", "level": "soon", "look": true, "do": "Look whether it is stuck.", "also": {
     "plug": "No new picture from the camera {cameras}. Look at its plug.",
+    "late": "The newest pictures are too old, first of all those of the camera “{camera}”. Look at its plug.",
     "old": "The newest pictures are too old. Look at the plugs of the cameras."}},
   "arm-silent": {"say": "An arm or the guard did not answer.", "needs": "fullshift", "level": "now", "look": true, "also": {
-    "arm": "An arm does not answer."}},
+    "named": "The {arm} arm does not answer. It may have let go and fallen. Look at its power and its cable.",
+    "arm": "An arm does not answer. Look at its power and its cable."}},
   "arm-fault": {"say": "An arm reports a problem.", "known": "The {arm} arm reports a problem.", "needs": "fullshift", "level": "now", "look": true, "also": {
-    "state": "The {arm} arm reports a problem ({state}).",
-    "range": "An arm reads outside its measured limits."}},
-  "interrupted": {"say": "The control program was interrupted.", "needs": "fullshift", "level": "now", "look": false, "also": {
-    "permit": "Station stopped renewing the permit.",
-    "withdrawn": "Station withdrew the permit.",
-    "loop": "The loop that moves the arms is not running."}},
+    "fault": "The {arm} arm reports a fault of a motor. It may have let go and fallen. Look at its power, its cable and whether a motor is hot.",
+    "limits": "The {arm} arm is pushed out of its range. Look what pushes it. If nothing does, call Fullshift.",
+    "jump": "A reading of the {arm} arm jumped at its {joint}, faster than it can move. A motor or its gear has slipped, so the arm is not where it says. Keep the guard shut and call Fullshift.",
+    "range": "An arm reads outside its measured limits. Fold it on its stops once more. If that does not help, call Fullshift."}},
+  "interrupted": {"say": "The control program was interrupted.", "needs": "fullshift", "level": "now", "look": false, "do": "This computer was too slow for a moment. Close other programs on it.", "also": {
+    "permit": "Station stopped renewing the permit: this computer was too slow for a moment. Close other programs on it.",
+    "withdrawn": "Station withdrew the permit, so the arms stay where they are. Bring them back.",
+    "loop": "The loop that moves the arms is not running: this computer was too slow for a moment. Close other programs on it."}},
   "not-home": {"say": "The arms did not reach their start pose.", "needs": "both", "level": "now", "look": true, "also": {
-    "start": "Both arms must be in the start pose.",
-    "left": "An arm is not where it was left."}},
+    "start": "Both arms must be in the start pose. Fold them on their stops.",
+    "left": "An arm is not where it was left. Look whether something pushes it."}},
   "program": {"say": "Something went wrong in the robot’s program.", "needs": "fullshift", "level": "now", "look": false},
   "ended": {"say": "The control program ended with a job open.", "needs": "fullshift", "level": "now", "look": false},
   "freed": {"say": "The arms were freed by hand.", "needs": "nobody", "level": "note", "look": false},

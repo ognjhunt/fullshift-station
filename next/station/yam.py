@@ -12,7 +12,7 @@ from . import manufacturer, workcell
 from .arms import YAM
 
 
-OUTER = ("_link4", "_link5", "_link6", "_gripper", "_tip_left", "_tip_right", "_camera")
+OUTER = ("_link4", "_link5", "_link6", "_link7", "_gripper", "_tip_left", "_tip_right", "_camera")
 INNER = ("_base", "_link1", "_link2")
 EDGES = (("back wall", 0, 0), ("front wall", 0, 1), ("right wall", 1, 0), ("left wall", 1, 1), ("table", 2, 0),
          ("ceiling", 2, 1))
@@ -58,7 +58,7 @@ class Yam:
     These arms have no brakes. Without power, or 0.4 seconds after their program ends, they sink.
     """
 
-    lag, stuck = YAM.lag, YAM.stuck
+    lag, stuck, quick = YAM.lag, YAM.stuck, True
 
     def __init__(self, arm):
         self.arm = arm
@@ -98,6 +98,11 @@ class Yam:
         closed, opened = info["gripper_limits"]
         return bool(way) and not abs(opened - closed) > 0.93 * way
 
+    def feel(self):
+        """What its seven motors report: (angle, newton metres, degrees Celsius) of each, or None for an arm that has none."""
+        chain = getattr(self.arm, "motor_chain", None)
+        return [(float(m.pos), float(m.eff), float(max(m.temp_mos, m.temp_rotor))) for m in chain.read_states()] if chain else None
+
     def heat(self):
         """The hottest part of its motors in degrees Celsius, or None for an arm that has none."""
         chain = getattr(self.arm, "motor_chain", None)
@@ -132,7 +137,7 @@ class Gap:
             not workcell.number(gap)
             or not 0.01 <= gap <= 0.12
             or not workcell.vector(right, 3)
-            or not 0.3 <= math.dist(right, (0, 0, 0)) <= 2.5
+            or not (0.05 if arm.tilts else 0.3) <= math.dist(right, (0, 0, 0)) <= 2.5  # on a common mount they start side by side
             or not workcell.number(turn)
             or not -180 <= turn <= 180
         ):
@@ -156,6 +161,7 @@ class Gap:
         self.settings += ["one arm"] if one else []
         self.blocks = tuple((b[0], *(tuple(v) for v in b[1:])) for b in blocks)
         self.room = room and tuple(map(tuple, room))
+        self.map = None  # what the cameras have seen (`station.scene.Room`), once the robot has looked around
 
         def mark(body, side):
             if body.name.startswith(("left_", "right_")):
@@ -164,7 +170,7 @@ class Gap:
                 side = None
             if body.name == "right_base":
                 body.pos = list(right)
-                body.quat = [math.cos(math.radians(turn) / 2), 0, 0, math.sin(math.radians(turn) / 2)]
+                body.quat = arm.tilts[1] if arm.tilts else [math.cos(math.radians(turn) / 2), 0, 0, math.sin(math.radians(turn) / 2)]
             for shape in body.geoms:
                 solid = bool(shape.contype) and not (one and side == "right")  # there is no right arm to run into
                 shape.contype = int(solid and side == "left")
@@ -197,9 +203,10 @@ class Gap:
         names = [self.model.body(self.model.geom(k).bodyid[0]).name.split("_")[0] for k in range(self.model.ngeom)]
         self.side = np.array([{"left": 0, "right": 1}.get(name, -1 - k) for k, name in enumerate(names)])
         self.data = mujoco.MjData(self.model)
-        joints = [[self.model.joint(f"{side}_joint{n}") for n in range(1, 9)] for side in ("left", "right")]
-        self.arms = [[j.qposadr[0] for j in arm[:6]] for arm in joints]
-        self.fingers = [[(j.qposadr[0], j.range[1]) for j in arm[6:]] for arm in joints]
+        self.row, count = arm.row, arm.row.joints
+        joints = [[self.model.joint(f"{side}_joint{n + 1}") for n in range(count + arm.tips)] for side in ("left", "right")]
+        self.arms = [[j.qposadr[0] for j in part[:count]] for part in joints]
+        self.fingers = [[(j.qposadr[0], *j.range) for j in part[count:]] for part in joints]
         if not one and not (self.model.geom_contype.any() and self.model.geom_conaffinity.any()):
             raise ValueError("The maker's model has no shapes to compare.")
 
@@ -216,13 +223,13 @@ class Gap:
         return True
 
     def __call__(self, pose, share=1.0):
-        return self._worst(pose, share) is None
+        return self._worst(pose, share) is None and (self.map is None or self.map.worst(pose, share) is None)
 
     def why(self, pose):
         """What is wrong with a planned pose, in words, or None."""
         found = self._worst(pose, 1.0)
         if found is None:
-            return None
+            return self.map.why(pose) if self.map else None
         names = [self.model.body(self.model.geom(int(g)).bodyid[0]).name for g in found]
         parts = ["the " + n.split("_")[0] + (" hand" if n.endswith(("gripper", "left", "right", "camera")) else " arm")
                  for n in names if n != "world"]
@@ -232,16 +239,30 @@ class Gap:
         side = self.side[int(found[0])]
         return f"the {('left', 'right')[side]} arm would touch itself" if side == self.side[int(found[1])] else "the two arms would come too close to each other"
 
+    def _place(self, pose):
+        for k in (0, 1):
+            part = pose[self.row.arms[k]]
+            for place, angle in zip(self.arms[k], part):
+                self.data.qpos[place] = angle
+            for place, shut, wide in self.fingers[k]:
+                self.data.qpos[place] = shut + min(max(part[-1], 0), 1) * (wide - shut)
+        self.mujoco.mj_kinematics(self.model, self.data)
+
+    def corners(self, pose):
+        """The eight corners of a box around each shape of the arms, in metres: shapes x 8 x 3."""
+        import numpy as np
+
+        with self.lock:
+            self._place(pose)
+            mine = np.flatnonzero((self.side == 0) | (self.side == 1))
+            middle, half = self.model.geom_aabb[mine, None, :3], self.model.geom_aabb[mine, None, 3:]
+            each = middle + half * np.array(np.meshgrid(*[(-1, 1)] * 3)).reshape(3, 8).T
+            return self.data.geom_xpos[mine, None] + each @ self.data.geom_xmat[mine].reshape(-1, 3, 3).transpose(0, 2, 1)
+
     def _worst(self, pose, share):
         """The two shapes that are nearest beyond what is allowed, or None."""
         with self.lock:
-            for k in (0, 1):
-                part = pose[7 * k : 7 * k + 7]
-                for place, angle in zip(self.arms[k], part):
-                    self.data.qpos[place] = angle
-                for place, wide in self.fingers[k]:
-                    self.data.qpos[place] = min(max(part[6], 0), 1) * wide
-            self.mujoco.mj_kinematics(self.model, self.data)
+            self._place(pose)
             self.mujoco.mj_comPos(self.model, self.data)
             self.mujoco.mj_collision(self.model, self.data)
             if not self.data.ncon:
@@ -270,6 +291,9 @@ class Reach:
     The cell is measured from the left arm's base: x forward, y to the left, z up, in metres. A hand points
     `down` (90 is straight down, 0 is level), `turn` to the left, and is `twist`ed about its own axis. With no
     twist its fingers open sideways. All in degrees.
+
+    An arm of five joints cannot turn everywhere: its hand always points away from its foot, or straight down. Then
+    `turn` still says where its fingers close.
     """
 
     def __init__(self, gap):
@@ -279,16 +303,21 @@ class Reach:
         self.arm, self.one, self.fingers = gap.arm, gap.one, gap.fingers
         self.data, self.lock = gap.mujoco.MjData(gap.model), threading.Lock()
         self.sites = [self.model.site(name).id for name in ("tcp_left", "tcp_right")]
-        self.range = [[self.model.joint(f"{side}_joint{n}").range for n in range(1, 7)] for side in ("left", "right")]
-        self.columns = [[self.model.joint(f"{side}_joint{n}").dofadr[0] for n in range(1, 7)] for side in ("left", "right")]
-        self.opening = 2 * float(self.fingers[0][0][1])
+        self.row, count = gap.row, range(1, gap.row.joints + 1)
+        self.free = [n - 1 for n in count if n - 1 != self.arm.still]  # the joints that it plans with
+        self.range = [[self.model.joint(f"{side}_joint{n}").range for n in count] for side in ("left", "right")]
+        self.columns = [[self.model.joint(f"{side}_joint{n + 1}").dofadr[0] for n in self.free] for side in ("left", "right")]
+        self.five, self.beside = len(count) == 5, float(self.model.site("tcp_left").pos[0])
+        self._place(self.np.zeros(self.row.size))
+        self.way = self.np.sign(self.data.joint("left_joint1").xaxis[2])  # -1 where the first joint counts to the right
+        self.opening = self.arm.jaw or 2 * float(self.fingers[0][0][2])
 
     def _place(self, pose):
         for k in (0, 1):
-            for place, angle in zip(self.arms[k], pose[7 * k :]):
+            for place, angle in zip(self.arms[k], pose[self.row.turns[k]]):
                 self.data.qpos[place] = angle
-            for place, wide in self.fingers[k]:
-                self.data.qpos[place] = min(max(pose[7 * k + 6], 0), 1) * wide
+            for place, shut, wide in self.fingers[k]:
+                self.data.qpos[place] = shut + min(max(pose[self.row.grippers[k]], 0), 1) * (wide - shut)
         self.mujoco.mj_kinematics(self.model, self.data)
         self.mujoco.mj_comPos(self.model, self.data)
 
@@ -331,11 +360,13 @@ class Reach:
     def _solve(self, pose, arm, place, axes, rounds=120):
         """Joint angles of one arm for a place and direction of its hand, near where it is now."""
         np = self.np
-        joints = np.array(pose[7 * arm : 7 * arm + 6], dtype=float)
-        low, high = np.array(self.range[arm]).T
+        joints, free, part = np.array(pose[self.row.turns[arm]], dtype=float), self.free, self.row.turns[arm]
+        low, high = np.array(self.range[arm])[free].T
+        if self.arm.still is not None:
+            joints[self.arm.still] = self.arm.home[self.arm.still]
         full = list(pose)
         for _ in range(rounds):
-            full[7 * arm : 7 * arm + 6] = joints
+            full[part] = joints
             self._place(full)
             site = self.sites[arm]
             now = self.data.site_xmat[site].reshape(3, 3)
@@ -351,7 +382,7 @@ class Reach:
             jac = np.vstack([move, 0.3 * spin])[:, self.columns[arm]]
             error = np.concatenate([off, 0.3 * lean])
             step = jac.T @ np.linalg.solve(jac @ jac.T + 1e-4 * np.eye(6), error)
-            joints = np.clip(joints + np.clip(step, -0.2, 0.2), low, high)
+            joints[free] = np.clip(joints[free] + np.clip(step, -0.2, 0.2), low, high)
         return None
 
     def path(self, pose, goals, *, seconds_each_metre=4.0, rate=30, step=0.05):
@@ -363,15 +394,19 @@ class Reach:
         begins = self.hands(start)
         with self.lock:
             far = max(float(np.linalg.norm(np.asarray(goal[0]) - begins[arm][0])) for arm, goal in goals.items())
+            goals = {arm: (place, self._axes(*lean)) for arm, (place, *lean) in goals.items()}
+            for arm, (place, axes) in goals.items():
+                if np.trace(self._able(arm, place, axes).T @ axes) < 2.97:  # 10 degrees
+                    raise Unreachable(f"The {('left', 'right')[arm]} hand can only point away from its foot, or straight down.")
             corners = self._straight(start, begins, goals, far)
             straight = corners is not None
             if not straight:
                 corners = [list(start)]
-                for arm, (place, *lean) in goals.items():
-                    joints = self._anywhere(start, arm, place, self._axes(*lean))
+                for arm, (place, axes) in goals.items():
+                    joints = self._anywhere(start, arm, place, axes)
                     if joints is None:
                         raise Unreachable(f"The {('left', 'right')[arm]} hand cannot get there like that.")
-                    corners[0][7 * arm : 7 * arm + 6] = joints
+                    corners[0][self.row.turns[arm]] = joints
         return self.timed(start, corners, far * seconds_each_metre, rate, step), straight
 
     def _straight(self, start, begins, goals, far):
@@ -379,8 +414,14 @@ class Reach:
         self._place(start)
         axes = {arm: self.data.site_xmat[self.sites[arm]].reshape(3, 3).copy() for arm in goals}
         ends, parts = {}, max(1, math.ceil(far / 0.01))
-        for arm, (_, *lean) in goals.items():
-            wanted = self._axes(*lean)
+        for arm, (place, wanted) in goals.items():
+            if self.five:  # from how far down and how far rolled to the same at the end, the nearer way of the two for fingers
+                _, *begin = self._seen(arm, begins[arm][0], axes[arm])
+                ways = [self._seen(arm, place, wanted * np.array([grip, grip, 1]))[1:] for grip in (1, -1)]
+                ways = [(down, roll + 360 * round((begin[1] - roll) / 360)) for down, roll in ways]
+                ends[arm] = begin, min(ways, key=lambda way: abs(way[1] - begin[1]))
+                parts = max(parts, math.ceil(max(abs(a - b) for a, b in zip(*ends[arm])) / 4))
+                continue
             if wanted[:, 0] @ axes[arm][:, 0] < 0:  # the same grip, half a turn nearer
                 wanted = wanted * np.array([-1, -1, 1])
             ends[arm] = wanted
@@ -390,34 +431,70 @@ class Reach:
         for n in range(1, parts + 1):
             for arm, (place, *_) in goals.items():
                 where = np.asarray(begins[arm][0]) * (1 - n / parts) + np.asarray(place) * n / parts
-                joints = self._solve(last, arm, where, self._between(axes[arm], ends[arm], n / parts))
-                if joints is None or max(abs(joints - np.array(last[7 * arm : 7 * arm + 6]))) > 0.5:
+                if self.five:
+                    down, roll = (a + (b - a) * n / parts for a, b in zip(*ends[arm]))
+                    aim = self._axes(down, self._heading(arm, where, roll), roll)
+                else:
+                    aim = self._between(axes[arm], ends[arm], n / parts)
+                joints = self._solve(last, arm, where, aim)
+                if joints is None or max(abs(joints - np.array(last[self.row.turns[arm]]))) > 0.5:
                     return None
-                last[7 * arm : 7 * arm + 6] = [float(x) for x in joints]
+                last[self.row.turns[arm]] = [float(x) for x in joints]
             corners.append(list(last))
         return corners
+
+    def _seen(self, arm, place, axes):
+        """For five joints: where such an arm points when its hand is there, how far down that hand points, and its roll."""
+        ahead, across, way = axes[:, 2], axes[:, 0], self.bearing(arm, place)
+        for _ in range(4):
+            out = self.np.array([math.cos(math.radians(way)), math.sin(math.radians(way)), 0.0])
+            side = self.np.array([-out[1], out[0], 0.0])
+            roll = math.degrees(math.atan2(across @ self.np.cross(ahead, side), across @ side))
+            way = self._heading(arm, place, roll)
+        return way, math.degrees(math.atan2(-ahead[2], ahead @ out)), roll
+
+    def _heading(self, arm, place, roll):
+        """Its fingertips lie a little beside its last axis, so it points a little past them."""
+        beside = self.beside * math.cos(math.radians(roll)) / max(math.dist(place[:2], self._pan(arm)), 0.03)
+        return self.bearing(arm, place) - math.degrees(math.asin(beside))
+
+    def _able(self, arm, place, axes):
+        """These axes as near as an arm can have them there. Only five joints cannot have all of them."""
+        if not self.five:
+            return axes
+        way, down, roll = self._seen(arm, place, axes)
+        return self._axes(down, way, roll)
 
     def _anywhere(self, pose, arm, place, axes):
         """The nearest joint angles for a place, wherever the arm is now."""
         np, best = self.np, None
         low, high = np.array(self.range[arm]).T
-        now = np.array(pose[7 * arm : 7 * arm + 6])
-        for ahead in (now[0], self._bearing(arm, place)):
-            for bend in self.arm.bends:
-                for grip in (1, -1):
-                    trial = list(pose)
-                    trial[7 * arm : 7 * arm + 6] = np.clip([ahead, *bend], low, high)
-                    joints = self._solve(trial, arm, place, axes * np.array([grip, grip, 1]))
-                    if joints is not None and (best is None or abs(joints - now).max() < abs(best - now).max()):
-                        best = joints
+        now = np.array(pose[self.row.turns[arm]])
+        if self.arm.tilts:
+            tries = [self.arm.mirror(bend) if arm else bend for bend in self.arm.bends]
+        else:
+            tries = [[ahead, *bend] for ahead in (now[0], self.way * self._bearing(arm, place)) for bend in self.arm.bends]
+        for one in tries:
+            for grip in (1, -1):
+                trial = list(pose)
+                trial[self.row.turns[arm]] = np.clip(one, low, high)
+                joints = self._solve(trial, arm, place, self._able(arm, place, axes * np.array([grip, grip, 1])))
+                if joints is not None and (best is None or abs(joints - now).max() < abs(best - now).max()):
+                    best = joints
         return None if best is None else [float(x) for x in best]
 
     def _bearing(self, arm, place):
         """Which way a place lies from the foot of an arm, in radians to the left of where that arm faces."""
-        foot = self.model.body(("left_base", "right_base")[arm])
+        foot, (x, y) = self.model.body(("left_base", "right_base")[arm]), self._pan(arm)
         turned = 2 * math.atan2(foot.quat[3], foot.quat[0])
-        away = math.atan2(place[1] - foot.pos[1], place[0] - foot.pos[0]) - turned
+        away = math.atan2(place[1] - y, place[0] - x) - turned
         return (away + math.pi) % (2 * math.pi) - math.pi
+
+    def _pan(self, arm):
+        """Where the first joint of an arm turns, on the table."""
+        foot, ahead = self.model.body(("left_base", "right_base")[arm]), self.arm.pan
+        turned = 2 * math.atan2(foot.quat[3], foot.quat[0])
+        return foot.pos[0] + ahead * math.cos(turned), foot.pos[1] + ahead * math.sin(turned)
 
     def bearing(self, arm, place):
         """The `turn` with which a leaning hand reaches a place most easily."""

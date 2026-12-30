@@ -21,6 +21,7 @@ import re
 import secrets
 import shutil
 import signal
+import socket
 import sys
 import threading
 import time
@@ -30,28 +31,33 @@ from pathlib import Path
 from socketserver import TCPServer
 from types import SimpleNamespace
 
-from . import agent, along, approved, batch, brains, check, decide, front, join, knowing, names, plain, rules, setups
-from .arms import ARMS, LAYOUTS, YAM, Missing
+from . import agent, along, approved, batch, brains, check, decide, front, health, join, knowing, names, plain, rules, setups, workplaces
+from .arms import ARMS, LAYOUTS, YAM
 from .bell import NAME, Bell, Nobody
 from .files import Trouble, add_line, hold, read_json, read_lines, write_json
 from .jobfile import MOST, JobFile
-from .pair import LEASE, Held, Pair
+from .pair import LEASE, Held, Moved, Pair
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 SECONDS, QUIET = 600, 40  # the longest try, and how long an AI may think while the arms stand stretched out
 KEEP = 60  # tries with their pictures
 LATE = 4  # seconds without a new picture from a camera, after which the page asks for its plug
 CHECKER = ".checker.json"  # the AI that only decides, as Fullshift chose it and `decide.make` takes it. Only its owner can read this file
+NO_ROOM = "The disk of this computer is full, so a try could not be saved. Call Fullshift."
+FULL = 200_000_000  # bytes that a try needs to be saved, with room to spare
+UNREADABLE = "The file job.md cannot be read. Open a job file, or write the job again."
 COOL = 60  # degrees Celsius to be under before the next try
 UPLOAD = 30_000_000
 OFFICE = 20  # seconds between two check-ins
 SOON = 3  # and between two looks whether the customer has approved a job
-SHOWN = ("id", "at", "seconds", "done", "note", "right", "lesson", "truth", "batch", "went", "look", "but")  # of a try, to the site
+SHOWN = ("id", "at", "seconds", "done", "note", "saw", "right", "lesson", "truth", "batch", "went", "look", "but")  # of a try, to the site
 
 
 class Robot:
     """Two arms, their cameras, the job and its tries."""
 
+    health = refused = None  # an arm on a desk (`station.desk`) has no such check. `refused` is why the last Start was, for the Office
+    taken = ()
     bell, hide = Nobody(), staticmethod(lambda thing: thing)  # `station.desk` keeps these
     batch, knowing = batch.Never(), SimpleNamespace(now=None, last=None, failed=False)  # and what a robot has that makes none of its own
     along, noting = None, threading.Lock()  # who watches along during a try
@@ -59,10 +65,12 @@ class Robot:
     places = ()  # where a camera is of which nobody knows yet which one it is
     join = None  # how this computer gets connected to Fullshift. An arm on somebody's own desk has nothing of it
 
-    def __init__(self, folder, arms, eyes, apart, reach, interlock, *, right, brain=None, cell=None, table=0.0, practice=None):
+    around = None  # what the robot itself finds out about the place in front of it (`station.around`)
+
+    def __init__(self, folder, arms, eyes, apart, reach, interlock, *, right, brain=None, cell=None, table=0.0, practice=None, around=None):
         self.home, self.arms, self.eyes, self.apart, self.reach = Path(folder), arms, eyes, apart, reach
         self.interlock, self.right, self.table, self.practice, self.cell = interlock, right, table, practice, cell
-        self.fixed, self.wiring = brain, threading.Lock()
+        self.fixed, self.wiring, self.around = brain, threading.Lock(), around
         if not brain and not practice:
             self.join = join.of_robot(folder)
         self.job, self.lock = JobFile(self.home / "job"), threading.RLock()
@@ -77,6 +85,7 @@ class Robot:
         self.ready()
         self.bell = Bell(self)
         self.batch.tell, self.desk.news = self.bell.batch, self.bell.news  # what goes wrong is told at once
+        self.health = health.Health(self)
 
     # ------------------------------------------------------------ the arms
 
@@ -128,9 +137,8 @@ class Robot:
                 self.pair.close()
             self.pair, self.trouble, arm = None, None, self.reach.arm
             try:
-                # By the maker's model the wrist of a loose, folded YAM comes to rest 0.25 rad below its start pose.
-                self.pair = Pair(*self.arms, cameras=self.eyes.alive, interlock=self.interlock, apart=self.apart, home=(*arm.home, 1.0) * 2, wrist=0.1,
-                                 limits=self.limits, step=([arm.step] * 6 + [0.15]) * 2, max_age=0.8).run()
+                self.pair = Pair(*self.arms, cameras=self.eyes.alive, interlock=self.interlock, apart=self.apart, home=arm.start, wrist=arm.hang,
+                                 limits=self.limits, step=([arm.step] * arm.row.joints + [0.15]) * 2, max_age=0.8).run()
                 self.phase = "ready"
             except ValueError as problem:
                 self.phase, self.trouble = "hands", str(problem)
@@ -149,7 +157,7 @@ class Robot:
         in the start pose, as from a guard that was opened right after a try."""
         if self.places:
             raise Trouble("Say first where each camera is.")
-        if self.cell and setups.unmeasured(self.cell):
+        if self.cell and self._unmeasured():
             raise Trouble("First check the sizes of this robot with a ruler.")
         if self.phase == "ready" and (self._gone() or self.pair and self.pair.fault):
             pressed = time.time()  # it goes on while the computer sleeps
@@ -157,32 +165,74 @@ class Robot:
             if time.time() - pressed > 20:  # the page has given up by then, and so has whoever pressed it
                 raise Trouble("The arms are connected again. Look at them, then press Start again.")
 
-    def start(self, turn=None):
-        """One try. A person has seen that the guard is shut and the things lie ready. `turn` says which round of which batch it is."""
-        self.awake()
-        with self.lock:
-            self.bell.check()
+    def start(self, turn=None, saw=None):
+        """One try. A person has seen that the guard is shut and the things lie ready. `turn` says which round of which batch it is, and
+        `saw` what the look at the cameras found, if somebody has done that already."""
+        try:
+            self._start(turn, saw)
+            self.refused = None
+        except Trouble as why:
+            self.refused = str(why)
+            raise
+
+    def _may(self, turn):
+        """The AI and the job for a try that starts now, or why it may not."""
+        self.bell.check()
+        try:
             job = self.job.read()
-            if self.phase != ("between" if turn else "ready") or not self.pair:
-                raise Trouble(self.trouble or "The arms are not ready.")
-            if not job["do"]:
-                raise Trouble("Write down first what it should do.")
-            self.desk.check()
-            brain = self.fixed or brains.current(self.home)
-            if not brain:
-                raise Trouble("Fullshift has not connected an AI to this robot yet.")
-            if self.practice and isinstance(brain, (brains.Movement, brains.Boss)):
-                raise Trouble("This kind of AI has only learned from real pictures. Try it on real arms.")
-            if self._heat() > COOL:
-                raise Trouble(f"The motors are still warm: {self._heat():.0f} degrees. Give them a few minutes.")
-            self.trouble = None
-            if self.phase == "ready" and self.knowing.wanted():  # it looks around first, and then this starts by itself
-                return self.knowing.begin(self.start)
+        except (OSError, ValueError):
+            raise Trouble(UNREADABLE) from None
+        if self.phase != ("between" if turn else "ready") or not self.pair:
+            raise Trouble(self.trouble or "The arms are not ready.")
+        if not job["do"]:
+            raise Trouble("Write down first what it should do.")
+        self.desk.check()
+        brain = self.fixed or brains.current(self.home)
+        if not brain:
+            raise Trouble("Fullshift has not connected an AI to this robot yet.")
+        if self.practice and isinstance(brain, (brains.Movement, brains.Boss)):
+            raise Trouble("This kind of AI has only learned from real pictures. Try it on real arms.")
+        if self._heat() > COOL:
+            raise Trouble(f"The motors are still warm: {self._heat():.0f} degrees. Give them a few minutes.")
+        if self.health.before_start():
+            raise Trouble(self.health.before_start())
+        if shutil.disk_usage(self.home).free < FULL:
+            raise Trouble(NO_ROOM)
+        self.trouble = None
+        return brain, job
+
+    def _start(self, turn, saw=None):
+        self.awake()
+        moved = None
+        if saw is None:
+            with self.lock:
+                self._may(turn)
+                if self.phase == "ready" and self.knowing.wanted():  # it looks around first, and then this starts by itself
+                    return self.knowing.begin(self.start)
+                self.stopped = threading.Event()
+            try:
+                saw = self.health.look()  # without the lock: this can take some seconds, and Stop never waits
+            except Trouble as problem:
+                moved = problem
+            self.awake()  # somebody may have pressed something else meanwhile
+        with self.lock:
+            if not turn and self.stopped.is_set():  # the page says that nothing had moved yet
+                self.front.unmoved = True
+                return
+            brain, job = self._may(turn)
+            if moved:
+                known = self.phase == "ready" and self.health.shifted and self.cell and self.cell.get("known")
+                if not known or known.get("by") == "person" or time.time() - known["at"] < 600:  # what it has just found out itself is no better the next time
+                    raise moved
+                return self.knowing.begin(self.start)  # it can find that place by itself
             if self.practice and not turn:
                 self.practice.reset()
                 time.sleep(0.1)
             name, watcher = self._name(), self._watcher()
-            (self.home / "tries" / name).mkdir(parents=True)
+            try:
+                (self.home / "tries" / name).mkdir(parents=True)
+            except OSError:
+                raise Trouble(NO_ROOM) from None
             self.stopped, self.through = threading.Event(), threading.Event()
             if not self.pair.start("job", name, LEASE):
                 why = self.pair.fault or self.pair.reason or "The arms did not start."
@@ -195,7 +245,7 @@ class Robot:
             self.now = dict(id=name, at=time.time(), words=self._words(), ai=brain.name, practice=bool(self.practice),
                             arms=self.reach.arm.name, cameras=list(self.eyes.views), **(turn or {}))
             threading.Thread(target=self._renew, args=(name,), daemon=True).start()
-            threading.Thread(target=self._try, args=(name, brain, job, watcher), name="try", daemon=True).start()
+            threading.Thread(target=self._try, args=(name, brain, job, watcher, saw), name="try", daemon=True).start()
 
     def _name(self):
         """By the clock, and never before the last one, also when the clock was set back."""
@@ -239,16 +289,32 @@ class Robot:
             if self.now and self.now["id"] == name:
                 self.stop(hand=True)
 
-    def _try(self, name, brain, job, watcher):
+    def _try(self, name, brain, job, watcher, saw=()):
         begun, result, watched, folder = time.monotonic(), None, None, self.home / "tries" / name
+        self.health.begin()
         try:
             self.hands = agent.Hands(self.pair, self.reach, self.eyes, name, self.job, table=self.table, note=self._note, person=True,
-                                     watch=self.desk.begin(name, brain))
+                                     watch=self.desk.begin(name, brain), around=self.around)
+            full = [side for k, side in enumerate(self.hands.sides) if self.hands._holds(k)]
+            for words in [*saw, *(f"The {side} hand still holds something from before." for side in full)]:
+                self.hands.saw.append(words)
+                if not isinstance(brain, brains.Movement):  # such a model hears nothing, and any word ends its try
+                    self.hands.said.put("(not from a person) " + words)
             threading.Thread(target=self._rest, args=(self.hands,), daemon=True).start()
             watched = self._watch(watcher, job, folder, lambda why: self._seen(name), lambda why: self.end(), inside=True,
                                   **(dict(patience=0) if isinstance(brain, brains.Movement) else {}))
+            if self.around:  # what stands here comes first, and then whether anything was moved since
+                with self.hands.lock:
+                    self.around.know(self.hands, brain, self.job.words(), lambda words: self._note(kind="says", text=words), self.stopped)
             result = agent.work(self.hands, brain, right=self.right, simulated=bool(self.practice),
                                 stopped=self.stopped, seconds=SECONDS)
+        except Moved as problem:  # nothing is wrong with the arms, and they are at rest
+            with contextlib.suppress(Held):
+                self.pair.done(name)
+            result = dict(done=False, note=str(problem), ended="failed", why=str(problem))
+            if self.cell:  # it also measures anew where its cameras are, before the next job
+                self.cell["known"] = None
+                self._keep({"known": None})
         except Exception as problem:  # the arms must not be left to themselves, whatever went wrong here
             self.pair.stop(name, "program")
             result = dict(done=False, note="Something went wrong in this program.", ended="failed", why=f"{type(problem).__name__}: {problem}"[:300])
@@ -275,22 +341,24 @@ class Robot:
             try:
                 write_json(self.home / "tries" / name / "try.json", row, private=True)
             except (OSError, ValueError) as problem:  # what happens to the arms does not depend on a disk
+                self.trouble = "The last try could not be saved. The disk of this computer may be full. Call Fullshift."
                 print(f"This try could not be saved ({type(problem).__name__}).", flush=True)
+            self.health.end(row, self.events)
             self.now = self.hands = None
             self.phase = "held" if self.pair.fault else "between" if self.batch.running else "ready"
             if not self.pair.fault:
                 self.pair.report()
-                threading.Thread(target=self._settle, daemon=True).start()
+                threading.Thread(target=self._settle, args=(self.through,), daemon=True).start()
             self._tidy()
             self.bell.tried(name, dict(result, why=self.hide(result.get("why"))))
 
-    def _settle(self):
-        """A finished job makes way for the next one after two seconds."""
+    def _settle(self, through):
+        """A finished job makes way for the next one after two seconds. `through` ends its own permit, and never that of the next one."""
         time.sleep(2.2)
         with self.lock, contextlib.suppress(Exception):
             if self.phase in ("ready", "between"):
                 self.pair.report()
-                self.through.set()
+                through.set()
 
     def _rest(self, hands):
         """Arms that stand stretched out heat up. While an AI takes long to think they go back to their start pose."""
@@ -298,6 +366,7 @@ class Robot:
             time.sleep(1)
             if self._heat() >= agent.HOT and not self.stopped.is_set():
                 self.stopped.set()  # it was asked to finish, and has not
+                hands.saw.append("A motor got too hot, so this try was ended. Let the arms rest until Start works again. If it comes back, call Fullshift.")
                 hands.tell("The motors are too hot. This try is over.")
             if time.monotonic() - hands.last > QUIET and hands.lock.acquire(blocking=False):
                 try:
@@ -346,6 +415,8 @@ class Robot:
                 raise Trouble("The arms are not on hold.")
             if self._gone():
                 raise Trouble(self._lost() + (" Fold both arms by hand." if self.fallen() else " Call Fullshift."))
+            if (getattr(self.pair, "cause", None) or {}).get("how") == "jump":  # that arm is not where it says, so no way can be checked
+                raise Trouble(self.pair.fault)
             name = self.pair.again(confirmed=confirmed is True)
             if not name:
                 raise Trouble(self.pair.reason)
@@ -353,20 +424,34 @@ class Robot:
         threading.Thread(target=self._renew, args=(name,), daemon=True).start()
 
         def go():
-            why = None
+            why = code = None
             try:
                 hands = agent.Hands(self.pair, self.reach, self.eyes, name, self.job, table=self.table)
                 hands.home(slow=True)
                 if not self.pair.done(name):
                     raise ValueError("The arms did not reach their start pose.")
             except (Held, ValueError) as problem:
-                why = str(problem)
-                self.pair.stop(name, "not-home")
-            with self.lock:
-                self.trouble, self.phase = why, "held" if self.pair.fault else "ready"
-                if not self.pair.fault:
-                    threading.Thread(target=self._settle, daemon=True).start()
+                why, code = str(problem), "not-home"
+            except Exception as problem:  # the arms must not be left to themselves, whatever went wrong here
+                print(f"The way back failed ({type(problem).__name__}: {problem}).", flush=True)
+                why, code = "Something went wrong in this program. Fold the arms by hand, and call Fullshift.", "program"
+            self.returned(name, why, code)
         threading.Thread(target=go, name="back", daemon=True).start()
+
+    def returned(self, name, why=None, code=None):
+        """The end of a way back or of the check (`station.health`), or with `code` a hold. Whether it was still theirs to say: somebody may
+        have pressed Stop and gone on since, and then neither the arms nor the phase are."""
+        with self.lock:
+            if self.pair is None or self.pair.attempt != name or self.phase not in ("back", "held"):
+                return False
+            if code == "program":
+                self.pair.stop(name, "program")
+            elif code:
+                self.pair.stop(name, "not-home")
+            self.trouble, self.phase = why, "held" if self.pair.fault else "ready"
+            if not self.pair.fault:
+                threading.Thread(target=self._settle, args=(self.through,), daemon=True).start()
+            return True
 
     def free(self, confirmed):
         """The other way out, by hand: the arms go loose and somebody folds them back."""
@@ -417,13 +502,22 @@ class Robot:
         if self.pair:
             self.pair.close()  # it asks these cameras for their pictures all the time
         self.eyes.only(cameras, now)
+        self.apart.map, self.around = None, around_of(self.apart, self.eyes)  # only now it is known which camera is on a hand
         self.ready()
+
+    def _unmeasured(self):
+        """What somebody still has to hold a ruler to. A robot that looks around finds walls and posts by itself."""
+        return {key: words for key, words in setups.unmeasured(self.cell).items() if not (self.around and key in ("room", "blocks"))}
 
     def size(self, key, value):
         """Somebody measured this at the robot. From now on it counts, and every check and plan uses it."""
         with self.lock:
             if self.phase not in ("ready", "hands") or not self.cell or key not in setups.MEASURE:
                 raise Trouble("This cannot be changed now.")
+            with contextlib.suppress(TypeError, ValueError):  # `_fit` says what is wrong with such a number
+                why = gap_of({**self.cell, key: value}).why((*self.reach.arm.home, 1.0) * 2)
+                if why:
+                    raise Trouble(f"This cannot be right: with it {why} while the arms lie folded. Measure once more.")
             self._fit({key: value, "measured": sorted({*self.cell["measured"], key})})
             self.ready()  # decides itself whether the arms are: they may be loose, or without power
 
@@ -438,6 +532,7 @@ class Robot:
             raise Trouble(str(problem) if isinstance(problem, ValueError) else "Write numbers, in metres.") from None
         self.apart, self.reach, self.cell = gap, Reach(gap), cell
         self.right, self.table, self.eyes.reach, self.eyes.table = gap.right, gap.room[2][0], self.reach, gap.room[2][0]
+        self.around = around_of(gap, self.eyes)  # the arms or cameras stand elsewhere, so the place has to be learned anew
         self._keep(change)
 
     def measure_again(self):
@@ -476,6 +571,7 @@ class Robot:
                 self.cell["known"] = {"by": "person", "at": time.time(), "cameras": self.knowing.cameras()}
                 self._keep({"known": self.cell["known"]})
                 self.knowing.keep()
+            self.health.measured(view, self.still[view])
             return worst
 
     def _keep(self, change):
@@ -513,6 +609,8 @@ class Robot:
         hands = self.hands
         if not hands or not str(words).strip():
             raise Trouble("Say something while it works.")
+        if re.match(r"\W*(please |bitte )?(stop|halt|stopp|anhalten)\b(?! (at|when|after|before|once|bei|wenn|nach|vor)\b)", str(words), re.I):
+            self.stop()  # "stop" is never only a word to the AI. One stop too many costs a press of a button
         hands.watch.heard(words)  # only what a person said is an answer, and not what this program puts in between
         hands.tell(words)
         self._note(kind="person", text=" ".join(str(words).split())[:agent.TEXT])
@@ -546,7 +644,7 @@ class Robot:
                 job, words = self.job.read(), self._words() if self.job.path.is_file() else ""
             except (OSError, ValueError):
                 job, words = dict(title="", do="", right="", wrong="", lessons=[], photos=[]), ""
-                wrong = "The file job.md cannot be read. Open a job file, or write the job again."
+                wrong = UNREADABLE
             try:
                 ready = bool(self.fixed or brains.current(self.home))
             except (OSError, ValueError):
@@ -556,17 +654,34 @@ class Robot:
                 phase=self.phase, practice=bool(self.practice), ready=ready, setup=self._setup(), job=job, approved=self._approved(), events=self.events[-40:], ending=(bool(self.now) or self.phase == "knowing") and self.stopped.is_set(),
                 linked=bool(self.fixed or self.practice or brains.linked(self.home)), join=self.join and self.join.look(),
                 seconds=round(time.time() - self.now["at"]) if self.now else 0, question=self.hide(self.hands.asked) if self.hands else None, answers=self.hide(self.hands.answers) if self.hands and self.hands.asked else None,
-                why=wrong or self.trouble or " ".join(filter(None, (self.pair and self.pair.fault, self._lost()))) or None, tries=[{k: v for k, v in t.items() if k in SHOWN} for t in tries[-20:]],
+                why=wrong or self._why() or None, tries=[{k: v for k, v in t.items() if k in SHOWN} for t in tries[-20:]],
                 count=dict(same=len(same), right=sum(t["right"] for t in same), all=sum("right" in t for t in tries),
                            allright=sum(t.get("right") is True for t in tries)),
-                views=list(self.eyes.views), late=getattr(self.eyes, "late", lambda most: [])(LATE), warm=self._heat() or None, watch=self._line(), simple=self.front.state(tries, job),
-                knowing=self.knowing.now, known=self.knowing.last, unseen=bool(self.cell) and self.cell.get("known", True) is None, batch=self.batch.state(tries), **self.bell.shown(),
+                views=list(self.eyes.views), late=getattr(self.eyes, "late", lambda most: [])(LATE), warm=self._heat() or None, around=self.around and self.around.state(), watch=self._line(), simple=self.front.state(tries, job),
+                knowing=self.knowing.now, known=self.knowing.last, unseen=bool(self.cell) and self.cell.get("known", True) is None, batch=self.batch.state(tries),
+                health=self.health and self.health.state(tries), **self.bell.shown(),
                 **(self.desk.shown() if self.desk else {}))
 
+    def _why(self):
+        """Why the arms stand still or cannot start, for the person at the robot."""
+        held, fault, lost = self.phase == "held" and self.health, self.pair and self.pair.fault, self._lost()
+        often, cause = held and health.again(self.health.rows), getattr(self.pair, "cause", None)
+        if lost and fault and re.match("The (left|right) arm (does not answer|reports a fault)", fault):
+            fault = None  # the same in other words
+        return self.trouble or " ".join(filter(None, (
+            held and self.health.live(), fault, lost, often and often[0].partition(" It was: ")[0], held and " ".join(map(_what, self.health.moved)),
+            held and cause and cause["code"] not in ("guard", "stop-button") and self.interlock() is not True
+            and "Beside that, the guard is open or the stop is pressed.")))
+
     def _line(self):
-        """The newest thing that the AI which watches along saw, in plain words, or that nobody does. Only while the robot works."""
-        watcher = self.along
-        return None if not self.now or self.phase != "running" else watcher.line if watcher else along.NOBODY if self.hands else None
+        """The newest thing that the AI which watches along saw, in plain words, or that nobody does. Behind it the newest that this program
+        noticed itself. Only while the robot works."""
+        watcher, saw = self.along, getattr(self.hands, "saw", None)
+        if not self.now or self.phase != "running":
+            return None
+        line = watcher.line if watcher else along.NOBODY if self.hands else None
+        mine = "I noticed: " + _what(saw[-1]) if saw else None
+        return " ".join(filter(None, (mine, line) if line == along.NOBODY else (line, mine))) or None
 
     def _approved(self):
         with contextlib.suppress(OSError, ValueError, KeyError):  # a damaged file here must not hide the rest of the page
@@ -576,7 +691,7 @@ class Robot:
         if not self.cell:
             return None
         measure = {"cameras": dict(views=self._unsorted(), places={place: knowing.name(place) for place in self.places})} if self.places else {}
-        measure.update({key: dict(words=words, value=self.cell[key]) for key, words in setups.unmeasured(self.cell).items()})
+        measure.update({key: dict(words=words, value=self.cell[key]) for key, words in self._unmeasured().items()})
         return dict(title=self.cell["title"], measure=measure,
                     cameras=self.eyes.unmeasured() if self.knowing.failed else [], uncut=self.bell.past.uncut(), tellers=[view for view in self.eyes.views if self.eyes.cameras[view].get("on") and self.eyes.tells(view)])
 
@@ -599,6 +714,12 @@ class Robot:
         if self.join:
             threading.Thread(target=self.join.listen, args=(self.over,), name="join", daemon=True).start()
 
+    def leave(self):
+        """Somebody or the computer wants this program to end, and the arms are still out there."""
+        if self.hands:
+            self.hands.saw.append("The program was asked to end, as when this computer shuts down or updates.")
+        self.stopped.set()
+
     def safe(self):
         """Whether the program may end without an arm falling."""
         return bool(self.practice) or not self.pair or self.phase == "hands" or not self.now and self.pair.resting()
@@ -612,16 +733,23 @@ class Robot:
             self.pair.stop(self.pair.attempt, "ended")
         self.bell.bye()
         self.through.set()
-        for thing in (self.pair, self.desk, self.eyes, *self.arms):
+        if self.health and self.health.sums:
+            self.health.sums.join(3)  # what it learned of the last try is still being written down
+        for thing in (self.pair, self.desk, self.eyes, *self.arms, *self.taken):
             if hasattr(thing, "close"):
                 thing.close()
+
+
+def _what(words):
+    """What was noticed, without what to do about it. That is for arms that rest: nobody is sent to a plug or a lens while they are out there."""
+    return words.partition(". ")[0].rstrip(".") + "."
 
 
 # ---------------------------------------------------------------- the page
 
 FILES = {"": ("robot.html", "text/html; charset=utf-8"), "robot.js": ("robot.js", "text/javascript"),
          "join.js": ("join.js", "text/javascript"), "qrcode.js": ("qrcode.js", "text/javascript"), "rules.js": ("rules.js", "text/javascript"),
-         "ui.js": ("ui.js", "text/javascript"), "desk.js": ("desk.js", "text/javascript"), "simple.js": ("simple.js", "text/javascript"),
+         "ui.js": ("ui.js", "text/javascript"), "places.js": ("places.js", "text/javascript"), "desk.js": ("desk.js", "text/javascript"), "simple.js": ("simple.js", "text/javascript"),
          "bell.js": ("bell.js", "text/javascript"), "inside.js": ("inside.js", "text/javascript"),
          "simple.css": ("simple.css", "text/css"), "app.css": ("app.css", "text/css"), "robot.css": ("robot.css", "text/css"),
          "mark.svg": ("mark.svg", "image/svg+xml")}
@@ -693,10 +821,14 @@ class Page:
                     self._send(400, "application/json", json.dumps({"trouble": str(problem)}).encode())
                 except FileNotFoundError:
                     self._send(404, "text/plain", b"Not here.")
-                except OSError as problem:
-                    if not plain.full(problem):
-                        raise
-                    self._send(400, "application/json", json.dumps({"trouble": plain.FULL}).encode())
+                except Exception as problem:  # a button always gets an answer
+                    if plain.full(problem):
+                        return self._send(400, "application/json", json.dumps({"trouble": plain.FULL}).encode())
+                    print(f"{self.path.rpartition('/')[2]}: {type(problem).__name__}: {problem}", flush=True)
+                    falls = getattr(page.robot, "desk", None) and not page.robot.safe()  # an arm on a desk has none
+                    self._send(500, "application/json", json.dumps({"trouble": "This program had a trouble of its own. " + (
+                        "Leave it open, keep the guard shut and stay clear: the arms fall when it ends. Call Fullshift." if falls else
+                        "If it does not help, close me and open me again.")}).encode())
 
             def _send(self, status, kind, data):
                 part = re.fullmatch(r"bytes=(\d{1,12})-(\d{0,12})", self.headers.get("Range") or "") if kind == "video/mp4" else None
@@ -754,6 +886,8 @@ class Page:
         kind, _, name = path.partition("/")
         if kind == "view" and name in robot.eyes.views:
             return "image/jpeg", robot.eyes.peek(name)
+        if kind == "place" and robot.around and name.isdigit() and int(name) < len(robot.around.shown):
+            return "image/jpeg", robot.around.picture(int(name))
         if kind == "still" and robot.still and name in robot.still:
             return "image/jpeg", robot.still[name]
         if kind == "photo":
@@ -797,6 +931,8 @@ class Page:
                 job.photo(str(body.get("name"))).unlink()
             elif path in ("snap/right", "snap/wrong"):
                 job.add_photo(path[5:], robot.eyes.peek("above" if "above" in robot.eyes.views else robot.eyes.views[0]))
+            elif path == "place" and robot.around:
+                robot.around.rename(str(body.get("name")), str(body.get("new") or ""))
             elif path == "still":
                 robot.look_still()
             elif path == "size":
@@ -835,6 +971,8 @@ class Page:
                 robot.front.start(body.get("do"), body.get("clear") is True, body.get("differently") is True)
             elif path in ("stop", "end", "ready"):
                 getattr(robot, path)()
+            elif path in ("check", "usual") and robot.health:
+                getattr(robot.health, path)()
             elif path == "batch":
                 seen()
                 robot.front.start(None, body.get("clear") is True, False, body.get("on") is True)
@@ -859,7 +997,7 @@ class Line:
     """
 
     def __init__(self, port, stop=False):
-        self.name, self.stop, self.again = port, stop, 0.0
+        self.name, self.stop, self.again, self.gone = port, stop, 0.0, False
         self.port = self._open()  # a wrong name has to show at the start
 
     def _open(self):
@@ -875,9 +1013,11 @@ class Line:
             if port is None and time.monotonic() >= self.again:
                 self.again = time.monotonic() + 1
                 port = self.port = self._open()
-            return port is not None and port.cts is True and (not self.stop or port.dsr is True)
+            shut = port is not None and port.cts is True and (not self.stop or port.dsr is True)
+            self.gone = port is None
+            return shut
         except OSError:  # pulled out. It only gets its old name back once nobody holds the old one
-            self.port = None
+            self.port, self.gone = None, True
             with contextlib.suppress(Exception):
                 port.close()
             return False
@@ -898,6 +1038,18 @@ def gap_of(cell):
                blocks=cell["blocks"], arm=ARMS[cell["arm"]], one=cell["arms"] == 1)
 
 
+def around_of(gap, eyes):
+    """What the robot itself finds out about the place, if a camera on a hand measures distances and Open3D is installed."""
+    from .around import Around
+    from .yam import Reach
+
+    on = {k: view for k, body in enumerate(("left_camera", "right_camera")) for view in eyes.views if eyes.sits(view) == body and eyes.tells(view) and not (gap.one and k)}
+    try:
+        return Around(gap, Reach(gap), eyes, on) if on else None
+    except ValueError as problem:
+        print(problem, flush=True)
+
+
 def real(folder):
     """The robot that stands here. Which setup it is comes from `cell.json`, or else from Fullshift's Office."""
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
@@ -913,11 +1065,19 @@ def real(folder):
             raise SystemExit(f'Which setup is this? Write {path} with {{"setup": "..."}}: ' + "; ".join(
                 f"{name} ({one['title']})" for name, one in setups.SETUPS.items()))
         write_json(path, {"setup": brains.told(folder)})
-    arms, eyes = [], None
+    arms, eyes, taken = [], None, []
+    health.began(folder)
     try:
+        if read_json(path) is None:
+            raise ValueError(f"The file {path} cannot be read. It ends in the middle or has a slip in it. Call Fullshift.")
         cell = setups.full(read_json(path))
         if brains.told(folder) not in (None, cell["setup"], "own"):
+            brains.ask_office(folder, "ready", [])  # it may have been put right meanwhile
+        if brains.told(folder) not in (None, cell["setup"], "own"):
             raise ValueError(f"cell.json says {cell['title']}, but Fullshift's Office says that this site has another setup. Call Fullshift.")
+        if sys.platform == "linux":
+            taken += [_take(port) for port in cell["ports"]]
+        setups.driver_of(cell)  # says so at once when there is none, before anything is opened
         cameras, places = setups.find_cameras(cell)
         gap = gap_of(cell)
         try:
@@ -928,31 +1088,55 @@ def real(folder):
         eyes = Eyes(cameras, reach, lambda: arms[0].read() + arms[1].read(), gap.room[2][0])
         hands = whichcam.Hands(eyes)
         arms += setups.open_arms(cell, gap, *([hands.during] if places else []))  # the cameras and the page keep using this list when an arm is connected anew
-        robot = Robot(folder, arms, eyes, gap, reach, guard, right=gap.right, cell=cell, table=gap.room[2][0])
+        robot = Robot(folder, arms, eyes, gap, reach, guard, right=gap.right, cell=cell, table=gap.room[2][0], around=around_of(gap, eyes))
+        robot.taken = taken
         if places:
             on = {place: k for place in places for k, side in enumerate(("left", "right")[: cell["arms"]]) if cell["cameras"][place].get("on") == side}
             robot.places = places
             robot.sort({place: view for place, view in hands.tell(on).items() if view in cameras and view not in cell["cameras"]})
         return robot
     except BaseException as problem:
-        for thing in filter(None, [*arms, eyes]):
+        for thing in filter(None, [*arms, eyes, *taken]):
             thing.close()
         if isinstance(problem, (ValueError, ImportError, RuntimeError, AssertionError)):  # the last two are the arms' own software
             raise SystemExit(f"The robot's program did not start. {problem}") from None
         raise
 
 
-def practice(folder, seed=None, arms="yam", cameras="wrists", one=False, n=None):
+TAKEN = "\0fullshift-arm-" + os.environ.get("FULLSHIFT_PRETEND_BOX", "")  # each pretend box of `examples.virtual_box` has cables of its own
+
+
+def _take(port):
+    """Keep an arm's cable for this one program, whatever folder or user another one is started with. Only Linux knows such a name,
+    which ends with its program."""
+    mark = socket.socket(socket.AF_UNIX)
+    try:
+        mark.bind(TAKEN + hashlib.sha256(port.encode()).hexdigest()[:32])  # some names of ports are too long for it
+    except OSError:
+        mark.close()
+        raise ValueError(f"Another program on this computer already moves the arm at {port}. End that one first.") from None
+    return mark
+
+
+def practice(folder, seed=None, arms="yam", cameras=None, one=False, n=None, place=None):
     from .practice import Cell
     from .yam import Gap, Reach
 
-    arm = ARMS[arms]
-    gap = Gap(gap=0.04, right=arm.right, room=arm.room, blocks=arm.blocks, arm=arm, one=one)
-    lay = lambda chance: many(chance, arm.work, n) if n else things(chance, arm.work)
-    cell = Cell(gap, lay(random.Random(seed)), seed=seed or 0, cameras=cameras)
-    cell.again = lambda: lay(random.Random())
-    robot = Robot(folder, cell.run().arms, cell, gap, Reach(gap), lambda: cell.shut, right=arm.right, practice=cell)
-    if n:
+    arm, chance = ARMS[arms], random.Random(seed)
+    place = place and workplaces.make(place, chance, arm)
+    room = (*arm.room[:2], (arm.room[2][0] - (0.25 if place else 0), arm.room[2][1]))  # some of these places go lower than a table
+    gap = Gap(gap=0.04, right=arm.right, turn=arm.turn, room=room, blocks=arm.blocks, arm=arm, one=one or arm.alone)
+    cameras = cameras or ("wrist" if one and not arm.alone else arm.cameras)
+    if gap.one and "wrist2" in LAYOUTS[cameras]["views"]:
+        raise ValueError("One arm alone has no right hand for a camera. Choose other cameras.")
+    lie = lambda chance: place.things if place and place.things else many(chance, arm.work, n) if n else things(chance, arm.work, arm.size)
+    cell = Cell(gap, lie(random.Random(seed)), seed=seed or 0, cameras=cameras, table=arm.room[2][0], place=place)
+    cell.again = lambda: lie(random.Random())
+    robot = Robot(folder, cell.run().arms, cell, gap, Reach(gap), lambda: cell.shut, right=arm.right, table=arm.room[2][0], practice=cell,
+                  around=around_of(gap, cell) if place else None)
+    if place and place.job:
+        robot.job.write(title="Practice", do=place.job)
+    elif n:
         robot.job.write(title="Tidy the table", **BATCH)
     elif not robot.job.path.is_file():
         robot.job.write(title="Three things in the tray", do="Put the red block, the green block and the blue can in the white tray.",
@@ -960,15 +1144,16 @@ def practice(folder, seed=None, arms="yam", cameras="wrists", one=False, n=None)
     return robot
 
 
-def things(chance, work=(0, 0)):
-    """Two blocks, a can and a tray, somewhere else every time. `work` moves all of them, for arms of another size."""
+def things(chance, work=(0, 0), size=0.04):
+    """Two blocks, a can and a tray, somewhere else every time. `work` moves all of them, for arms of another size, and
+    `size` is how wide they are."""
     ahead, left = work
     spots = [(0.33 + ahead, 0.08 + left), (0.36 + ahead, -0.10 + left), (0.29 + ahead, -0.02 + left)]
     chance.shuffle(spots)
     near = lambda spot: tuple(v + chance.uniform(-0.02, 0.02) for v in spot)
-    return {"red block": dict(kind="block", colour="red", at=near(spots[0]), turn=chance.uniform(-40, 40)),
-            "green block": dict(kind="block", colour="green", at=near(spots[1]), turn=chance.uniform(-40, 40)),
-            "blue can": dict(kind="can", colour="blue", at=near(spots[2]), tall=0.08),
+    return {"red block": dict(kind="block", colour="red", at=near(spots[0]), size=size, turn=chance.uniform(-40, 40)),
+            "green block": dict(kind="block", colour="green", at=near(spots[1]), size=size, turn=chance.uniform(-40, 40)),
+            "blue can": dict(kind="can", colour="blue", at=near(spots[2]), size=size, tall=2 * size),
             "tray": dict(kind="tray", colour="white", at=(0.36 + ahead, -0.32 + left), size=0.24)}
 
 
@@ -992,9 +1177,10 @@ def many(chance, work=(0, 0), n=8):
 def main(words=None):
     parser = argparse.ArgumentParser(prog="python -m station.robot", description=__doc__.split("\n")[0])
     parser.add_argument("folder", nargs="?", help="where the job, its tries and cell.json are")
-    parser.add_argument("--practice", action="store_true", help="two simulated arms")
+    parser.add_argument("--practice", action="store_true", help="simulated arms")
     parser.add_argument("--arms", choices=ARMS, help="for --practice: which arms (yam)")
-    parser.add_argument("--cameras", choices=LAYOUTS, help="for --practice: which cameras (wrists, which is above and on both hands)")
+    parser.add_argument("--cameras", choices=LAYOUTS, help="for --practice: which cameras (for two YAMs wrists, which is above and on both hands)")
+    parser.add_argument("--place", choices=workplaces.PLACES, help="for --practice: what stands before the arms, in place of the plain table. The robot finds out")
     parser.add_argument("--things", type=int, choices=range(1, 11), help="for --practice: so many things on the table, one for each round of a batch")
     parser.add_argument("--url", help="for Fullshift's own practice: the address of an AI. Its key is read from FULLSHIFT_AI_KEY")
     parser.add_argument("--model", default="", help="for Fullshift's own practice: the name of the model")
@@ -1004,8 +1190,8 @@ def main(words=None):
     given = parser.parse_args(words)
     if not given.practice and not given.folder:
         parser.error("Name the folder of your robot, or use --practice.")
-    if not given.practice and (given.arms or given.cameras or given.things):
-        parser.error("Real arms and cameras are what cell.json says. --arms, --cameras and --things are for --practice.")
+    if not given.practice and (given.arms or given.cameras or given.things or given.place):
+        parser.error("Real arms and cameras are what cell.json says. --arms, --cameras, --things and --place are for --practice.")
     folder = Path(given.folder or Path.home() / ".local/share/fullshift-practice")
     folder.mkdir(parents=True, exist_ok=True)
     try:
@@ -1018,8 +1204,8 @@ def main(words=None):
         if given.checker:
             check.keep(folder, dict(name=given.checker, kind="gemini", url="https://generativelanguage.googleapis.com/v1beta", model=given.checker, key=os.environ.get("FULLSHIFT_AI_KEY", "")))
         try:
-            robot = practice(folder, arms=given.arms or "yam", cameras=given.cameras or "wrists", n=given.things)
-        except Missing as problem:
+            robot = practice(folder, arms=given.arms or "yam", cameras=given.cameras, n=given.things, place=given.place)
+        except ValueError as problem:
             raise SystemExit(str(problem)) from None
     else:
         robot = real(folder)
@@ -1045,7 +1231,7 @@ def main(words=None):
                 print("The arms would fall now, so they go back to their start pose first. If they are on hold, bring them back "
                       "on the page. Then press Ctrl-C again.", flush=True)
             robot.batch.halt("program")
-            robot.stopped.set()
+            robot.leave()
     robot.quit()
 
 

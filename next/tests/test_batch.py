@@ -2,6 +2,7 @@
 
 import itertools
 import tempfile
+import threading
 import time
 import unittest
 from collections import Counter
@@ -143,6 +144,19 @@ class Batches(unittest.TestCase):
         self.assertEqual((one["went"], one["checks"][0]["says"]["right"]), ("right", True))
         self.assertAlmostEqual(row["rounds"][0]["usd"], 0.0102)
         self.assertEqual({k: self.world.told[-1][k] for k in ("kind", "what", "right", "wrong", "unsure")}, dict(kind="batch", what="over", right=8, wrong=0, unsure=0))
+
+    def test_stop_never_waits_for_the_look_at_the_cameras_and_no_round_begins_after_it(self):
+        self.robot, stopped = self.world.robot(tempfile.mkdtemp(dir=self.folder)), []
+
+        def look():
+            press = threading.Thread(target=self.robot.batch.halt, args=("stop",), daemon=True)  # what Stop does first
+            press.start()
+            press.join(1)
+            stopped.append(not press.is_alive())
+            return []
+        self.robot.health.look = look
+        self.robot.batch.start()
+        self.assertEqual((self.robot.until_over()["why"], stopped, self.robot.rows[3:]), ("stop", [True], []))
 
     def test_what_the_ai_claims_and_the_checker_does_not_see_goes_to_a_person(self):
         row = self.run_it("right", "rim")

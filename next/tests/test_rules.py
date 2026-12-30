@@ -221,6 +221,7 @@ class Tries(unittest.TestCase):
         last = toy.run(self.make(self.follow, job=[FIRST]))
         self.assertEqual((last["done"], self.cell.taken), (True, ["red", "red", "green"]))
         self.assertEqual(self.log(), [("begun", None), ("settled", "picked up")])
+        self.assertEqual(last["saw"], ["The left hand lost what it held on the way."])
         line = self.desk.log.lines()[0]
         self.assertEqual((line["word"], line["by"], line["rule"], line["try"], line["to"] if "to" in line else []), ("Dropped", "program", "Pick it up first.", last["id"], []))
         self.assertEqual((last["troubles"][0]["how"], last["troubles"][0]["no"]), ("picked up", 0))
@@ -582,6 +583,37 @@ class Tries(unittest.TestCase):
         self.make(lambda call: self.drop(call), house=["Gave up: stop. Tell the manager."])
         toy.run(self.robot)
         self.assertEqual([(row["word"], row["state"]) for row in self.desk.rows], [("Dropped", "person"), ("Gave up", "person")])
+
+    def again(self, name, given, **more):
+        """An AI that asks for the same again and again. The record of its try."""
+        brain = brains.Chat("http://127.0.0.1:9/v1", "some-model")
+        brain._ask = lambda talk, tools, wait, stopped: ({"tool_calls": [{"id": "1", "function": {"name": name, "arguments": json.dumps(given)}}]}, (1, 1))
+        self.make(None, brain=brain, **more)
+        for key, value in dict(old=["above"], kept={"above": (time.monotonic() - 60,)}).items() if name == "look" else ():
+            setattr(self.cell, key, value)
+        return toy.run(self.robot)
+
+    def test_an_ai_that_asks_for_the_same_impossible_thing_again_and_again_has_given_up(self):
+        last = self.again("move", {"steps": [{"left": {"z": -1}}]}, house=["Gave up: stop. Tell the manager."])
+        self.assertEqual((last["ended"], last["calls"], last["right"], last["done"]), ("stuck", 5, False, False))
+        self.assertIn("lay the things nearer", last["note"])
+        self.assertEqual([(row["word"], row["state"]) for row in self.desk.rows], [("Gave up", "person")])
+        with self.assertRaises(Trouble):
+            self.robot.start()
+
+    def test_a_camera_that_gives_no_picture_is_named_and_not_the_job(self):
+        last = self.again("look", {})
+        self.assertEqual(last["ended"], "stuck")
+        self.assertIn('No new picture from the camera "above"', last["note"])
+        self.assertNotIn("nearer", last["note"])
+
+    def test_a_computer_without_memory_is_told_like_a_lost_ai(self):
+        def short(*_):
+            raise MemoryError
+        last = toy.run(self.make(None, brain=SimpleNamespace(name="x", run=short)))
+        self.assertEqual((last["ended"], [stop["code"] for stop in self.robot.bell.stops]), ("failed", ["ai-lost"]))  # a batch ends then, too
+        self.assertIn("out of memory", last["note"])
+        self.assertEqual([(row["word"], row["called"]) for row in self.desk.rows], [("Gave up", ["fullshift"])])
 
     def test_a_site_that_wants_a_stop_when_a_try_ends_without_a_result_can_start_again(self):
         self.make(lambda call: None, house=["Gave up: stop. Tell the manager."])

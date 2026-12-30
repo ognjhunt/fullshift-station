@@ -62,6 +62,13 @@ class AnyCamera(unittest.TestCase):
             made.spot("above", 320, 240)
         self.assertIn('`where` does not work in "above"', made.words)
 
+    def test_whether_every_camera_has_sent_something_new(self):
+        made = self.make({"above": {"source": "a"}, "side": {"source": "b"}})
+        self.assertTrue(made.fresh(time.monotonic() - 1))
+        self.assertFalse(made.fresh(time.monotonic() + 1))
+        made.alive()
+        self.assertIn(made.oldest, made.views)
+
     def test_a_plain_camera_learns_the_table_from_a_few_clicks(self):
         made = self.make({"hall": {"source": "0", "words": "looks from behind"}, "wrist": {"source": "realsense:1", "on": "left"}}, far=("wrist",))
         made.look()
@@ -74,6 +81,10 @@ class AnyCamera(unittest.TestCase):
         self.assertIn("nearer to the camera", made.words)
         with self.assertRaisesRegex(ValueError, "do not fit together"):
             made.learn("hall", [(pixel((*c, 0)), (c[0], c[1] + 0.1 * (n == 0), 0.0)) for n, c in enumerate(corners)])
+        with self.assertRaisesRegex(ValueError, "do not fit together"):  # one wrong click, which is no wrong side
+            made.learn("hall", [((120, 280) if n == 2 else pixel((*c, 0)), (*c, 0.0)) for n, c in enumerate(corners)])
+        with self.assertRaisesRegex(ValueError, "under the table"):  # all of them typed on the wrong side
+            made.learn("hall", [(pixel((*c, 0)), (c[0], -c[1], 0.0)) for c in corners])
         with self.assertRaisesRegex(ValueError, "one line"):
             made.learn("hall", [((x, 100), (x / 1000, 0.0, 0.0)) for x in (100, 200, 300, 400, 500)])
         with self.assertRaisesRegex(ValueError, "stands still"):

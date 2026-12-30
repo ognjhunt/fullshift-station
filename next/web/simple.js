@@ -59,7 +59,7 @@ export const alarm = state => face(state) === "broken" && state.desk.broken === 
 
 /** The page is drawn anew only when this changes. What changes every second is put in by `beat`, so that nobody loses a word or a press. */
 export function key(state) {
-  const now = face(state), { simple, batch, desk: on, job } = state, why = [state.why, simple.trouble, simple.unmoved, simple.news];
+  const now = face(state), { simple, batch, desk: on, job } = state, why = [state.why, simple.trouble, simple.unmoved, simple.news, state.health?.guard];
   return [now, ...{ main: [job, simple.clear, simple.hangs, why, state.approved, state.unseen, on?.first, rounds(state)], none: [simple.clear, why, state.approved, on?.first], change: [simple.clear, why, job.do],
     over: [simple.over?.id, simple.over?.title, simple.over?.words, simple.over?.right, simple.clear, why, rounds(state)], broken: [on?.broken], held: [why, simple.held, simple.seen, on?.fault, state.bell, state.help, state.fallen], hands: [why],
     setup: [state.setup, state.join, state.ready, state.linked, on && [on.confirmed, on.shots, on.blind]], opening: [on?.needs], empty: [why, on?.skip], batch: [batch, simple.clear, why], asks: [batch, simple.clear, why], wrong: [simple.waits] }[now] || []];
@@ -75,7 +75,9 @@ const LONG = 60;      // letters of a heading that has to be smaller
 const headline = text => heading(text, text.length > LONG);
 const told = words => Object.assign(new Error(words), { told: true });
 const lead = text => text && h("p.lead", {}, text);
-const why = ({ why, simple }) => { const words = simple.trouble || why; return words && h("p.bad", { role: "status" }, words); };
+const why = ({ why, simple, health }) => { const words = simple.trouble || why; return words && words !== health?.guard && h("p.bad", { role: "status" }, words); };
+/** The guard was seen not to cut the power. Whoever stopped the robot, and also at rest: nobody may go near it. */
+const power = ({ health }) => health?.guard && h("p.bad", { role: "status" }, health.guard);
 const go = (kit, to) => () => { page = to; typed = ""; kit.redo(); (to === "change" ? $("words") : $("now").querySelector("h1"))?.focus(); };
 
 /** A button that moves the arm. It hears nothing in its first second, and never the Enter key: nobody may start an arm by accident, by a
@@ -101,7 +103,7 @@ function press(state, ...buttons) {
   const box = !on && !simple.clear && h("input", { type: "checkbox", checked: looked, onchange: () => { looked = box.checked; } });
   const keep = face(state) === "empty" && words(state).three || !everywhere() && KEEP;
   const look = () => { if (box && !box.checked) { box.focus(); throw told("Look first, then tick the box above."); } return true; };
-  return h("div.press", {}, box ? h("label.guard-check", {}, box, h("span", {}, `The guard is shut, nobody is near${also(state)}, and only what I need is inside.`)) : away(state),
+  return h("div.press", {}, power(state), box ? h("label.guard-check", {}, box, h("span", {}, `The guard is shut, nobody is near${also(state)}, and only what I need is inside.`)) : away(state),
     h("div.line", {}, buttons.map(one => { if (one instanceof Node) return one; const [label, act, kind] = one; return starts(label, async () => { const clear = look(); await act(clear); looked = false; }, kind); })),
     keep && h("p.small", {}, keep), why(state));
 }
@@ -175,6 +177,7 @@ function line(state) {
   const { phase, simple, ending, question, batch, desk: on } = state, arms = on || state.one ? "My arm goes" : "My arms go";
   const stay = on ? "Keep your hands away. Stay where you can press Stop." : "Keep the guard shut. Stay where you can press Stop.";
   if (ending && (on || /pressed Stop/.test(state.why))) return ["Stopping", on ? "Keep your hands away." : "", ""];
+  if (phase === "back" && state.health?.busy) return ["I check myself", "About a minute, with small slow movements of one joint after the other.", stay];
   if (ending || phase === "back") return [arms + " back", simple.reading ? "Then I go on with the job." : `A few seconds. Then press Start${on?.first === "empty" || !state.job.do ? "" : ", and I go on with the job"}.`, stay];
   if (question) return [question.replace(/\.$/, ""), on ? "I stay still until you answer." : "", ""];      // what counts then stands over the answers
   if (phase === "showing" || on?.first === "looking") return ["I look around", "About three minutes. Then I tell you what I need.", stay];
@@ -267,7 +270,7 @@ function held(state, kit) {
   if (on?.fault) return [headline("My arm does not answer."), lead("Keep your hands away. Close Fullshift and open it again."), h("p.small", {}, on.fault)];
   const person = simple.held === "person";
   if (state.fallen) return [headline("My arms have dropped."), called(state), h("div.press", {}, h("div.line", {}, button("Fold them by hand", kit.fold, { kind: "big" }))), why(state)];
-  if (!on) return [headline(person ? "Stopped." : "I stopped."), lead("Look from outside that nobody is near and nothing is caught."), called(state),
+  if (!on) return [headline(person ? "Stopped." : "I stopped."), person && power(state), lead("Look from outside that nobody is near and nothing is caught."), called(state),
     h("div.press", {}, h("div.line", {}, starts(state.one ? "Bring my arm back" : "Bring my arms back", () => kit.act("back", { confirmed: true }))),
       !everywhere() && h("p.small", {}, KEEP), !person && why(state))];
   return [headline(person ? "Stopped." : "I stopped."), simple.seen && h("p", {}, simple.seen), lead(person && about.held || "My arm is still out. Keep your hands away until it is back."), about.caught && h("p", {}, about.caught),

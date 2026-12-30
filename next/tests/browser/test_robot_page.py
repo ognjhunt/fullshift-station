@@ -11,7 +11,7 @@ try:
 except ImportError:
     Image = None
 
-from station import robot
+from station import health, robot
 from tests.browser import drive, states
 from tests.browser.drive import unittest
 
@@ -104,6 +104,26 @@ class RobotPage(unittest.TestCase):
         self.robot.now["watch"] = None
         self.until(lambda: not tab.locator("#along").inner_text())
 
+    def test_a_guard_that_leaves_the_power_on_is_said_whoever_stopped_the_robot(self):
+        """Somebody presses Stop and opens the guard, as people do. The arms still have power, and the page must not keep that to itself."""
+        found = dict(busy=False, checked=True, guard=health.LIVE, lines=[], different=[])
+        stopped = "Somebody pressed Stop on the page."
+        self.robot.now = states.state(desk=None, phase="held", why=f"{health.LIVE} {stopped}", simple=dict(held="person"), health=found)
+        tab = self.show()
+        said = tab.locator("#now").get_by_text(health.LIVE)
+        said.wait_for()
+        for now in (dict(phase="held", why=f"{health.LIVE} The guard is open.", simple=dict(held="program")), {}, dict(simple=dict(trouble=health.LIVE)), dict(simple=dict(trouble="The disk is full."))):
+            self.robot.now = states.state(desk=None, health=found, **now)
+            words = now.get("simple", {}).get("trouble") or now.get("why") or "I put the red block"
+            tab.locator("#now").get_by_text(words).wait_for()
+            self.assertEqual(said.count(), 1, now)
+        tab.locator("#details > summary").click()
+        tab.get_by_text("Check the robot again").wait_for()
+        self.assertEqual(tab.get_by_text("All fine").count(), 0)
+        self.robot.now = states.state(desk=None, health={**found, "guard": None})
+        tab.get_by_text("Checked today. All fine.").wait_for()
+        self.assertEqual(said.count(), 0)
+
     def test_a_call_that_nobody_can_read_does_not_hide_the_rest(self):
         self.robot.now["events"] = [dict(n=1, kind="says", text="First words"), dict(n=2, kind="call", tool="move", given=None),
                                     dict(n=3, kind="call", tool="ask", given=None), dict(n=4, kind="says", text="Second words")]
@@ -177,6 +197,25 @@ class RobotPage(unittest.TestCase):
         _, view, marks = next(one for one in self.robot.pressed if one[0] == "learn")
         self.assertEqual((view, len(marks), marks[0]["by"], marks[4]["place"]), ("above", 5, "wrist", [0.4, -0.2]))
         self.assertTrue(all(0 < x < 640 and 0 < y < 480 for one in marks for x, y in [one["at"]]), marks)
+
+    def test_a_person_puts_right_what_the_robot_calls_its_places(self):
+        def rename(name, new):
+            self.robot.pressed.append((name, new))
+            around.update(names=[new], places=[f"{new}: middle at x 0.450, y -0.120, z 0.050, 56 x 28 cm, level."])
+
+        around = dict(names=["lower shelf"], places=["lower shelf: middle at x 0.450, y -0.120, z 0.050, 56 x 28 cm, level."], pictures=1)
+        self.robot.around = SimpleNamespace(shown=[0], picture=lambda n: b"\xff\xd8\xff\xd9", rename=rename)
+        self.robot.now.update(phase="ready", around=around)
+        tab = self.show()
+        tab.locator("#details > summary").click()
+        tab.get_by_text("What it knows of this place (1)").click()
+        tab.get_by_text("56 x 28 cm, level").wait_for()
+        self.assertEqual(tab.locator("#places img").get_attribute("src"), "place/0?lower%20shelf")
+        box = tab.get_by_label("lower shelf")
+        box.fill("Shelf 2")
+        box.press("Enter")
+        self.until(lambda: ("lower shelf", "Shelf 2") in self.robot.pressed)
+        tab.get_by_label("Shelf 2").wait_for()
 
     def test_a_camera_that_the_robot_could_not_place_is_asked_for_with_its_picture(self):
         out = io.BytesIO()

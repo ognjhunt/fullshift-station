@@ -106,7 +106,13 @@ class Eyes:
     def alive(self):
         with self.lock:
             shots = dict(self.newest)
-        return min(shot[0] for shot in shots.values()), {view: _jpeg(shots[view][1]) for view in self.views}
+        self.oldest = min(shots, key=lambda view: shots[view][0])
+        return shots[self.oldest][0], {view: _jpeg(shots[view][1]) for view in self.views}
+
+    def fresh(self, since):
+        """Whether every camera has sent a picture since then. A guard that sees one twice takes that camera for stuck."""
+        with self.lock:
+            return min(shot[0] for shot in self.newest.values()) > since
 
     old = ()  # the cameras that gave no new picture for the last look: what it shows of them was before
 
@@ -139,6 +145,33 @@ class Eyes:
             return [view for view in self.views if time.monotonic() - self.newest[view][0] > most]
 
     # ------------------------------------------------------------ telling where
+
+    def sits(self, view):
+        """On which part of the arms this camera is, or None."""
+        return ON.get(self.cameras[view].get("on"))
+
+    def shot(self, view):
+        """For the map of the place (`station.scene`): what this camera measured at the newest look, or None, its lens as (fx,
+        fy, cx, cy, and how it bends the picture), its place and its axes. None where nobody knows where it is or its lens."""
+        depth, lens, own = *self.kept[view][2:4], self.cameras[view].get("lens")  # `station.selfsee` finds what a camera does not tell
+        try:
+            place, axes = self.stands(view)
+        except ValueError:
+            return None
+        lens = lens or own and (own[0], own[0], *own[1:])
+        return (depth, lens, place, axes) if lens else None
+
+    def stands(self, view):
+        """Where a camera was at the newest look, as far as that is known: its place, and as columns its right, down and
+        ahead. One on a hand sits where the drawing says, until the robot has measured it."""
+        one, np = self.cameras[view], self.np
+        own = np.array(one["measured"], dtype=float) if self._shape(view) and len(one["measured"][0]) == 4 else None
+        if one.get("on"):
+            place, axes = self.reach.frame(self.kept[view][4], ON[one["on"]])
+            return (place, axes) if own is None else (place + axes @ own[:, 3], axes @ own[:, :3])
+        if own is None:
+            raise ValueError(f'Nobody knows yet where "{view}" stands.')
+        return own[:, 3], own[:, :3]
 
     def _shape(self, view):
         measured = self.cameras[view].get("measured")
@@ -238,9 +271,21 @@ class Eyes:
             matrix, worst = flat([(at, place[:2]) for at, place in marks])
         if worst > 0.015:
             raise ValueError(f"These points do not fit together: one is {worst * 100:.1f} cm off. Take them again, one by one.")
+        if self._mirrored(matrix, marks):
+            raise ValueError("By these points the camera would stand under the table. What lies to the right has a minus, and so has what lies behind.")
         self.cameras[view]["measured"] = matrix
         self.cameras[view].pop("lens", None)
         return worst
+
+    def _mirrored(self, matrix, marks):
+        """Points on a flat table fit as well when all of them are typed on the wrong side, and then the camera looks up from below."""
+        np = self.np
+        matrix = np.array(matrix, dtype=float)
+        if matrix.shape == (3, 4):
+            return matrix[2, 3] <= self.table
+        x, y = np.mean([at for at, _ in marks], axis=0)
+        a, b, c = (matrix @ [[x, x + 1, x], [y, y, y + 1], [1, 1, 1]])
+        return (a[1] / c[1] - a[0] / c[0]) * (b[2] / c[2] - b[0] / c[0]) > (a[2] / c[2] - a[0] / c[0]) * (b[1] / c[1] - b[0] / c[0])
 
     def only(self, cameras, now):
         """Go on with some of the open cameras under new names: `cameras` as above, `now` {new name: its name until now}.

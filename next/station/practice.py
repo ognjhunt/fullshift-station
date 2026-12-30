@@ -12,6 +12,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+from . import workplaces
 from .arms import LAYOUTS
 
 GRIP = 40.0  # newtons a finger
@@ -44,33 +45,41 @@ class Arm:
 
 
 class Cell:
-    """The whole cell. `things` are {name: dict(kind, colour, at=(x, y), ...)}, `cameras` a layout of `station.arms`."""
+    """The whole cell. `things` are {name: dict(kind, colour, at=(x, y), ...)}, `cameras` a layout of `station.arms`.
 
-    def __init__(self, gap, things, *, table=0.0, seed=0, cameras="wrists"):
+    `place` is one of `station.workplaces` in the place of the flat table. A thing may then have a height too: at=(x, y, z).
+    The cameras in `measures` tell distances with the faults of real ones, and `off` says how far each of them is from where
+    the robot thinks it is: {view: (metres, radians)}, both as [right, down, ahead] of that camera.
+    """
+
+    def __init__(self, gap, things, *, table=0.0, seed=0, cameras="wrists", place=None, measures=("wrist", "wrist2"), off=None):
         import mujoco
         import numpy as np
 
         self.mujoco, self.np, self.lock = mujoco, np, threading.RLock()
         self.random = np.random.default_rng(seed)
         self.table, self.shut, self.again = table, True, None
-        self.arm, self.words, self.sees = gap.arm, LAYOUTS[cameras]["words"], LAYOUTS[cameras]["views"]
+        self.place, self.measures, self.off = place, measures, off or {}
+        layout = LAYOUTS[cameras]
+        self.arm, self.words, self.sees = gap.arm, layout["words"], layout["views"]
         self.cameras = {view: {"on": {"left_camera": "left", "right_camera": "right"}.get(stand) if isinstance(stand, str) else None}
                         for view, (stand, _) in self.sees.items()}  # as `station.eyes` has them
         spec = self._spec(gap, things)
         self.model, self.things = spec.compile(), dict(things)
+        self.model.vis.map.znear = 0.01 / self.model.stat.extent  # else a camera looks through what is nearer than a hand is wide
         self.data = mujoco.MjData(self.model)
         m = self.model
-        self.joints = [[m.joint(f"{side}_joint{n}").qposadr[0] for n in range(1, 9)] for side in ("left", "right")]
-        self.drives = [[m.actuator(f"{side}_{n}").id for n in range(1, 9)] for side in ("left", "right")]
-        self.wide = float(m.joint("left_joint7").range[1])
+        self.count = self.arm.row.joints
+        every = range(1, self.count + self.arm.tips + 1)
+        self.joints = [[m.joint(f"{side}_joint{n}").qposadr[0] for n in every] for side in ("left", "right")]
+        self.drives = [[m.actuator(f"{side}_{n}").id for n in every] for side in ("left", "right")]
+        self.fist, wide = map(float, m.joint(f"left_joint{self.count + 1}").range)  # where a closed finger is, and an open one
+        self.wide = wide - self.fist
         self.arms = (Arm(self, 0), Arm(self, 1))
-        self.views, self.renderer = tuple(self.sees), None
+        self.views, self.renderer = tuple(view for view in self.sees if view not in layout.get("kept", ())), None
         self.studio = ThreadPoolExecutor(max_workers=1, thread_name_prefix="practice-pictures")  # it may only draw in one
         for side in (0, 1):
-            self.send(side, [*self.arm.home, 1.0])
-            self.data.qpos[self.joints[side][:6]] = self.arm.home
-            for n in (6, 7):
-                self.data.qpos[self.joints[side][n]] = self.wide
+            self.free(side)
         for _ in range(500):  # let everything come to rest
             mujoco.mj_step(m, self.data)
         self._stop, self._thread = threading.Event(), None
@@ -89,7 +98,7 @@ class Cell:
             if body.name == "right_base":
                 body.pos = gap.right
                 turn = math.radians(gap.turn) / 2
-                body.quat = [math.cos(turn), 0, 0, math.sin(turn)]
+                body.quat = arm.tilts[1] if arm.tilts else [math.cos(turn), 0, 0, math.sin(turn)]
             if body.name.startswith(("left_", "right_")):
                 body.gravcomp = 1  # the maker's software carries the arm's own weight, not what it holds
                 for shape in body.geoms:
@@ -99,18 +108,23 @@ class Cell:
                     if "tip" in body.name:
                         shape.friction, shape.condim = [1.2, 0.02, 0.001], 4
         for side in ("left", "right"):
-            for n in range(1, 9):
+            drives = [*zip(arm.stiff, arm.damp, arm.torque), *[(800.0, 30.0, GRIP)] * 2][: arm.row.joints + arm.tips]
+            for n, (kp, kd, most) in enumerate(drives, 1):
                 drive = spec.add_actuator(name=f"{side}_{n}", target=f"{side}_joint{n}")
                 drive.trntype = mujoco.mjtTrn.mjTRN_JOINT
-                kp, kd, most = (arm.stiff[n - 1], arm.damp[n - 1], arm.torque[n - 1]) if n < 7 else (800.0, 30.0, GRIP)
                 drive.set_to_position(kp=kp, kv=kd)
                 drive.forcelimited, drive.forcerange = True, [-most, most]
         world = spec.worldbody
         world.add_light(pos=[0.3, 0.6, 1.6], dir=[0, -0.5, -1], castshadow=True)
         box, plane = mujoco.mjtGeom.mjGEOM_BOX, mujoco.mjtGeom.mjGEOM_PLANE
-        middle = gap.right[1] / 2
-        world.add_geom(name="table", type=box, pos=[0.3, middle, self.table - 0.02], size=[0.6, 0.75, 0.02],
-                       rgba=[0.72, 0.66, 0.56, 1], friction=[0.8, 0.01, 0.001])
+        ahead, middle = arm.right[0] / 2, 0 if arm.alone else gap.right[1] / 2  # it is longer for arms that face each other
+        if self.place:
+            workplaces.build(self.place, mujoco, spec, self.table)
+        else:
+            world.add_geom(name="table", type=box, pos=[0.3 + ahead, middle, self.table - 0.02], size=[0.6 + abs(ahead), 0.75, 0.02],
+                           rgba=[0.72, 0.66, 0.56, 1], friction=[0.8, 0.01, 0.001])
+        for x, y, a, b in ((3, 0, 0.1, 3), (-3, 0, 0.1, 3), (0, 3, 3, 0.1), (0, -3, 3, 0.1)):  # the hall. Where nothing is, no camera measures anything
+            world.add_geom(type=box, pos=[x, y, self.table + 0.7], size=[a, b, 1.5], rgba=(0.8, 0.8, 0.78, 1), contype=0, conaffinity=0)
         world.add_geom(name="floor", type=plane, pos=[0, 0, self.table - 0.8], size=[4, 4, 0.1], rgba=[0.35, 0.36, 0.38, 1])
         for name, *sides in gap.blocks:
             world.add_geom(name=name, type=box, pos=[(a + b) / 2 for a, b in sides], size=[(b - a) / 2 for a, b in sides], rgba=[0.12, 0.12, 0.13, 1])
@@ -132,6 +146,10 @@ class Cell:
                 eye.alt.type, eye.alt.xyaxes = mujoco.mjtOrientation.mjORIENTATION_XYAXES, [*side, *self.np.cross(back, side)]
         return spec
 
+    def _on(self, at, up=0.0):
+        """A place on the table, or on what has another height."""
+        return [*at[:2], self.table + (at[2] if len(at) > 2 else 0) + up]
+
     def _thing(self, world, name, kind, colour, at, size=0.04, turn=0.0, tall=None, grams=30):
         mujoco = self.mujoco
         box, cylinder = mujoco.mjtGeom.mjGEOM_BOX, mujoco.mjtGeom.mjGEOM_CYLINDER
@@ -140,14 +158,14 @@ class Cell:
         rub = dict(friction=[1.0, 0.01, 0.001], condim=4, rgba=paint)
         if kind == "tray":  # `size` is its length, `tall` the height of its rim
             rim, wide = tall or 0.03, size * 0.7
-            body.pos = [*at, self.table]
+            body.pos = self._on(at)
             body.add_geom(type=box, pos=[0, 0, 0.003], size=[wide / 2, half, 0.003], **rub)
             for x, y, a, b in ((wide / 2, 0, 0.003, half), (-wide / 2, 0, 0.003, half),
                                (0, half, wide / 2, 0.003), (0, -half, wide / 2, 0.003)):
                 body.add_geom(type=box, pos=[x, y, rim / 2], size=[a, b, rim / 2], **rub)
             return  # it is fixed to the table
         up = (tall or size) / 2
-        body.pos = [*at, self.table + up + 0.001]
+        body.pos = self._on(at, up + 0.001)
         body.add_freejoint()
         shape = dict(type=cylinder, size=[half, up, 0]) if kind == "can" else dict(type=box, size=[half, half, up])
         body.add_geom(mass=grams / 1000, **shape, **rub)
@@ -157,19 +175,24 @@ class Cell:
     def read(self, side):
         with self.lock:
             q = [float(self.data.qpos[k]) for k in self.joints[side]]
-        return q[:6] + [(q[6] + q[7]) / (2 * self.wide)]
+        return q[: self.count] + [(sum(q[self.count :]) / self.arm.tips - self.fist) / self.wide]
+
+    def _all(self, pose):
+        """A pose with the place of each finger instead of the gripper from 0 to 1."""
+        return [*pose[:-1], *[self.fist + pose[-1] * self.wide] * self.arm.tips]
 
     def send(self, side, pose):
         with self.lock:
-            for drive, value in zip(self.drives[side], [*pose[:6], pose[6] * self.wide, pose[6] * self.wide]):
+            for drive, value in zip(self.drives[side], self._all(pose)):
                 self.data.ctrl[drive] = value
 
     def free(self, side):
         """Nobody can take a simulated arm by the hand, so it folds itself."""
+        home = self.arm.start[self.arm.row.arms[side]]
         with self.lock:
-            for place, value in zip(self.joints[side], [0.0] * 6 + [self.wide] * 2):
+            for place, value in zip(self.joints[side], self._all(home)):
                 self.data.qpos[place] = value
-        self.send(side, [0, 0, 0, 0, 0, 0, 1.0])
+        self.send(side, home)
 
     # ------------------------------------------------------------ time
 
@@ -214,17 +237,68 @@ class Cell:
         return now, {view: f"{view} {now}".encode() for view in self.views}
 
     def _draw(self):
+        self._see()
+        return {view: self._jpeg(self._view(view)) for view in self.sees}
+
+    def _see(self):
         # Drawn from a copy, so that the arms never wait for a camera.
         if self.renderer is None:
             self.renderer = self.mujoco.Renderer(self.model, SIZE[1], SIZE[0])
             self.option = self.mujoco.MjvOption()
             self.option.sitegroup[:] = 0
             self.option.geomgroup[5] = 0
-        self.seen, self.depths = self.mujoco.MjData(self.model), {}
+        self.seen, self.depths, self.shots = self.mujoco.MjData(self.model), {}, {}
         with self.lock:
-            self.seen.qpos[:] = self.data.qpos
+            self.seen.qpos[:], self.seen.mocap_pos[:], self.seen.mocap_quat[:] = self.data.qpos, self.data.mocap_pos, self.data.mocap_quat
         self.mujoco.mj_forward(self.model, self.seen)
-        return {view: self._jpeg(self._view(view)) for view in self.views}
+
+    def sits(self, view):
+        """On which part of the arms this camera is, or None."""
+        stand = self.sees[view][0]
+        return stand if isinstance(stand, str) and stand != "top_camera" else None
+
+    def tells(self, view):
+        """Whether this camera measures distances."""
+        return view in self.measures
+
+    def shot(self, view):
+        """As in `station.eyes`: the distances of the newest look or None, the lens, and the camera's place and axes."""
+        return self.studio.submit(self._shot, view).result()
+
+    def _shot(self, view):
+        if view not in self.shots:
+            np, lens, focal = self.np, self.seen.camera(view), SIZE[1] / 2 / math.tan(math.radians(self.model.camera(view).fovy[0]) / 2)
+            far, lens4 = None, (focal, focal, SIZE[0] / 2 - 0.5, SIZE[1] / 2 - 0.5)
+            if view in self.measures:
+                true, (kinds, types) = self._depth(view), self._parts(view)
+                bad = [next((workplaces.FAULTS[w] for w in self.model.geom(g).name.split() if w in workplaces.FAULTS), 0) for g in range(self.model.ngeom)]
+                made = np.where(types == int(self.mujoco.mjtObj.mjOBJ_GEOM), np.array(bad)[kinds], 0)
+                far = workplaces.faulty(true, made, self.random, lens4, 0.05 if view == "above" else 0.018)
+            move, turn = (np.array(v, dtype=float) for v in self.off.get(view, ((0, 0, 0), (0, 0, 0))))
+            axes, tilt, quat = lens.xmat.reshape(3, 3) @ np.diag([1, -1, -1]), np.empty(9), np.empty(4)
+            size = np.linalg.norm(turn)
+            self.mujoco.mju_axisAngle2Quat(quat, turn / (size or 1), size)
+            self.mujoco.mju_quat2Mat(tilt, quat)
+            self.shots[view] = far, lens4, lens.xpos + axes @ move, axes @ tilt.reshape(3, 3)
+        return self.shots[view]
+
+    def _parts(self, view):
+        """Which shape each pixel shows: its number and its kind."""
+        self.renderer.enable_segmentation_rendering()
+        try:
+            found = self._view(view)
+            return found[..., 0], found[..., 1]
+        finally:
+            self.renderer.disable_segmentation_rendering()
+
+    def _depth(self, view):
+        if view not in self.depths:
+            self.renderer.enable_depth_rendering()
+            try:
+                self.depths[view] = self._view(view)
+            finally:
+                self.renderer.disable_depth_rendering()
+        return self.depths[view]
 
     def _view(self, view):
         self.renderer.update_scene(self.seen, camera=view, scene_option=self.option)
@@ -233,13 +307,7 @@ class Cell:
     def _spot(self, view, x, y):
         if not self.renderer or not (0 <= x < SIZE[0] and 0 <= y < SIZE[1]):
             return None
-        if view not in self.depths:
-            self.renderer.enable_depth_rendering()
-            try:
-                self.depths[view] = self._view(view)
-            finally:
-                self.renderer.disable_depth_rendering()
-        far = float(self.depths[view][y, x])
+        far = float(self._depth(view)[y, x])
         lens = self.seen.camera(view)
         focal = SIZE[1] / 2 / math.tan(math.radians(self.model.camera(view).fovy[0]) / 2)
         ray = self.np.array([(x + 0.5 - SIZE[0] / 2) / focal, (SIZE[1] / 2 - y - 0.5) / focal, -1.0])
@@ -285,12 +353,14 @@ class Cell:
                 if thing["kind"] != "tray":
                     k, half = self.model.joint(self.model.body(name).jntadr[0]).qposadr[0], math.radians(thing.get("turn", 0)) / 2
                     up = (thing.get("tall") or thing.get("size", 0.04)) / 2
-                    self.data.qpos[k : k + 7] = [*thing["at"], self.table + up + 0.001, math.cos(half), 0, 0, math.sin(half)]
+                    self.data.qpos[k : k + 7] = [*self._on(thing["at"], up + 0.001), math.cos(half), 0, 0, math.sin(half)]
                     v = self.model.joint(self.model.body(name).jntadr[0]).dofadr[0]
                     self.data.qvel[v : v + 6] = 0
 
     def judge(self):
         """Which things lie in the tray, by the simulation itself."""
+        if self.place and self.place.goals:
+            return self.place.done({name: self.where(name) for name in self.place.goals})
         tray = next((t for t in self.things.values() if t["kind"] == "tray"), None)
         if tray is None:
             return None

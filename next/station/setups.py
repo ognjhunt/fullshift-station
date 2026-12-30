@@ -26,6 +26,18 @@ TWO_YAMS = {
     # Whether a second wire tells the stop button from the guard, "tried" once somebody has folded the arms by hand here, and whom to call.
     "stop": False, "hands": None, "emergency": None,
 }
+
+
+def _simulated(arm, title, **more):
+    """Arms that Station can simulate and has no driver for. They stand as `station.arms` says."""
+    one = ARMS[arm]
+    count = 1 if one.alone else 2
+    return {**TWO_YAMS, "title": title, "tried": "simulated", "driver": "none", "arm": arm, "arms": count, "ports": ["left", "right"][:count],
+            "gripper": one.grippers[0], "right_foot": list(one.right), "right_turn": one.turn,
+            "room": [list(side) for side in one.room], "blocks": [[b[0], *map(list, b[1:])] for b in one.blocks], **more}
+
+
+USB = {"above": {"source": "/dev/video0"}, "wrist": {"source": "/dev/video1", "on": "left"}, "wrist2": {"source": "/dev/video2", "on": "right"}}
 SETUPS = {
     "two-yams": dict(TWO_YAMS, title="Two I2RT YAM arms on a table", tried="simulated"),
     # Its post stands behind the arms and is a metre high. These sizes are guessed from the maker's pictures, and no page asks for them:
@@ -35,6 +47,15 @@ SETUPS = {
     "yam-box": dict(TWO_YAMS, title="I2RT YAM Box", tried="simulated", arm="yambox", blocks=[[b[0], *map(list, b[1:])] for b in YAMBOX.blocks]),
     "one-yam": dict(TWO_YAMS, title="One I2RT YAM arm on a table", tried="simulated", arms=1, ports=["can0"],
                     cameras={"above": {"source": "usb"}, "wrist": HANDS["wrist"]}),
+    # To practise with. The cameras that benchmarks use with them are of other makers, so these are only places to start from.
+    "two-piper": _simulated("piper", "Two AgileX PiPER arms on a table"),
+    "two-arx": _simulated("arx", "Two ARX L5 arms on a table"),
+    "aloha": _simulated("aloha", "ALOHA 2: two ViperX 300 S arms face to face", cameras={"above": {"source": "realsense"}, **HANDS}),
+    "two-lite6": _simulated("lite6", "Two UFACTORY Lite 6 arms on a table"),
+    "droid": _simulated("fr3", "One Franka FR3 as in DROID and RoboArena", cameras={
+        "left": {"source": "/dev/video0"}, "right": {"source": "/dev/video2"}, "wrist": USB["wrist"]}),
+    "fr3-duo": _simulated("fr3duo", "Franka FR3 Duo", cameras=USB),
+    "two-so101": _simulated("so101", "Two SO-101 arms on a table", cameras=USB),
     "own": dict(TWO_YAMS, title="A setup of its own", tried="nothing"),
 }
 MEASURE = {  # what somebody has to hold a ruler to before the first movement, because it differs from site to site.
@@ -80,7 +101,7 @@ class Nobody:
     """In place of the second arm, where there is only one. It does what it is told, as there is nothing to do."""
 
     def __init__(self, arm):
-        self.lag, self.stuck, self.pose = arm.lag, arm.stuck, [*map(float, arm.home), 1.0]
+        self.lag, self.stuck, self.pose = arm.lag, arm.stuck, [*map(float, arm.start[arm.row.arms[1]])]
 
     def read(self):
         return list(self.pose)
@@ -103,10 +124,19 @@ class Nobody:
 
 # ---------------------------------------------------------------- the drivers
 
+def driver_of(cell):
+    """What opens the arms of a setup: a driver of ours, or the one that `cell.json` names. Else a ValueError."""
+    if cell["driver"] == "none":
+        raise ValueError(f"Station has no driver for this setup yet ({cell['title']}), so it does not start real arms. "
+                         f"It can be practised: python -m station.robot --practice --arms {cell['arm']}")
+    return DRIVERS.get(cell["driver"]) or plug(cell["driver"])
+
+
 def open_arm(cell, k):
     """One real arm: 0 is the left one."""
+    driver = driver_of(cell)
     try:
-        return (DRIVERS.get(cell["driver"]) or plug(cell["driver"]))(cell["ports"][k], cell)
+        return driver(cell["ports"][k], cell)
     except ValueError as problem:
         raise ValueError(f"The {('left', 'right')[k]} arm: {problem}") from None
 
@@ -144,11 +174,11 @@ def _yam(port, cell):
     if lost:  # the maker's software gives an arm all the same when its power went meanwhile
         raise RuntimeError(f"The arm at {port} stopped answering while its hand measured itself.")
     if pinched:
-        raise ValueError("its hand did not close and open all the way. Take out what it holds or what is in its way.")
+        raise ValueError("its gripper did not close and open all the way. If something is in it, take it out. If it is empty, another gripper is mounted than was written down: call Fullshift.")
     return arm
 
 
-DRIVERS = {"yam": _yam}
+DRIVERS = {"yam": _yam, "none": None}
 
 
 def find_cameras(cell):

@@ -23,6 +23,7 @@ from station import agent, robot
 from station.arms import YAM
 from station.files import Trouble
 from station.practice import Cell
+from station.pair import Moved
 from station.yam import Gap, Reach
 
 ROOM = YAM.room
@@ -88,6 +89,17 @@ class Whole(unittest.TestCase):
             if self.script.wrong:
                 raise self.script.wrong
             time.sleep(0.02)
+
+    def test_a_place_that_does_not_fit_its_map_ends_the_try_without_a_hold(self):
+        def know(*_):
+            raise Moved("Check that the camera sits tight.")
+
+        robot = self.make(lambda call, stopped: None)
+        robot.around = SimpleNamespace(know=know, known=False, state=lambda: None)
+        robot.start()
+        self.until("ready", "held")
+        last = robot.tries()[-1]
+        self.assertEqual((robot.phase, last["done"], last["note"], last["fault"]), ("ready", False, "Check that the camera sits tight.", None))
 
     def test_a_whole_job(self):
         def act(call, stopped):
@@ -287,7 +299,7 @@ class Whole(unittest.TestCase):
         seen += json.dumps(robot.state())
         self.assertNotIn("SECRETNAME", seen)
         self.assertNotIn("vendor", seen)
-        self.assertIn("could not be reached", seen)
+        self.assertIn("The AI did not work", seen)
         path = Path(robot.home) / "tries" / robot.tries()[-1]["id"] / "try.json"
         self.assertIn("vendor", path.read_text())
         self.assertEqual(path.stat().st_mode & 0o77, 0)

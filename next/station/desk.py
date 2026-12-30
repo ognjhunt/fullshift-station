@@ -141,6 +141,9 @@ class DeskEyes(Eyes):
     def look(self, wait=None):
         return super().look(wait or BLINK)
 
+    def _mirrored(self, matrix, marks):
+        return False  # nobody types a side here: the places come from the arm, and `side` tells how it counts
+
     @property
     def side(self):
         """To which side y grows. An arm's papers may say it wrongly, but a camera that knows the desk from above sees it."""
@@ -196,6 +199,9 @@ class DeskHands(agent.Hands):
             raise Held(self.lost)
         if late:
             raise ValueError(f"Nothing moved: there is no new picture from {_and(late)}. Look again in a moment.")
+
+    def _noticed(self):
+        return []  # what is wrong on a desk is found in `_able`
 
     def _move(self, steps, slow=False):
         if not isinstance(steps, list) or not 1 <= len(steps) <= agent.STEPS:
@@ -334,7 +340,7 @@ def work(hands, brain, stopped, seconds):
     with hands.lock:  # until a last move has come to rest
         if hands.result:
             return dict(found, **hands.result, ended="finished")
-    why = {"stopped": "It was stopped.", "out of time": "It took too long.", "failed": reason(found.get("why", ""))
+    why = {"stopped": "It was stopped.", "out of time": "It took too long.", "failed": reason(found.get("why", "")), "stuck": agent.stuck(found.get("why", ""))
            }.get(found["ended"], "The AI ended without saying that it was done.")
     if found["ended"] == "failed" and found.get("why"):  # a key at its limit and a lost line look the same without this
         why += " It says: " + found["why"][:200]

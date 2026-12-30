@@ -16,7 +16,7 @@ try:
 except unittest.SkipTest:
     raise unittest.SkipTest("Needs numpy and pillow") from None
 
-from station import agent, brains, desk, fill, front, plain, robot
+from station import agent, brains, desk, fill, front, plain, robot, stops
 from station.arms import YAM
 from station.files import Trouble
 from station.robot import Page
@@ -98,8 +98,23 @@ class Words(unittest.TestCase):
         for said, title in (("429: Your prepayment credits are depleted.", plain.MONEY), ("429: insufficient_quota", plain.MONEY), ("429: Resource has been exhausted (e.g. check quota).", plain.THEN["busy"])):
             self.assertEqual(plain.over(dict(row, why="The AI's computer answered " + said), desk=True)["title"], title, said)
 
-    def test_what_it_could_not_do_counts_as_not_right_and_nothing_else_does_by_itself(self):
-        for row, wrong in ((dict(done=False, ended="finished"), True), (dict(done=False, ended="out of time"), True), (dict(done=False, ended="ended"), True),
+    def test_an_end_by_the_program_itself_says_what_to_do(self):
+        row = dict(done=False, ended="stuck", note="Say it in other words, or lay the things nearer.")
+        for desk in (True, False):
+            end = plain.over(row, desk)
+            self.assertEqual((end["how"], end["title"], end["words"]), ("broke", "I stopped in the middle.", row["note"]))
+        row = dict(done=False, ended="failed", why="MemoryError: ", note="This computer ran out of memory.")
+        self.assertEqual((plain.over(row)["title"], plain.over(row)["words"]), ("I stopped in the middle.", row["note"]))
+
+    def test_once_the_arms_are_back_nobody_is_asked_to_bring_them_back(self):
+        for code, one in stops.STOPS.items():
+            for how in (None, *one.get("also", ())):
+                words = plain.over(dict(done=False, ended="ended", fault=stops.sentence(code, how)))["words"]
+                self.assertNotRegex(words, "ring (them|the arms) back|stay where")
+                self.assertRegex(words, r"^[A-Z].*\.$")
+        self.assertEqual(plain.over(dict(ended="ended", fault=stops.sentence("interrupted", "withdrawn")))["words"], "Station withdrew the permit.")
+
+        for row, wrong in ((dict(done=False, ended="finished"), True), (dict(done=False, ended="out of time"), True), (dict(done=False, ended="ended"), True), (dict(done=False, ended="stuck"), True),
                            (dict(done=True, ended="finished"), False), (dict(done=False, ended="finished", said=True, checked=False), False),
                            (dict(done=False, ended="finished", checked=True), False), (dict(done=False, ended="stopped"), False), (dict(done=None, ended="finished"), False),
                            (dict(done=False, ended="failed"), False), (dict(done=False, ended="ended", fault="The guard was opened."), False),
@@ -636,7 +651,7 @@ class BehindAGuard(unittest.TestCase):
         reach = SimpleNamespace(arm=YAM, range=[[(-1, 1)] * 6] * 2, one=False)
         eyes = SimpleNamespace(views=("above",), alive=lambda: (0, {}), look=lambda: {"above": b""}, words="", close=lambda: None)
         for one in (patch.object(robot, "Pair", Pair), patch.object(agent, "work", self.work), patch.object(agent, "Hands", lambda *_, **__: SimpleNamespace(
-                asked=None, closed=True, home=lambda slow: None, tell=lambda words: None))):
+                asked=None, closed=True, sides=(), saw=[], home=lambda slow: None, tell=lambda words: None))):
             one.start()
             self.addCleanup(one.stop)
         self.robot = robot.Robot(folder.name, [SimpleNamespace(heat=lambda: 30)] * 2, eyes, None, reach, lambda: True, right=(0, 0, 0), brain=self.mind)
@@ -687,6 +702,26 @@ class BehindAGuard(unittest.TestCase):
         gate.set()
         self.assertTrue(began.wait(10))
         self.until("held")  # the Stop that came before it had started still counts
+
+    def test_stop_while_it_looks_at_the_cameras_is_at_once_and_nothing_starts(self):
+        """That look takes a third of a second, and some seconds when a camera hangs."""
+        looks, gate = threading.Event(), threading.Event()
+        self.addCleanup(gate.set)
+        self.robot.job.write(do=DO, right=SAID["right"])
+        self.robot.health.look = lambda: (looks.set(), gate.wait(10), [])[2]
+        start = threading.Thread(target=self.robot.front.start, kwargs=dict(clear=True), daemon=True)
+        start.start()
+        self.assertTrue(looks.wait(5))
+        begun = time.monotonic()
+        threading.Timer(1.5, gate.set).start()
+        self.robot.stop()
+        self.assertLess(time.monotonic() - begun, 1)
+        self.assertTrue(self.robot.state()["simple"]["reading"])  # the page shows Stop meanwhile
+        start.join(10)
+        self.assertEqual((self.began.is_set(), self.robot.phase, self.robot.state()["simple"]["unmoved"]), (False, "ready", True))
+        self.robot.front.start(clear=True)  # and the next press is a new one
+        self.assertTrue(self.began.wait(10))
+        self.robot.stop()
 
 
 if __name__ == "__main__":

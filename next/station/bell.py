@@ -21,6 +21,7 @@ NAME = re.compile(r"\d{8}-\d{6}-[0-9a-f]{4}")
 HERE = ("stop", "ended", "enough", "guard", "held")  # why a batch ended when somebody stands there, or when the arms tell it themselves
 SOON = 3  # seconds between two check-ins while something is open
 AGAIN = (2, 4, 8)  # and while nobody has heard of it
+REFUSED = 300  # seconds that the reason of a refused Start is told. After that nobody stands there any more, and it may no longer be so
 LATER = 600  # until an Office that did not know these words is tried with them again. It may be a newer one by then
 WARM, HOT, LIMIT = 65, 70, 75  # degrees Celsius. Nobody has measured what these motors do above the last one
 
@@ -32,6 +33,7 @@ class Bell:
         kept = read_json(robot.home / OPEN)
         self.stops = [one for one in (kept if isinstance(kept, list) else []) if _sound(one)]
         self.heard, self.seen, self.phase, self.last = {}, None, robot.phase, None
+        self.refused = None, 0  # why the last Start was, and since when that is told
         alarm = read_json(robot.home / ALARM)  # "told" is whether the Office knows of it as it is now
         here = isinstance(alarm, dict) and re.fullmatch("[0-9a-f]{16}", str(alarm.get("id"))) and alarm.get("kind") in ("hurt", "smoke") and "at" in alarm
         self.alarm = alarm if here and not ("over" in alarm and alarm.get("told")) else None
@@ -149,6 +151,7 @@ class Bell:
         with self.lock:
             if self._danger():
                 self.alarm.update(over=round(time.time(), 1), by=name, told=False)
+                self.robot.refused = None  # because of this
         self.news.set()
         self._keep()
 
@@ -205,13 +208,23 @@ class Bell:
         with self.lock:
             return [one["code"] for one in self.stops if "over" not in one] + ([self.alarm["kind"]] if self._danger() else [])
 
+    def _refused(self):
+        """Why the last Start was refused, for some minutes."""
+        robot, now = self.robot, time.monotonic()
+        if robot.refused != self.refused[0]:
+            self.refused = robot.refused, now
+        elif robot.refused and now - self.refused[1] > REFUSED:
+            robot.refused, self.refused = None, (None, now)
+        return robot.refused
+
     def more(self):
         """What a check-in says besides the phase and the tries."""
-        robot, pair, stop, heat = self.robot, self.robot.pair, self._owed(), self._heat()
+        robot, pair, stop, heat, refused = self.robot, self.robot.pair, self._owed(), self._heat(), self._refused()
         waits = robot.batch.row["say"] if "waits" in self._open() and robot.batch.row else None
-        why = self.lost if stop and stop["code"] == "ai-lost" and "over" not in stop else robot.trouble or pair and pair.fault or waits
+        why = self.lost if stop and stop["code"] == "ai-lost" and "over" not in stop else robot.trouble or pair and pair.fault or waits or refused
         rests = bool(pair) and robot.phase != "hands" and pair.resting()
         needs = stops.needs(*self._open(), *(["hot"] if heat >= HOT and not rests else ["warm"] if heat >= WARM and not rests else []))
+        needs = "site" if needs == "nobody" and refused and why == refused else needs  # whoever pressed Start still stands there
         said = dict(why=str(why)[:300] if why else None, needs=needs, stop=stop, resting=rests, heat=round(heat, 1) if 0 < heat <= 200 else None,
                     alarm=self.alarm and {key: self.alarm[key] for key in ("id", "at", "kind", "over") if key in self.alarm},
                     practice=True if robot.practice else None)

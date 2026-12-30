@@ -18,7 +18,8 @@ from collections import Counter
 from types import SimpleNamespace
 
 from station import intelligence
-from station.pair import GRIPPERS, Pair
+from station.arms import YAM
+from station.pair import Pair
 from station.yam import Gap, Yam
 
 HZ, ROWS, THINKING = 30, 50, 0.2
@@ -33,7 +34,7 @@ def play(states, actions, gap, limits, trouble="none", caught=None):
     blocked, wanted = caught or (None, 0), []
     hold = int(blocked[1] * len(states))
     if trouble == "arms sent together":  # leave this one to the distance between the arms
-        limits = [(0.0, 1.0001) if k in GRIPPERS else (-2.5, 3.0) for k in range(14)]
+        limits = [(0.0, 1.0001) if k in YAM.row.grippers else (-2.5, 3.0) for k in range(14)]
 
     def arm(side):
         def read():
@@ -108,7 +109,7 @@ def read(file):
 def measured(runs, room=0.1):
     """The range that these runs used, with a little room. A gripper has its own."""
     every = [row for states, actions in runs.values() for row in states + actions]
-    return [(0.0, 1.0001) if k in GRIPPERS else (min(r[k] for r in every) - room, max(r[k] for r in every) + room)
+    return [(0.0, 1.0001) if k in YAM.row.grippers else (min(r[k] for r in every) - room, max(r[k] for r in every) + room)
             for k in range(14)]
 
 
@@ -136,7 +137,7 @@ def main(files):
         for run in runs.values():
             for caught in ((arm, moment) for arm in (0, 1) for moment in MOMENTS):
                 why, at, wanted = play(*run, gap, limits, caught=caught)
-                if why.startswith("An arm does not follow"):
+                if "arm does not follow" in why:
                     late.append(at - (wanted[0] if wanted else at))
                 elif wanted:
                     missed += 1

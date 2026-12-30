@@ -288,6 +288,8 @@ class Look:
         if self.robot.stopped.wait(self.late):
             raise Unsure("It was stopped.")
         self.eyes.look()
+        if self.eyes.old:  # it would take an old picture for one from where the arms are now
+            raise Unsure(f"No new picture from the camera {name(self.eyes.old[0])}. Look at its plug, then press Start again.")
         kept = self.eyes.kept
         return next(iter(kept.values()))[4], {view: one[1:4] for view, one in kept.items()}
 
@@ -298,7 +300,7 @@ class Look:
             first = places.way(pose, step) if step else []
             rest = first is not None and places.way(step or pose, places.start)
             if rest:
-                return hands._play(first + rest, listen=False)
+                return hands._play(first + rest, listen=False, blind=True)
         hands.home()
 
     def _around(self, hands, many):

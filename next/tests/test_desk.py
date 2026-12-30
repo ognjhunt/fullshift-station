@@ -294,6 +294,12 @@ class OnTheDesk(unittest.TestCase):
         self.go(*(("move", one) for one in bad), DONE)
         self.assertEqual(self.arm.went, ["take", "rest"])
 
+    def test_an_ai_that_asks_for_the_same_impossible_thing_again_and_again(self):
+        row = self.go(*[("move", {"steps": [{"x": .39}]})] * 8)
+        self.assertEqual((row["ended"], row["right"], len(self.mind.told), self.arm.went), ("stuck", False, 5, ["take"]))
+        self.assertIn("lay the things nearer", row["note"])
+        self.assertEqual(self.desk.state()["count"]["same"], 1)
+
     def test_a_word_of_the_person_ends_the_way_after_the_step(self):
         self.arm.pace = .15
         self.go(("move", {"steps": [{"z": .1}, {"z": .11}, {"z": .12}, {"z": .13}]}), DONE, wait=False)
@@ -653,6 +659,16 @@ desk.serve(arm, browser=False)
         self.desk.show(True)
         self.wait()
         self.assertEqual(self.desk.state()["desk"]["blind"], ["above", "side"])
+
+    def test_an_arm_that_counts_to_the_right_learns_the_desk_by_clicks_too(self):
+        self.desk.cameras({"above": "camera1", "side": "camera2"})
+        self.desk.show(True)
+        self.wait()
+        marks = [{"n": n, "at": [320 + 900 * place[1], 700 - 1500 * place[0]]} for n, (place, _) in enumerate(self.desk.shots)]
+        with self.assertRaisesRegex(ValueError, "do not fit"):
+            self.desk.learn("above", [dict(marks[0], at=[320, 240]), *marks[1:]])
+        self.assertLess(self.desk.learn("above", marks), .001)
+        self.assertEqual(self.desk.eyes.side, "right")
 
     def test_a_desk_that_was_not_cleared_ends_the_showing(self):
         go = self.arm.go

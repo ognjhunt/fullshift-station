@@ -176,6 +176,10 @@ def stand_in():
         stream=SimpleNamespace(color=1, depth=2), format=SimpleNamespace(rgb8=1, z16=2),
         align=lambda _: SimpleNamespace(process=lambda frames: frames))
     sys.modules["serial"] = SimpleNamespace(Serial=Serial, SerialException=OSError)
+    if (_place() / "grey").exists():  # distances that are the same wherever the hand goes: nobody can make a map of them
+        from station import around
+
+        around.Around = lambda *_: None
 
 
 # ---------------------------------------------------------------- the box itself
@@ -281,6 +285,8 @@ class Box:
         self.dofs = np.array([cell.model.joint(f"{s}_joint{n}").dofadr[0] for s in SIDES for n in range(1, 7)])
         self.home = tempfile.TemporaryDirectory(prefix="virtual-box-")
         self.place, self.over, self.lines, self.threads = Path(self.home.name), threading.Event(), [None, None], []
+        if not draw:
+            (self.place / "grey").touch()
         self.eyes = dict.fromkeys(SERIALS, "on")
         self._feel(0)
         for motor in self.motors[0] + self.motors[1]:
@@ -426,10 +432,10 @@ class Box:
             self.studio[0].close()
 
     def _see(self, view):
-        """What stands before a camera: its colours, and how far away it is in metres. Plain grey if nothing is drawn."""
+        """What stands before a camera: its colours, and how far away it is in metres. Plain grey without distances if nothing is drawn."""
         cell = self.cell
         if not self.draw:
-            return self.np.full((*SIZE[::-1], 3), 128, self.np.uint8), self.np.full(SIZE[::-1], 0.5)
+            return self.np.full((*SIZE[::-1], 3), 128, self.np.uint8), self.np.zeros(SIZE[::-1])
         if not self.studio:  # it may only draw in one thread
             self.studio = cell.mujoco.Renderer(cell.model, SIZE[1], SIZE[0]), cell.mujoco.MjData(cell.model), cell.mujoco.MjvOption()
             self.studio[2].sitegroup[:], self.studio[2].geomgroup[5] = 0, 0
@@ -459,7 +465,12 @@ class Box:
             return tuple(float(x) for x in self.cell.data.site("tcp_" + SIDES[side]).xpos)
 
     def fold(self):
-        """What a person does by hand with loose arms: both back on their stops, with open hands."""
+        """What a person does by hand with loose arms: both back on their stops, with open hands.
+
+        Nobody can do that before the motors have heard that they are loose. With their last stiff order they would throw the arm out again."""
+        until = time.monotonic() + 2
+        while any(motor.code == 1 and motor.asked[2] > 0 for arm in self.motors for motor in arm[:6]) and time.monotonic() < until:
+            time.sleep(0.01)
         with self.cell.lock:
             for side in (0, 1):
                 for joint, angle in zip(self.cell.joints[side], [0.0] * 6 + [self.cell.wide] * 2):
@@ -582,7 +593,7 @@ class Program:
         self.log = open(self.folder / "window.txt", "a+b")
         self.process = subprocess.Popen(
             [sys.executable, "-u", *self.words(folder)], stdout=self.log, stderr=self.log,
-            cwd=Path(__file__).resolve().parent.parent, env={**os.environ, PLACE: str(box.place)}, start_new_session=True)
+            cwd=Path(__file__).resolve().parent.parent, env={**os.environ, PLACE: str(box.place), "FULLSHIFT_PRETEND_BOX": f"{os.getpid()}-{Path(box.place).name[-12:]}-"}, start_new_session=True)
         self.url, self.from_here = None, self.log.tell()
 
     def words(self, folder):

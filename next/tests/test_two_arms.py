@@ -114,6 +114,21 @@ class Driver(unittest.TestCase):
         self.assertFalse(self.pair.submit("one", 3, self.now, 30, rows[:3], follow=True))  # a jump
         self.assertIn("refused", self.pair.fault)
 
+    def test_a_joint_that_rests_a_hair_outside_its_range_can_be_brought_back(self):
+        limits = [(0.0, 2.5), *LIMITS[1:]]
+        pair = self.make(limits=limits * 2)
+        self.assertTrue(pair.start("job", "one", 1.8))
+        pair.by_word("one")
+        self.assertTrue(pair.submit("one", 0, self.now, 30, path({1: 0.5})))
+        self.go(0.2, pair=pair)  # it is stopped on the way
+        self.arms[0].q[0] = -4e-20  # as a simulated arm on its stop reads
+        self.arms[0].stiff = 0
+        pair.stop("one")
+        name = pair.again(confirmed=True)
+        self.assertTrue(name, pair.fault)
+        here = list(pair.commanded(name))
+        self.assertTrue(pair.submit(name, 0, self.now, 30, [here]), (pair.fault, here[0]))
+
     def test_the_way_back_needs_a_yes_a_shut_guard_and_nothing_in_the_way(self):
         self.pair.start("job", "one", 1.8)
         self.pair.submit("one", 0, self.now, 30, path({0: 1.0}))
@@ -237,6 +252,14 @@ class Driver(unittest.TestCase):
             self.assertAlmostEqual(self.arms[0].told[-1][1], 0.6)
             self.assertAlmostEqual(self.arms[0].told[-1][6], 0.3)
 
+    def test_a_reading_that_jumps_is_a_slipped_motor(self):
+        self.begin(path({1: 0.6}))
+        self.go(0.3)
+        read = self.arms[1].get_joint_pos
+        self.arms[1].get_joint_pos = lambda: [x + 0.26 * (k == 0) for k, x in enumerate(read())]  # less than `lag` allows
+        self.go(0.02)
+        self.assertIn("reading of the right arm jumped", self.pair.fault)
+
     def test_an_arm_that_presses_on_something_is_noticed_long_before_it_is_far_behind(self):
         self.begin(path({1: 0.6}))
         self.go(0.2)
@@ -261,7 +284,7 @@ class Driver(unittest.TestCase):
         def guard():
             self.closed = False
 
-        for trouble, words in ((motor, "right arm reports a problem (fault)"), (away, "start pose"), (guard, "guard is open")):
+        for trouble, words in ((motor, "right arm reports a fault"), (away, "start pose"), (guard, "guard is open")):
             with self.subTest(trouble.__name__):
                 self.setUp()
                 trouble()
@@ -269,6 +292,14 @@ class Driver(unittest.TestCase):
                 self.pair.stop("job-1")
                 self.assertIn(words, self.pair.fault)
                 self.assertEqual(self.arms[1].told, [])
+
+    def test_a_guard_that_opens_between_two_looks_is_the_reason_and_not_the_silent_arm(self):
+        self.pair.start("tray", "job-1", 1.8)
+        asked = iter([True])  # the loop has just asked, and then the power goes
+        self.pair.interlock = lambda: next(asked, False)
+        self.arms[0].get_joint_pos = lambda: 1 / 0
+        self.pair.beat()
+        self.assertEqual((self.pair.cause["code"], self.pair.fault), ("guard", "The guard is open or the stop is pressed."))
 
     def test_an_arm_that_leaves_again_has_not_finished(self):
         for arm in self.arms:

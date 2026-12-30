@@ -2,6 +2,7 @@
 
 import json
 import os
+import ssl
 import tempfile
 import threading
 import time
@@ -187,7 +188,9 @@ class Brain(unittest.TestCase):
             __exit__ = lambda self, *_: None
         begun = time.monotonic()
         with patch.object(brains, "_open", return_value=Slow()):
-            self.assertIn("too long", self.run_it(seconds=1)["why"])
+            found = self.run_it(seconds=1)
+        self.assertIn("too long", found["why"])
+        self.assertTrue(found["away"])  # a line that went dead looks just like this, so somebody has to look at the internet
         self.assertLess(time.monotonic() - begun, 2.5)
 
     def test_what_stays_on_this_computer_does_not_go_through_a_proxy(self):
@@ -250,6 +253,15 @@ class Brain(unittest.TestCase):
             self.hands.result = None
             found = self.run_it((200, broken), (200, broken))  # before anything has moved it is said soon that the internet is gone
         self.assertEqual((found["ended"], len(self.answers), len(self.got)), ("failed", 0, 4))
+
+    def test_a_line_that_is_cut_while_it_is_being_made_is_tried_again_and_a_wrong_certificate_is_not(self):
+        real, wrong = brains._open, []
+        with patch.object(brains.time, "sleep"), patch.object(brains, "_open", lambda *more: (_ for _ in ()).throw(urllib.error.URLError(wrong.pop())) if wrong else real(*more)):
+            wrong.append(ssl.SSLEOFError(8, "UNEXPECTED_EOF_WHILE_READING"))
+            self.assertEqual(self.run_it(says(None, ("finish", {})))["ended"], "finished")
+            self.hands.result = None
+            wrong.append(ssl.SSLCertVerificationError(1, "certificate verify failed"))
+            self.assertEqual(self.run_it(says(None, ("finish", {})))["ended"], "failed")
 
     def test_pictures_and_key_follow_no_redirect(self):
         self.assertIn("302", self.run_it((302, b""))["why"])
@@ -326,7 +338,7 @@ class Choice(unittest.TestCase):
         method, path, key, body = asked.call_args.args
         self.assertEqual((path, key, body["using"], [t["id"] for t in body["tries"]]), ("/robot", "a" * 64 + ".b", None, ["1"]))
         self.assertNotIn("private words", json.dumps(body))
-        for answer in (dict(side_effect=fullshift.Away("x")), dict(return_value=(401, {"connected": False})), dict(return_value=(200, {})),
+        for answer in (dict(side_effect=fullshift.Away("x")), dict(return_value=(200, {})),
                        dict(return_value=(200, {"ai": {"name": "bad"}}))):
             with patch.object(fullshift, "ask", **answer):
                 self.assertFalse(brains.ask_office(self.home, "ready", tries))

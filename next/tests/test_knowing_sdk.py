@@ -273,6 +273,21 @@ class Knows(unittest.TestCase):
         state = place.wait("ready", "held")
         self.assertEqual((state["phase"], state["why"]), ("ready", None))
 
+    @patient
+    def test_a_camera_that_fails_on_the_way_ends_it_before_a_hand_goes_down(self):
+        """The robot goes by what its cameras measured. With an old picture it does not know any more how low the ground is."""
+        place = Place(self, self.folder)
+        down, lens = [], place.eyes.open["wrist"]
+        with patch.object(knowing.Look, "_down", lambda one, hands: down.append(time.monotonic()) or []):
+            place.robot.start()
+            place.until(2)
+            lens.read = lambda: 1 / 0
+            failed = time.monotonic()
+            state = place.wait("ready", "held", seconds=30)
+        self.assertIn("camera on the left hand", state["why"] or "")
+        self.assertLess(max(down) - failed, 2)
+        self.assertEqual((place.brain.runs, place.robot.cell["known"]), (0, None))
+
     def test_a_right_arm_that_faces_the_left_one_can_be_turned_either_way(self):
         look, one = knowing.Look.__new__(knowing.Look), camera((0.4, 0, 1), (0.4, 0, 0), 400)
         look.np, look.cameras, look.pairs, look.model, seen = np, {"above": one}, {"above": [(1,)] * 9}, None, [0.004] * 9

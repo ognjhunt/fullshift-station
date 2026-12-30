@@ -24,6 +24,7 @@ UNIT = r"(?:\s*(?:mm|cm|m|degrees|°)\b)?"
 PLACE = re.compile(rf"\s*(?:\b(?:at|to|near|towards)\s+)?\(?\b[xyz]\s*[=:]?\s*{NUMBER}{UNIT}(?:\s*(?:,|and)?\s*(?:[xyz]|down|turn|open)\s*[=:]?\s*{NUMBER}{UNIT})*\)?", re.I)
 PAIR = re.compile(rf"\s*(?:\b(?:at|to|near|towards)\s+)?[(\[]\s*{NUMBER}(?:\s*,\s*{NUMBER})+\s*[)\]]")
 SIDES = ("left", "right")
+BACK = re.compile(r",? so the arms stay where they are|\s*\bBring (?:them|the arms) back\b[^.]*\.")  # what a hold asks for is done by the time its try is told of
 
 # What to do once the arm is back, for what had stopped it. The first are on somebody's own bench only.
 MONEY, KEY = "Put money on your AI account.", "The AI does not take my key any more."
@@ -188,12 +189,22 @@ def over(row, desk=False, events=(), cause=None):
         moved = any(event.get("tool") == "move" for event in calls)
         how = "stopped" if ended == "stopped" and not cause else "broke"
         title, words = (THEN.get(cause) or "I stopped in the middle.") if how == "broke" else "Stopped.", "" if moved or how == "broke" else "I had not moved yet."
-        if cause == "internet" and not desk:
+        if "too hot" in str(row.get("why")):
+            title, words = "My motors are too hot.", "Give them a few minutes."
+        elif cause == "internet" and not desk:
             words = "If that does not help, call Fullshift."
+            if row.get("away") is False:  # it was reached, so nobody has to look for the internet
+                title, words = "The AI did not work.", "Call Fullshift."
+            if "MemoryError" in str(row.get("why")):
+                title, words = "I stopped in the middle.", note
+        elif not cause and (ended == "stuck" or ended == "ended" and not desk):
+            words = note
         if desk:
             words = HOW.get(cause, words)
         if row.get("fault"):
-            words = _less(row["fault"])
+            words = _less(BACK.sub("", row["fault"]))
+    if row.get("saw"):  # what the program itself has noticed on the way (`agent.Hands.saw`), whatever the AI says of it
+        words = _more(words, "I noticed: " + " ".join(row["saw"]))
     return dict({key: row[key] for key in ("right", "lesson", "left") if key in row}, id=row.get("id"), how=how, title=title, words=words)
 
 
@@ -204,9 +215,9 @@ def matter(note):
 
 
 def gave_up(row, events=()):
-    """{"right": False} when the AI itself says that it could not, ran out of time or fell silent. Nobody is asked then, and without
+    """{"right": False} when the AI itself says that it could not, ran out of time, fell silent or got stuck. Nobody is asked then, and without
     this only the good tries would be counted. An AI that says it is done is never believed here."""
-    alone = row.get("ended") in ("finished", "out of time", "ended") and not row.get("fault") and not row.get("batch")
+    alone = row.get("ended") in ("finished", "out of time", "ended", "stuck") and not row.get("fault") and not row.get("batch")
     return {"right": False} if alone and over(row, events=events)["how"] in ("not", "broke") else {}
 
 

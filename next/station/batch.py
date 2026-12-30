@@ -292,11 +292,12 @@ class Batch:
         robot, until = self.robot, time.monotonic() + 5
         while robot.pair.attempt and time.monotonic() < until:  # the last one makes way after two seconds
             time.sleep(0.02)
+        saw = robot.health.look()  # before the lock, because Stop never waits for it
         with robot.lock:
             self._go()
             if self.enough or robot.interlock() is not True:
                 raise Ended("enough" if self.enough else "guard", None)
-            robot.start(dict(batch=self.row["id"], round=len(self.row["rounds"]) + 1))
+            robot.start(dict(batch=self.row["id"], round=len(self.row["rounds"]) + 1), saw)
             self.doing, one = "works", dict(id=robot.now["id"], went=None)
             self.row["rounds"].append(one)
             self._save()

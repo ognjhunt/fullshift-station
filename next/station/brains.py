@@ -30,6 +30,7 @@ import json
 import math
 import queue
 import re
+import ssl
 import threading
 import time
 import urllib.error
@@ -41,12 +42,14 @@ from urllib.parse import urlsplit
 from . import intelligence, plain
 from .agent import HOT, SHORT, TOOLS, WAYS
 from .files import Trouble, read_json, write_json
+from .manufacturer import SLACK
 from .pair import Held
 
 TOLD = ".setup.json"  # which setup the Office says that this robot is
 PEOPLE = ".people.json"  # whom a site calls, as the Office says
 FILE = ".ai.json"  # only its owner can read it, and no page gives it out
 MOST = 20_000  # characters of one call
+SAME = 5  # times that an AI may ask for the same refused thing in a row
 SENTENCE = 300  # characters of the job that a movement model gets
 LONG, GONE = 45, 1.5  # seconds that one task under a boss may take, and how long it goes on after a hand has let go
 THINK = ("minimal", "low", "medium", "high")  # how long an AI thinks before it answers, where it can be told
@@ -73,7 +76,7 @@ class Chat:
     def run(self, hands, prompt, stopped, seconds):
         """Let it work until it finishes, falls silent, `stopped` is set or the time is up."""
         until, found = time.monotonic() + seconds, {"ended": "ended", "tokens": [0, 0], "calls": 0}
-        talk, silent = [{"role": "user", "content": prompt}], 0
+        talk, silent, same, refused = [{"role": "user", "content": prompt}], 0, 0, None
         if self.points:
             hands.points(self.points)
         while hands.result is None:
@@ -82,7 +85,7 @@ class Chat:
             try:
                 said, tokens = self._ask(talk, getattr(hands, "tools", TOOLS), min(self.wait, max(until - time.monotonic(), 1)), stopped)
             except (OSError, ValueError) as problem:
-                return dict(found, ended="stopped" if stopped.is_set() else "failed", why=str(problem)[:300])
+                return dict(found, ended="stopped" if stopped.is_set() else "failed", why=str(problem)[:300], away=isinstance(problem, (OSError, json.JSONDecodeError)))  # a network that wants a sign-in answers with its own page
             if said is None:
                 return dict(found, ended="stopped")
             found["tokens"] = [a + b for a, b in zip(found["tokens"], tokens)]
@@ -111,7 +114,11 @@ class Chat:
                     given = json.loads(asked if len(asked) < MOST else "", parse_constant=_no, parse_float=_real, parse_int=_whole)
                 except (ValueError, TypeError, RecursionError):
                     given = None
-                answer, _ = hands.call(call["function"].get("name"), given)
+                answer, wrong = hands.call(call["function"].get("name"), given)
+                same = same + 1 if wrong and call["function"] == refused else int(wrong)
+                refused = call["function"]
+                if same >= SAME:
+                    return dict(found, ended="stuck", why=answer[-1])
                 talk.append({"role": "tool", "tool_call_id": call["id"], "name": call["function"].get("name"),
                              "content": "\n".join(a for a in answer if isinstance(a, str))})
                 pictures += [{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(a).decode()}}
@@ -159,8 +166,8 @@ class Chat:
                         why = _words(problem.read(20_000).decode("utf-8", "replace"))
                         if problem.code not in (429, 500, 502, 503, 529) or again is None or plain.unpaid(why):
                             raise ValueError(f"The AI's computer answered {problem.code}: " + why.replace(self.key or "\0", "(key)")[:200]) from None
-                    except (OSError, http.client.HTTPException):  # the line is gone. Before anything has moved it is said soon
-                        if again is None or n and not out:
+                    except (OSError, http.client.HTTPException, json.JSONDecodeError) as problem:  # the line is gone. Before anything has moved it is said soon
+                        if again is None or n and not out or isinstance(getattr(problem, "reason", problem), ssl.SSLCertVerificationError):
                             raise
                     if stopped.wait(again) or time.monotonic() > late:
                         return
@@ -175,7 +182,7 @@ class Chat:
                 if stopped.is_set():
                     return None, (0, 0)
                 if time.monotonic() > late:
-                    raise ValueError("The AI took too long.")
+                    raise TimeoutError("The AI took too long.")
         if isinstance(answer, Exception):
             raise answer if isinstance(answer, (OSError, ValueError)) else ValueError(f"The AI did not answer ({type(answer).__name__}).")
         try:
@@ -288,8 +295,8 @@ class Movement:
 
     def lacks(self, hands):
         """What this robot has not got and such a model needs, or None."""
-        if not {"above", "wrist", "wrist2"} <= set(hands.eyes.views) or hands.reach.one:
-            return "A robot model needs two arms, a camera above and one on each hand."
+        if not {"above", "wrist", "wrist2"} <= set(hands.eyes.views) or hands.reach.one or hands.pair.row.joints != 6:
+            return "A robot model needs two arms of six joints, a camera above and one on each hand."
 
     def run(self, hands, prompt, stopped, seconds):
         """The whole job, until the model says that it is done or both arms rest in their start pose again."""
@@ -317,7 +324,7 @@ class Movement:
         except Held:
             return found
         except Exception as problem:  # whatever its library raises
-            return dict(found, ended="failed", why=f"{type(problem).__name__}: {problem}"[:300])
+            return dict(found, ended="failed", why=f"{type(problem).__name__}: {problem}"[:300], away=isinstance(problem, OSError))
         return dict(found, ended="finished")
 
     def piece(self, hands, words, stopped, until):
@@ -364,6 +371,9 @@ class Movement:
                 if not free and time.monotonic() - looked < 0.2:
                     time.sleep(0.004)
                     continue
+                if not getattr(hands.eyes, "fresh", lambda since: True)(looked) and time.monotonic() - looked < 1:
+                    time.sleep(0.004)  # a quick model asks before the slowest camera has a new picture. One that sends none ends in a hold
+                    continue
                 taken, pose, images = pair.observe(attempt)
                 looked = time.monotonic()
                 sample = intelligence.Observation(taken, pose, images, words, not found["calls"])
@@ -373,7 +383,7 @@ class Movement:
                 answer = model.predict(sample)
                 if answer is None:
                     return "done"
-                rows = intelligence.paced(answer, pair.ends(attempt), pair.limits, pair.step, model.horizon)
+                rows = intelligence.paced(_inside(answer, pair.limits), pair.ends(attempt), pair.limits, pair.step, model.horizon)
                 if not pair.submit(attempt, hands.sequence, taken, model.hz, rows, follow=True):
                     raise Held(pair.fault)
                 hands.sequence += 1
@@ -423,6 +433,13 @@ knows neither the job nor the rules nor what the person says, and it forgets eve
         hands.tools, hands.task = [*hands.tools, TASK], task
         found = self.chat.run(hands, prompt, stopped, seconds)
         return {**wrong, **found}
+
+
+def _inside(rows, limits):
+    """Arms that rest on their stops read a hair outside their range, and a model gives back what it sees. Only that hair is taken off."""
+    rows = rows.tolist() if hasattr(rows, "tolist") else rows
+    near = lambda x, lo, hi: min(max(x, lo), hi) if lo - SLACK <= x <= hi + SLACK else x
+    return [[near(x, lo, hi) if k % 7 != 6 else x for k, (x, (lo, hi)) in enumerate(zip(row, limits))] if len(row) == len(limits) else row for row in rows]
 
 
 class Act:

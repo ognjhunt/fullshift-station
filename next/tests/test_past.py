@@ -133,6 +133,7 @@ class Pictures(test_stops.Told):
         del self.office.answer["pictures"]
         self.robot.bell.news.set()
         self.until(lambda: not self.robot.bell.past.agreed)
+        self.robot.health._peek = dict  # it compares the pictures of each day, here on this computer only
         self.count = 0
         name = self.stop()
         self.office.answer["look"] = 1

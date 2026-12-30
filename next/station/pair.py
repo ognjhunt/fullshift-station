@@ -1,14 +1,16 @@
 """Movement for two arms, only while Station keeps renewing its permit.
 
 For the one trusted process that already holds both arms. Nothing here opens a bus, zeroes, homes or powers an
-arm. The order is always left, then right: six joints in radians and the gripper from 0 (closed) to 1 (open).
+arm. The order is always left, then right: the joints in radians and the gripper from 0 (closed) to 1 (open). An arm
+has five, six or seven joints, both the same, and `home` says how many.
 
 Each arm is a small object of its maker's module, such as `station.yam.Yam`:
 
-    read()      the six joints and the gripper, as measured now
+    read()      its joints and the gripper, as measured now
     send(pose)  the next setpoint. The arm keeps holding the last one by itself
-    lag         how far each of its six joints may trail its setpoint in normal work
+    lag         how far each of its joints may trail its setpoint in normal work
     stuck       how far each may stay behind without moving, with the heaviest part, before it presses on something
+    quick       True if `read` is new at every beat. Then a reading that jumps is a motor that has slipped (may be left out)
     free()      carry its own weight and give way to a hand, without letting go
     state()     "responding" for a real arm in order, "simulation" for a simulated one, else what is wrong
 
@@ -24,18 +26,22 @@ import threading
 import time
 
 from . import stops, workcell
+from .arms import Row
 from .manufacturer import SLACK
 from .timing import digest
 
-GRIPPERS = (6, 13)
-JOINTS = tuple(k for k in range(14) if k not in GRIPPERS)
 LEASE = 1.8  # the longest permit Station gives at once
 BEAT = 0.01
+LEAP = 0.12  # radians that a reading may change at once, beside 4 a second. At work an arm turns by 2.4 a second at most
 EYES = {"above": "above", "wrist": "on the left hand", "wrist2": "on the right hand"}
 
 
 class Held(RuntimeError):
     """The arms are on hold. The message says why."""
+
+
+class Moved(ValueError):
+    """The robot no longer knows its place, and its arms are back in their start pose. The message says what a person should look at."""
 
 
 def between(a, b, share):
@@ -62,18 +68,20 @@ class Pair:
         self.lag = tuple(x for arm in self.arms for x in (*arm.lag, math.inf))  # a gripper trails what it holds
         self.stuck = tuple(x for arm in self.arms for x in (*arm.stuck, math.inf))
         self.home, self.limits, self.step = tuple(home), tuple(map(tuple, limits)), tuple(step)
+        self.row = row = Row(len(self.home) // 2 - 1)
         if (
             left is right
             or getattr(left, "arm", left) is getattr(right, "arm", right)
             or not all(callable(x) for x in (cameras, interlock, apart))
-            or not workcell.vector(self.home, 14)
-            or not workcell.vector(self.step, 14)
-            or len(self.limits) != 14
+            or not 5 <= row.joints <= 7
+            or not workcell.vector(self.home, row.size)
+            or not workcell.vector(self.step, row.size)
+            or len(self.limits) != row.size
             or not all(workcell.vector(v, 2) and v[0] < v[1] for v in self.limits)
             or not all(lo <= x <= hi and d > 0 for x, (lo, hi), d in zip(self.home, self.limits, self.step))
-            or len(self.lag) != 14
-            or len(self.stuck) != 14
-            or not all(0 < self.stuck[k] <= self.lag[k] <= 1 for k in JOINTS)
+            or len(self.lag) != row.size
+            or len(self.stuck) != row.size
+            or not all(0 < self.stuck[k] <= self.lag[k] <= 1 for k in row.every)
             or not all(workcell.number(x) for x in (near, rest, max_age, wrist))
             or not (0 < near <= 0.5 and 0 <= wrist <= 0.15 and 0.5 <= rest <= 10 and 0 < max_age <= 0.8)
         ):
@@ -87,12 +95,13 @@ class Pair:
         self.sent, self.changed, self.kept, self.freed = False, [0, 0], [None, None], False
         self.target = self._read()
         self.beaten = clock()
-        self.still, self.seen = {k: (self.beaten, self.target[k]) for k in JOINTS}, {}
+        self.last, self.quick = None, [getattr(arm, "quick", False) for arm in self.arms]  # `last` is the reading before this one
+        self.still, self.seen = {k: (self.beaten, self.target[k]) for k in row.every}, {}
         if not self._at_home(self.target):
             raise ValueError("Put both arms in the start pose by hand first.")
         self._stop, self._thread = threading.Event(), None
         # Part of what is approved: another distance check or start pose is another setup.
-        self.settings = digest("two-arms-1", self.home, [(self.lag[k], self.stuck[k]) for k in JOINTS], near, rest,
+        self.settings = digest("two-arms-1", self.home, [(self.lag[k], self.stuck[k]) for k in row.every], near, rest,
                                getattr(apart, "settings", None), *([wrist] if wrist else []))
 
     # ------------------------------------------------------------ the arms
@@ -101,15 +110,14 @@ class Pair:
         pose = []
         for arm in self.arms:
             joints = arm.read()
-            if not workcell.vector(joints, 7):
-                raise ValueError("Each arm needs six joints and a gripper.")
+            if not workcell.vector(joints, self.row.joints + 1):
+                raise ValueError(f"Each arm needs {self.row.joints} joints and a gripper.")
             pose += joints
         return tuple(pose)
 
     def _send(self, pose):
         now = self.clock()
-        for k, arm in enumerate(self.arms):
-            part = slice(7 * k, 7 * k + 7)
+        for k, (arm, part) in enumerate(zip(self.arms, self.row.arms)):
             if not self.sent or pose[part] != self.target[part]:
                 self.changed[k] = now
             arm.send(list(pose[part]))
@@ -120,6 +128,25 @@ class Pair:
         if not self.fault:
             self._refuse(code, **facts)
             self.fault, self.cause = self.reason, dict(self.doubt, at=time.time())
+
+    def _whose(self, code, facts):
+        """Which arm is not in order, before something is said to stand in its way. Else what was given."""
+        for name, arm in zip(("left", "right"), self.arms):
+            try:
+                arm.read()
+                state = arm.state()
+            except Exception:
+                state = None
+            if state not in ("responding", "simulation"):
+                return ("arm-fault", dict(how=state, arm=name)) if state in ("fault", "limits") else ("arm-silent", dict(how="named", arm=name))
+        return code, facts
+
+    def _opened(self):
+        """The guard may open just after a turn of the loop has asked for it. Then an arm falls silent first."""
+        try:
+            return self.interlock() is not True
+        except Exception:
+            return False
 
     def _where(self, k):
         """The arm and the joint of one of the values."""
@@ -137,22 +164,26 @@ class Pair:
         if self.freed or not self.sent:
             return True  # a person has them in their hands, or they were never moved
         held = True
-        for k, arm in enumerate(self.arms):
+        for k, (arm, part) in enumerate(zip(self.arms, self.row.arms)):
             try:  # one arm that fails must not keep the other one moving
                 if self.kept[k] is None:
-                    here, last = list(arm.read()), self.target[7 * k : 7 * k + 7]
-                    if not workcell.vector(here, 7):
+                    here, last = list(arm.read()), self.target[part]
+                    if not workcell.vector(here, len(last)):
                         raise ValueError
+                    # On its stops an arm reads a hair outside its range, and no way back may begin there.
+                    here = [min(max(x, lo), hi) if abs(min(max(x, lo), hi) - x) <= SLACK else x for x, (lo, hi) in zip(here, self.limits[7 * k :])]
                     rests = self.clock() - self.changed[k] >= 0.5
                     # Further behind than this it is held up by something, and must not go on pressing.
-                    if rests and all(abs(a - b) <= s * 2 / 3 for a, b, s in zip(here[:6], last, self.stuck[7 * k :])):
+                    if rests and all(abs(a - b) <= s * 2 / 3 for a, b, s in zip(here[:-1], last, self.stuck[part])):
                         here = list(last)
-                    here[6] = last[6]  # never let go of what it holds
+                    here[-1] = last[-1]  # never let go of what it holds
+                    # What an arm is sent is never outside its range, also when it rests a hair outside, or no way back would begin there.
+                    here = [min(max(x, lo), hi) if lo - SLACK <= x <= hi + SLACK else x for x, (lo, hi) in zip(here, self.limits[part])]
                     self.kept[k] = here
                 arm.send(list(self.kept[k]))
             except Exception:
                 held = False
-        self.target = tuple(x for k in (0, 1) for x in self.kept[k] or self.target[7 * k : 7 * k + 7])
+        self.target = tuple(x for k in (0, 1) for x in self.kept[k] or self.target[self.row.arms[k]])
         return held
 
     def again(self, *, confirmed):
@@ -175,7 +206,7 @@ class Pair:
                     return self._refuse("arm-silent", how="arm") or None
                 if self.apart(pose, 0.5) is not True:
                     return self._refuse("too-close", how="back") or None
-                if any(abs(pose[k] - self.target[k]) > self.lag[k] for k in JOINTS):
+                if any(abs(pose[k] - self.target[k]) > self.lag[k] for k in self.row.every):
                     return self._refuse("no-follow", how="still") or None
             except Exception:
                 return self._refuse("arm-silent") or None
@@ -184,7 +215,7 @@ class Pair:
             self.returns += 1
             self.attempt = f"back-{self.returns}"
             self.gone, self.back, self.asking, self.sequence, self.seen = True, None, True, 0, {}
-            self.still = {k: (self.clock(), pose[k]) for k in JOINTS}
+            self.still, self.last = {k: (self.clock(), pose[k]) for k in self.row.every}, None
             self.renew(self.attempt, LEASE)
             return self.attempt
 
@@ -204,13 +235,13 @@ class Pair:
         self.close()
 
     def _at_home(self, pose):
-        return all(abs(pose[k] - self.home[k]) <= self.near + self.wrist * (k % 7 == 3) for k in JOINTS)
+        return all(abs(pose[k] - self.home[k]) <= self.near + self.wrist * (k in self.row.wrists) for k in self.row.every)
 
     def _clear(self, rows, last=None):
         """Whether the whole way through these setpoints keeps the arms apart, not only its corners."""
         last = last or self.target
         for row in rows:
-            parts = max(1, math.ceil(max(abs(row[k] - last[k]) for k in JOINTS) / 0.05))
+            parts = max(1, math.ceil(max(abs(row[k] - last[k]) for k in self.row.every) / 0.05))
             if not all(self.apart(between(last, row, n / parts), 1.0) is True for n in range(1, parts + 1)):
                 return False
             last = row
@@ -245,7 +276,11 @@ class Pair:
                 if now >= self.until:
                     return self._hold("interrupted", how="permit")
                 pose = self._read()
-                late = next((k for k in JOINTS if abs(pose[k] - self.target[k]) > self.lag[k]), None)
+                leap = next((k for k in self.row.every if self.last and self.quick[2 * k // self.row.size] and abs(pose[k] - self.last[k]) > LEAP + 4 * passed), None)
+                self.last = pose
+                if leap is not None:
+                    return self._hold("arm-fault", how="jump", **self._where(leap))
+                late = next((k for k in self.row.every if abs(pose[k] - self.target[k]) > self.lag[k]), None)
                 late = self._stuck(pose, now) if late is None else late
                 if late is not None:
                     return self._hold("no-follow", **self._where(late))
@@ -271,7 +306,7 @@ class Pair:
 
     def _stuck(self, pose, now):
         """Which joint stays behind and no longer moves, or None. It presses on something, long before it is `lag` behind."""
-        for k in JOINTS:
+        for k in self.row.every:
             since, where = self.still[k]
             if abs(pose[k] - self.target[k]) <= self.stuck[k] or abs(pose[k] - where) >= 0.01:
                 self.still[k] = now, pose[k]
@@ -292,8 +327,14 @@ class Pair:
 
     def _refuse(self, code, **facts):
         """Station only hears no, and then stops the pair. This keeps the reason for the person who asks."""
+        if code in ("arm-silent", "no-follow", "arm-fault", "interrupted") and self._opened():  # an open guard cuts the arms' power, and somebody is there
+            code, facts = "guard", {}
         if code == "guard":  # with a second wire the stop button is told apart from the guard
             code = getattr(self.interlock, "code", lambda: code)()
+            if code == "guard" and getattr(self.interlock, "gone", False):
+                facts = dict(how="gone")
+        elif code in ("arm-silent", "no-follow") or facts.get("how") == "jump":
+            code, facts = self._whose(code, facts)
         self.reason, self.doubt = stops.sentence(code, **facts), dict(facts, code=code)
         return False
 
@@ -307,11 +348,7 @@ class Pair:
                     return False
                 if self.clock() - self.beaten >= 0.3:
                     return self._refuse("interrupted", how="loop")
-                for name, arm in zip(("left", "right"), self.arms):
-                    state = arm.state()
-                    if state not in ("responding", "simulation"):
-                        return self._refuse("arm-fault", how="state", arm=name, state=state)
-                return True
+                return all(arm.state() in ("responding", "simulation") for arm in self.arms) or self._refuse("arm-silent")
             except Exception:
                 return self._refuse("arm-silent")
 
@@ -327,19 +364,19 @@ class Pair:
             if not self.protected():
                 return False
             if self.sent:  # it holds already, and may hold something
-                if any(abs(pose[k] - self.target[k]) > self.near for k in JOINTS):
+                if any(abs(pose[k] - self.target[k]) > self.near for k in self.row.every):
                     return self._refuse("not-home", how="left")
                 pose = self.target
             # An arm that rests on its stop reads a hair outside its range. What it is sent never is.
             inside = tuple(min(max(x, lo), hi) for x, (lo, hi) in zip(pose, self.limits))
-            if any(abs(inside[k] - pose[k]) > SLACK for k in JOINTS):
+            if any(abs(inside[k] - pose[k]) > SLACK for k in self.row.every):
                 return self._refuse("arm-fault", how="range")
             self._send(inside)
             self.used.add(attempt)
             self.reason = self.doubt = None
             self.attempt, self.finished, self.rows = attempt, None, None
             self.gone, self.back, self.asking, self.worded, self.sequence = False, None, False, False, 0
-            self.still = {k: (self.clock(), inside[k]) for k in JOINTS}
+            self.still, self.last = {k: (self.clock(), inside[k]) for k in self.row.every}, None
             return self.renew(attempt, seconds)
 
     def renew(self, attempt, seconds):
@@ -440,7 +477,7 @@ class Pair:
             under_way = self.rows if follow and hz == self.hz else None
             last, sound = under_way[-1] if under_way else self.target, bool(rows)
             for row in rows:
-                sound = sound and workcell.vector(row, 14) and all(
+                sound = sound and workcell.vector(row, self.row.size) and all(
                     lo <= x <= hi and abs(x - was) <= most + 1e-6
                     for x, was, (lo, hi), most in zip(row, last, self.limits, self.step)
                 )
@@ -457,7 +494,10 @@ class Pair:
                 or not 0 <= now - captured <= self.max_age
                 or now >= self.until
             ):
-                if now - captured > self.max_age:
+                late = getattr(getattr(self.cameras, "__self__", None), "oldest", None)
+                if now - captured > self.max_age and late:
+                    self._hold("camera-stuck", how="late", camera=late)
+                elif now - captured > self.max_age:
                     self._hold("camera-stuck", how="old")
                 else:
                     self._hold("refused-move")
@@ -492,6 +532,6 @@ class Pair:
                 attempt=self.attempt,
                 at=time.time(),
                 simulated=any(arm.state() == "simulation" for arm in self.arms),
-                joints=[pose[k] for k in JOINTS],
+                joints=[pose[k] for k in self.row.every],
                 jointUnit="rad",
             )

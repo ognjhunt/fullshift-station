@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from station import brains, setups
+from station import brains, robot, setups
 from station.arms import ARMS
 from station.files import write_json
 from .bench import unittest
@@ -74,6 +74,19 @@ class Setups(unittest.TestCase):
             self.assertEqual([arm.port for arm in setups.open_arms(cell, None)], ["left", "right"])
         with self.assertRaisesRegex(ValueError, "cannot be loaded"):
             setups.open_arms(setups.full({"setup": "own", "driver": "nowhere:open"}), None)
+
+    def test_arms_without_a_driver_are_refused_before_anything_is_opened(self):
+        for name in ("two-piper", "two-arx", "aloha", "two-lite6"):
+            cell = setups.full({"setup": name})
+            self.assertEqual((cell["driver"], cell["tried"], cell["right_foot"], cell["right_turn"]),
+                             ("none", "simulated", list(ARMS[cell["arm"]].right), ARMS[cell["arm"]].turn))
+            with self.assertRaisesRegex(ValueError, f"no driver for this setup yet.*--practice --arms {cell['arm']}"):
+                setups.open_arms(cell, None)
+            with tempfile.TemporaryDirectory() as folder, patch.object(robot, "gap_of", side_effect=AssertionError), \
+                    patch.object(setups, "find_cameras", side_effect=AssertionError):
+                write_json(Path(folder) / "cell.json", {"setup": name})
+                with self.assertRaisesRegex(SystemExit, "does not start real arms"):
+                    robot.real(folder)
 
     def plugged(self, *numbers, usb=()):
         """These RealSense cameras and USB cameras are plugged in."""
@@ -155,6 +168,7 @@ class Setups(unittest.TestCase):
             write_json(Path(folder) / "cell.json", {"setup": "abc-box", "cameras": {"above": {"source": "realsense:0", "measured": [[1]], "lens": [1]}}})
             made = robot.Robot.__new__(robot.Robot)  # without its arms
             made.home, made.lock, made.phase, made.pair, made.ready = Path(folder), threading.RLock(), "ready", None, lambda: None
+            made.apart = SimpleNamespace(map=None, one=False)
             made.cell, made.places = setups.full(read_json(made.home / "cell.json")), ["above", "wrist", "wrist2"]
             made.eyes = eyes.Eyes({f"unsorted{n}": {"source": f"realsense:{n}"} for n in (1, 2, 3, 4)}, None, lambda: [0.0] * 14)
             self.addCleanup(made.eyes.close)
@@ -186,7 +200,7 @@ class Setups(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder:
             write_json(Path(folder) / "cell.json", {"setup": "abc-box", "cameras": {n: {"source": f"realsense:{n}"} for n in ("above", "wrist", "wrist2")}})
-            with patch.object(robot, "gap_of"), patch("station.yam.Reach"), patch.object(robot, "Line") as guard, \
+            with patch.object(robot, "TAKEN", f"\0test-{folder}-"), patch.object(robot, "gap_of"), patch("station.yam.Reach"), patch.object(robot, "Line") as guard, \
                     patch.object(setups, "find_cameras", lambda cell: (cell["cameras"], [])), patch.object(setups, "open_arms", side_effect=RuntimeError("motor 1 is silent")) as arms, \
                     patch.object(eyes, "_open", side_effect=RuntimeError("No device connected")):
                 with self.assertRaisesRegex(SystemExit, "did not start. The camera above does not open. Look at its cable."):

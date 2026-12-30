@@ -4,12 +4,15 @@ What really happened is in `Cell.taken` and `Cell.where`, and never what an AI s
 """
 
 import itertools
+import shutil
 import tempfile
 import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
+from station.arms import Row
 from station import robot
 from station.yam import Reach
 
@@ -82,7 +85,8 @@ class Toy:
 
     one, opening = False, WIDE / 1000
     range = [[(-3.0, 3.0)] * 6] * 2
-    arm = SimpleNamespace(home=(0.0,) * 6, step=0.4, name="toy", feel="")
+    arm = SimpleNamespace(home=(0.0,) * 6, start=((0.0,) * 6 + (1.0,)) * 2, hang=0.1, row=Row(), shut=0, step=0.4, name="toy", feel="")
+    five = False
 
     @staticmethod
     def timed(start, corners, seconds, rate, step):
@@ -175,10 +179,13 @@ def put(x=0.4, y=0.3, side="left"):
 
 def make(test, act, house=(), job=(), brain=None, folder=None, **things):
     """A robot in a pretend cell, with these rules. Everything ends with the test."""
+    # These scripts say "done" without any work, to see what the rules do. What Station thinks of that is in test_placed.
+    real = patch.object(robot.agent.Hands, "_unlikely", lambda self: None)
+    real.start()
+    test.addCleanup(real.stop)
     if folder is None:
-        held = tempfile.TemporaryDirectory()
-        test.addCleanup(held.cleanup)
-        folder = held.name
+        folder = tempfile.mkdtemp()
+        test.addCleanup(shutil.rmtree, folder, ignore_errors=True)  # a try that was cut off may still be writing its last line
     if house:
         Path(folder, "house.md").write_text("# House rules\n\n## If something goes wrong\n\n" + "".join(f"- {one}\n" for one in house), encoding="utf-8")
     cell = Cell(**(things or dict(red=(*RED, 40), green=(*GREEN, 40))))

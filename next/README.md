@@ -457,6 +457,17 @@ Without the field a robot model works alone, as before. All of this ran with scr
 
 It costs about 50 cents for an hour of work. Every look is in `looks.jsonl` beside the try. Fullshift's Office chooses this AI (`.checker.json` in the robot's folder, as `decide.make` takes it). Without one, or without the internet, the robot works as before and the page says "Nobody is watching along". **It is a help and protects nobody:** a hand is seen some seconds late, or not at all.
 
+**What it notices by itself**, without anybody measuring anything:
+
+- **Before every try** (`station.placed`, a third of a second): a camera that gives no new picture, sees only black or plain white, or no longer stands where it stood. A camera that measures distance is checked by the height and slope of the table, also one on a hand. One that stands still is also checked by the edges in its picture, and so are the feet of the arms in it. A camera that is too far off refuses the start, or the robot looks for it by itself where it had found it before (`station.knowing`). A small shift is only said.
+- **During a try** (`station.agent`): a hand that lost its part, slid open, sticks, squeezes much too hard, or stopped more than 2.5 cm from its place, and a hand's camera that does not fit its arm. The AI hears it at once, and the page shows it after "I noticed", during the try and with its result. **Done** is refused when no arm has moved or a hand is stuck.
+- **In the morning**, for a minute (`station.health`): **Check the robot first**, under Details, makes one small slow movement of each joint under the same distance checks, and says what is wrong and what to do, or "All fine". It also asks that the guard was once seen to cut the power, and no try starts before that.
+- **From try to try**: a few plain numbers against this robot's own last days. They warn and never stop anything. **Take it as usual from now on** begins anew after a repair.
+
+The Office hears why the arms stopped (`station.bell`), and now also why a start was refused. What Station only noticed in a try that went on stays on the page.
+
+All limits come from simulated arms and drawn pictures. Nobody has compared them with a real robot yet. `python -m examples.trouble` puts about 300 troubles into the real program, and `python -m examples.trouble.days` plays whole days.
+
 **When something else goes wrong the rules of the site count** (`station/rules.py`, for robots behind a guard). One line is one rule: when, what to do, anything more, whom to tell.
 
 ```text
@@ -526,6 +537,21 @@ FULLSHIFT_AI_KEY=... python -m station.robot --practice --url https://address-of
 
 Two simulated arms, a table, three things and a tray, with the maker's own arm model and gains. For a batch add `--things 8 --checker gemini-decision-2`: eight things, one for each round. On a computer without a screen set `MUJOCO_GL=egl`. Grip, weight, light and heat are guesses there, so it shows whether an AI, the instructions and the checks work together, and never that a job works. Robot models have only learned from real pictures and are refused in practice, also with a boss.
 
+#### It gets to know the place by itself
+
+With a camera on a hand that tells distances, nobody has to describe the place: a table, two tables of different height, a shelf, bins, a slope, the opening of a machine, a post, a cart. The first **Start one try** begins with "I am getting to know this place". The hands look around, each time only through room that a camera has already seen empty, until nothing more comes of it, or for 40 looks. Then the AI says once what the places are called, and the program ties each name to a surface: where it is, how large, how high, how level, how high its walls are and how much room there is above it. The page shows these names in the robot's own pictures, and you can put one right.
+
+Before every later try the robot goes back to the few spots that showed the most, compares, and forgets and looks again wherever something is not as it was, whether or not the AI called it movable. If one camera keeps contradicting the map, it was knocked, or something keeps moving in front of the robot. Then the arms go home and the try ends with a sentence that says what to look at.
+
+- **What no camera has seen counts as solid** for the hands. Walls, posts and shelves need no ruler. Only the upper arm and the forearm still swing by the room and the blocks of the setup where no camera looked.
+- **Keep 10 cm around both arms free in their start pose.** No camera can check that before the first movement. In the simulator this was the one way in which an arm touched something while it looked around.
+- **Clear glass and mirrors are not seen** by such cameras: they look like empty room. The AI is asked to outline them, before the first movement and again when it names the places, and the program closes the room there. Without an AI that finds them, or where it misses one, nothing protects them but the arm's own stop when it does not follow. Black and shiny things are seen in part, and what was not measured stays closed.
+- What a hand holds is taken for a ball as large as the hand was high over the table when it closed. It touches nothing on the way, but where it was taken and where it is let down from above. A long thing reaches further than that, and nobody knows.
+- A camera that was knocked by 3 cm and 5 degrees was noticed in 16 of 20 simulated rounds. A smaller knock mostly passes. A thing that moves by itself, such as a running belt, is not followed.
+- **Without a distance camera on a hand there is no map.** The robot then works as before: on the table of the setup, with the room and the blocks that somebody measured. Two looks from beside each other in place of distances were tried. They showed a third of a table with a strong grain and nothing of a shelf or a bin, so that is not in it.
+
+**Leave it off on a real robot until a person has watched it there.** In the simulator one UR5e folded its hand camera against its own forearm, and that is not repaired yet. It is off until somebody installs what it needs: [Open3D](https://www.open3d.org) (`open3d-cpu` on Linux, `open3d` elsewhere), and [OMPL](https://ompl.kavrakilab.org) (`ompl`, Linux) to find a way round things. Without Open3D everything is as before: the table of the setup. `--place shelf` practises it, with cameras that have the faults of real ones. **No real camera or arm has done this yet.**
+
 #### Set up a real one
 
 The arms' maker talks to them over Linux only, so this needs a computer with Ubuntu beside the robot. I2RT's ready-made [ABC Box](https://i2rt.com/products/abc-box) and [YAM Box](https://doc.i2rt.com/products/yam-box.html) have one inside. Neither has been tried with this, only a pretend one. Both come without a guard and with their stop button between the arms, so a second one outside is needed. The YAM Box ships with the password `root` or `123`: change it on the first day.
@@ -538,6 +564,7 @@ Station knows whole setups by name, each with its own driver, sizes, cameras and
 | `abc-box` | I2RT ABC Box | simulated |
 | `yam-box` | I2RT YAM Box | simulated |
 | `one-yam` | One I2RT YAM arm on a table | simulated |
+| `two-piper`, `two-arx`, `aloha`, `two-lite6`, `droid`, `fr3-duo`, `two-so101` | [Other arms](#practise-with-other-arms-and-cameras) that Station has no driver for. It does not start real ones | simulated |
 | `own` | Anything else, written down whole | nothing |
 
 1. Install `i2rt==1.4.11 pillow pyserial opencv-python-headless`, and `pyrealsense2` for RealSense cameras, on the robot's Ubuntu computer. [Connect the folder](#connect-this-computer) to Fullshift's Office, then start `python -m station.robot FOLDER`. **The Office says which setup this site bought**, and the program compares it with what is plugged in. Without the Office, write `FOLDER/cell.json` with `{"setup": "abc-box"}`.
@@ -649,16 +676,30 @@ finally:
 | `--arms` | `yam` | two I2RT YAMs, by their maker's own model. Without a choice it is these |
 | | `yambox` | the same arms as they stand on I2RT's YAM Box, with its lower camera. The size of the post and the housing between them is guessed from pictures |
 | | `ur5e` | two Universal Robots UR5e, 90 cm apart, each with a plain gripper that opens 85 mm |
+| | `piper` | two AgileX PiPER, 60 cm apart, with their own gripper, 70 mm |
+| | `arx` | two ARX L5, 60 cm apart, with their own gripper, 88 mm. Benchmarks use the X5, which differs by less than a centimetre from joint to joint and has no model here |
+| | `aloha` | ALOHA 2: two ViperX 300 S face to face, 94 cm apart, with their own gripper, 58 mm |
+| | `lite6` | two UFACTORY Lite 6, 60 cm apart, with their own gripper. It holds only what is 24 to 36 mm wide, so the things are smaller |
+| | `fr3` | one Franka FR3 with the UR5e's plain gripper, alone at its table as in [DROID](https://droid-dataset.github.io/droid/), the setup of the [RoboArena](https://robo-arena.github.io/) benchmark |
+| | `fr3duo` | two Franka FR3 on Franka's own mount for a table, with the UR5e's plain gripper. The [DuoBench](https://duobench.github.io) benchmark uses this pair, with other grippers |
+| | `so101` | two small SO-101 arms of [LeRobot](https://huggingface.co/docs/lerobot/so101), 40 cm apart, with their own gripper |
 | `--cameras` | `wrists` | one above and one on each hand. Without a choice it is these |
 | | `above` | only the one above |
 | | `side` | one above and one at the left edge of the table |
+| | `wrist` | one above and one on the hand, for one arm |
+| | `droid` | one on each side of the arm's foot and one on the hand. Without a choice `fr3` has these |
 
 The job, the tools, the limits and the page stay the same. The AI hears where the arms stand, whether they are soft or stiff and which cameras there are. The count of right tries starts again with each choice.
 
-- `ur5e` needs `pip install mujoco-menagerie==2026.12.10`, and the internet once, to fetch the model. It is Google DeepMind's and under the BSD-3-Clause licence, from ROS Industrial. It stays in that package's own folder and is no part of Station.
-- **Only the YAMs can be real arms.** Station has no driver for a UR5e and none of its numbers was measured on one: the gains are those of the model, the gripper is made of boxes. A real one also has its own limits of force and its own stop, which are not simulated.
-- A UR5e can reach its own foot. The check of the distance compares the two arms and the edges of the cell, but not an arm with itself.
-- For another arm write one more description in `station/arms.py`. `python -m unittest tests.test_other_arms_sdk` has them do a whole job without pictures.
+- All but the YAMs need `pip install mujoco-menagerie==2026.12.10`, and the internet once for each arm, to fetch its model (up to 32 MB). The models are Google DeepMind's. PiPER is under the MIT licence, the UR5e, ARX, ALOHA 2 and Lite 6 are under BSD-3-Clause, the FR3 and the SO-101 under Apache-2.0. They stay in that package's own folder and are no part of Station.
+- **Only the YAMs can be real arms.** Station has no driver for any other and none of their numbers was measured on one: the gains are those of the models, and the gripper of the UR5e and the FR3 is made of boxes. A real one also has its own limits of force and its own stop, which are not simulated. A robot whose `cell.json` names `two-piper`, `two-arx`, `aloha`, `two-lite6`, `droid`, `fr3-duo` or `two-so101` is refused before anything is opened.
+- **Taken from others**: where the arms and the camera above stand, from [RoboDojo](https://robodojo-benchmark.com)'s simulated pair for ARX and from the model's own scene for ALOHA 2. The places of DROID's cameras come from [a simulated copy of it](https://github.com/arhanjain/sim-evals): on real ones people move them all the time. `station/arms.py` has the links.
+- **Guessed**: the guards and the places of the things for all. For the PiPER the distance between the feet and the camera above are those of RoboDojo's ARX. For the Lite 6 and the SO-101 the distance and the cameras are guesses, and for the FR3 how the hand sits on the flange, and the start pose and the cameras of the pair.
+- The cell stands like a benchmark's, but its jobs, things, light and cameras are ours. **A result here is not a benchmark's result.**
+- **An arm may have five, six or seven joints.** Of an FR3's seven the third stays as in the start pose, so its elbow stays up and never creeps. It then misses a few places close to its foot that a real one reaches. An SO-101 has five: a hand that leans always points away from its foot, and Station refuses anything else and says what would work. Robot models (`act`, `openpi`, `dream`) still need two arms of six joints.
+- Not there: AgileX's PiPER X and UFACTORY's xArm 6, of which there is no model, and Hiwonder's NexArm, which nobody has described yet.
+- The check of the distance compares the two arms, the edges of the cell, and the outer half of each arm with its own foot and upper arm. It does not compare parts that lie next to each other, and it is only as good as the shapes in the model. In a few hundred random moves for each new arm no hand went more than 6 mm into its own arm. The PiPER's fingertips can go up to 7 mm into the table, because its model leaves out their last 5 mm.
+- For another arm write one more description in `station/arms.py`. `python -m unittest tests.test_other_arms_sdk tests.test_six_joint_arms_sdk tests.test_joints_sdk` has them do a whole job without pictures.
 
 #### Check it without arms
 

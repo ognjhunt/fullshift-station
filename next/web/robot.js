@@ -7,6 +7,7 @@ import { follow } from "./rules.js";
 import { inside } from "./inside.js";
 import { joining } from "./join.js";
 import { h, put, headline, button, quiet, field, rows, choices, mark, ask, say, clock, count, lasting, svg, trouble } from "./ui.js";
+import { places as known } from "./places.js";
 
 const $ = id => document.getElementById(id);
 let state = null, view = "", chosen = "", shown = {}, drawn = 0;      // `view`: the camera on the page. `chosen`: the one that a person took under Details
@@ -113,13 +114,26 @@ function more() {
     phase === "running" && !state.ending && talk("Tell it something while it works", "Say it"),
     ["running", "knowing"].includes(phase) && !state.ending && !state.desk && quiet("End this and go back", () => act("end")),
     phase === "held" && state.byhand && !state.fallen && quiet("Fold the arms by hand instead", fold),
-    phase === "ready" && !simple.moving(state) && [simple.verdict(state, kit), state.desk && desk.more(state, kit), (state.setup?.cameras || []).map(name => quiet(`Show it where the camera “${name}” stands`, () => stand(name))),
+    phase === "ready" && !simple.moving(state) && [simple.verdict(state, kit), state.desk && desk.more(state, kit), health(), (state.setup?.cameras || []).map(name => quiet(`Show it where the camera “${name}” stands`, () => stand(name))),
       state.setup && state.views.length > 1 && !state.setup.measure.cameras && quiet("Say again which camera is which", () => act("cameras", { given: null })),
       (state.setup?.uncut || []).map(name => quiet(`Choose what Fullshift may see of “${name}”`, () => inside(name, act)))],
     all > 0 && h("p", {}, same ? `${right} of ${same} right with the job as it is now.` : "Not tried yet since the job was changed.", all > same && ` ${allright} of ${all} right in all.`),
     state.known && h("p.small", {}, state.known),
     h("p.small", {}, "While I work, the pictures go to an AI on the internet."),
     state.practice && [h("p.small", {}, "This is a practice robot. Its table, arms and weights are simulated."), door()]];
+}
+
+/** What the check of today found, and what is no longer as it was in the tries before (`station/health.py`). */
+function health() {
+  const { checked, guard, lines = [], different = [] } = state.health || {};
+  if (!state.health) return [];
+  return [
+    lines.length > 0 && h("div.stack.tight", {}, h("h3", {}, "What the check found"), h("ul.lessons", {}, lines.map(one => h("li", {}, h("span", {}, one.what + ".", h("br"), h("strong", {}, one.do + ".")))))),
+    checked && !lines.length && !guard && h("p.good", {}, "Checked today. All fine."),
+    different.length > 0 && h("div.stack.tight", {}, h("h3", {}, "Not as in the tries before"), h("ul.lessons", {}, different.map(what => h("li", {}, h("span", {}, what + "."))))),
+    h("div.line", {}, quiet(checked ? "Check the robot again" : "Check the robot first, about a minute", async () => { if (await sure("The arms make small slow movements", ["The guard is shut and nobody is near."], "Check it")) await act("check"); }),
+      (different.length > 0 || checked && lines.length > 0) && quiet("Take it as usual from now on", async () => {
+        if (await ask({ title: "Is the robot right as it is now?", body: "What it does from now on becomes the usual. Say this after a repair, new fingertips or another place, and never to make a warning go away.", actions: [["It is right", () => true]], close: "Not yet" })) await act("usual"); }))];
 }
 
 /** Where each camera is. Asked only where the robot could not see it by itself when its hands closed and opened (`station/whichcam.py`). */
@@ -250,7 +264,7 @@ const tries = () => state.tries.length > 0 && h("details", {}, h("summary", {}, 
     state.desk && desk.sums(one), one.film && h("a", { href: `try/${one.id}/film.mp4`, target: "_blank", rel: "noopener" }, "Watch the film")),
   h("span.line", {}, lasting(one.seconds), mark({ true: "yes", false: "no", right: "yes", wrong: "no" }[one.right ?? one.went] || "ask"))])));
 
-const views = { above: "Above", side: "Side", wrist: "Left hand", wrist2: "Right hand" };
+const views = { above: "Above", side: "Side", left: "Left side", right: "Right side", wrist: "Left hand", wrist2: "Right hand" };
 let picture = null;
 const usual = () => [chosen, "side", "above", state.views[0]].find(one => state.views.includes(one));
 function drawPicture() {
@@ -297,9 +311,10 @@ function draw(all) {
   part("off", [simple.key(state)[0], state.desk?.words?.off?.link], () => simple.offlink(state, kit));
   awake(works);
   if (shown.job !== jobKey() && !$("job").contains(document.activeElement?.closest?.("textarea, input"))) { shown.job = jobKey(); put($("job"), job()); }
-  part("more", [state.phase, state.ending, state.simple.reading, state.count, state.views, view === usual(), doorShut, state.setup, state.desk, state.byhand, state.fallen, state.known], more);
+  part("more", [state.phase, state.ending, state.simple.reading, state.count, state.health, state.views, view === usual(), doorShut, state.setup, state.desk, state.byhand, state.fallen, state.known], more);
   part("feed", state.phase === "ready" && !state.events.length ? 0 : state.events.length + (state.events[0]?.n || 0), feed);
   part("tries", [state.tries.length, state.count], tries);
+  part("places", state.around?.pictures ? state.around : 0, () => state.around?.pictures && known(state.around, act));
   follow(state, { act, call, pick, jpeg });
 }
 

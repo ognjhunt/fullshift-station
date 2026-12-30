@@ -31,7 +31,6 @@ from pathlib import Path
 
 from . import plain, stops
 from .files import Trouble, add_line, lock, now, read_json, read_lines, when, write_bytes, write_json
-from .pair import GRIPPERS
 
 DO = ("go on", "pick it up first", "set it aside", "leave it", "ask", "stop")  # the most careful last
 WHO = {"here": "the person here", "manager": "the manager", "fullshift": "Fullshift"}  # who is told when the one before does not answer
@@ -409,7 +408,7 @@ class Watch:
         except Exception:  # an arm that does not answer is for `station.pair`, which holds both
             return
         for arm, grip in enumerate(self.grips[: len(sides)]):
-            k = GRIPPERS[arm]
+            k = self.hands.row.grippers[arm]
             what = grip(told[k] * self.hands.wide, real[k] * self.hands.wide, at)
             if not what:
                 continue
@@ -535,7 +534,7 @@ class Watch:
         """While something is open, no hand takes anything that the rule does not want to be taken, and never what earlier rounds put out of the way."""
         if not self.open() and not self.lies:
             return
-        for k, grip in zip(GRIPPERS, self.grips):
+        for k, grip in zip(self.hands.row.grippers, self.grips):
             holds, wide = grip.thing is not None, rows[0][k]
             for row in rows:
                 if holds and row[k] * self.hands.wide > grip.thing - 1:
@@ -543,7 +542,7 @@ class Watch:
                 wide = max(wide, row[k])
                 if holds or row[k] > wide - 0.03:
                     continue
-                here = self.hands.reach.hands(row)[GRIPPERS.index(k)][0]
+                here = self.hands.reach.hands(row)[self.hands.row.grippers.index(k)][0]
                 if any(one["at"] and math.dist(here[:2], one["at"]) < NEAR for one in self.lies):
                     raise ValueError("Nothing moved. An earlier round has put aside what lies there. Leave it alone.")
                 for one in self.open():
@@ -1027,7 +1026,7 @@ class Desk:
             return {}
         watch.close()
         self._held(pair)
-        if ended in ("ended", "failed", "out of time") and not pair.fault:
+        if ended in ("ended", "stuck", "failed", "out of time") and not pair.fault:
             self.own("Gave up", result.get("note") or "", called=CALLS["fullshift"] if ended == "failed" and "too hot" not in str(result.get("why")) else ())
         if hasattr(brain, "_ask") and not pair.fault and ended != "stopped":
             self.looking = name
