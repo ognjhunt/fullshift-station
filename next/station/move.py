@@ -13,7 +13,6 @@ import urllib.request
 import webbrowser
 from contextlib import closing
 from pathlib import Path
-from urllib.parse import quote
 
 from .files import Trouble, read_json
 
@@ -27,7 +26,7 @@ def _records():
 
 def _read(path):
     # `mode=ro`: not even a repair is written into the old Office.
-    return closing(sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True, timeout=10))
+    return closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=10))
 
 
 def _has(db, table):

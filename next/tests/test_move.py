@@ -56,7 +56,8 @@ class Moving(unittest.TestCase):
         self.assertEqual(before, (hashlib.sha256(path.read_bytes()).digest(), os.stat(path).st_mtime_ns, sorted(path.parent.iterdir())))
         file, = (self.home / "Downloads").iterdir()
         self.assertEqual(move.state()["made"], file.name)
-        self.assertEqual(file.stat().st_mode & 0o77, 0)
+        if os.name != "nt":
+            self.assertEqual(file.stat().st_mode & 0o77, 0)
         self.assertNotIn(b"digest-of-a-private-link", file.read_bytes())
         with closing(sqlite3.connect(file)) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM cases").fetchone()[0], 3)
