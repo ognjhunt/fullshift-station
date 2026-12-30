@@ -25,7 +25,7 @@ function face(state) {
   if (moving(state)) return "works";
   if (on?.broken) return "broken";
   if (phase !== "ready" && !simple.hangs) return phase;                               // held, hands, opening
-  if (on?.looking) return "opening";
+  if (on?.looking && !desk.picking()) return "opening";
   if (!state.ready || state.join || Object.keys(state.setup?.measure || {}).length || on && desk.busy(state)) return "setup";
   if (page === "off") return "off";
   if (on?.first === "empty") return "empty";

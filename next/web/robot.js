@@ -208,7 +208,7 @@ const tries = () => state.tries.length > 0 && h("details", {}, h("summary", {}, 
 const views = { above: "Above", side: "Side", wrist: "Left hand", wrist2: "Right hand" };
 let picture = null;
 function drawPicture() {
-  const drawn = simple.drawing(state), seen = JSON.stringify([state.views, drawn]);
+  const drawn = simple.drawing(state), seen = JSON.stringify([state.views, drawn, state.desk?.line && [state.desk.line, view]]);
   if (picture?.seen !== seen) {
     if (!state.views.includes(view)) view = state.views.includes("side") ? "side" : state.views[0];
     picture = { seen, image: drawn ? null : h("img", { alt: "What the robot sees now" }) };

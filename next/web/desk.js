@@ -8,12 +8,15 @@ let roles = null, clicked = {}, later = false, choosing = false;
 /** Whether a person still has to say something about the cameras. */
 export const busy = ({ phase, desk }) => phase === "ready" && (!desk.confirmed || choosing || marking(desk));
 const marking = desk => desk.shots > 0 && desk.blind.length > 0 && !later;
+/** Whether a person has asked to say it themselves. */
+export const picking = () => choosing;
 export const setup = (state, kit) => !state.desk.confirmed || choosing ? which(state, kit) : clicks(state, kit);
 
 /** Under Details, between two tries. */
 export function more({ desk, simple }, kit) {
   const told = Object.keys(desk.learned);
   return [h("div.stack.tight", {}, h("h3", {}, "Which AI"), choices(desk.ais.map(name => [name, name]), desk.ai, name => kit.act("choose", { given: name }).then(() => say(`${name} thinks from the next try on.`)), "Which AI")),
+    desk.needs && quiet("Say yourself which camera is which", () => { roles = null; choosing = true; kit.redo(); }),
     desk.confirmed && h("div.stack.tight", {}, h("h3", {}, "Where things are"),
       h("p.small", {}, told.length ? told.map(view => `“${names[view]}” knows the desk to ${desk.learned[view].worst} mm, learned ${clock(desk.learned[view].at * 1000)}.`).join(" ") + " Show it again when a camera was moved."
         : "The cameras do not know the desk yet, so the AI goes by sight in small steps. Show them once, it takes about two minutes."),

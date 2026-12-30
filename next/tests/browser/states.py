@@ -123,7 +123,7 @@ class Pretend:
         return press
 
     def __getattr__(self, name):
-        if name not in ("stop", "end", "ready", "back", "free", "judge", "tell", "size", "learn", "look_still"):
+        if name not in ("stop", "end", "ready", "back", "free", "judge", "tell", "size", "learn", "look_still", "look_around"):
             raise AttributeError(name)
         return self._press(name)
 

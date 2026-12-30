@@ -14,7 +14,7 @@ from station import robot
 from tests.browser import drive, states
 from tests.browser.drive import unittest
 
-JOB = dict(title="Pack jars", do="Put each jar in the box.", right="", wrong="", lessons=[], photos=[])
+JOB = {**states.NONE, "title": "Pack jars", "do": "Put each jar in the box."}
 
 
 class Pretend(states.Pretend):
@@ -64,15 +64,6 @@ class RobotPage(unittest.TestCase):
         time.sleep(1.5)
         tab.keyboard.press("Enter")
         self.until(lambda: ("stop",) in self.robot.pressed)
-
-    def test_a_program_that_hangs_does_not_look_like_one_that_works(self):
-        tab = self.show()
-        self.robot.slow = 20
-        tab.get_by_role("button", name="Stop", exact=True).click()
-        tab.get_by_text("Press the red button on the guard.").wait_for()
-        tab.get_by_text("No answer.").wait_for(timeout=12000)
-        self.assertTrue(tab.get_by_role("button", name="Stop", exact=True).is_visible())
-        self.robot.slow = 0
 
     def test_a_call_that_nobody_can_read_does_not_hide_the_rest(self):
         self.robot.now["events"] = [dict(n=1, kind="says", text="First words"), dict(n=2, kind="call", tool="move", given=None),

@@ -315,6 +315,7 @@ class Desk(Robot):
         used = (read_json(self.home / brains.FILE) or {}).get("name")
         brains.keep(self.home, next((one for one in ais if one["name"] == used), ais[0]))  # also when only its key is new
         self.ready()
+        self.needs = None  # a camera that is missing
         self.looking, self.said = bool(found) and all(map(whichcam.known, found)), None  # what the AI says of the cameras: {role: source}
         if self.looking:
             threading.Thread(target=self._which, name="cameras", daemon=True).start()
@@ -330,16 +331,24 @@ class Desk(Robot):
             brain = brains.current(self.home)
             if not fill.can(brain):
                 raise fill.NoSheet("This AI only moves.")
-            self.said = said = {role: self.eyes.cameras[view]["source"] for role, view in whichcam.ask(brain, self.eyes.look(), self.over)[0].items()}
-            if not kept or said in (kept, self.cell.get("seen_as")):  # the last when a person has put right what the AI sees
-                self._take({role: at[source] for role, source in (kept or said).items()})
+            for _ in range(whichcam.ASKS):
+                pictures = self.eyes.look()
+                self.said = said = {role: self.eyes.cameras[view]["source"] for role, view in whichcam.ask(brain, pictures, self.over)[0].items()}
+                if kept and said in (kept, self.cell.get("seen_as")) or not kept and "above" in said:  # `seen_as`: a person has put right what the AI sees
+                    return self._take({role: at[source] for role, source in (kept or said).items()})
+                if kept or not said:
+                    return
+                self.needs = "above"  # without it the arm cannot find things well enough to grip them
+                while not whichcam.changed(pictures, self.eyes.look()):
+                    if self.confirmed or self.over.wait(2):
+                        return
         except (fill.NoSheet, Trouble, ValueError, OSError) as problem:
             print(f"The AI did not say which camera is which ({problem}).", flush=True)
             if kept and all(map(whichcam.steady, at)):  # the same cameras, by names that stay
                 with contextlib.suppress(Trouble):
                     self._take({role: at[source] for role, source in kept.items()})
         finally:
-            self.looking = False
+            self.looking, self.needs = False, None
 
     def _take(self, roles):
         """As soon as the arm rests. It may have to be brought back first."""
@@ -641,7 +650,7 @@ class Desk(Robot):
         tries = [{key: one[key] for key in (*SHOWN, "ai", "usd", "said", "checked", "film", "ended", "calls") if key in one} for one in self.tries()[-20:]]
         return dict(found, linked=True, tries=tries, ending=self.stopped.is_set() and self.phase not in ("ready", "held"), desk=dict(
             words=self.about, broken=self.broken, first=getattr(self, "first", None), line=getattr(self, "line", None),
-            name=self.arm.name, confirmed=self.confirmed, looking=self.looking, roles=ROLES, ai=now, ais=[one["name"] for one in self.ais], second=self.second is not None, fault=self.arm.fault,
+            name=self.arm.name, confirmed=self.confirmed, looking=self.looking, needs=self.needs, roles=ROLES, ai=now, ais=[one["name"] for one in self.ais], second=self.second is not None, fault=self.arm.fault,
             shots=len(self.shots), places=len(self.arm.show), film=film.tool() is not None,
             guess={role: view for view, one in self.eyes.cameras.items() for role, source in (self.said or {}).items() if one["source"] == source}, learned={view: dict(at=kept[view].get("learned", 0), worst=round(kept[view].get("worst", 0) * 1000))
                      for view in self.eyes.views if self.eyes.tells(view) and view in kept},

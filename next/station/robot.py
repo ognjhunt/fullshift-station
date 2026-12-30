@@ -583,6 +583,8 @@ class Page:
                 robot.tell(body.get("words", ""))
             elif path in ("cameras", "show", "choose") and hasattr(robot, path):  # an arm on a desk (`station.desk`)
                 getattr(robot, path)(body.get("given"))
+            elif path == "first" and hasattr(robot, "look_around"):  # the first press of all: an arm that finds out by itself where it stands
+                robot.look_around(body.get("clear") is True)
             elif path in ("back", "free"):
                 getattr(robot, path)(body.get("confirmed"))
             elif path == "start":

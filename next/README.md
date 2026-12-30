@@ -331,24 +331,30 @@ For a model that runs inside the controller itself. One on another computer uses
 - Map `cam_high`, `cam_left_wrist` and `cam_right_wrist` to the approved synchronized views. The adapter presents `images` as channels-first RGB, a 14-value `state` and the approved `prompt`. Check the [YAM configuration](https://github.com/RoboColosseum/robocolosseum-finetune-yam/blob/main/configs/openpi/yam.py) and [Aloha transforms](https://github.com/Physical-Intelligence/openpi/blob/main/src/openpi/policies/aloha_policy.py) against the installed version. Return finite floating-point `actions` shaped `[N, 14]` in absolute commissioned units, left then right. Resolve any transformations inside the pinned policy.
 - Verify the physical safeguards at the installation. Offline fixtures cover the adapter interface only. Finding a public model or selecting a benchmark in Office cannot authorize motion. Releasing a session does not guarantee that rented infrastructure stops billing. Check actual provider invoices.
 
-### The robot's own page: one field and Start
+### The robot's own page: it says its job, and one Start
 
-`python -m station.robot FOLDER` is the program that holds two YAM arms for the first tries. Its page opens on the robot's computer and nowhere else, and it is the same one for an arm on a desk (`station.desk`). A person says in one sentence what the robot should do and presses **Start**. Before the first movement of a session, and again after half an hour without one, they tick that nobody is near.
+`python -m station.robot FOLDER` is the program that holds two YAM arms for the first tries. Its page opens on the robot's computer and nowhere else, and it is the same one for an arm on a desk (`station.desk`). The robot speaks for itself.
 
 | The page says | What is there |
 | --- | --- |
-| **What should it do?** | One field, one tick, Start. Below it stands in one line when it counts as right, and that line can be changed |
-| "Going over the red cube." | The picture, one line of what it does now, how long it has worked, and **Stop**. Esc is one more Stop |
-| **Done**, **I could not do it** or **Is it done?** | What the AI says about it in plain words, **Try again** and **Something else**. "It should have ..." is a lesson for the next try. Whether it was right may be left open, and is not asked when it could not do it: that counts as not right |
-| **Stopped** | What to look at, and **Bring it back** |
+| "I put the jars into the tray, six in each." | A job that is there already is the heading, and nobody types. **Start**, and above it what has to be so before every press. **Do it differently** opens a field |
+| **What should I do?** | Only a robot without a job asks, in one field |
+| "Putting jar 4 into the tray." | The picture, one line of what it does now, how much is left where the job can say it, and **Stop** as a bar at the lower edge |
+| **Stopping**, then **Stopped** | The second only when the arm stands still. Then **Bring my arm back** |
+| **Done**, **I could not pack this jar**, **Is it done?** | What the AI says about it, and what a person can do. On somebody's own bench a field for the next thing |
+| **Cut my power now** | By itself, when nobody can stop the arm any more |
 
-Everything else lies under **Details**: the whole job, photos, the job file, lessons, cameras, each step, earlier tries, a word to the AI while it works, and folding the arms by hand. Only on somebody's own desk also the AI, seconds and dollars.
+Everything else lies under **Details**: the whole job, photos, the job file, lessons, whether the last try was right, cameras, each step, earlier tries, a word to the AI while it works, and folding the arms by hand. Only on somebody's own desk also the AI, seconds and dollars.
 
-- **The AI fills in the rest of the job** from the sentence, in one call: a name, right when, wrong when, and for a robot that works in rounds also one round and when it is over (`station.fill`). It makes nothing up: a part with a number or a colour that nobody said is thrown away. Without an answer within 12 seconds Start works with the sentence alone. A job that already says when it is right is not filled in.
-- **Another sentence is another job.** The earlier one goes aside with its lessons and photos (`jobs/`, as job files), and comes back when somebody writes its sentence again. A sentence that only says the same better keeps them.
-- **The one line** comes from the AI's own calls: each has a word for it (`say`). A call without it is told from its steps (`station.plain`).
-- **Where Stop has been, the next button is deaf for a moment**, so that whoever presses Stop twice starts nothing.
-- **Which camera is which**, on a desk, the AI sees by itself. The computer's own camera and phones are left out by their names, before they are opened. A person is asked when it cannot tell, when it sees it otherwise than last time, or when a camera has no name (`station.whichcam`).
+- **A button that moves the arm hears nothing in its first second, and never the Enter key.** It never stands where Stop stands. Stop and Esc work at once. A Stop that the program has not heard is said again until it has.
+- **Behind a guard** somebody ticks before the first movement of a session, and again after half an hour without one, that nobody is near. On a desk the sentence over Start says how far away people have to be.
+- **The AI makes a clear job of what a person says**, in one call (`station.fill`): the job in the robot's own sentence, what to put out, right when and wrong when. When there is a job, it also says whether this is another one, the same one done differently, or only a hint how to do it better. It makes nothing up: a part with a number or a colour that nobody said is thrown away. Without an answer within 12 seconds the words alone have to do.
+- **Another job never inherits.** The earlier one goes aside with its lessons and photos (`jobs/`, as job files), and comes back when somebody says it again in the same words.
+- **No word about a job is fixed in the program.** `job.md` brings it: "In one sentence", "Put out", and "Also before every press" ("and the machine stands still").
+- **The words for switch, plugs and distance come from the kind of arm**: `assets/arms/NAME/words.json` with its drawings, by the arm's name, or `words` of the arm's own program. Where an arm says nothing, the sentence is left out.
+- **The one line** comes from the AI's own calls: each has a word for it (`say`) and how many come after it (`left`). A call without it is told from its steps (`station.plain`), which also has the one sentence for each thing that goes wrong.
+- **Which camera is which**, on a desk, the AI sees by itself. The computer's own camera and phones are left out by their names, before they are opened. Without a camera above it says so and waits until there is one. A person is asked when the AI cannot tell, when it sees it otherwise than last time, or when a camera has no name (`station.whichcam`).
+- **What it could not do counts as not right** without a question. That it is right only a person says, under Details.
 - `python -m tests.browser.states` shows every state of the page with made-up data.
 
 **No real arm has been moved with this yet.** It ran with simulated arms and with real AIs. The camera, guard and arm connections for real hardware are written after their makers' documents and tested against stand-ins only: `examples/virtual_box.py` is a pretend ABC Box, down to the messages of its motors, and this program runs on it unchanged.

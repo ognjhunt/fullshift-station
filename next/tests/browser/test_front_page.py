@@ -1,4 +1,4 @@
-"""The front of the robot's page in a real browser: one field, one button, one line, one Stop."""
+"""The front of the robot's page in a real browser: its job, one button, one line, one Stop."""
 
 import threading
 import time
@@ -38,156 +38,237 @@ class FrontPage(unittest.TestCase):
     def button(self, tab, name):
         return tab.get_by_role("button", name=name, exact=True)
 
-    def test_one_field_one_button_and_nothing_starts_by_accident(self):
-        tab = self.show("1-ready-first")
+    def starts(self):
+        return [one for one in self.robot.pressed if one[0] == "start"]
+
+    def test_a_job_that_is_there_is_the_heading_and_nobody_types(self):
+        tab = self.show("1-the-job-is-there")
+        self.assertEqual(tab.locator("#now h1").inner_text().replace("\n", " "), "I put the jars into the tray, six in each.")
         self.assertEqual([one.inner_text() for one in tab.locator("#now button").all()], ["Start"])
-        self.assertEqual(tab.locator("#now textarea, #now input:not([type=checkbox]), #now select").count(), 1)
-        words = tab.get_by_label("What should it do?")
-        start = self.button(tab, "Start")
-        start.click()
-        tab.get_by_text("Say first what it should do.").wait_for()
-        words.click()
-        tab.keyboard.type("Put the red cube")
-        tab.keyboard.press("Enter")
-        tab.keyboard.type("on the blue one")
-        tab.keyboard.press("Control+Enter")
-        time.sleep(.3)
-        self.assertNotIn("start", [one[0] for one in self.robot.pressed])
-        start.click()
-        tab.get_by_text("Look first, then tick the box above.").wait_for()
-        self.assertNotIn("start", [one[0] for one in self.robot.pressed])
-        tab.get_by_role("checkbox").check()
-        start.click()
-        self.until(lambda: ("start", "Put the red cube\non the blue one", False, True) in self.robot.pressed)
+        self.assertEqual(tab.locator("#now input, #now textarea, #now select").count(), 0)
+        tab.get_by_text("Press when everybody is one big step away from me.").wait_for()
+        self.button(tab, "Start").click()
+        self.until(lambda: self.starts() == [("start", None, True, False)])
         self.assertEqual(self.wrong, [])
 
-    def test_the_ai_reads_the_sentence_as_soon_as_somebody_leaves_the_field(self):
-        tab = self.show("1-ready-first")
-        tab.get_by_label("What should it do?").type("Put the red cube on the blue one")
-        self.assertEqual(self.robot.pressed, [])
-        tab.get_by_role("checkbox").check()
-        self.until(lambda: self.robot.pressed == [("words", "Put the red cube on the blue one", False)])
+    def test_before_an_ai_has_read_it_the_job_stands_as_it_was_written(self):
+        job = {**states.JOB, "says": "", "out": ""}
+        tab = self.show("1-the-job-is-there", job=job)
+        self.assertEqual(tab.locator("#now h1").inner_text().replace("\n", " "), job["do"])
 
-    def test_what_is_typed_stays_while_the_robot_reports(self):
-        tab = self.show("1-ready-first")
-        words = tab.get_by_label("What should it do?")
-        words.type("Put the red")
+    def test_start_hears_nothing_in_its_first_second_and_never_the_enter_key(self):
+        tab = self.show("1-the-job-is-there")
+        tab.evaluate("""() => { window.at = 0; new MutationObserver(() => {
+            const one = [...document.querySelectorAll("#now button")].find(one => one.innerText === "Start");
+            if (one && !window.at) { window.at = performance.now(); one.click(); const look = setInterval(() => { if (!one.disabled) { window.woke = performance.now(); clearInterval(look); } one.click(); }, 20); }
+            }).observe(document.getElementById("now"), { childList: true, subtree: true }); }""")
+        self.robot.now["why"] = "The motors are still warm. Give them a few minutes."  # so that all of it is drawn anew
+        tab.wait_for_function("() => window.woke")
+        self.assertGreater(tab.evaluate("window.woke - window.at"), 950)
+        self.until(self.starts)
+        self.robot.pressed.clear()
+        start = self.button(tab, "Start")
+        tab.wait_for_function("() => [...document.querySelectorAll('#now button')].every(one => !one.disabled)")
+        start.focus()
+        tab.keyboard.press("Enter")
+        time.sleep(.4)
+        self.assertEqual(self.starts(), [])
+        tab.keyboard.press("Space")  # whoever has no mouse
+        self.until(self.starts)
+
+    def test_a_robot_without_a_job_asks_and_enter_only_begins_a_line(self):
+        tab = self.show("10-what-should-i-do")
+        words = tab.get_by_label("What should I do?")
+        self.button(tab, "Start").click()
+        tab.get_by_text("Say first what I should do.").wait_for()
+        words.click()
+        tab.keyboard.type("stack 3 of")
+        tab.keyboard.press("Enter")
+        tab.keyboard.type("the cubes pls")
+        tab.keyboard.press("Control+Enter")
         self.robot.now["why"] = "The motors are still warm. Give them a few minutes."
         tab.get_by_text("still warm").wait_for()
-        self.assertEqual(words.input_value(), "Put the red")
+        self.assertEqual((words.input_value(), self.starts()), ("stack 3 of\nthe cubes pls", []))
+        self.button(tab, "Start").click()
+        self.until(lambda: self.starts() == [("start", "stack 3 of\nthe cubes pls", True, False)])
 
-    def test_what_the_ai_takes_for_right_can_be_changed_where_it_stands(self):
-        tab = self.show("2-ready")
-        right = tab.get_by_label("Right when", exact=True)
-        self.assertEqual(right.input_value(), states.JOB["right"])
-        right.fill("The blue cube lies in the middle of the tray.")
-        right.press("Enter")
-        self.until(lambda: self.robot.now["job"]["right"] == "The blue cube lies in the middle of the tray.")
-        tab.get_by_label("What should it do?").fill("Something quite different")
-        self.assertEqual(tab.get_by_label("Right when", exact=True).count(), 0)  # it belonged to the other sentence
+    def test_do_it_differently_and_back(self):
+        tab = self.show("1-the-job-is-there")
+        self.button(tab, "Do it differently").click()
+        words = tab.get_by_label("What should I do differently?")
+        self.assertEqual(tab.evaluate("document.activeElement.id"), "words")
+        self.button(tab, "Back").click()
+        self.button(tab, "Do it differently").click()
+        words.type("only four in each tray today")
+        self.button(tab, "Start").click()
+        self.until(lambda: self.starts() == [("start", "only four in each tray today", True, True)])
 
-    def test_stop_is_always_in_sight_and_the_keyboard_stops_it(self):
-        for name in ("3-reading", "4-working", "5-asks", "10-going-back", "21-guard-working", "30-getting-to-know", "31-batch"):
-            for size in (SMALL, (1366, 768), PHONE):
+    def test_stop_stands_whole_at_the_lower_edge_and_the_keyboard_stops_it(self):
+        for name in ("2-working", "5-stopping", "6-going-back", "12-reading", "13-thinking", "15-a-question", "16-a-question-in-words", "31-looking-around", "41-guard-working", "50-knowing", "51-batch"):
+            for size in (SMALL, PHONE, (1366, 768)):
                 tab = self.show(name, size)
                 for _ in range(2):  # and also far down in Details
                     box = self.button(tab, "Stop").bounding_box()
-                    self.assertTrue(0 <= box["y"] and box["y"] + box["height"] <= size[1] and box["height"] >= 70, (name, size, box))
-                    self.assertLessEqual(tab.evaluate("document.documentElement.scrollWidth"), size[0])
+                    self.assertTrue(0 <= box["x"] and box["x"] + box["width"] <= size[0] and size[1] * .6 < box["y"] and box["y"] + box["height"] <= size[1] and box["height"] >= 80, (name, size, box))
+                    self.assertGreater(box["width"], size[0] * .85)
+                    self.assertLessEqual(tab.evaluate("document.documentElement.scrollWidth"), size[0], (name, size))
                     tab.locator("#details > summary").click()
                     tab.evaluate("scrollTo(0, 1e6)")
                 tab.keyboard.press("Escape")
                 self.until(lambda: ("stop",) in self.robot.pressed)
+                self.assertEqual(self.wrong, [])
                 tab.close()
 
-    def test_who_presses_stop_twice_starts_nothing(self):
-        for name, after, label in (("4-working", dict(phase="held"), "Bring it back"), ("4-working", states.STATES["6-done"], "Try again")):
-            tab = self.show(name)
-            tab.evaluate("""label => { window.presses = 0; new MutationObserver(() => {       // a finger that is quicker than any eye
-                const next = [...document.querySelectorAll("#now button")].find(one => one.innerText === label);
-                if (next && !window.presses++) { next.click(); setTimeout(() => next.click(), 300); } }).observe(document.getElementById("now"), { childList: true, subtree: true }); }""", label)
-            self.robot.now = {**self.robot.now, **after}  # the arm has stopped by itself in this very moment
-            self.button(tab, label).wait_for()
-            tab.wait_for_function("window.presses > 0")
-            time.sleep(.5)
-            self.assertEqual([one for one in self.robot.pressed if one[0] in ("back", "start")], [], label)
-            self.button(tab, label).click()  # once somebody has seen it, it works
-            self.until(lambda: any(one[0] in ("back", "start") for one in self.robot.pressed))
-            tab.close()
+    def test_nothing_that_moves_the_arm_stands_where_stop_was_or_hears_the_second_press(self):
+        for size in (SMALL, PHONE):
+            for after, label in (("5-stopped", "Bring my arm back"), ("3-done", "Start"), ("4-could-not", "Go on")):
+                tab = self.show("2-working", size)
+                stop = self.button(tab, "Stop").bounding_box()
+                tab.evaluate("""label => { window.presses = 0; new MutationObserver(() => {       // a finger that is quicker than any eye
+                    const next = [...document.querySelectorAll("#now button")].find(one => one.innerText === label);
+                    if (next && !window.presses++) { next.click(); setTimeout(() => next.click(), 300); } }).observe(document.getElementById("now"), { childList: true, subtree: true }); }""", label)
+                self.robot.now = {**self.robot.now, "phase": "ready", "events": [], **states.STATES[after]}  # the arm has stopped by itself in this very moment
+                self.button(tab, label).wait_for()
+                tab.wait_for_function("() => window.presses > 0")
+                time.sleep(.5)
+                self.assertEqual([one for one in self.robot.pressed if one[0] in ("back", "start")], [], label)
+                box = self.button(tab, label).bounding_box()
+                self.button(tab, label).click()  # once somebody has seen it, it works
+                self.until(lambda: any(one[0] in ("back", "start") for one in self.robot.pressed))
+                if size == SMALL:
+                    self.assertLessEqual(box["y"] + box["height"], stop["y"] + 1, label)
+                tab.close()
 
     def test_the_line_changes_and_nothing_else(self):
-        tab = self.show("4-working")
-        self.assertEqual(tab.locator("#now h1").inner_text(), "Carrying the blue cube to the tray.")
-        tab.evaluate("document.querySelector('#now .stop.big').dataset.same = 'yes'")
-        self.robot.now["simple"]["line"] = "Letting go"
-        self.robot.now["seconds"] = 65
-        tab.get_by_text("Letting go.").wait_for()
-        tab.get_by_text("1 min 5 s").wait_for()
+        tab = self.show("2-working")
+        self.assertEqual(tab.locator("#now h1").inner_text().replace("\n", " "), "Putting jar 4 into the tray.")
+        tab.get_by_text("Two more after this one. About three minutes.").wait_for()
+        tab.evaluate("document.querySelector('#now button.stop').dataset.same = 'yes'")
+        for change, words in ((dict(simple=dict(line="Letting go", left="")), "Letting go."), (dict(question="Which one?"), "Which one?"), (dict(question=None, ending=True), "Stopping."), (dict(ending=False, phase="back"), "My arm goes back.")):
+            self.robot.now = {**self.robot.now, **change, "simple": {**self.robot.now["simple"], **change.get("simple", {})}}
+            tab.get_by_role("heading", name=words, exact=True).wait_for()
         self.assertEqual(tab.locator("#now [data-same]").count(), 1)  # the button under the finger is still the same one
 
+    def test_stopped_only_when_it_stands_still_and_then_what_to_do(self):
+        tab = self.show("5-stopping")
+        tab.get_by_text("Keep your hands away.", exact=True).wait_for()
+        self.assertEqual((tab.get_by_text("Stopped").count(), self.button(tab, "Bring my arm back").count()), (0, 0))
+        self.robot.now = states.STATES["5-stopped"]
+        tab.get_by_text("My arm has power and can come down.").wait_for()
+        tab.get_by_text("My switch is at the back of my foot.").wait_for()
+        self.button(tab, "Bring my arm back").click()
+        self.until(lambda: ("back", True) in self.robot.pressed)
+
+    def test_an_answer_is_a_press_too(self):
+        tab = self.show("15-a-question")
+        self.button(tab, "In the left box").click()
+        self.until(lambda: ("tell", "In the left box") in self.robot.pressed)
+        tab = self.show("16-a-question-in-words")
+        tab.get_by_label("Your answer").type("The big one")
+        tab.keyboard.press("Enter")
+        time.sleep(.4)
+        self.assertEqual(self.robot.pressed, [])
+        self.robot.now["seconds"] = 200
+        self.button(tab, "Answer").click()
+        self.until(lambda: ("tell", "The big one") in self.robot.pressed)
+
+    def test_on_somebodys_own_bench_it_asks_for_the_next_thing(self):
+        tab = self.show("11-own-done")
+        self.button(tab, "Start").click()
+        self.until(lambda: self.starts() == [("start", None, True, False)])  # nothing written: the same again
+        tab = self.show("11-own-done")
+        tab.get_by_label("What should I do next?").type("a bit more gently")
+        self.button(tab, "Start").click()
+        self.until(lambda: self.starts() == [("start", "a bit more gently", True, False)])
+
+    def test_when_nobody_can_stop_it_any_more_the_page_says_so_by_itself(self):
+        tab = self.show("2-working")
+        time.sleep(1.5)  # the drawing for this moment has come
+        self.robot.slow = 20
+        self.button(tab, "Stop").click()
+        tab.get_by_role("heading", name="Cut my power now.").wait_for()
+        tab.get_by_text("Pull my power plug out of the wall.").wait_for()
+        self.assertTrue(tab.evaluate("(async () => { const one = document.querySelector('#picture img'); await one.decode(); return one.naturalWidth > 0; })()"))
+        self.robot.slow = 0  # it hears again: the Stop that was owed comes first, and the page is as it was
+        self.button(tab, "Stop").wait_for()
+        self.until(lambda: ("stop",) in self.robot.pressed)
+        self.assertEqual(self.wrong, [])
+
+    def test_a_robot_that_rests_and_does_not_answer_is_no_alarm(self):
+        tab = self.show("1-the-job-is-there")
+        self.robot.slow = 20
+        tab.get_by_role("heading", name="I do not answer any more.").wait_for()
+        self.assertEqual(tab.locator("body.alarm").count(), 0)
+        self.robot.slow = 0
+
     def test_an_answer_that_broke_off_is_no_answer(self):
-        tab = self.show("4-working")
+        tab = self.show("2-working")
         said = []
         tab.on("console", lambda one: said.append(one.text))
         tab.route("**/state", lambda route: route.fulfill(status=200, content_type="application/json", body='{"phase": "run'))
-        tab.get_by_text("No answer.").wait_for()
-        self.assertTrue(self.button(tab, "Stop").is_visible())
+        tab.get_by_role("heading", name="Cut my power now.").wait_for()
         self.assertEqual([one for one in said if "TypeError" in one], [])
         tab.unroute("**/state")
-        tab.get_by_text("Carrying the blue cube to the tray.").wait_for()
+        self.button(tab, "Stop").wait_for()
 
-    def test_after_it_a_lesson_counts_without_yes_or_no(self):
-        tab = self.show("6-done")
-        tab.get_by_label("It should have …").type("gone lower")
-        self.robot.now["count"]["all"] = 3
-        time.sleep(1.2)
-        self.assertEqual(tab.get_by_label("It should have …").input_value(), "gone lower")
-        self.button(tab, "Try again").click()
-        self.until(lambda: any(one[0] == "start" for one in self.robot.pressed))
-        self.assertEqual(self.robot.pressed, [("judge", states.TRY["id"], None, "gone lower"), ("start", None, False, True)])
-        self.button(tab, "Yes").click()
-        self.until(lambda: ("judge", states.TRY["id"], True, "") in self.robot.pressed)
-        self.robot.now["simple"]["over"]["right"] = True
-        tab.get_by_text("You said it was right.").wait_for()
-        self.assertEqual(tab.get_by_label("It should have …").input_value(), "gone lower")  # and does not seem to be lost
+    def test_each_page_for_hands_has_its_drawing(self):
+        for name in ("23-motor", "24-unplugged", "25-cut-my-power"):
+            tab = self.show(name)
+            tab.wait_for_function("() => document.querySelector('#picture img').naturalWidth > 0")
+            self.assertEqual(self.button(tab, "Start").count(), 0, name)
+        tab = self.show("1-the-job-is-there")
+        tab.get_by_role("button", name="Before you switch me off").click()
+        tab.get_by_role("heading", name="Switch me off like this.").wait_for()
+        tab.wait_for_function("() => document.querySelector('#picture img').naturalWidth > 0")
+        self.button(tab, "Back").click()
+        self.button(tab, "Start").wait_for()
 
-    def test_something_else_begins_with_an_empty_field(self):
-        tab = self.show("7-could-not", PHONE)
-        tab.get_by_text("The cube slipped out of the hand twice.").wait_for()
-        self.assertEqual((tab.get_by_text("Was it right?").count(), tab.get_by_label("It should have …").count()), (0, 1))  # there is nothing to ask
-        self.button(tab, "Something else").click()
-        words = tab.get_by_label("What should it do?")
-        self.assertEqual((words.input_value(), tab.evaluate("document.activeElement.id")), ("", "job-words"))
-        words.type("Put the pen in the cup")
+    def test_an_arm_that_brings_no_words_gets_no_made_up_ones(self):
+        bare = {**states.DESK, "words": {}}
+        for name in ("1-the-job-is-there", "2-working", "5-stopped"):
+            tab = self.show(name, desk=bare)
+            self.assertNotRegex(tab.locator("#main").inner_text(), "(?i)plug|switch|USB|big step")
+            self.assertEqual(self.wrong, [])
+        tab = self.show("25-cut-my-power", desk={**bare, "broken": "lost", "fault": "x"})
+        tab.get_by_role("heading", name="Cut my power now.").wait_for()
+
+    def test_the_first_time(self):
+        tab = self.show("30-empty")
+        tab.get_by_text("Take everything away in front of me.").wait_for()
         self.button(tab, "Start").click()
-        self.until(lambda: ("start", "Put the pen in the cup", True, True) in self.robot.pressed)
+        self.until(lambda: ("look_around", True) in self.robot.pressed)
+        self.robot.now = states.STATES["32-put-out"]
+        tab.get_by_text("Put the jars and an empty tray inside the white line in the picture.").wait_for()
+        self.assertEqual(tab.locator("#picture svg.draw").count(), 1)
 
     def test_a_robot_behind_a_guard_keeps_its_words(self):
-        tab = self.show("20-guard-ready-first")
-        tab.get_by_text("The guard is shut, nobody is near").wait_for()
-        self.robot.now = states.STATES["21-guard-working"]
+        tab = self.show("40-guard-first")
+        self.button(tab, "Start").click()
+        tab.get_by_text("Look first, then tick the box above.").wait_for()
+        self.assertEqual(self.starts(), [])
+        tab.get_by_role("checkbox").check()
+        self.button(tab, "Start").click()
+        self.until(self.starts)
+        self.robot.now = states.STATES["41-guard-working"]
         tab.get_by_text("In danger use the red button on the guard, never this one.").wait_for()
-        self.robot.now = states.STATES["22-guard-stopped"]
+        self.robot.now = states.STATES["42-guard-stopped"]
         tab.get_by_text("Look from outside that nobody is near").wait_for()
         self.assertEqual(tab.get_by_text("Somebody pressed Stop").count(), 0)
 
     def test_a_site_sees_no_ai_and_no_price_and_the_owner_sees_both(self):
-        tab = self.show("6-done", desk=None, views=["above"])
-        tab.locator("#details > summary").click()
-        tab.locator("#tries summary").click()
-        self.assertNotRegex(tab.locator("body").inner_text(), r"\$|Gemini|Helium")
-        tab = self.show("6-done")
-        self.assertNotRegex(tab.locator("#now").inner_text(), r"\$|Gemini|Helium")
-        tab.locator("#details > summary").click()
-        tab.locator("#tries summary").click()
-        self.assertRegex(tab.locator("#details").inner_text(), r"(?s)Gemini 4 Helium.*\$0\.040")
+        for own in (False, True):
+            tab = self.show("11-own-done", **({} if own else dict(desk=None, views=["above"])))
+            self.assertNotRegex(tab.locator("#now").inner_text(), r"\$|Gemini|Helium")
+            tab.locator("#details > summary").click()
+            tab.locator("#tries summary").click()
+            (self.assertRegex if own else self.assertNotRegex)(tab.locator("body").inner_text(), r"(?s)Gemini 4 Helium.*\$0\.040" if own else r"\$|Gemini|Helium")
 
     def test_a_finger_and_a_screen_reader_find_everything(self):
-        for name in ("1-ready-first", "4-working", "6-done", "9-stopped", "20-guard-ready-first", "35-new-job"):
+        for name in ("1-the-job-is-there", "2-working", "3-done", "5-stopped", "10-what-should-i-do", "11-own-done", "16-a-question-in-words", "40-guard-first", "55-another-job"):
             tab = self.show(name, PHONE)
             found = tab.evaluate("""() => { const seen = el => el.checkVisibility() && !el.closest("details:not([open]) > :not(summary)");
                 return [...document.querySelectorAll("button, input, textarea, select, summary")].filter(seen).map(el => ({
-                    name: el.getAttribute("aria-label") || el.labels?.[0]?.innerText || document.getElementById(el.getAttribute("aria-labelledby"))?.innerText || el.innerText,
+                    name: el.getAttribute("aria-label") || el.labels?.[0]?.innerText || el.innerText,
                     tall: (el.type === "checkbox" ? el.closest("label") : el).getBoundingClientRect().height })) }""")
             for one in found:
                 self.assertTrue(one["name"], (name, one))

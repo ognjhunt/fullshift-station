@@ -453,9 +453,28 @@ class OnePress(unittest.TestCase):
             self.assertEqual((made.confirmed, made.eyes.cameras["above"]["source"]), (True, "mac:2"))
 
     def test_an_ai_that_cannot_tell_leaves_it_to_a_person(self):
-        for answer in (None, ("cameras", {"camera1": "above", "camera2": "above"}), ("cameras", {"camera1": "none", "camera2": "arm"}), ("cameras", {"camera1": 7})):
+        for answer in (None, ("cameras", {"camera1": "above", "camera2": "above"}), ("cameras", {"camera1": "none", "camera2": "none"}), ("cameras", {"camera1": 7})):
             (self.home / "cell.json").unlink(missing_ok=True)
             self.assertFalse(self.cameras(answer).confirmed, answer)
+
+    def test_it_asks_for_a_camera_above_until_there_is_one(self):
+        (self.home / "cell.json").unlink()
+        light = [10]
+
+        class Room(test_desk.Camera):
+            def read(self):
+                time.sleep(.02)
+                return test_desk.np.full((48, 64, 3), light[0], test_desk.np.uint8), None, None
+        self.mind = test_desk.Mind(("cameras", {"camera1": "side"}), ("cameras", {"camera1": "above"}))
+        made = desk.Desk(self.home, self.arm, [dict(source="mac:1")], [test_desk.ENTRY], None, Room)
+        self.addCleanup(made.quit)
+        self.until(lambda: made.state()["desk"]["needs"])
+        time.sleep(.3)
+        self.assertEqual((made.confirmed, len(self.mind.told)), (False, 1))  # and the AI is not asked again as long as nothing changes
+        light[0] = 200  # somebody hangs it up over the desk
+        self.until(lambda: made.confirmed)
+        self.until(lambda: not made.looking)
+        self.assertEqual((made.eyes.views, len(self.mind.told), made.state()["desk"]["needs"]), (("above",), 2, None))
 
     def test_the_computers_own_camera_and_phones_are_never_opened_and_unknown_ones_go_to_no_ai(self):
         (self.home / "cell.json").unlink()
