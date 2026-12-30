@@ -62,7 +62,7 @@ export function key(state) {
   const now = face(state), { simple, batch, desk: on, job } = state, why = [state.why, simple.trouble, simple.unmoved, simple.news];
   return [now, ...{ main: [job, simple.clear, simple.hangs, why, state.approved, state.unseen, on?.first, rounds(state)], none: [simple.clear, why, state.approved, on?.first], change: [simple.clear, why, job.do],
     over: [simple.over?.id, simple.over?.title, simple.over?.words, simple.over?.right, simple.clear, why, rounds(state)], broken: [on?.broken], held: [why, simple.held, simple.seen, on?.fault, state.bell, state.help, state.fallen], hands: [why],
-    setup: [state.setup, state.join, state.ready, state.linked, on && [on.confirmed, on.shots, on.blind]], opening: [on?.needs], batch: [batch, simple.clear, why], asks: [batch, simple.clear, why], wrong: [simple.waits] }[now] || []];
+    setup: [state.setup, state.join, state.ready, state.linked, on && [on.confirmed, on.shots, on.blind]], opening: [on?.needs], empty: [why, on?.sight], batch: [batch, simple.clear, why], asks: [batch, simple.clear, why], wrong: [simple.waits] }[now] || []];
 }
 
 export function now(state, kit) {
@@ -257,7 +257,8 @@ function wrong(state, kit) {
 
 /** Before it looks around for the first time. */
 const empty = (state, kit) => [headline("Take everything away in front of me."), lead("The camera stays. When you press, I get up and look around, about three minutes."),
-  press(state, ["Start", clear => kit.act("first", { clear })])];
+  press(state, ["Start", clear => kit.act("first", { clear })]),
+  state.desk?.sight && h("p.small", {}, quiet("Skip it", () => desk.pick(kit)), ": then I go by sight, and that is less exact.")];
 
 // ---------------------------------------------------------------- it was stopped
 

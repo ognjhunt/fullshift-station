@@ -272,6 +272,25 @@ class FrontPage(unittest.TestCase):
             self.assertAlmostEqual(box["width"] / box["height"], 4 / 3, 2, (wide, high))
             self.assertEqual([round(box[key]) for key in box], [round(line[key]) for key in box], (wide, high))
 
+    def test_a_look_around_that_did_not_help_is_no_dead_end(self):
+        tab = self.show("30-empty")
+        self.button(tab, "Start").wait_for()
+        self.assertEqual(self.button(tab, "Skip it").count(), 0)
+        why = "I did not see my arm well enough."
+        self.robot.now = {**states.STATES["30-empty"], "why": why}
+        tab.get_by_text(why).wait_for()  # also when it is said while this page is there already
+        self.robot.now = {**states.STATES["30-empty"], "why": why, "desk": dict(states.DESK, first="empty", sight=True, guess=dict(above="above"))}
+        tab.get_by_text("then I go by sight, and that is less exact.").wait_for()
+        self.button(tab, "Skip it").click()
+        tab.get_by_role("heading", name="Which camera is which?").wait_for()
+        self.button(tab, "Back").click()
+        self.button(tab, "Skip it").click()
+        self.robot.cameras = self.robot._press("cameras")
+        self.button(tab, "This is right").click()
+        self.until(lambda: any(one[0] == "cameras" for one in self.robot.pressed))
+        self.robot.now = states.STATES["1-the-job-is-there"]
+        tab.get_by_role("heading", name="I put the jars into the tray").wait_for()
+
     def test_the_first_time_without_a_job(self):
         tab = self.show("33-put-out-without-a-job")
         tab.get_by_text("Put the things inside the white line in the picture. I stay still until you press.").wait_for()
