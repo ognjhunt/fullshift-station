@@ -2,7 +2,9 @@
 
 import io
 import json
+import os
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -390,6 +392,51 @@ class OnTheDesk(unittest.TestCase):
         self.assertIn("has no money left", self.desk.state()["why"])
         self.assertIn("no route", self.go(gone)["note"])
 
+    def test_a_computer_that_slept_does_not_go_on_by_itself(self):
+        self.arm.pace, slept, real = 30, [0], time.time
+        with patch.object(desk.time, "time", lambda: real() + slept[0]):
+            self.go(("move", {"steps": [{"z": .3}]}), wait=False)
+            while len(self.arm.went) < 2:
+                time.sleep(.01)
+            time.sleep(.7)
+            slept[0] = 600
+            row = self.wait()
+        self.assertEqual(row["ended"], "stopped")
+        self.assertIn("The computer slept", self.desk.state()["why"])
+
+    @unittest.skipIf(sys.platform == "win32", "A window of Mac and Linux")
+    def test_a_window_that_is_closed_holds_the_arm_before_the_program_ends(self):
+        import pty
+        with tempfile.TemporaryDirectory() as folder:
+            told = Path(folder) / "told"
+            child, window = pty.fork()
+            if not child:
+                os.execv(sys.executable, [sys.executable, "-c", f"""
+import sys, time
+sys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r})
+from station import desk
+class Arm:
+    def say(self, word):
+        with open({str(told)!r}, "a") as out:
+            out.write(word + " ")
+    def stop(self):
+        self.say("stop")
+    def quit(self):
+        time.sleep(.5)
+        self.say("held")
+arm = Arm()
+page = desk.Page.__init__
+desk.Page.__init__ = lambda *some: (page(*some), arm.say("open"))[0]
+desk.serve(arm, browser=False)
+"""])
+            until = time.monotonic() + 20
+            while not told.exists() and time.monotonic() < until:
+                time.sleep(.05)
+            time.sleep(.5)
+            os.close(window)
+            os.waitpid(child, 0)
+            self.assertEqual(told.read_text().split(), ["open", "stop", "stop", "held"])
+
     def test_a_page_that_goes_away_leaves_the_window_quiet(self):
         """The person reads what the window says, so only a real fault belongs there."""
         page, heard = Page(self.desk), io.StringIO()
@@ -412,6 +459,7 @@ class OnTheDesk(unittest.TestCase):
             raise RuntimeError("strange")
         row = self.go(broken)
         self.assertEqual((row["ended"], row["done"], self.desk.phase), ("failed", False, "ready"))
+        self.assertIn("It says: RuntimeError: strange", row["note"])
 
     # ------------------------------------------------------------ cameras
 

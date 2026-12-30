@@ -45,6 +45,7 @@ from .pair import Held
 from .robot import SECONDS, SHOWN, Page, Robot
 
 GONE = 12  # seconds without the page before a try is stopped: its Stop button is out of reach then
+SLEPT = 5  # seconds that the clock on the wall may jump: more means that the computer slept in the middle of a try
 LATE = 2.0  # seconds without a new picture before nothing moves any more
 BLINK = 4.0  # seconds that the arm then stands and waits for one, before the AI hears of it
 TAIL = 1.0  # seconds that the film goes on after the last movement
@@ -295,6 +296,8 @@ def work(hands, brain, stopped, seconds):
             return dict(found, **hands.result, ended="finished")
     why = {"stopped": "It was stopped.", "out of time": "It took too long.", "failed": reason(found.get("why", ""))
            }.get(found["ended"], "The AI ended without saying that it was done.")
+    if found["ended"] == "failed" and found.get("why"):  # a key at its limit and a lost line look the same without this
+        why += " It says: " + found["why"][:200]
     return dict(found, done=False, note=hands.arm.fault or why)
 
 
@@ -394,7 +397,12 @@ class Desk(Robot):
         stopped, over = self.stopped, threading.Event()
 
         def watch():
+            last = time.time()
             while not over.wait(0.5):
+                slept, last = time.time() - last > SLEPT, time.time()
+                if slept and not stopped.is_set():  # its own clock stands still meanwhile, and the AI's answer would move the arm on waking up
+                    self.trouble = "The computer slept, or was too busy to watch the arm. So the arm was stopped. Keep it awake and its lid open."
+                    stopped.set()
                 if time.monotonic() - self.seen > GONE and not stopped.is_set():
                     self.trouble = "The page was closed or covered, and with it the Stop button. So the arm was stopped. Keep the page in front."
                     stopped.set()
@@ -632,19 +640,30 @@ def serve(desk, port=0, browser=True):
           "Ctrl-C stops it and ends the program.", flush=True)
     if browser:
         webbrowser.open(page.url)
-    for name in ("SIGHUP", "SIGTERM"):  # a closed window, a computer that shuts down
-        if hasattr(signal, name):
-            signal.signal(getattr(signal, name), signal.default_int_handler)
-    try:
-        for _ in sys.stdin:
+    ended = []
+
+    def end(*_):
+        """Stops the arm before anything else. A second signal does not cut off the hold that is on its way."""
+        if not ended:
+            ended.append(True)
             desk.stop()
-            print("Stopped. The page says how to go on.", flush=True)
+            raise KeyboardInterrupt
+    for name in ("SIGINT", "SIGHUP", "SIGTERM"):  # Ctrl-C, a closed window (which says so twice), a computer that shuts down
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), end)
+    try:
+        with contextlib.suppress(OSError):  # the window is gone. Its signal follows
+            for _ in sys.stdin:
+                desk.stop()
+                print("Stopped. The page says how to go on.", flush=True)
         while True:  # there is no keyboard
             time.sleep(60)
     except KeyboardInterrupt:
         pass
     finally:
-        print("Ending. The arm stays where it is.", flush=True)
+        desk.stop()
+        with contextlib.suppress(OSError, ValueError):  # a window that is gone takes no more words
+            print("Ending. The arm stays where it is.", flush=True)
         desk.quit()
         page.server.shutdown()
         page.server.server_close()

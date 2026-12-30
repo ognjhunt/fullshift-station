@@ -250,6 +250,8 @@ addEventListener("keydown", event => { if (event.key === "Escape" && ["running",
 
 let lost = 0;
 async function beat() {
+  // An arm without a guard only goes on while somebody can see this page and its Stop button. So a page that is covered stays silent.
+  if (document.hidden && state?.desk && ["running", "back", "showing"].includes(state.phase)) return setTimeout(beat, 1000);
   try { state = await call("state"); lost = 0; draw(); fresh(); }
   catch (error) {
     if (++lost === 2) { put($("now"), headline("No answer."), h("p.lead", {}, "The robot's program has ended or does not answer. In danger: " + danger() + " Then look at the program's window. A real arm may have fallen."), stop()); shown.now = ""; }
