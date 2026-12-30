@@ -204,8 +204,8 @@ class App:
 
     def step(self, name, look, missing=(), again=None, without=None):
         """Do one thing, and show on the page how it went. `look` gives (what it found, words). When it raises a Trouble or one of
-        `missing`, the page shows its words and this waits for "Look again", or for `again` seconds. `without` is a second button that goes
-        on all the same, and then this gives None."""
+        `missing`, the page shows its words and this waits for "Look again", or for `again` seconds (or what it gives as a function, None
+        for not by itself). `without` is a second button that goes on all the same, and then this gives None."""
         row = dict(name=name, how="doing", words="")
         self.steps.append(row)
         while True:
@@ -216,7 +216,7 @@ class App:
                 return found
             except (Trouble, *missing) as problem:
                 row.update(how="missing", words=str(problem))
-            if self.person(again, yes="Look again", without=without) == "without":
+            if self.person(again() if callable(again) else again, yes="Look again", without=without) == "without":
                 return row.update(how="left out")
             row.update(how="doing", words="")
 

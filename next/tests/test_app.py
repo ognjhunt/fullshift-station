@@ -126,6 +126,21 @@ class Opens(Case):
         self.app.post("choose", {"name": "one"})
         self.until(lambda: self.app.state()["on"] == "robot")
 
+    def test_what_a_look_would_disturb_waits_for_a_person_as_soon_as_it_is_there(self):
+        cable, looks = [], []
+
+        def look():
+            looks.append(1)
+            raise Trouble("It does not answer." if cable else "I see no arm.")
+        self.run_app(lambda app_, folder: app_.step("The arm", look, again=lambda: None if cable else 0.1))
+        self.app.post("choose", {"name": "one"})
+        self.until(lambda: len(looks) > 3)
+        cable.append(1)
+        self.until(lambda: self.app.state()["steps"][0]["words"] == "It does not answer.")
+        before = len(looks)
+        time.sleep(0.6)
+        self.assertEqual(len(looks), before)
+
     def test_a_robot_that_does_not_open_leaves_the_question_with_the_reason(self):
         def make(app_, folder):
             raise SystemExit("cell.json is wrong.")
