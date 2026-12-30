@@ -320,7 +320,9 @@ class OnePress(unittest.TestCase):
         self.assertFalse(doubt.confirmed)
         self.assertEqual(doubt.state()["desk"]["guess"], {"above": "side", "side": "above"})
         doubt.cameras({"above": "above", "side": "side"})  # a person says that it is wrong, once
-        self.assertTrue(self.cameras(("cameras", {"side": "above", "above": "side"})).confirmed)
+        for answer in (("cameras", {"side": "above", "above": "side"}), None, ("cameras", {"side": "above", "above": "side"})):
+            made = self.cameras(answer)
+            self.assertEqual((made.confirmed, made.eyes.cameras["above"]["source"]), (True, "mac:2"))
 
     def test_an_ai_that_cannot_tell_leaves_it_to_a_person(self):
         for answer in (None, ("cameras", {"camera1": "above", "camera2": "above"}), ("cameras", {"camera1": "none", "camera2": "arm"}), ("cameras", {"camera1": 7})):

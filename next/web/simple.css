@@ -10,7 +10,7 @@
 .live { position: relative; } .live img { aspect-ratio: 4 / 3; object-fit: contain; background: #22241f; max-height: calc(100vh - 150px); width: 100%; }
 #time { left: auto; bottom: auto; right: 12px; top: 12px; font-variant-numeric: tabular-nums; }
 .simple ::placeholder, .simple textarea.big::placeholder { color: #6b6e67; opacity: 1; }      /* also to be read in the light of a workshop */
-#question:empty, #along:empty { display: none; }
+#question, #along { width: 100%; } #question:empty, #along:empty { display: none; }
 .simple progress { width: 100%; height: 10px; accent-color: var(--ink); }
 .right-when { width: 100%; } .right-when:empty { display: none; } .right-when .say-it { padding: 8px 0; font-weight: 500; font-size: 1.0625rem; color: var(--ink); text-decoration: underline dotted #a9a79c 1px; text-underline-offset: .3em; }
 .two-ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; width: 100%; } .simple .two-ways .button { padding-inline: 10px; font-size: 1.3rem; }

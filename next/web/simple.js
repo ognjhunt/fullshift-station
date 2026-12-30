@@ -99,7 +99,8 @@ const works = ({ desk: on }, kit) => [h("h1", { id: "doing", "aria-live": "polit
   h("p.small", {}, on ? "The Esc key stops it too. So does the arm's own switch, and the arm then sinks down." : "Stop holds both arms where they are. In danger use the red button on the guard, never this one.")];
 
 /** What stands under Stop for a while. */
-function along({ phase, knowing, batch, simple, job }, kit) {
+function along({ phase, knowing, batch, simple, job, desk: on }, kit) {
+  if (["back", "showing"].includes(phase)) return h("p", {}, on ? "Keep your hands away." : "Keep the guard shut.");
   if (phase === "knowing") return [knowing && h("progress", { max: knowing.steps, value: knowing.step, "aria-label": "How far it is" }), h("p", {}, "This takes about two minutes. Then it starts by itself.")];
   if (batch?.running) return [h("p.lead", {}, h("strong", {}, `${batch.right} right`), batch.wrong > 0 && `, ${batch.wrong} not right`),
     !batch.ending && quiet("Stop after this one", () => kit.act("batch/enough"))];
@@ -176,7 +177,7 @@ function asks({ batch: { round } }, kit) {
 
 function held(at, kit) {
   const { desk: on } = at;
-  if (on?.fault) return [headline("Switch the arm off."), h("p.lead", {}, "Hold it while you do, because it sinks down. Pull out its USB cable and look at it. Then start again: power first, USB cable last."),
+  if (on?.fault) return [headline("Switch the arm off."), h("p.lead", {}, "Hold it while you do, because it sinks down. Pull out its USB cable and look at it. Then start again: power first, wait for its screen, USB cable last."),
     h("p.small", {}, on.fault)];
   return [headline(at.simple.clear ? "Stopped." : "First bring it back."), h("p.lead", {}, on ? "Take your hands away and see that nothing is in the way, then bring the arm back."
     : "Look from outside that nobody is near and nothing is caught, keep the guard shut, then bring the arms back."),

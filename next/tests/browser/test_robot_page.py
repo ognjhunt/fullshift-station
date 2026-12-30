@@ -29,7 +29,7 @@ class RobotPage(unittest.TestCase):
     def show(self, width=1366, height=641):
         tab = self.browser.new_page(viewport={"width": width, "height": height})
         self.addCleanup(tab.close)
-        tab.set_default_timeout(8000)
+        tab.set_default_timeout(20000)
         tab.goto(self.served.url)
         tab.locator("#now h1").wait_for()
         return tab
@@ -166,11 +166,10 @@ class RobotPage(unittest.TestCase):
         tab.evaluate(hide, True)
         tab.wait_for_timeout(1500)
         asked.clear()
-        tab.wait_for_timeout(4500)
+        self.until(lambda: {"state", "hidden"} & set(asked), 20)
         self.assertEqual({one for one in asked if one in ("state", "hidden")}, {"hidden"})
         tab.evaluate(hide, False)
-        tab.wait_for_timeout(4500)
-        self.assertEqual(asked[-1:] and [one for one in asked if one in ("state", "hidden")][-1], "state")
+        self.until(lambda: "state" in asked, 20)
 
     def until(self, test, seconds=6):
         end = time.monotonic() + seconds

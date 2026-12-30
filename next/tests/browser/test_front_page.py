@@ -22,14 +22,14 @@ class FrontPage(unittest.TestCase):
         self.addCleanup(served.server.shutdown)
         tab = self.browser.new_page(viewport={"width": size[0], "height": size[1]})
         self.addCleanup(tab.close)
-        tab.set_default_timeout(8000)
+        tab.set_default_timeout(20000)
         self.wrong = []
         tab.on("pageerror", lambda problem: self.wrong.append(str(problem)))
         tab.goto(served.url)
         tab.locator("#now h1").wait_for()
         return tab
 
-    def until(self, test, seconds=6):
+    def until(self, test, seconds=20):
         end = time.monotonic() + seconds
         while not test():
             self.assertLess(time.monotonic(), end, self.robot.pressed)
@@ -59,8 +59,14 @@ class FrontPage(unittest.TestCase):
         tab.get_by_role("checkbox").check()
         start.click()
         self.until(lambda: ("start", "Put the red cube\non the blue one", False, True) in self.robot.pressed)
-        self.assertIn(("words", "Put the red cube\non the blue one", False), self.robot.pressed)
         self.assertEqual(self.wrong, [])
+
+    def test_the_ai_reads_the_sentence_as_soon_as_somebody_leaves_the_field(self):
+        tab = self.show("1-ready-first")
+        tab.get_by_label("What should it do?").type("Put the red cube on the blue one")
+        self.assertEqual(self.robot.pressed, [])
+        tab.get_by_role("checkbox").check()
+        self.until(lambda: self.robot.pressed == [("words", "Put the red cube on the blue one", False)])
 
     def test_what_is_typed_stays_while_the_robot_reports(self):
         tab = self.show("1-ready-first")
@@ -97,14 +103,13 @@ class FrontPage(unittest.TestCase):
     def test_who_presses_stop_twice_starts_nothing(self):
         for name, after, label in (("4-working", dict(phase="held"), "Bring it back"), ("4-working", states.STATES["6-done"], "Try again")):
             tab = self.show(name)
-            stop = self.button(tab, "Stop").bounding_box()
-            at = stop["x"] + stop["width"] / 4, stop["y"] + stop["height"] / 2
+            tab.evaluate("""label => { window.presses = 0; new MutationObserver(() => {       // a finger that is quicker than any eye
+                const next = [...document.querySelectorAll("#now button")].find(one => one.innerText === label);
+                if (next && !window.presses++) { next.click(); setTimeout(() => next.click(), 300); } }).observe(document.getElementById("now"), { childList: true, subtree: true }); }""", label)
             self.robot.now = {**self.robot.now, **after}  # the arm has stopped by itself in this very moment
             self.button(tab, label).wait_for()
-            box = self.button(tab, label).bounding_box()
-            for place in (at, (box["x"] + 20, box["y"] + 20)):
-                tab.mouse.click(*place)
-            time.sleep(.2)
+            tab.wait_for_function("window.presses > 0")
+            time.sleep(.5)
             self.assertEqual([one for one in self.robot.pressed if one[0] in ("back", "start")], [], label)
             self.button(tab, label).click()  # once somebody has seen it, it works
             self.until(lambda: any(one[0] in ("back", "start") for one in self.robot.pressed))

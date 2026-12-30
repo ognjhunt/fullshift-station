@@ -316,10 +316,9 @@ class Desk(Robot):
             brain = brains.current(self.home)
             if not fill.can(brain):
                 raise fill.NoSheet("This AI only moves.")
-            said = {role: self.eyes.cameras[view]["source"] for role, view in whichcam.ask(brain, self.eyes.look(), self.over)[0].items()}
+            self.said = said = {role: self.eyes.cameras[view]["source"] for role, view in whichcam.ask(brain, self.eyes.look(), self.over)[0].items()}
             if not kept or said in (kept, self.cell.get("seen_as")):  # the last when a person has put right what the AI sees
                 self._take({role: at[source] for role, source in (kept or said).items()})
-            self.said = said
         except (fill.NoSheet, Trouble, ValueError, OSError) as problem:
             print(f"The AI did not say which camera is which ({problem}).", flush=True)
             if kept and all(map(whichcam.steady, at)):  # the same cameras, by names that stay
@@ -356,7 +355,7 @@ class Desk(Robot):
                 source = self.eyes.cameras[name]["source"]
                 cameras[role] = {**(kept.get(role) if (kept.get(role) or {}).get("source") == source else {}), "source": source}
             self.eyes.only(cameras, now)
-            self.cell.update(cameras=cameras, seen_as=self.said)
+            self.cell.update(cameras=cameras, seen_as=self.said or self.cell.get("seen_as"))
             self._save()
             self.confirmed = True
 
