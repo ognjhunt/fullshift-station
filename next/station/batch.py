@@ -42,7 +42,7 @@ WHY = {  # why a batch ended, for the person at the robot
     "view": "The pictures are not clear. It is too dark or too bright, or something covers a camera.",
     "camera": "The camera above was moved.",
     "strange": "Something lies on the table that does not belong there. Take it away.",
-    "fell": "Something fell down, or lies where the robot cannot get it.",
+    "fell": "Something fell down, or lies where I cannot get it.",
     "twice": "It did not work twice in a row.",
     "is it right": "Is this right?",
     "is it over": "It is not clear whether anything is left. Look at the table.",

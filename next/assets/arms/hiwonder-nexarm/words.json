@@ -1,0 +1,33 @@
+{
+ "far": "one big step",
+ "last": "If I do not stop, pull my power plug out of the wall. My arm falls then.",
+ "three": "Three things stop me: the red button that comes now, the Esc key while this page is in front, and my power plug: pull it out of the wall. Then my arm falls.",
+ "held": "My arm has power and can come down. Keep your hands away until it is back.",
+ "caught": "Hand or sleeve caught? Do not press. Push my switch to OFF: my arm gets heavy. Lift it off, then pull out my USB plug.",
+ "switch": "My switch is at the back of my foot.",
+ "off": {
+  "link": "Before you switch me off: pull out my USB plug and hold my arm, or it falls.",
+  "title": "Switch me off like this.",
+  "steps": ["Pull out my USB plug. Now I cannot move by myself.", "Hold my arm with one hand: this bar, not a hinge.", "Push my switch to OFF. My arm gets heavy. Let it down slowly, then let go."],
+  "after": "Next time: first my switch to ON, then the USB plug.",
+  "shows": "The back of the foot: 1 is the USB plug, 3 the switch. 2 shows where to hold the arm"
+ },
+ "motor": {
+  "title": "Hold my arm with one hand.",
+  "words": ["One of my motors does not move any more. I make no more moves, but my arm can come down: hold it first.", "With your other hand, pull out my USB plug. Keep holding."],
+  "shows": "A hand holds the upper part of the arm. Below, the back of the foot: an arrow shows the USB plug being pulled out"
+ },
+ "unplugged": {
+  "title": "Now switch me off and on.",
+  "steps": ["Keep holding my arm and push the switch to OFF. It gets heavy. Let it down slowly, then let go.", "Push the switch to ON. Wait until my small screen lights up.", "Push the USB plug back in."],
+  "after": "When the plug is in, close Fullshift and open it again.",
+  "shows": "The back of the foot. 1 is the switch, 2 the small screen, 3 the USB plug"
+ },
+ "cut": {
+  "title": "Cut my power now.",
+  "words": ["I cannot stop my arm any more. Pull my power plug out of the wall. Too far? Come from behind me and push my switch to OFF.", "My arm falls then. Let it fall."],
+  "after": "When it lies still, pull out my USB plug too. Then my power again, my USB plug last.",
+  "shows": "On the left my power plug in the wall, on the right the switch at the back of my foot. Both are marked in red"
+ },
+ "pictures": {"switch": "switch.svg", "off": "switch-off.svg", "motor": "motor-1-hold.svg", "unplugged": "motor-2-off-and-on.svg", "cut": "cut-power.svg"}
+}

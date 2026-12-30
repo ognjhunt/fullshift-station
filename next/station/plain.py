@@ -1,18 +1,31 @@
 """What the robot does and how it ended, in words for somebody who has never seen a robot. No AI is asked for it.
 
-The AI that works says with each call in a few words what it does (`SAY`, a word of its tools). Where it does not, its steps tell.
+The AI that works says with each call in a few words what it does and how many come after it (`WORDS`). Where it does not, its
+steps tell. Whatever goes wrong has one sentence here, and that says what to do, never in which state the program is.
 """
 
 import re
 
-SAY = {"type": "string", "description": "What you do with this call, for the person who watches: two to seven plain words that begin with the "
-       "doing and name the thing, such as: Going over the red cube"}
-LINE, NOTE = 60, 300  # characters
+WORDS = {
+    "say": {"type": "string", "description": "What you do with this call, for the person who watches: two to seven plain words that begin with the "
+            "doing and name the thing, such as: Going over the red cube"},
+    "left": {"type": "integer", "description": "Only when the job is the same with one thing after the other: how many come after the one that you work on now. "
+             "Leave it out if you do not know"}}
+FINISH = ("One or two short, plain sentences to the person at the robot, without places or numbers of these tools. When it is done: what you did. When you could not: first what is the matter, "
+          "such as \"I could not pack this jar.\", then what they can do about it, such as \"It has no lid. Put one on, or take the jar away.\"")
+LINE, NOTE, TITLE = 60, 300, 70  # characters
+LONG = 8  # seconds without a call, after which the robot says that it thinks
+COUNTS = ("", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve")
 NUMBER = r"-?\d+(?:\.\d+)?"
 UNIT = r"(?:\s*(?:mm|cm|m|degrees|°)\b)?"
 PLACE = re.compile(rf"\s*(?:\b(?:at|to|near|towards)\s+)?\(?\b[xyz]\s*[=:]?\s*{NUMBER}{UNIT}(?:\s*(?:,|and)?\s*(?:[xyz]|down|turn|open)\s*[=:]?\s*{NUMBER}{UNIT})*\)?", re.I)
 PAIR = re.compile(rf"\s*(?:\b(?:at|to|near|towards)\s+)?[(\[]\s*{NUMBER}(?:\s*,\s*{NUMBER})+\s*[)\]]")
 SIDES = ("left", "right")
+
+# What to do once the arm is back, for what had stopped it. The first are on somebody's own bench only.
+MONEY, KEY = "Put money on your AI account.", "The AI does not take my key any more."
+THEN = {"money": MONEY, "key": KEY, "internet": "Please check the internet.", "sleep": "Please keep the computer open.",
+        "camera": "Please plug my camera in again.", "page": "Please keep this page open.", "long": "It took me too long."}
 
 
 def _less(text):
@@ -28,8 +41,13 @@ def _short(text, most):
     return whole[1] if whole else text[: most - 1].rsplit(" ", 1)[0].rstrip(" ,;:.") + " …"
 
 
-def line(events):
-    """What it does now, such as "Going over the red cube"."""
+# ---------------------------------------------------------------- while it works
+
+def line(events, seconds=0):
+    """What it does now, such as "Going over the red cube". `seconds` is how long this try takes already."""
+    newest = events[-1] if events else {}
+    if newest.get("kind") == "answer" and seconds - (newest.get("at") or seconds) > LONG:
+        return "I am thinking"
     for event in reversed(events or ()):
         if event.get("kind") == "second":
             return "Looking at the result"
@@ -42,8 +60,26 @@ def line(events):
             return said[0].upper() + said[1:]
         if event.get("tool") == "move":
             return _steps(given.get("steps"))
-        return {"finish": "Going back to rest", "job": "Reading the job", "ask": "It has a question"}.get(event.get("tool"), "Looking")
+        return {"finish": "Going back to rest", "job": "Reading the job"}.get(event.get("tool"), "Looking")
     return "Working"
+
+
+def left(events, seconds=0):
+    """How much comes after this, if the job is one for which that can be said: "Two more after this one. About three minutes.\""""
+    if line(events, seconds) == "I am thinking":
+        return "I can move at any moment."
+    told = [(event.get("at") or 0, event["given"]["left"]) for event in events or () if event.get("kind") == "call" and isinstance(event.get("given"), dict)
+            and type(event["given"].get("left")) is int and 0 <= event["given"]["left"] <= 100]
+    if not told or not told[-1][1]:
+        return ""
+    more, first = told[-1][1], told[0]
+    words = f"{COUNTS[more] if more < len(COUNTS) else more} more after this one."
+    done = first[1] - more
+    since = next(at for at, one in told if one == more)
+    if done > 0:  # by the ones that it has finished
+        minutes = max(1, round((more + 1) * since / done / 60))
+        words += f" About {COUNTS[minutes].lower() if minutes < len(COUNTS) else minutes} minute{'' if minutes == 1 else 's'}."
+    return words
 
 
 def _steps(steps):
@@ -55,54 +91,67 @@ def _steps(steps):
     if len(wide) > 1 and wide[-1] < max(wide) or len(wide) == 1 and wide[0] < 50 and len(hand) > 1:
         return "Picking something up"
     if len(wide) == 1 and len(hand) == 1:
-        return "Closing the hand" if wide[0] < 50 else "Opening the hand"
+        return "Closing my hand" if wide[0] < 50 else "Opening my hand"
     if wide and wide[-1] >= 50 and high and len(high) > 1 and high[-1] > min(high):
         return "Putting something down"
     return "Moving"
 
 
-def over(row, desk=False, events=()):
-    """How a try ended, for the page: {"id", "how": "done", "not", "unsure" or "stopped", "words", "left" where the AI
-    said whether there is more to do, and "right" and "lesson" once somebody said so}.
-    `events` of the try tell whether the AI had said that it is done before it gave up, because a second look at the pictures did not agree."""
-    doubted = any(event.get("kind") == "call" and event.get("tool") == "finish" and (event.get("given") or {}).get("done") is True for event in events)
-    ended, done, note = row.get("ended"), row.get("done"), _short(_less(row.get("note")), NOTE)
+# ---------------------------------------------------------------- how it ended
+
+def over(row, desk=False, events=(), cause=None):
+    """How a try ended, for the page: {"id", "how", "title", "words"}, "left" where the AI said whether there is more to do, and "right"
+    and "lesson" once somebody said so.
+
+    `how` is "done", "not" (the AI could not), "unsure" (somebody has to look), "stopped" by a person, or "broke" by one of `THEN`.
+    `events` of the try tell whether anything has moved, and whether the AI had said that it is done before it gave up, because a
+    second look at the pictures did not agree. `cause` is what the program itself knows of the end."""
+    done, ended, note = row.get("done"), row.get("ended"), _short(_less(row.get("note")), NOTE)
+    calls = [event for event in events if event.get("kind") == "call"]
+    doubted = any(event.get("tool") == "finish" and (event.get("given") or {}).get("done") is True for event in calls)
+    title, words = "", note
     if done is True:
-        how = "done"
+        how, title = "done", "Done."
     elif row.get("said") or doubted and ended == "finished":
-        how, note = "unsure", _more(note, "The pictures do not show it clearly, so please look yourself." if doubted or row.get("checked") is False
-                                    else "Nobody could check it, so please look yourself.")
+        how, title = "unsure", "Is it done?"
+        words = _more(note, "The pictures do not show it clearly, so please look." if doubted or row.get("checked") is False else "Nobody could check it, so please look.")
     elif row.get("checked"):
-        how, note = "unsure", _more(note, "By the pictures it looks done, so please look yourself.")
+        how, title, words = "unsure", "Is it done?", _more(note, "By the pictures it looks done, so please look.")
     elif done is None and ended == "finished":
-        how, note = "unsure", "Please look yourself."
-    elif ended == "stopped":
-        how, note = "stopped", "" if note == "It was stopped." else note  # by a person, or by what the program says in the note
-    else:
+        how, title, words = "unsure", "Is it done?", "Please look."
+    elif ended == "finished":
         how = "not"
-        if ended != "finished":
-            note = {"failed": _silent(row, desk), "out of time": "It took too long.", "ended": "It stopped in the middle and did not say why."}.get(ended, note)
-    return dict({key: row[key] for key in ("right", "lesson", "left") if key in row}, id=row.get("id"), how=how, words=note)
+        title, words = matter(note)
+    else:
+        cause = cause or (failed(row, desk) if ended == "failed" else "long" if ended == "out of time" else None)
+        moved = any(event.get("tool") == "move" for event in calls)
+        how = "stopped" if ended == "stopped" and not cause else "broke"
+        title, words = (THEN.get(cause) or "I stopped in the middle.") if how == "broke" else "Stopped.", "" if moved or how == "broke" else "I had not moved yet."
+        if cause == "internet" and not desk:
+            words = "If that does not help, call Fullshift."
+        if row.get("fault"):
+            words = _less(row["fault"])
+    return dict({key: row[key] for key in ("right", "lesson", "left") if key in row}, id=row.get("id"), how=how, title=title, words=words)
+
+
+def matter(note):
+    """An AI that could not do it says first what is the matter: that is the heading. The rest is what a person can do."""
+    first = re.match(rf"(.{{8,{TITLE}}}?[.!?])(?:\s+(.*))?$", note, re.S)
+    return (first[1], first[2] or "") if first else ("I could not do it.", note)
 
 
 def gave_up(row, events=()):
     """{"right": False} when the AI itself says that it could not, ran out of time or fell silent. Nobody is asked then, and without
     this only the good tries would be counted. An AI that says it is done is never believed here."""
     alone = row.get("ended") in ("finished", "out of time", "ended") and not row.get("fault") and not row.get("batch")
-    return {"right": False} if alone and over(row, events=events)["how"] == "not" else {}
+    return {"right": False} if alone and over(row, events=events)["how"] in ("not", "broke") else {}
 
 
 def _more(text, more):
     return (text + ("" if text[-1] in ".!?" else ".") + " " if text else "") + more
 
 
-def _silent(row, desk):
-    """The AI did not answer. Whose account it is decides what somebody can do."""
+def failed(row, desk):
+    """Why the AI did not answer: one of `THEN`. Whose account it is decides what somebody can do."""
     code = re.search(r"answered (\d{3})", str(row.get("why")))
-    if row.get("fault"):
-        return _less(row["fault"])
-    if desk and code and code[1] in ("401", "403"):
-        return "The AI did not take the key."
-    if desk and code and code[1] in ("402", "429"):
-        return "The AI says that your account is at its limit. Look at its credit, or wait a minute."
-    return "The AI did not answer. See whether this computer is on the internet, then try again." + ("" if desk else " If that does not help, call Fullshift.")
+    return {"401": "key", "403": "key", "402": "money", "429": "money"}.get(code and code[1], "internet") if desk else "internet"

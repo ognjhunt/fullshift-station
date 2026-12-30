@@ -306,7 +306,7 @@ class Told(unittest.TestCase):
         ends("fell")
         self.until(lambda: self.office.stops())
         body = next(one for _, one in self.office.heard if "stop" in one)
-        self.assertEqual((body["phase"], body["stop"]["code"], body["needs"], body["why"]), ("ready", "waits", "site", "Something fell down, or lies where the robot cannot get it."))
+        self.assertEqual((body["phase"], body["stop"]["code"], body["needs"], body["why"]), ("ready", "waits", "site", "Something fell down, or lies where I cannot get it."))
         time.sleep(0.4)
         self.assertNotIn("over", self.office.stops()[-1])  # the arms rest and are ready, and still somebody has to come
         self.robot.start()  # somebody came and pressed

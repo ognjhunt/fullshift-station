@@ -27,6 +27,7 @@ import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 from . import agent, approved, batch, brains, check, front, knowing, names, plain, setups
 from .arms import ARMS, LAYOUTS, YAM, Missing
@@ -49,7 +50,7 @@ class Robot:
     """Two arms, their cameras, the job and its tries."""
 
     bell, hide = Nobody(), staticmethod(lambda thing: thing)  # `station.desk` keeps these
-    batch = batch.Never()  # what a robot has that makes none of its own
+    batch, knowing = batch.Never(), SimpleNamespace(now=None, last=None, failed=False)  # and what a robot has that makes none of its own
 
     def __init__(self, folder, arms, eyes, apart, reach, interlock, *, right, brain=None, cell=None, table=0.0, practice=None):
         self.home, self.arms, self.eyes, self.apart, self.reach = Path(folder), arms, eyes, apart, reach
@@ -456,7 +457,7 @@ class Robot:
             return dict(
                 phase=self.phase, practice=bool(self.practice), ready=ready, setup=self._setup(), job=job, approved=self._approved(), events=self.events[-40:], ending=(bool(self.now) or self.phase == "knowing") and self.stopped.is_set(),
                 linked=bool(self.fixed or self.practice or brains.linked(self.home)),
-                seconds=round(time.time() - self.now["at"]) if self.now else 0, question=self.hide(self.hands.asked) if self.hands else None,
+                seconds=round(time.time() - self.now["at"]) if self.now else 0, question=self.hide(self.hands.asked) if self.hands else None, answers=self.hide(self.hands.answers) if self.hands and self.hands.asked else None,
                 why=wrong or self.trouble or " ".join(filter(None, (self.pair and self.pair.fault, self._lost()))) or None, tries=[{k: v for k, v in t.items() if k in SHOWN} for t in tries[-20:]],
                 count=dict(same=len(same), right=sum(t["right"] for t in same), all=sum("right" in t for t in tries),
                            allright=sum(t.get("right") is True for t in tries)),
@@ -596,6 +597,9 @@ class Page:
         if path in ("state", "hidden"):  # a page that is covered by another window says so
             robot.away = path == "hidden"
             return "application/json", json.dumps(robot.state()).encode()
+        drawn = re.fullmatch(r"arm/([a-z0-9-]+\.svg)", path)
+        if drawn and getattr(robot, "pictures", None):  # how this kind of arm is held, switched off and plugged in
+            return "image/svg+xml", (robot.pictures / drawn[1]).read_bytes()
         if path == "job.zip":
             return "application/zip", robot.job.pack()
         kind, _, name = path.partition("/")
@@ -661,16 +665,16 @@ class Page:
                 robot.bell.press(body.get("kind"))
             elif path == "calm":
                 robot.bell.calm(body.get("name"), body.get("over"))
+            elif path == "first" and hasattr(robot, "look_around"):  # the first press of all: an arm that finds out by itself where it stands
+                robot.look_around(body.get("clear") is True)
             elif path in ("back", "free"):
                 getattr(robot, path)(body.get("confirmed"))
-            elif path == "words":
-                robot.front.words(body.get("do"), body.get("other") is True)
             elif path == "start":
-                robot.front.start(body.get("do"), body.get("other") is True, body.get("clear") is True)
+                robot.front.start(body.get("do"), body.get("clear") is True, body.get("differently") is True)
             elif path in ("stop", "end", "ready"):
                 getattr(robot, path)()
             elif path == "batch":
-                robot.front.start(clear=body.get("clear") is True, on=body.get("on") is True)
+                robot.front.start(None, body.get("clear") is True, False, body.get("on") is True)
             elif path == "batch/enough":
                 robot.batch.enough = True
             elif path == "batch/answer" and type(body.get("right")) is bool:
