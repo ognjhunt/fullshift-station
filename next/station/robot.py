@@ -28,7 +28,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import agent, brains, setups
+from . import agent, along, brains, decide, setups
 from .arms import ARMS, LAYOUTS, YAM, Missing
 from .files import Trouble, add_line, hold, read_json, read_lines, write_json
 from .jobfile import JobFile
@@ -37,6 +37,7 @@ from .pair import LEASE, Held, Pair
 WEB = Path(__file__).resolve().parent.parent / "web"
 SECONDS, QUIET = 600, 40  # the longest try, and how long an AI may think while the arms stand stretched out
 KEEP = 60  # tries with their pictures
+CHECKER = ".checker.json"  # the AI that only decides, as Fullshift chose it and `decide.make` takes it. Only its owner can read this file
 COOL = 60  # degrees Celsius to be under before the next try
 UPLOAD = 30_000_000
 OFFICE = 20  # seconds between two check-ins
@@ -45,6 +46,8 @@ SHOWN = ("id", "at", "seconds", "done", "note", "right", "lesson", "truth")  # o
 
 class Robot:
     """Two arms, their cameras, the job and its tries."""
+
+    along, noting = None, threading.Lock()  # who watches along during a try
 
     def __init__(self, folder, arms, eyes, apart, reach, interlock, *, right, brain=None, cell=None, table=0.0, practice=None):
         self.home, self.arms, self.eyes, self.apart, self.reach = Path(folder), arms, eyes, apart, reach
@@ -151,11 +154,11 @@ class Robot:
                 if self.pair.fault:
                     self.ready()  # nothing has moved, so this hold needs nobody's hands
                 raise Trouble(why)
-            self.phase, self.events, self.price = "running", [], brains.price(self.home)
+            self.phase, self.trouble, self.events, self.price = "running", None, [], brains.price(self.home)
             self.now = dict(id=name, at=time.time(), words=self._words(), ai=brain.name, practice=bool(self.practice),
                             arms=self.reach.arm.name, cameras=list(self.eyes.views))
             threading.Thread(target=self._renew, args=(name,), daemon=True).start()
-            threading.Thread(target=self._try, args=(name, brain), name="try", daemon=True).start()
+            threading.Thread(target=self._try, args=(name, brain, job), name="try", daemon=True).start()
 
     def _name(self):
         """By the clock, and never before the last one, also when the clock was set back."""
@@ -172,21 +175,54 @@ class Robot:
             parts.append(f"{self.reach.arm.name}: {self.eyes.words}".encode())
         return hashlib.sha256(b"\0".join(hashlib.sha256(part).digest() for part in parts)).hexdigest()[:12]
 
-    def _try(self, name, brain):
-        begun, result = time.monotonic(), None
+    def _watch(self, ai, job, folder, hold, end, **more):
+        """Somebody watches along from now on, if Fullshift has chosen an AI for it. The robot works just the same without."""
+        if ai:
+            self.along = self.hands.along = along.Along(ai, job, self.eyes, self.hands, folder, hold=hold, end=end, note=self._note, **more).start()
+        return self.along
+
+    def _unwatch(self):
+        if self.along:
+            self.along.close()
+        self.along = None
+
+    def _watcher(self):
+        """The AI that watches along, or None."""
+        try:
+            row = read_json(self.home / CHECKER)
+            return decide.make(row, along.WAIT) if row else None
+        except (OSError, ValueError) as problem:
+            print(f"Nobody can watch along ({type(problem).__name__}).", flush=True)
+
+    def _seen(self, name, why):
+        """Who watches along saw a hand: the same hold as by the button."""
+        with self.lock:
+            if self.now and self.now["id"] == name:
+                self.stop(why)
+
+    def _try(self, name, brain, job):
+        begun, result, watched, folder = time.monotonic(), None, None, self.home / "tries" / name
         try:
             self.hands = agent.Hands(self.pair, self.reach, self.eyes, name, self.job, table=self.table, note=self._note, person=True)
             threading.Thread(target=self._rest, args=(self.hands,), daemon=True).start()
+            watched = self._watch(self._watcher(), job, folder, lambda why: self._seen(name, why), lambda why: self.end(),
+                                  **(dict(patience=0) if isinstance(brain, brains.Movement) else {}))
             result = agent.work(self.hands, brain, right=self.right, simulated=bool(self.practice),
                                 stopped=self.stopped, seconds=SECONDS)
         except Exception as problem:  # the arms must not be left to themselves, whatever went wrong here
             self.pair.stop(name)
             result = dict(done=False, note="Something went wrong in this program.", ended="failed", why=f"{type(problem).__name__}: {problem}"[:300])
+        self._unwatch()
         with self.lock:
             if not self.pair.fault and not self.pair.finished:  # still out there, and nobody is left to bring them back
                 self.pair.stop(name)
             seconds = round(time.monotonic() - begun)
-            row = dict(self.now, seconds=seconds, fault=self.pair.fault, usd=brains.cost(self.price, result, seconds), **result)
+            usd = brains.cost(self.price, result, seconds)
+            if watched and usd is not None:
+                usd = round(usd + watched.usd, 5)
+            if watched and watched.ended and result["ended"] == "stopped" and not self.pair.fault:
+                self.trouble = result["note"] = watched.ended
+            row = dict(self.now, seconds=seconds, fault=self.pair.fault, usd=usd, watch=watched and watched.summary(), **result)
             if self.practice:
                 row["truth"] = self.practice.judge()
             with contextlib.suppress(Exception):
@@ -231,12 +267,12 @@ class Robot:
     def _heat(self):
         return max((h for h in (arm.heat() for arm in self.arms) if h is not None), default=0)
 
-    def stop(self):
+    def stop(self, why="Somebody pressed Stop."):
         """Hold both arms where they are, at once."""
         with self.lock:
             self.stopped.set()
             if self.now or self.phase == "back":
-                self.pair.reason = "Somebody pressed Stop."
+                self.pair.reason = why
                 self.pair.stop(self.pair.attempt)
                 self.phase = "held" if not self.now else self.phase
 
@@ -341,11 +377,12 @@ class Robot:
     def _note(self, **event):
         """What the page shows while it works, and what stays on disk."""
         folder, pictures = self.home / "tries" / self.now["id"], event.pop("pictures", None) or {}
-        n = len(self.events) + 1
-        event.update(n=n, at=round(time.time() - self.now["at"], 1))
-        if pictures:
-            event["seen"] = sorted(pictures)
-        self.events.append(event)
+        with self.noting:  # the AI at work, the page and who watches along tell of something at the same time
+            n = len(self.events) + 1
+            event.update(n=n, at=round(time.time() - self.now["at"], 1))
+            if pictures:
+                event["seen"] = sorted(pictures)
+            self.events.append(event)
         with contextlib.suppress(OSError, ValueError):  # a full disk is no reason to stop the arms half way
             for view, picture in pictures.items():
                 (folder / f"{n:03d}-{view}.jpg").write_bytes(picture)
@@ -398,7 +435,12 @@ class Robot:
                 why=wrong or self.trouble or " ".join(filter(None, (self.pair and self.pair.fault, self._lost()))) or None, tries=[{k: v for k, v in t.items() if k in SHOWN} for t in tries[-20:]],
                 count=dict(same=len(same), right=sum(t["right"] for t in same), all=sum("right" in t for t in tries),
                            allright=sum(t.get("right") is True for t in tries)),
-                views=list(self.eyes.views), warm=self._heat() or None)
+                views=list(self.eyes.views), warm=self._heat() or None, watch=self._line())
+
+    def _line(self):
+        """The newest thing that the AI which watches along saw, in plain words, or that nobody does. Only while the robot works."""
+        watcher = self.along
+        return None if not self.now or self.phase != "running" else watcher.line if watcher else along.NOBODY if self.hands else None
 
     def _setup(self):
         if not self.cell:
