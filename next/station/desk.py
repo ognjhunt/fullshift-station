@@ -469,7 +469,7 @@ class Desk(Robot):
         if usd is not None:
             usd = round(usd + sum(one.get("usd") or 0 for one in looks), 5)
         row = dict(self.now, seconds=seconds, fault=self.arm.fault, usd=usd, film=filmed, **result)
-        row.update(plain.gave_up(row))
+        row.update(plain.gave_up(row, self.events))
         try:
             write_json(folder / "try.json", row, private=True)
         except (OSError, ValueError) as problem:

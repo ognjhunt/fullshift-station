@@ -188,7 +188,7 @@ class Robot:
                 self.pair.stop(name)
             seconds = round(time.monotonic() - begun)
             row = dict(self.now, seconds=seconds, fault=self.pair.fault, usd=brains.cost(self.price, result, seconds), **result)
-            row.update(plain.gave_up(row))
+            row.update(plain.gave_up(row, self.events))
             if self.practice:
                 row["truth"] = self.practice.judge()
             with contextlib.suppress(Exception):

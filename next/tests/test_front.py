@@ -57,7 +57,7 @@ class Words(unittest.TestCase):
                 (dict(done=False, ended="out of time"), "not", "It took too long.")):
             found = plain.over(dict(row, id="x"))
             self.assertEqual((found["how"], found["words"]), (how, words))
-        self.assertEqual(plain.over(dict(done=False, ended="finished", note="It lies there."), doubted=True)["how"], "unsure")
+        self.assertEqual(plain.over(dict(done=False, ended="finished", note="It lies there."), events=[call("finish", done=True, note="")])["how"], "unsure")
         found = plain.over(dict(done=False, ended="finished", checked=True, note="I lost it."))  # it gave up, and yet it may lie there
         self.assertEqual((found["how"], found["words"]), ("unsure", "I lost it. By the pictures it looks done, so please look yourself."))
 
@@ -68,6 +68,7 @@ class Words(unittest.TestCase):
                            (dict(done=False, ended="failed"), False), (dict(done=False, ended="ended", fault="The guard was opened."), False),
                            (dict(done=False, ended="finished", batch="b"), False)):
             self.assertEqual(plain.gave_up(row), {"right": False} if wrong else {}, row)
+        self.assertEqual(plain.gave_up(dict(done=False, ended="finished"), [call("finish", done=True, note="")]), {})  # it still thinks so
 
     def test_a_site_reads_no_code_and_the_owner_reads_what_to_do(self):
         row = dict(done=False, ended="failed", why="The AI's computer answered 402: Your credit is used up.")
@@ -168,6 +169,10 @@ class OnePress(unittest.TestCase):
         over = self.over()
         self.assertEqual((over["how"], over["words"], over["right"]), ("not", "The cube slipped.", False))
         self.assertEqual(self.desk.state()["count"]["all"], 1)
+        self.mind.calls[:] = [test_desk.DONE, ("finish", {"done": False, "note": "It lies there, but the check does not see it."})]
+        self.front.start()
+        over = self.over()  # it had said that it is done, so this is for a person to say
+        self.assertEqual((over["how"], over.get("right"), self.desk.state()["count"]["all"]), ("unsure", None, 1))
 
     def test_a_silent_ai_does_not_keep_anybody_from_starting(self):
         def broken():
