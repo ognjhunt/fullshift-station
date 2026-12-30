@@ -467,7 +467,7 @@ class Told(unittest.TestCase):
         self.assertNotIn("why", self.office.heard[-1][1])
         # A computer that dies in a job says nothing. Its next start does, and rests only once the arms are folded.
         self.out()
-        self.until(lambda: read_json(self.home / bell.OPEN))
+        self.until(lambda: [one["id"] for one in read_json(self.home / bell.OPEN) or []] == [self.robot.now["id"]])  # not the one before, which leaves the file a moment later
         found = bell.Bell(SimpleNamespace(home=self.home, pair=None, phase="hands", trouble="x", now=None)).stops
         self.assertEqual([(one["id"], one["code"], "over" in one) for one in found], [(self.robot.now["id"], "ended", False)])
         self.robot.end()
