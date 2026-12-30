@@ -1,8 +1,8 @@
 # The Fullshift app, for the kind of computer that this runs on:
 #   python -m pip install --no-deps -r needs.txt
 #   python -m PyInstaller --noconfirm app.spec
-# FULLSHIFT_OWN names a folder with more robots (`own_robots.py` and what it imports), for Fullshift's own build. `office.json`
-# beside this file holds the address of Fullshift's Office, for the computers of a site.
+# FULLSHIFT_OWN names a folder with more robots (`own_robots.py`, what it imports, and a `needs.txt` of its own), for Fullshift's own
+# build. `office.json` beside this file holds the address of Fullshift's Office, for the computers of a site.
 #
 # It is a folder and not one file: one file would unpack 400 MB at every start, and leave them there after every power cut.
 import os
@@ -19,7 +19,8 @@ sys.path[:0] = paths = [str(here), *([str(own)] if own else [])]
 from mac_bundle import runtime_libraries
 
 # What everything that is packed says about itself, with its licence.
-parts = [line.split("==")[0] for line in (here / "needs.txt").read_text().splitlines() if "==" in line and (";" not in line or f'"{sys.platform}"' in line)]
+needs = [place / "needs.txt" for place in (here, own) if place and (place / "needs.txt").is_file()]
+parts = [line.split("==")[0] for one in needs for line in one.read_text().splitlines() if "==" in line and (";" not in line or f'"{sys.platform}"' in line)]
 
 files = [(str(here / "web"), "web"), (str(here / "assets"), "assets"), *([(str(here / "office.json"), ".")] if (here / "office.json").is_file() else []),
          *collect_data_files("i2rt", includes=[f"robot_models/{part}/**" for part in ("station", "arm/yam", "gripper")]),
