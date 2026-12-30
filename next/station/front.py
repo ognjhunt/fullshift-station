@@ -36,6 +36,7 @@ class Front:
         self.robot, self.home, self.now = robot, robot.home, False  # `now`: somebody pressed Start, and nothing works yet
         self.trouble = self.looked = self.usd = None
         self.reads = self.unmoved = False  # the AI reads what a person said; and somebody stopped before anything had moved
+        self.pressed = ahead()  # at the last press
         self.desk = hasattr(robot, "ais")  # somebody's own arm, with their own account at an AI
         self.tried = ("", "")  # what the last press was for, and the newest try before it: only what came after that is news
 
@@ -58,7 +59,7 @@ class Front:
                 raise Trouble(robot.trouble or "I am not ready yet.")
             if not self.clear() and clear is not True:
                 raise Trouble(LOOK)
-            self.trouble, self.unmoved, self.now, stopped, pressed = None, False, True, threading.Event(), ahead()
+            self.trouble, self.unmoved, self.now, self.pressed, stopped = None, False, True, ahead(), threading.Event()
             robot.stopped = stopped  # what Stop sets on every robot
             said = "" if said == job["do"] else said
             again = said and self._earlier(said)
@@ -67,13 +68,13 @@ class Front:
                 job, said = robot.job.read(), ""
             ask = self._ask(job, said)
         if ask or hangs:
-            threading.Thread(target=self._first, args=(ask, job, said, differently, hangs, stopped, pressed), name="start", daemon=True).start()
+            threading.Thread(target=self._first, args=(ask, job, said, differently, hangs, stopped), name="start", daemon=True).start()
         else:
             if said:
                 self._without(said, differently)
             self._go(stopped, on)
 
-    def _first(self, brain, job, said, differently, hangs, stopped, pressed):
+    def _first(self, brain, job, said, differently, hangs, stopped):
         """What comes before the job itself: the AI reads, or an arm that hangs gets up."""
         robot = self.robot
         try:
@@ -95,7 +96,7 @@ class Front:
                 if robot.phase != "ready":
                     return
             gone = time.monotonic() - getattr(robot, "seen", time.monotonic()) > PAGE
-            slept = ahead() - pressed > SLEPT  # whoever pressed has shut the lid since, and may have gone
+            slept = ahead() - self.pressed > SLEPT  # whoever pressed has shut the lid since, and may have gone
             if gone or slept or stopped.is_set() or robot.over.is_set():
                 self.trouble = ASLEEP if slept else "You had closed this page, so I have not started." if gone else None
                 self.unmoved = not self.trouble and not hangs
