@@ -57,7 +57,7 @@ class Whole(unittest.TestCase):
         call("move", steps=[{"left": dict(x=0.36, y=-0.32 + 0.06 * (name == "red block"), z=0.15, down=60)}, {"left": {"z": 0.05}}, {"left": {"open": 94}}, {"left": {"z": 0.17}}])
         call("finish", done=True, note=name, left=not all(self.cell.judge().values()))
 
-    def look(self, ai, job, now, before=None, again=False):
+    def look(self, ai, job, now, before=None, again=False, during=None):
         time.sleep(self.slow)
         there = self.cell.judge()
         says = dict(person=False, view=False, strange=False, camera=False, fell=False, right=any(there.values()), wrong=not any(there.values()), left=not all(there.values()), over=all(there.values()))

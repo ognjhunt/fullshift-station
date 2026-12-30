@@ -19,7 +19,7 @@ SIGNS = ("person", "view", "camera", "strange", "fell")  # none of these may be 
 CLEAR = "clear"
 USUAL = 0.3, 0.7  # up to the first number it is no, from the second one on it is yes
 LINES = {"camera": (0.15, 0.7)}  # a push of a few pixels is seen only by half
-BEFORE = "before"
+BEFORE, DURING = "before", "a moment ago"
 
 CELL = {
     "person": {
@@ -50,7 +50,7 @@ AGAIN = {  # the second look asks the other way round as well
         "ask": "Did something go wrong in the last round, or was nothing done?",
         "yes": f'It is as "Wrong when" says, or the table looks the same as "{BEFORE}".',
         "no": f'One round more has been done than in "{BEFORE}", and nothing lies wrong. New things that wait their turn are not wrong.'}}
-LEFT = {"ask": "Is anything left to do for one more round?", "yes": 'At least one thing still waits. It is not yet as "Over when" says.',
+LEFT = {"ask": "Is anything left to do for one more round?", "yes": 'At least one thing still waits, also one that the folded arms hide now. It is not yet as "Over when" says.',
         "no": 'It is as "Over when" says: nothing waits any more.'}
 OVER = {"ask": 'Is it all over, as "Over when" says?', "yes": "Not one thing of the job waits on the table any more.", "no": "At least one thing of the job still waits."}
 
@@ -75,23 +75,26 @@ def asked(before, again):
     return {**CELL, **({"left": LEFT, **SINCE} if before else {}), **({"over": OVER, **AGAIN} if before and again else {})}
 
 
-def notes(job, before):
+def notes(job, before, during=None):
     parts = (("The job", "do"), ("One round is", "round"), ("Over when", "over"), ("Right when", "right"), ("Wrong when", "wrong"))
     lines = ["Robot arms work at a table, one round after the other.", *(f"{name}: {job[key]}" for name, key in parts if job.get(key))]
     lines += [f"Also: {lesson}" for lesson in job.get("lessons") or ()]
     lines.append(f'"{BEFORE}" is the table from above just before the last round. All other pictures are from now, after it.' if before
                  else "The first round has not begun yet. All pictures are from now.")
+    if during:
+        lines.append(f'"{DURING}" is from the end of the last round, when an arm was still stretched out. It shows what lies on the part of the table that the folded arms hide now.')
     return "\n".join([*lines, "The robot's own arms lie folded at the edge, and may hide a thing in part. Somebody may put out more things of the job at any time: "
                       "that is fine and makes no round wrong. The cameras see tall things at a slant: the top of one that stands inside may be drawn over the rim. "
                       "What counts is where its foot stands. On the rim or behind it is not inside."])
 
 
-def look(ai, job, now, before=None, again=False):
-    """One look at the newest pictures: {"says": {name: True, False or None}, "chances": ..., "tokens", "usd", "seconds"}.
+def look(ai, job, now, before=None, again=False, during=None):
+    """One look at the newest pictures, with the one from before the round and one from its end, while an arm was still out: {"says": {name: True, False or None}, "chances": ..., "tokens", "usd", "seconds"}.
 
     Raises `decide.NoAnswer` when none comes in time.
     """
-    found = ai.decide(asked(before, again), {**({BEFORE: before} if before else {}), **now}, notes(job, before))
+    old = {name: picture for name, picture in ((BEFORE, before), (DURING, during)) if picture}
+    found = ai.decide(asked(before, again), {**old, **now}, notes(job, before, during))
     chances = {name: _chance(name, answer) for name, answer in found["answers"].items()}
     return dict(says={name: _word(name, chance) for name, chance in chances.items()},
                 chances={name: chance if chance is None else round(chance, 3) for name, chance in chances.items()},

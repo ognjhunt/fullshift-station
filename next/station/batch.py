@@ -308,7 +308,8 @@ class Batch:
         still = self._still()
         self.after, shown = pictures[still[0]], pictures if again else {view: pictures[view] for view in still}
         try:
-            found = check.look(self.checker, self.robot.job.read(), shown, before or None, again)
+            during = self.robot.sight.get(still[0]) if before else None  # the folded arms hide a part of the table, and a stretched one another part
+            found = check.look(self.checker, self.robot.job.read(), shown, before or None, again, during)
         except NoAnswer as problem:
             print(f"The checker: {problem} {problem.words}", flush=True)
             found, self.row["detail"] = dict(says=None, usd=None), str(problem)

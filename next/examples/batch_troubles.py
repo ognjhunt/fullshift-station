@@ -272,8 +272,8 @@ class Bench:
         hands.call("finish", dict(done=True, note="It lies in the tray.", left=True))
         return dict(ended="finished", tokens=[0, 0], calls=2)
 
-    def _look(self, ai, job, now, before=None, again=False):
-        found = self._timed(self.real, ai, job, now, before, again)
+    def _look(self, ai, job, now, before=None, again=False, during=None):
+        found = self._timed(self.real, ai, job, now, before, again, during)
         if before and self.flip:
             self.flip -= 1
             found["says"]["right"] = not found["says"]["right"]
@@ -296,7 +296,7 @@ class Bench:
     def now(self):
         return self.clock.monotonic() + self.clock.thought
 
-    def _knows(self, ai, job, now, before=None, again=False):
+    def _knows(self, ai, job, now, before=None, again=False, during=None):
         """In place of the checker: what the simulation knows."""
         if ai.url.startswith("http:"):
             raise NoAnswer("Nobody is there.")
@@ -347,7 +347,7 @@ class Bench:
             if now and robot.now is None:
                 lies = self.ended
                 more = [name for name in lies if lies[name] == "tray" and then[name] != "tray"]
-                lost = [name for name in lies if lies[name] in ("floor", "far") and then[name] == "table"]
+                lost = [name for name in lies if lies[name] in ("floor", "far", "away") and then[name] == "table"]
                 self.rounds.append(dict(id=now["id"], then=then, really=len(more) == 1 and not lost, more=more, lost=lost, end=robot.last["ended"], done=robot.last["done"],
                                         left=robot.last.get("left"), seconds=robot.last["seconds"], tokens=robot.last.get("tokens"), why=robot.last.get("why")))
                 print(f"   round {len(self.rounds)}: {more or 'nothing'} in the tray, {lost or 'nothing'} lost. It says done={robot.last['done']} left={robot.last.get('left')}: {robot.last['note'][:90]}", flush=True)
