@@ -300,6 +300,14 @@ class OnTheDesk(unittest.TestCase):
         with self.assertRaisesRegex(Trouble, "does not answer"):
             self.desk.back(True)
 
+    def test_an_ai_that_gives_up_is_checked_too(self):
+        """It stacked three of six cubes and said so. Nobody had looked whether that was true."""
+        for sure, agrees in ((second(), True), (decide.NoAnswer("too long"), None)):
+            self.answers = [sure]
+            row = self.go(("finish", {"done": False, "note": "Three of six."}))
+            self.assertEqual((row["done"], row["note"], row["checked"]), (False, "Three of six.", agrees))
+            self.assertEqual(self.looked[1], ["After above", "After side", "Before above", "Before side"])
+
     def test_choosing_the_cameras_closes_and_opens_none(self):
         """A Mac crashed here on 30 December 2026: a camera was closed while another thread was reading from it."""
         before, closed = dict(self.desk.eyes.open), []

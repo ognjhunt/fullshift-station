@@ -90,7 +90,7 @@ function clicks(state, kit) {
 /** What is known of one try, before a person says whether it was right. */
 export function told(one) {
   const words = one.done ? "The AI says it is done, and a second look at the pictures agrees." : one.said && one.checked === false ? "The AI says it is done, but a second look does not agree."
-    : one.said ? "The AI says it is done. Nobody could look a second time." : "It did not finish.";
+    : one.said ? "The AI says it is done. Nobody could look a second time." : one.checked ? "It gave up, but by the pictures it is done. Look yourself." : "It did not finish.";
   return [h("p.lead", {}, h("strong", {}, words + " "), one.note), sums(one),
     one.film && h("video", { src: `try/${one.id}/film.mp4`, controls: true, playsinline: true, preload: "metadata" })];
 }
