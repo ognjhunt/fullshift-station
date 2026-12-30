@@ -78,7 +78,7 @@ class Box(unittest.TestCase):
         for _ in range(4):  # a computer that is busy with other things may stop the pretend arms by itself
             now, until = {}, time.monotonic() + 40
             with contextlib.suppress(OSError):  # to take lost arms back can last longer than anybody waits
-                now = self.robot.call("start")
+                now = self.robot.call("start", clear=True)
             while min(self.high()) < 0.24 and now.get("phase") == "running" and time.monotonic() < until:
                 time.sleep(0.05)
                 now = self.robot.call()

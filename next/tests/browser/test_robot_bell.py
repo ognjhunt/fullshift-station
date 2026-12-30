@@ -91,7 +91,7 @@ class RobotBell(unittest.TestCase):
         tab.get_by_role("button", name="Somebody is hurt", exact=True).click()
         tab.get_by_text("Call 911 now.").wait_for()
         tab.get_by_text("This robot could not tell Fullshift. Please call us.").wait_for()
-        tab.get_by_text("No answer.").wait_for(timeout=12000)
+        tab.get_by_text("Press the red button on the guard now.").wait_for(timeout=12000)
         self.assertTrue(tab.get_by_text("Call 911 now.").is_visible())
 
     def test_a_hold_says_what_to_do_first_and_who_knows(self):

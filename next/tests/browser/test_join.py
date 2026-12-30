@@ -69,7 +69,7 @@ class JoinPage(unittest.TestCase):
         page.get_by_role("button", name="That is not our robot").click()
         page.get_by_role("button", name="That is right").click()
         self.robot.now.update(join=None, ready=True, linked=True)
-        page.get_by_role("button", name="Start one try").wait_for()
+        page.get_by_role("button", name="Start", exact=True).wait_for()
         self.assertEqual(self.pressed, ["start", "leave", "right"])
 
     def scan(self, address):
