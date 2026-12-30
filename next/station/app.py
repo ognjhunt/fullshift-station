@@ -77,7 +77,7 @@ class Kind:
     make: object
     drawn: bool = False  # nothing real is behind it
     folder: Path = None  # where it keeps its things, when that is not `robots/NAME`
-    there: object = None  # whether its cable is in this computer now. Then it opens by itself, because opening it moves nothing
+    there: object = None  # whether its cable is in this computer now. Then it opens by itself, because opening it moves nothing. See also `App._before`
 
 
 # ---------------------------------------------------------------- the robots that can be chosen here
@@ -264,7 +264,7 @@ class App:
         self.window = window
         self.kinds, self.steps, self.asks, self.ask, self.answers = kinds(), [], 0, None, queue.Queue()
         self.site = data() / "robots/fullshift"  # the robot of a site that works with Fullshift
-        self.wanted, self.joined, self.done = self.saved("open"), False, threading.Event()
+        self.wanted, self.joined, self.done = self._before(), False, threading.Event()
         self.aside, self.looked = set(), 0  # robots whose cable is in, but that somebody closed. They wait until it was out
         there = also("join")
         if there:
@@ -280,6 +280,14 @@ class App:
         self.page = Front(self)
 
     robot = property(lambda self: self.page.robot)
+
+    def _before(self):
+        """What was open the last time. A drawn one looks like the real one, so it does not come back where that is plugged in. And a robot of
+        somebody's own that was used on this computer before opens without its cable too: its page says what to plug in."""
+        last, own = self.saved("open"), [one for one in self.kinds.values() if one.there]
+        if last and not (last in self.kinds and self.kinds[last].drawn and any(one.there() for one in own)):
+            return last
+        return next((one.name for one in own if one.folder and (one.folder / "cell.json").is_file()), None)
 
     # ------------------------------------------------------------ for whoever gets a robot ready
 
@@ -406,7 +414,7 @@ class App:
             try:
                 self.lock = hold(folder / ".robot.lock", 0)  # the same one as `station.robot`: two programs must never command the same arm
             except Trouble:
-                raise Trouble("Another program on this computer has this robot open. Close that one first.") from None
+                raise Trouble("Another program on this computer has this robot open. Close that one first, then press Open.") from None
             made = kind.make(self, folder)
             if isinstance(made, str):
                 self.told = made
@@ -739,6 +747,7 @@ def certificates():
             import certifi
 
             os.environ["SSL_CERT_FILE"] = certifi.where()
+            brains.OPENER = urllib.request.build_opener(brains._Stay)  # the one from before trusts nobody, and every AI would seem to be away
 
 
 def check():
@@ -755,7 +764,8 @@ def check():
         import i2rt.motor_config_tool.dm_motor_registers
         import i2rt.robots.get_robot
         import pyrealsense2  # noqa: F401
-    assert ssl.create_default_context().cert_store_stats()["x509_ca"], "No authority of the internet is known. No AI could be asked."
+    for one in (ssl.create_default_context(), *(getattr(way, "_context", None) for way in brains.OPENER.handlers)):
+        assert one is None or one.cert_store_stats()["x509_ca"], "No authority of the internet is known. No AI could be asked."
     with tempfile.TemporaryDirectory() as folder:
         os.environ["FULLSHIFT_DATA"] = folder
         app = App()

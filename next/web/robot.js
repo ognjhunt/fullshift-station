@@ -18,12 +18,14 @@ async function call(path, body, kind = "application/json") {
   const signal = ["state", "hidden", "stop"].includes(path) ? AbortSignal.timeout(3000) : undefined;      // a program that hangs must not look like one that works
   const reply = await fetch(path, body === undefined ? { signal } : { signal, method: "POST", headers: { "Content-Type": kind }, body: kind === "application/json" ? JSON.stringify(body) : body });
   const answer = await reply.json().catch(() => null);      // an answer that broke off half way is none
-  if (["state", "hidden"].includes(path) && (reply.status === 404 || answer && !answer.phase)) { location.reload(); return new Promise(() => {}); }      // no robot is open any more: the app shows another page here
+  if (["state", "hidden"].includes(path) && (reply.status === 404 || answer && !answer.phase)) { leave(); return new Promise(() => {}); }      // no robot is open any more: the app shows another page here
   if (!reply.ok || !answer) throw Object.assign(new Error(answer ? answer.trouble || "That did not work." : "The robot's program does not answer. Look at its window."), { told: true });
   if (n < newest && state) return state;
   newest = n;
   return answer;
 }
+/** Who switches the arm off has just pulled out its plug, as the first step says, and still needs the others. So those stay until "Back". */
+const leave = () => document.body.classList.contains("stays") ? setTimeout(leave, 200) : location.reload();
 const act = async (path, body = {}, kind) => { state = await call(path, body, kind); draw(!/^(job|photo|snap|tell|words|judge|rules)/.test(path)); };
 /** A Stop that the program has not heard is said again until it has. */
 let owed = false;
@@ -290,6 +292,7 @@ function draw(all) {
   part("now", simple.key(state), () => simple.now(state, kit));
   simple.beat(state, kit);
   document.body.classList.toggle("alarm", !!simple.alarm(state));
+  document.body.classList.toggle("stays", simple.key(state)[0] === "off");
   part("links", [simple.key(state)[0], state.simple.over?.how, !!state.job.do], () => simple.links(state, kit));
   part("off", [simple.key(state)[0], state.desk?.words?.off?.link], () => simple.offlink(state, kit));
   awake(works);

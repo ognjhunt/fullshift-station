@@ -272,6 +272,14 @@ class FrontPage(unittest.TestCase):
             self.assertAlmostEqual(box["width"] / box["height"], 4 / 3, 2, (wide, high))
             self.assertEqual([round(box[key]) for key in box], [round(line[key]) for key in box], (wide, high))
 
+    def test_before_the_first_time_a_camera_is_missed_only_while_it_is_out(self):
+        tab = self.show("30-empty")
+        words = tab.get_by_text("Please plug this camera in again.")
+        for why, how in (("Please plug this camera in again.", "visible"), (None, "detached")):
+            self.robot.now["why"] = why
+            words.wait_for(state=how)
+        self.button(tab, "Start").wait_for()
+
     def test_the_first_time_without_a_job(self):
         tab = self.show("33-put-out-without-a-job")
         tab.get_by_text("Put the things inside the white line in the picture. I stay still until you press.").wait_for()
