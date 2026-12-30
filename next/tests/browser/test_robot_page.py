@@ -195,18 +195,18 @@ class RobotPage(unittest.TestCase):
         self.assertFalse(tab.get_by_text("guard").count())
         tab.get_by_label("Tell it something, or answer").press("Escape")
         self.until(lambda: ("stop",) in self.robot.pressed)
-        # Covered it asks for nothing, so that the robot's program hears that nobody can reach Stop.
+        # Covered by another window it goes on, and says that it is covered. Only a page that is closed never asks again.
         asked = []
-        tab.on("request", lambda request: request.url.endswith("/state") and asked.append(request))
+        tab.on("request", lambda request: asked.append(request.url.rpartition("/")[2]))
         hide = "hidden => Object.defineProperty(document, 'hidden', { get: () => hidden, configurable: true })"
         tab.evaluate(hide, True)
         tab.wait_for_timeout(1500)
         asked.clear()
-        tab.wait_for_timeout(2500)
-        self.assertEqual(asked, [])
+        tab.wait_for_timeout(4500)
+        self.assertEqual({one for one in asked if one in ("state", "hidden")}, {"hidden"})
         tab.evaluate(hide, False)
-        tab.wait_for_timeout(2500)
-        self.assertTrue(asked)
+        tab.wait_for_timeout(4500)
+        self.assertEqual(asked[-1:] and [one for one in asked if one in ("state", "hidden")][-1], "state")
 
     def until(self, test, seconds=6):
         end = time.monotonic() + seconds

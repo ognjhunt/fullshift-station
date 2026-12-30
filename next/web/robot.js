@@ -6,7 +6,7 @@ const $ = id => document.getElementById(id);
 let state = null, view = "above", shown = {}, drawn = 0;
 
 async function call(path, body, kind = "application/json") {
-  const signal = ["state", "stop"].includes(path) ? AbortSignal.timeout(3000) : undefined;      // a program that hangs must not look like one that works
+  const signal = ["state", "hidden", "stop"].includes(path) ? AbortSignal.timeout(3000) : undefined;      // a program that hangs must not look like one that works
   const reply = await fetch(path, body === undefined ? { signal } : { signal, method: "POST", headers: { "Content-Type": kind }, body: kind === "application/json" ? JSON.stringify(body) : body });
   const answer = await reply.json().catch(() => ({ trouble: "The robot's program does not answer. Look at its window." }));
   if (!reply.ok) throw Object.assign(new Error(answer.trouble || "That did not work."), { told: true });
@@ -250,9 +250,8 @@ addEventListener("keydown", event => { if (event.key === "Escape" && ["running",
 
 let lost = 0;
 async function beat() {
-  // An arm without a guard only goes on while somebody can see this page and its Stop button. So a page that is covered stays silent.
-  if (document.hidden && state?.desk && ["running", "back", "showing"].includes(state.phase)) return setTimeout(beat, 1000);
-  try { state = await call("state"); lost = 0; draw(); fresh(); }
+  // A page that is covered by another window goes on asking, only seldom. One that is closed never asks again.
+  try { state = await call(document.hidden ? "hidden" : "state"); lost = 0; draw(); fresh(); }
   catch (error) {
     if (++lost === 2) { put($("now"), headline("No answer."), h("p.lead", {}, "The robot's program has ended or does not answer. In danger: " + danger() + " Then look at the program's window. A real arm may have fallen."), stop()); shown.now = ""; }
     console.error(error);

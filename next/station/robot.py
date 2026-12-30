@@ -518,7 +518,8 @@ class Page:
         if path in FILES:
             name, kind = FILES[path]
             return kind, (WEB / name).read_bytes()
-        if path == "state":
+        if path in ("state", "hidden"):  # a page that is covered by another window says so
+            robot.away = path == "hidden"
             return "application/json", json.dumps(robot.state()).encode()
         if path == "job.zip":
             return "application/zip", robot.job.pack()

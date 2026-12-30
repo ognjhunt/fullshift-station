@@ -44,7 +44,7 @@ from .jobfile import JobFile
 from .pair import Held
 from .robot import SECONDS, SHOWN, Page, Robot
 
-GONE = 12  # seconds without the page before a try is stopped: its Stop button is out of reach then
+GONE, AWAY = 12, 90  # seconds without the page before a try is stopped: closed, or covered by another window (it then reports seldom)
 SLEPT = 5  # seconds that the clock on the wall may jump: more means that the computer slept in the middle of a try
 LATE = 2.0  # seconds without a new picture before nothing moves any more
 BLINK = 4.0  # seconds that the arm then stands and waits for one, before the AI hears of it
@@ -67,8 +67,12 @@ y) with 0, ahead (along x) with 90 or -90. `open` goes from 0 (closed) to 100 (w
 How to work:
 - Look first. {find}
 - Every move answers with where the arm says that the hand is and with new pictures, so you rarely need `look`. Put several steps \
-in one `move`: open, over the thing, down, close, up is one call. Thinking takes far longer than moving.
-- Go over a thing before you go down to it. Lift before you go sideways, high enough for what stands on the desk.
+in one `move` where nothing has to be checked in between. Thinking takes far longer than moving.
+- Grip in two calls. A place from `where` can be a centimetre off, and so can the hand. FIRST CALL: open wide, go over the thing and stop with the \
+fingertips 2 to 3 cm above its top. Then look: in the picture from the arm the thing must lie in the middle between the two fingertips, and in \
+the other pictures the fingertips must stand straight over it. If they do not, say to yourself how far off they are, correct by that much and look again. \
+SECOND CALL: down until the fingertips are at least 1 cm below its top, or as low as the hand may go, then close, then up. If the hand closed on nothing, do not repeat the same: look where the thing is now.
+- Lift before you go sideways, high enough for what stands on the desk. Put a thing on another one in the same two calls: over it, look, correct, then down and open.
 - After closing, check that the answer says the hand holds something. Then leave `open` out until you want to let go. After letting go, go up and check in the pictures that the \
 thing lies right.
 - If something did not work, look, change one thing and try again.
@@ -274,6 +278,11 @@ class DeskHands(agent.Hands):
             # An AI that says "done" is only believed when the second look agrees.
             self.result.update(done=seen["agrees"] is True, said=True, checked=seen["agrees"])
             return ["Done.", *answer]
+        if self.judge:  # also when it gives up: how far it came is not for itself to say either. It changes nothing, a person reads it
+            self._look()
+            seen = self.judge(self.seen)
+            self.note(kind="second", **seen)
+            self.result["checked"] = seen["agrees"]
         return ["Done. The arm is back in its rest pose."]
 
 
@@ -322,7 +331,7 @@ class Desk(Robot):
         self.job, self.lock = JobFile(self.home / "job"), threading.RLock()
         self.pair = self.hands = self.now = self.price = self.still = None
         self.stopped, self.over, self.events = threading.Event(), threading.Event(), []
-        self.confirmed, self.shots, self.seen, self.film = False, [], time.monotonic(), None
+        self.confirmed, self.shots, self.seen, self.film, self.away = False, [], time.monotonic(), None, False
         self.cell = dict(read_json(self.home / "cell.json") or {}, title=arm.name, arms=1)
         self.phase, self.trouble = "ready", None
         known = {str(one.get("source")): role for role, one in (self.cell.get("cameras") or {}).items() if role in ROLES}
@@ -399,8 +408,8 @@ class Desk(Robot):
                 if slept and not stopped.is_set():  # its own clock stands still meanwhile, and the AI's answer would move the arm on waking up
                     self.trouble = "The computer slept, or was too busy to watch the arm. So the arm was stopped. Keep it awake and its lid open."
                     stopped.set()
-                if time.monotonic() - self.seen > GONE and not stopped.is_set():
-                    self.trouble = "The page was closed or covered, and with it the Stop button. So the arm was stopped. Keep the page in front."
+                if time.monotonic() - self.seen > (AWAY if self.away else GONE) and not stopped.is_set():
+                    self.trouble = "The page was closed, and with it the Stop button. So the arm was stopped. Open it again."
                     stopped.set()
 
         def go():
