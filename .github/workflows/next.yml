@@ -58,7 +58,10 @@ jobs:
           python -m unittest tests.test_hardware tests.test_stereo tests.test_unattended tests.test_qualification tests.test_selfsee
       - name: Check two arms in the maker's simulator, and the app with them
         if: runner.os == 'Linux' && matrix.python == '3.11'
+        env:
+          MUJOCO_GL: egl                   # this computer has no screen. The app says so by itself
         run: |
+          sudo apt-get update && sudo apt-get install -y libegl1 libgl1-mesa-dri
           python -m pip install i2rt==1.4.11 mujoco-menagerie==2026.12.10 msgpack pillow "websockets>=15"
           python -m unittest tests.test_stops tests.test_app_box tests.test_two_arms_sdk tests.test_agent_sdk tests.test_batch_sdk tests.test_other_arms_sdk tests.test_robot_models tests.test_eyes tests.test_knowing_sdk tests.test_along_sdk
   page:                                # a real browser with drawn cameras
