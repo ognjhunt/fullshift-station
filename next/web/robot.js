@@ -251,7 +251,8 @@ function draw(all) {
 addEventListener("keydown", event => { if (event.key === "Escape" && ["running", "back", "showing"].includes(state?.phase) && state.desk) { event.preventDefault(); halt().catch(error => say(error.message)); } });
 
 // A covered page may be silent for longer than a closed one. So it says when it goes, also when it is only loaded again.
-addEventListener("pagehide", () => navigator.sendBeacon("state"));
+// As JSON, because Safari and Firefox send anything else without saying from which page it comes, and Station then refuses it.
+addEventListener("pagehide", () => navigator.sendBeacon("state", new Blob(["{}"], { type: "application/json" })));
 
 let lost = 0;
 async function beat() {
