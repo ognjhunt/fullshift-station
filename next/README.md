@@ -377,7 +377,7 @@ Everything else lies under **Details**: the whole job, photos, the job file, les
 `station/desk.py` gives the same page, job and tools to a hobby arm that takes a place and a time instead of a hundred setpoints a second, such as Hiwonder's NexArm. There is no guard, so its rules are others:
 
 - **A person stands beside it** and starts every single try. Stop on the page, Esc on the page, Enter in the program's window and the arm's own power switch all stop it. The arm then stays where it is, and only a press brings it back. A page that is closed or covered for 12 seconds stops it too, because its Stop button is gone.
-- **Nothing moves when the program starts.** It asks at every start which camera is which.
+- **Nothing moves when the program starts.** The AI looks at one picture of each camera and says which is which. A person is asked when it cannot tell, or sees it otherwise than last time.
 - **The cameras learn the desk from the hand itself.** On the empty desk the closed fingertips go to a few places, and a person clicks the tip in each picture. After that `where` gives metres in the arm's own numbers, for things about 2 cm high. A camera on the arm only shows how things look.
 - **"Done" is only believed when a second look agrees.** An AI that only decides (`station/decide.py`) compares the pictures from before and after with the two questions by which Fullshift's Office judges finished work. The AI that works hears a no and may go on, twice.
 - **Every try is kept**: pictures of all cameras before, during and after, what the AI said and asked for, seconds, tokens, dollars, and one film of all cameras side by side.
