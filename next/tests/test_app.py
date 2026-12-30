@@ -676,6 +676,14 @@ class Autostart(Case):
             autostart.turn(False, platform, words)
             self.assertFalse(autostart.on(platform))
 
+    def test_inside_a_window_it_is_the_window_that_opens(self):
+        with mock.patch.dict(os.environ, FULLSHIFT_WINDOW="/Applications/Fullshift Station.app/Contents/MacOS/Station"):
+            autostart.turn(True, "darwin")
+        import plistlib
+
+        made = plistlib.loads((self.home / "Library/LaunchAgents/io.fullshift.station.plist").read_bytes())
+        self.assertEqual(made["ProgramArguments"], ["/Applications/Fullshift Station.app/Contents/MacOS/Station"])
+
     def test_a_linux_app_stands_in_the_menu_where_it_lies_now(self):
         with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(self.home / "share")}):
             for place in ("/home/a/Fullshift Station/Fullshift Station", "/opt/Fullshift Station/Fullshift Station"):

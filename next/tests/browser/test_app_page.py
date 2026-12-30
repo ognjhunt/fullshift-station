@@ -5,6 +5,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from station import app
@@ -119,6 +120,29 @@ class AppPage(AppCase):
                 self.shot(f"robot-{width}")
                 self.more("Another robot").click()
                 tab.get_by_role("heading", name="Plug in the robot.").wait_for()
+
+    def test_a_robot_shows_its_own_page_until_it_is_ready(self):
+        ready = threading.Event()
+        own = SimpleNamespace(get={"": ("text/html", b'<head></head><main id="main"><ol id="steps"><li>Plug me in.</ol></main>')}.get)
+
+        def make(app_, folder):
+            app_.getting = own
+            while not ready.is_set():
+                app_.stay(0.05)
+            return self.robot
+        self.app.kinds["one"] = app.Kind("one", "One arm", "", make)
+        tab = self.show()
+        tab.add_init_script("window.fullshiftWindow = true")  # as the Mac's window says it
+        tab.get_by_role("heading", name="Plug in the robot.").wait_for()
+        self.app.post("choose", {"name": "one"})
+        tab.get_by_text("Plug me in.").wait_for()  # loaded by itself
+        self.more("Another robot").click()
+        tab.get_by_role("heading", name="Plug in the robot.").wait_for()
+        self.assertEqual(tab.get_by_text("Close Fullshift").count(), 0)  # that window closes like any other
+        self.app.post("choose", {"name": "one"})
+        tab.get_by_text("Plug me in.").wait_for()
+        ready.set()
+        self.on_its_page()
 
     def test_the_page_says_that_the_hands_move_for_as_long_as_they_do(self):
         connected, tab = threading.Event(), self.show()
