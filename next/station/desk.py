@@ -276,7 +276,7 @@ def reason(why):
     low = why.lower()
     if " 402" in why or "credits are depleted" in low or "insufficient" in low and "quota" in low:
         return "The account of this AI has no money left. Add some with its maker (for Gemini: aistudio.google.com/billing), then start again."
-    return "The AI could not be reached or did not work. " + why
+    return "The AI could not be reached or did not work."
 
 
 def work(hands, brain, stopped, seconds):
@@ -558,8 +558,11 @@ class Desk(Robot):
         self.arm.take()
         for steps in self.arm.show:
             for _, goal in self.arm.plan(steps):
-                if stopped.is_set() or self.arm.go(goal, False, stopped)[0] == "stopped":
+                ended = "stopped" if stopped.is_set() else self.arm.go(goal, False, stopped)[0]
+                if ended == "stopped":
                     return "It was stopped."
+                if ended == "blocked":  # going on would push it over the desk, and teach the cameras a wrong height
+                    return "Something is in the way of the hand. Clear the desk, bring the arm back and start this again."
             pictures, at = self._pictures(), self.arm.read()
             shots.append(((at["x"], at["y"], at["z"]), pictures))
         if not self.arm.rest(stopped):
