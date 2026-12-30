@@ -9,11 +9,12 @@ import os
 import socket
 import sqlite3
 import time
+import urllib.error
 import urllib.request
 import webbrowser
 from contextlib import closing
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import urlsplit
 
 from .files import Trouble, read_json
 
@@ -27,7 +28,7 @@ def _records():
 
 def _read(path):
     # `mode=ro`: not even a repair is written into the old Office.
-    return closing(sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True, timeout=10))
+    return closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=10))
 
 
 def _has(db, table):
@@ -89,6 +90,17 @@ def _make():
     made = file
 
 
+def _today(address):
+    """Where the Office is now. An address that it had before points there."""
+    try:
+        with urllib.request.urlopen(address + "/jobs", timeout=20) as reply:
+            there = reply.geturl()
+    except urllib.error.HTTPError as reply:  # signed out
+        there = reply.geturl()
+    there = urlsplit(there)
+    return f"https://{there.netloc}" if there.scheme == "https" else address
+
+
 def _open():
     """The page of the website that takes the file in. On the owner's computer the spare key signs in, everywhere else a phone or a finger does."""
     own = read_json(Path.home() / ".config/fullshift-v2/remote-office.json") or {}
@@ -97,6 +109,7 @@ def _open():
         raise Trouble("This computer does not know the address of your Office. Open it in your browser, press Devices and copies, then Take in an old Office.")
     page = address + "/jobs#/jobs/move"
     try:
+        address = _today(address)
         asked = urllib.request.Request(address + "/session/ticket", method="POST", headers={"Authorization": f"Bearer {key}", "Origin": address})
         with urllib.request.urlopen(asked, timeout=20) as reply:
             page = f"{address}/session/open#{reply.read(100).decode()}.move"
