@@ -382,6 +382,21 @@ class OnePress(unittest.TestCase):
         self.assertIsNone(next(slides, None))
         self.assertEqual((seen[-1]["ending"], seen[-1]["simple"]["held"]), (False, "person"))
 
+    def test_a_hand_that_the_watcher_saw_is_not_a_person_who_stopped_it(self):
+        self.desk.job.write(do=DO, right=SAID["right"])
+        self.mind.calls[:] = [("move", {"steps": [{"x": .3}]}), lambda: setattr(self.arm, "pace", 3) or ("move", {"steps": [{"x": .35}]})]
+        self.front.start(clear=True)
+        self.until(lambda: {"x": .35} in self.arm.went)
+        self.desk.along, self.desk.trouble = SimpleNamespace(ended="It saw a hand.", line=None), "It saw a hand."
+        self.desk.stopped.set()
+        self.until(lambda: self.desk.phase == "held")
+        said = self.desk.state()["simple"]
+        self.assertEqual((said["held"], said["seen"]), ("program", "It saw a hand."))
+        self.arm.pace = .02
+        self.desk.back(True)
+        self.until(lambda: self.desk.phase == "ready")
+        self.assertIsNone(self.desk.state()["simple"]["seen"])
+
     def test_a_closed_page_is_not_a_person_who_stopped_it(self):
         self.desk.job.write(do=DO, right=SAID["right"])
         self.mind.calls[:] = [("move", {"steps": [{"x": .3}]}), lambda: setattr(self.arm, "pace", 3) or ("move", {"steps": [{"x": .35}]})]

@@ -43,8 +43,9 @@ function face(state) {
   if (simple.over && simple.over.id !== seen) return "over";
   return state.job.do ? "main" : "none";
 }
-/** Where a person writes, the words come first. Everywhere else the picture does, where there is no room for both. */
-export const front = state => ["none", "change", "setup"].includes(face(state)) || face(state) === "over" && own(state);
+/** On a narrow window the picture comes first while the arm moves, and a drawing always. While it rests or asks something the words do: so
+ *  no button that moves the arm comes near the place where Stop stands, or stood a moment before. */
+export const front = state => (!moving(state) || !!state.question) && !drawing(state);
 /** The picture would only be in the way. */
 export const alone = state => ["setup", "opening"].includes(face(state));
 /** The drawing that stands in the place of the picture: how this kind of arm is held and switched off. */
@@ -58,7 +59,7 @@ export const alarm = state => face(state) === "broken" && state.desk.broken === 
 export function key(state) {
   const now = face(state), { simple, batch, desk: on, job } = state, why = [state.why, simple.trouble, simple.unmoved];
   return [now, ...{ main: [job, simple.clear, simple.hangs, why, state.approved, state.unseen, on?.first, rounds(state)], none: [simple.clear, why, state.approved], change: [simple.clear, why, job.do],
-    over: [simple.over?.id, simple.over?.title, simple.over?.words, simple.over?.right, simple.clear, why, rounds(state)], broken: [on?.broken], held: [why, simple.held, on?.fault, state.bell, state.help, state.fallen], hands: [why],
+    over: [simple.over?.id, simple.over?.title, simple.over?.words, simple.over?.right, simple.clear, why, rounds(state)], broken: [on?.broken], held: [why, simple.held, simple.seen, on?.fault, state.bell, state.help, state.fallen], hands: [why],
     setup: [state.setup, state.join, state.ready, state.linked, on && [on.confirmed, on.shots, on.blind]], opening: [on?.needs], batch: [batch, simple.clear, why], asks: [batch, simple.clear, why] }[now] || []];
 }
 
@@ -86,14 +87,16 @@ function starts(label, act, kind = "") {
 }
 
 /** What has to be so before every press, and the button, or what else stands beside it. Behind a guard somebody ticks it once in each session. */
+const also = ({ job }) => job.press ? " " + job.press.replace(/\.$/, "") : "";
+const away = state => h("p", {}, state.desk ? `Press when everybody is ${words(state).far ? words(state).far + " away from me" : "away from me"}${also(state)}.`
+  : `Press when the guard is shut and nobody is near me${also(state)}.`);
 function press(state, ...buttons) {
-  const { desk: on, simple, job } = state, also = job.press ? " " + job.press.replace(/\.$/, "") : "";
+  const { desk: on, simple } = state;
   const box = !on && !simple.clear && h("input", { type: "checkbox", checked: looked, onchange: () => { looked = box.checked; } });
   const look = () => { if (box && !box.checked) { box.focus(); throw told("Look first, then tick the box above."); } return true; };
-  return h("div.press", {}, box ? h("label.guard-check", {}, box, h("span", {}, `The guard is shut, nobody is near${also}, and only what I need is inside.`))
-      : on ? h("p", {}, `Press when everybody is ${words(state).far ? words(state).far + " away from me" : "away from me"}${also}.`) : also && h("p", {}, `Press when nobody is near me${also}.`),
+  return h("div.press", {}, box ? h("label.guard-check", {}, box, h("span", {}, `The guard is shut, nobody is near${also(state)}, and only what I need is inside.`)) : away(state),
     h("div.line", {}, buttons.map(one => { if (one instanceof Node) return one; const [label, act, kind] = one; return starts(label, async () => { const clear = look(); await act(clear); looked = false; }, kind); })),
-    h("p.small", {}, "Keep this page in front: then Esc stops me too."), why(state));
+    h("p.small", {}, face(state) === "empty" && words(state).three || "Keep this page in front: then Esc stops me too."), why(state));
 }
 const run = (state, kit, more = {}) => async clear => { const { over } = state.simple; await kit.act("start", { clear, ...(typeof more === "function" ? more() : more) }); page = typed = ""; seen = over?.id || seen; };
 
@@ -155,7 +158,7 @@ function works(state, kit) {
 function along({ phase, knowing, batch, watch }, kit) {
   if (phase === "knowing") return knowing && h("progress", { max: knowing.steps, value: knowing.step, "aria-label": "How far it is" });
   return [batch?.running && h("p", {}, h("strong", {}, `${batch.right} right`), batch.wrong > 0 && `, ${batch.wrong} not right`),
-    batch?.running && !batch.ending && quiet("Stop after this one", () => kit.act("batch/enough")), watch && h("p.small", { role: "status" }, watch)];
+    batch?.running && !batch.ending && quiet("Stop after this one", () => kit.act("batch/enough")), watch && h("p", { role: "status" }, /^Nobody/.test(watch) ? h("span.small", {}, watch) : h("strong", {}, watch))];      // small when there is nothing to do about it
 }
 
 /** The one line, and what is said about it: [what it does now, how much is left, what a person does meanwhile]. */
@@ -164,7 +167,7 @@ function line(state) {
   const stay = on ? "Keep your hands away. Stay where you can press Stop." : "Keep the guard shut. Stay where you can press Stop.";
   if (ending && (on || /pressed Stop/.test(state.why))) return ["Stopping", on ? "Keep your hands away." : "", ""];
   if (ending || phase === "back") return [arms + " back", simple.reading ? "Then I go on with the job." : "A few seconds. Then press Start, and I go on with the job.", stay];
-  if (question) return [question.replace(/\.$/, ""), on ? "I stay still until you answer." : "", stay];
+  if (question) return [question.replace(/\.$/, ""), on ? "I stay still until you answer." : "", ""];      // what counts then stands over the answers
   if (phase === "showing" || on?.first === "looking") return ["I look around", "About three minutes. Then I tell you what I need.", stay];
   if (phase === "knowing") return ["I look around", "About three minutes. Then I start with the job.", stay];
   if (phase === "between") return [batch?.doing === "rests" ? "My motors are warm, I rest" : batch?.round ? "Looking at the result" : "Looking at what is there", "", stay];
@@ -185,11 +188,11 @@ export function beat(state, kit) {
 }
 
 /** The arm goes on with the answer, so this is a press like Start. */
-function answer({ answers }, kit) {
-  const say = text => kit.act("tell", { words: text });
-  if (answers?.length) return h("div.line", {}, answers.map((text, i) => starts(text, () => say(text), i ? "plain" : "")));
+function answer(state, kit) {
+  const { answers } = state, say = text => kit.act("tell", { words: text });
+  if (answers?.length) return h("div.press", {}, away(state), h("div.line", {}, answers.map((text, i) => starts(text, () => say(text), i ? "plain" : ""))));
   const one = field("Your answer", { maxlength: 500, autocomplete: "off" });
-  return h("div.line", {}, one, starts("Answer", () => { if (!one.input.value.trim()) { one.input.focus(); throw told("Write your answer first."); } return say(one.input.value); }));
+  return h("div.press", {}, away(state), h("div.line", {}, one, starts("Answer", () => { if (!one.input.value.trim()) { one.input.focus(); throw told("Write your answer first."); } return say(one.input.value); })));
 }
 
 // ---------------------------------------------------------------- after it
@@ -233,7 +236,7 @@ function asks(state, kit) {
 
 /** Before it looks around for the first time. */
 const empty = (state, kit) => [headline("Take everything away in front of me."), lead("The camera stays. When you press, I get up and look around, about three minutes."),
-  press(state, ["Start", clear => kit.act("first", { clear })]), words(state).three && h("p.small", {}, words(state).three)];
+  press(state, ["Start", clear => kit.act("first", { clear })])];
 
 // ---------------------------------------------------------------- it was stopped
 
@@ -245,7 +248,7 @@ function held(state, kit) {
   if (!on) return [headline(person ? "Stopped." : "I stopped."), lead("Look from outside that nobody is near and nothing is caught."), called(state),
     h("div.press", {}, h("div.line", {}, starts(state.one ? "Bring my arm back" : "Bring my arms back", () => kit.act("back", { confirmed: true }))),
       h("p.small", {}, "Keep this page in front: then Esc stops me too."), !person && why(state))];
-  return [headline(person ? "Stopped." : "I stopped."), lead(person && about.held || "My arm is still out. Keep your hands away until it is back."), about.caught && h("p", {}, about.caught),
+  return [headline(person ? "Stopped." : "I stopped."), simple.seen && h("p", {}, simple.seen), lead(person && about.held || "My arm is still out. Keep your hands away until it is back."), about.caught && h("p", {}, about.caught),
     press({ ...state, why: "" }, ["Bring my arm back", () => kit.act("back", { confirmed: true })])];
 }
 /** Where the switch is, under the picture, as long as somebody may need it. */
