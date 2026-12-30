@@ -31,7 +31,7 @@ function job() {
     const el = field(label, { placeholder: hint, disabled: busy, maxlength: { title: 90, do: 4000 }[key] || 600 }, tag);
     el.input.value = job[key];
     el.input.addEventListener("change", async () => {
-      try { state = await call("job", { [key]: el.input.value }); shown.job = jobKey(); trouble(el, ""); say("Saved."); draw(); } catch (error) { trouble(el, error.message); }
+      try { state = await call("job", { [key]: el.input.value }); shown.job = jobKey(); trouble(el, ""); say("Saved."); if (key === "title") $("job").querySelector("h1, h2")?.replaceWith(headline(state.job.title || "The job.")); draw(); } catch (error) { trouble(el, error.message); }
     });
     return el;
   };

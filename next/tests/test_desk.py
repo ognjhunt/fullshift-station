@@ -300,9 +300,36 @@ class OnTheDesk(unittest.TestCase):
         with self.assertRaisesRegex(Trouble, "does not answer"):
             self.desk.back(True)
 
+    def test_choosing_the_cameras_closes_and_opens_none(self):
+        """A Mac crashed here on 30 December 2026: a camera was closed while another thread was reading from it."""
+        before, closed = dict(self.desk.eyes.open), []
+        with patch.object(Camera, "close", lambda camera: closed.append(camera)):
+            self.desk.cameras({"above": "camera2", "side": "camera1"})
+            self.assertEqual((self.desk.eyes.open, closed, self.desk.phase), (before, [], "ready"))
+            self.assertEqual(self.desk.eyes.views, ("above", "side"))
+            self.assertEqual({name: one["source"] for name, one in self.desk.eyes.cameras.items()}, {"above": "b", "side": "a"})
+            time.sleep(.3)
+            self.assertEqual((self.desk.eyes.late(.2), sorted(self.desk.eyes.newest)), ([], ["above", "side"]))  # the third stopped reading
+
+    def test_a_camera_is_not_closed_while_somebody_reads_from_it(self):
+        reading, closed, let_go = threading.Event(), [], threading.Event()
+        first = next(iter(self.desk.eyes.open.values()))
+        real = first.read
+        first.read = lambda: (reading.set(), let_go.wait(5), real())[2]
+        first.close = lambda: closed.append(let_go.is_set())
+        reading.wait(5)
+        ending = threading.Thread(target=self.desk.eyes.close)
+        ending.start()
+        time.sleep(.3)
+        self.assertEqual(closed, [])
+        let_go.set()
+        ending.join(8)
+        self.assertEqual(closed, [True])
+
     def test_without_fresh_pictures_nothing_moves(self):
         def dark():
-            self.desk.eyes.open["side"].going = False
+            side = next(first for first, name in self.desk.eyes.called.items() if name == "side")
+            self.desk.eyes.open[side].going = False
             time.sleep(.4)
             return "move", {"steps": [{"z": .3}]}
         with patch.object(desk, "LATE", .3), patch.object(eyes.Eyes, "look", lambda self: {view: self.peek(view) for view in self.views}):

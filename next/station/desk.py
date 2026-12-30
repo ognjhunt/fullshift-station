@@ -315,25 +315,15 @@ class Desk(Robot):
             if not isinstance(roles, dict) or not set(roles) <= set(ROLES) or not set(roles) & {"above", "side"} \
                     or len(set(roles.values())) != len(roles) or not set(roles.values()) <= set(self.eyes.views):
                 raise Trouble("Say for one picture that it is from above or from the side. Each can be only one of them.")
-            wanted = {role: self.eyes.cameras[roles[role]]["source"] for role in ROLES if role in roles}
-            names = {name: one["source"] for name, one in self.eyes.cameras.items()}
-            self.phase = "opening"
-        try:
-            if names != wanted:  # some computers take seconds for this, and the page goes on meanwhile
-                self.eyes.close()
-                time.sleep(0.5)
-                try:
-                    self.eyes = self._open(wanted)
-                except ValueError:
-                    self.eyes = self._open(names)
-                    raise
-            kept = self.cell.get("cameras") or {}
-            self.cell["cameras"] = {role: {**(kept.get(role) if (kept.get(role) or {}).get("source") == source else {}), "source": source}
-                                    for role, source in wanted.items()}
+            now = {role: roles[role] for role in ROLES if role in roles}
+            kept, cameras = self.cell.get("cameras") or {}, {}
+            for role, name in now.items():  # what was learned counts only for the same camera in the same place
+                source = self.eyes.cameras[name]["source"]
+                cameras[role] = {**(kept.get(role) if (kept.get(role) or {}).get("source") == source else {}), "source": source}
+            self.eyes.only(cameras, now)
+            self.cell["cameras"] = cameras
             self._save()
             self.confirmed = True
-        finally:
-            self.phase = "ready"
 
     def _save(self):
         write_json(self.home / "cell.json", {key: self.cell[key] for key in ("cameras", "height") if key in self.cell})
