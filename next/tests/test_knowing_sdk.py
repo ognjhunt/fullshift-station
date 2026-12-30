@@ -287,6 +287,14 @@ class Knows(unittest.TestCase):
         seen[4:] = []
         self.assertEqual(look._foot(), {})  # it hardly sees that hand
 
+    def test_hands_that_nod_down_at_rest_do_not_keep_it_from_starting(self):
+        """Between two tries the hands of these arms sink a few centimetres. Station begins from where they really are."""
+        told = robot.gap_of(setups.full(CELL))
+        places = knowing.Places(told, Reach(told), random.Random(5))
+        nodding = [x - 0.246 if n % 7 == 3 else x for n, x in enumerate(places.start)]
+        self.assertLess(places.lowest(nodding), places.least - 0.03)
+        self.assertTrue(any(places.way(nodding, places.one()) for _ in range(6)))
+
     def test_it_stays_high_and_apart_until_it_knows(self):
         told = robot.gap_of(setups.full(CELL))
         places, true = knowing.Places(told, Reach(told), random.Random(5)), Tips(Gap(gap=0.05, right=(0.02, -0.63, -0.01), turn=4.0))

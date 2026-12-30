@@ -102,12 +102,12 @@ class Places:
 
     def way(self, pose, goal):
         """Setpoints from one pose to another, or None if an arm would come too low or too close to something on the way."""
-        rows = self.reach.timed(pose, [goal], 0.5, 30, STEP)
+        rows, least = self.reach.timed(pose, [goal], 0.5, 30, STEP), min(self.least, self.lowest(pose))  # at rest the hands nod down a little
         for row in rows:
             low = self.lowest(row)
             if low < SAFE:  # only where the arms come from, and never lower than they were there
                 near = all(math.dist(hand[0][:2], begin[:2]) < 0.15 for hand, begin in zip(self.reach.hands(row), self.begin))
-                if not near or low < self.least - 0.01:
+                if not near or low < least - 0.01:
                     return None
             if not self.careful(row):
                 return None

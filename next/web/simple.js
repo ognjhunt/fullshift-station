@@ -150,14 +150,15 @@ function over(at, kit) {
   if (many && ["done", "unsure"].includes(how) && right !== false) return piece(at, kit, many);
   const should = field("It should have …", { maxlength: 300, autocomplete: "off", placeholder: "gone lower before it closed the hand" });
   let kept = should.input.value = said || sent[id] || "";
-  const keep = async (yes = null) => {      // the lesson counts also when nobody says yes or no
+  let saving = Promise.resolve();
+  const keep = (yes = null) => saving = saving.catch(() => {}).then(async () => {      // one after the other, so that a new try has the lesson. It counts also when nobody says yes or no
     const lesson = should.input.value.trim();
     const fresh = lesson !== kept ? lesson : "", before = kept;
     if (yes === null && !fresh) return;
     kept = sent[id] = lesson;
     try { await kit.act("judge", { id, right: yes, lesson: fresh }); } catch (error) { kept = sent[id] = before; throw error; }
     if (fresh) say("It remembers that.");
-  };
+  });
   const again = careful("Try again", async () => { const clear = seen(); await keep(); await kit.act("start", { clear }); looked = false; });
   should.input.addEventListener("change", () => keep().catch(error => trouble(should, error.message)));
   should.input.addEventListener("keydown", event => { if (event.key === "Enter") should.input.blur(); });
@@ -172,10 +173,10 @@ function over(at, kit) {
 
 /** One of many was done. Whoever says that it is right goes on with the same press, and after a few of them it does the rest alone. */
 function piece(at, kit, { yes, of, on, checked }) {
-  const { how, words, id, right, left } = at.simple.over, [box, seen] = look(at), count = yes + (right ? 0 : 1), rest = on || checked && count >= of;
+  const { words, id, right, left } = at.simple.over, [box, seen] = look(at), count = yes + (right ? 0 : 1), rest = on || checked && count >= of;
   const judge = right => kit.act("judge", { id, right, lesson: "" }), no = big("No", async () => { await judge(false); kit.redo(); }, { kind: "plain" });
   const go = async () => { const clear = seen(); if (!right) await judge(true); await kit.act("start", { clear }); looked = false; };
-  return [headline(how === "done" ? "Done." : "Is it done?"), words && h("p.lead", {}, words), left === false && h("p.lead", {}, "I see nothing more to do."), box,
+  return [headline(right ? "Done." : "Is it right?"), words && h("p.lead", {}, words), left === false && h("p.lead", {}, "I see nothing more to do."), box,
     right ? h("div.two-ways", {}, careful(rest ? "Do the rest" : "Next one", go), else_(kit))
       : left === false ? h("div.two-ways", {}, big("Yes, it is right", async () => { await judge(true); kit.redo(); }), no)
         : h("div.two-ways", {}, careful(rest ? "Yes, do the rest" : "Yes, next one", go), no), why(at),
