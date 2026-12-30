@@ -446,7 +446,7 @@ class Front(Page):
         if path == "":
             found = found.replace(b"</head>", b'<link rel="stylesheet" href="home.css">\n<script type="module" src="foot.js"></script>\n</head>')
         elif path == "state":
-            found = json.dumps(dict(json.loads(found), app=True)).encode()
+            found = json.dumps(dict(json.loads(found), app=True, place=self.app.saved("place") if self.app.joined else None)).encode()
         return kind, found
 
     def post(self, path, data_):

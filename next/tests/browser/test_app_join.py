@@ -49,7 +49,7 @@ class Connecting(AppCase):
         tab.get_by_role("button", name="Back").click()
         tab.get_by_text("blue lamp").wait_for()
         self.office.answers = [YES]
-        tab.get_by_role("button", name="Start one try").wait_for()
+        self.on_its_page()
         self.more("Cameras, shift and records").wait_for()
         self.assertEqual(tab.get_by_role("button", name="Another robot").count(), 0)
         self.shot("join-robot")
@@ -89,7 +89,7 @@ class Connecting(AppCase):
         tab.get_by_role("button", name="It is there now").click()
         tab.get_by_text("blue lamp").wait_for()
         self.app.page.robot = self.robot
-        tab.get_by_role("button", name="Start one try").wait_for()
+        self.on_its_page()
         self.more("The old Office on this computer").click()
         tab.get_by_role("dialog").get_by_role("button", name="Open the website").wait_for()
         self.shot("move-later")

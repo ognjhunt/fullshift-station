@@ -73,10 +73,13 @@ class AppCase(unittest.TestCase):
             self.tab.goto(self.app.page.url)
         return self.tab
 
+    def on_its_page(self):
+        self.tab.locator("#picture").wait_for(state="attached")
+
     def more(self, name):
         """One of the few things below the page, which nobody needs every day."""
         if not self.tab.get_by_role("button", name=name).is_visible():
-            self.tab.get_by_text("More", exact=True).click()
+            self.tab.get_by_text("Details", exact=True).click()
         return self.tab.get_by_role("button", name=name)
 
     def shot(self, name):
@@ -109,7 +112,7 @@ class AppPage(AppCase):
                 self.assertEqual(self.key, "a-secret-key")
                 self.shot(f"connect-{width}")
                 go.click()
-                tab.get_by_role("button", name="Start one try").wait_for()  # the robot's own page, loaded by itself
+                self.on_its_page()  # loaded by itself
                 self.shot(f"robot-{width}")
                 self.more("Another robot").click()
                 tab.get_by_role("heading", name="Plug in the robot.").wait_for()
@@ -117,7 +120,7 @@ class AppPage(AppCase):
     def test_an_arm_out_there_keeps_the_program_and_says_why(self):
         tab, self.there = self.show(), True
         self.app.page.robot = self.robot
-        tab.get_by_role("button", name="Start one try").wait_for()
+        self.on_its_page()
         close = self.more("Close Fullshift")
         self.robot.fine = False
         close.click()

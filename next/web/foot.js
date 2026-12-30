@@ -1,10 +1,10 @@
-/* The line below every page of the app: what belongs to the program and not to the robot. It also keeps `on` in step: when a robot
+/* What belongs to the program and not to the robot, under "Details" on every page of the app. It also keeps `on` in step: when a robot
    was opened or let go, the other page is loaded. `home.js` gets every answer through `heard`. */
 import { h, put, quiet, headline, ask } from "./ui.js";
 
 export const heard = [];
-const here = document.getElementById("job") ? "robot" : "home", foot = h("footer.foot.small");
-document.body.append(foot);
+const here = document.getElementById("job") ? "robot" : "home", under = document.getElementById("details"), foot = h("footer.foot.small"), note = h("p.warn.foot", { role: "status", hidden: true }, "This computer is not on the internet. This page and Stop work, the AI does not.");
+(under || document.body).append(foot); document.body.append(note);
 let drawn = "", closed = false;
 
 export async function act(path, body = {}) {
@@ -18,18 +18,18 @@ export async function act(path, body = {}) {
 function take(state) {
   if (state.leaving) return over("Fullshift is closed.", "You can close this window. To go on, open Fullshift Station again from its icon.");
   if (state.on !== here) return location.reload();
-  const offline = !navigator.onLine, own = state.site && state.on === "robot";
-  const key = JSON.stringify([state.chosen, state.site, state.place, state.office, state.move, offline]);
+  const own = state.site && state.on === "robot", key = JSON.stringify([state.chosen, state.site, state.place, state.office, state.move]);
+  note.hidden = navigator.onLine;
   if (key !== drawn) {
     drawn = key;
-    put(foot, offline && h("p.warn", { role: "status" }, "This computer is not on the internet. This page and Stop work, the AI does not."),
-      h("details", { open: foot.querySelector("details")?.open }, h("summary", {}, "More"), h("div.line", {},
+    const all = h("div.line", {},
         state.chosen && !own && quiet("Another robot", () => act("app/other")),
         state.site && quiet("Cameras, shift and records", async () => { open((await act("app/watch")).open, "_blank", "noopener"); }),
         state.site && state.place && quiet(`This is not the robot of ${state.place}`, () => act("app/leave")),
         state.move && here === "robot" && quiet("The old Office on this computer", () => old(state)),
         state.office && h("a.quiet", { href: state.office, target: "_blank", rel: "noopener" }, "Open the Office"),
-        quiet("Close Fullshift", () => act("app/quit")))));
+        quiet("Close Fullshift", () => act("app/quit")));
+    put(foot, under ? all : h("details", { open: foot.querySelector("details")?.open }, h("summary", {}, "Details"), all));
   }
   heard.forEach(use => use(state));
 }
@@ -42,7 +42,7 @@ async function old(state) {
 }
 
 function over(title, words) {
-  closed = true; foot.remove(); document.querySelectorAll("dialog").forEach(box => box.close());
+  closed = true; foot.remove(); note.remove(); document.querySelectorAll("dialog").forEach(box => box.close());
   put(document.getElementById("main"), h("section.words", {}, headline(title), h("p.lead", {}, words)));
 }
 

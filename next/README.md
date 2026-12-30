@@ -8,7 +8,7 @@ The computer beside a site's robot belongs to that one robot. Nobody types a cod
 2. **Your private link is on your phone.** Point its camera at the picture. The phone asks which words you see on this screen. Press them.
 3. **No phone and no link.** Call Fullshift and read out the two words.
 
-The top of the page then says which place this computer belongs to. If that is wrong, open **More** and press **This is not the robot of ...**. Connecting moves nothing. A robot has one computer: when another one takes its place, or Fullshift cuts this one off, it loses the AI and shows a new picture.
+The top of the page then says which place this computer belongs to. If that is wrong, open **Details** and press **This is not the robot of ...**. Connecting moves nothing. A robot has one computer: when another one takes its place, or Fullshift cuts this one off, it loses the AI and shows a new picture.
 
 | It says | What to do |
 | --- | --- |
@@ -89,11 +89,11 @@ New photos for a managed job expire according to that job’s retention period. 
 What it does, and what it never does:
 
 - **Nothing moves because it opens.** Not after a power cut, not when a cable is plugged in, not when it is connected to Fullshift. Where a hand closes and opens when its arm is connected (I2RT YAM), somebody presses for that first.
-- **Closing the page ends nothing.** An arm on a desk stops then, because its Stop button is gone. **More**, below every page, has **Close Fullshift**. It refuses while an arm stands out where it would fall. When the computer shuts down, a try ends and the arms go home first. No program can prevent a pulled plug, a killed program, or on a Mac and on Windows a shutdown that does not wait. The arms that fall only work with Linux, where the app also asks the computer to wait.
+- **Closing the page ends nothing.** An arm on a desk stops then, because its Stop button is gone. **Details**, below every page, has **Close Fullshift**. It refuses while an arm stands out where it would fall. When the computer shuts down, a try ends and the arms go home first. No program can prevent a pulled plug, a killed program, or on a Mac and on Windows a shutdown that does not wait. The arms that fall only work with Linux, where the app also asks the computer to wait.
 - **It ends by itself** ten minutes after the last page was closed, but not on the computer of a site's robot.
 - **After a power cut** the computer of a site's robot opens it again when somebody signs in. To switch that off use the computer's own list of programs that start by themselves. The computer also has to come back, and only a person can set that. Windows and Linux: *Restore on AC power loss* in the BIOS, and automatic sign-in. Mac: *Start up automatically after a power failure* and automatic sign-in.
 - **Everything lies in one folder:** `~/.local/share/fullshift`. `robots/NAME` is one robot with its job and its tries, `app.log` is for whoever looks after it. The Office of an earlier Fullshift app moves to the website with one press, and stays on this computer as it was.
-- **Cameras, shift and records**, under **More**, is the older program (`station/server.py`). It stays until the robot's page sends the same.
+- **Cameras, shift and records**, under **Details**, is the older program (`station/server.py`). It stays until the robot's page sends the same.
 
 From source: `python app.py`. To build it, on the same kind of computer as it is for:
 
