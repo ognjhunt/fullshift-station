@@ -12,6 +12,10 @@ a few readings in words and one fixed list of closed questions. It answers with 
 - The action comes from the yes and no answers, by the table below. These AIs contradict themselves at times ("go on" and "a
   hand is in the picture"), so their own choice of an action only counts when it is the more careful one.
 
+The lines below fit gemini-decision-2 on the drawn pictures of `examples/decide_test.py`. Only those of `fell`, `holds`, `done` and
+`action` have been measured there (30 December 2026, 151 moments), the others are guesses. `fell` is the weak one: things that a
+folded arm hid at the start seem to have come from nowhere, so only a very sure answer counts.
+
 It only reports. What moves or stops the arms stays where it is: in `station.pair`, the guard and the stop button. Nobody is
 protected by this. Nothing uses it yet.
 """
@@ -39,7 +43,7 @@ THEN, SHORT = "above at the start", 288  # the name of the first picture, and th
 
 @dataclass(frozen=True)
 class Question:
-    """`sure` and `doubt` are its two lines. They fit one model only: `examples/decide_test.py` measures them."""
+    """`sure` and `doubt` are its two lines. They fit one model only."""
 
     ask: str
     yes: str
@@ -59,7 +63,7 @@ QUESTIONS = {
         "Is one of the things of the job in a place where it should not be?",
         "It lies on the floor, on its side, or in a new place on the table outside of its goal.",
         "Each one still waits where it was at the start, is in a hand, or lies in its goal. An arm may hide some of them, now or at the start.",
-        "Something fell down or lies where it should not.", "try another way"),
+        "Something fell down or lies where it should not.", "try another way", doubt=0.9, sure=0.9),
     "holds": Question(
         "Does the robot's hand hold what it should hold now?", "The thing that the notes name is between its fingers.",
         "Its fingers are empty, or something else is between them.", "The hand does not hold what it should.", "try another way", good=True),
@@ -88,7 +92,7 @@ VIEW = {"ask": "How good is the worst of the newest pictures?", "one_of": {
     "foggy": "Milky or blurred, as through a wet or dirty lens.", "covered": "Something hangs or stands right before the camera."}}
 NEXT = {"ask": "Which action fits now?", "one_of": ACTIONS}
 OTHER = {"view": Question("", "", "", "A picture is not clear enough to work with.", "ask the person"),
-         "action": Question("", "", "", "Something seems to be wrong.", None)}  # what these two choices say when it is not the first one
+         "action": Question("", "", "", "Something seems to be wrong.", None, doubt=0.5, sure=0.5)}  # what these two choices say when it is not the first one
 
 
 def questions(holding=None):
@@ -244,7 +248,7 @@ class Watcher:
                 self.said.pop(name, None)  # over
             if both > self.said.get(name, 0) and (both == 2 or name in OTHER or name == "answer" or QUESTIONS[name].action):
                 self.said[name] = both
-                new.append({"what": name, "sure": both == 2 and name != "action", "chance": chance, "action": action or ORDER[0], "say": say,
+                new.append({"what": name, "sure": both == 2, "chance": chance, "action": action or ORDER[0], "say": say,
                             **({"why": why} if why else {})})
             self.last[name] = level[name]
         return new

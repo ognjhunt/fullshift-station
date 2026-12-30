@@ -48,8 +48,8 @@ class Judging(unittest.TestCase):
         self.assertEqual(self.seen(look(), look(), wrong, wrong), [[], [], [], [("strange", True, "ask the person")]])  # it was over in between
 
     def test_a_doubt_is_reported_as_a_doubt_and_later_as_sure(self):
-        self.assertEqual(self.seen(look(fell=0.95), look(fell=0.5), look(fell=0.9), look(fell=0.9)),
-                         [[], [("fell", False, "try another way")], [], [("fell", True, "try another way")]])
+        self.assertEqual(self.seen(look(damaged=0.95), look(damaged=0.5), look(damaged=0.9), look(damaged=0.9)),
+                         [[], [("damaged", False, "set aside")], [], [("damaged", True, "set aside")]])
 
     def test_the_hand_must_hold_what_it_should(self):
         self.assertEqual(self.seen(look(holds=0.02), look(holds=0.02)), [[], [("holds", True, "try another way")]])
@@ -73,7 +73,7 @@ class Judging(unittest.TestCase):
         self.setUp()
         self.assertEqual(self.seen(look(person=0.9, action=hold), look(person=0.9, action=hold)), [[], [("person", True, "hold and call")]])
         self.setUp()
-        self.assertEqual(self.seen(look(action={"rest": 0.9, "go on": 0.1}), look(action={"rest": 0.9, "go on": 0.1})), [[], [("action", False, "rest")]])
+        self.assertEqual(self.seen(look(action={"rest": 0.9, "go on": 0.1}), look(action={"rest": 0.9, "go on": 0.1})), [[], [("action", True, "rest")]])
 
     def test_no_answer_is_no_no(self):
         self.assertEqual(self.seen(look(person=None), look(person=None)), [[], [("person", False, "hold and call")]])

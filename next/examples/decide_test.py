@@ -15,7 +15,8 @@
 
 HOW TO READ IT. A miss is a trouble that was not seen, a false alarm a trouble that was not there. Each yes is set against as many
 no. The line above which a yes counts is found on one half of the moments and measured on the other half, and then the other way
-round, so no moment is judged by a line that was fitted to it. An answer that did not come counts as wrong.
+round, so no moment is judged by a line that was fitted to it. A look that got no answer is counted, and asked again when the
+command runs again. A moment that never got one counts as wrong.
 
 WHAT IT DOES NOT SAY. The pictures are drawn: clean things on an even table, simple shapes, no real dirt and no real hand. A
 model that fails here will fail at a real cell. One that is good here still has to be measured on real pictures.
@@ -79,8 +80,8 @@ def at(moment):
 
 
 def ask_all(ai, moments, file, seconds, pace, before=lambda moment: None):
-    """Every moment that has no answer yet. False if there is more to do when the time is up."""
-    begun, known, spent = time.monotonic(), {row["id"] for row in answers(file)}, []
+    """Every moment that has no answer yet, also where none came the last time. False if there is more to do when the time is up."""
+    begun, known, spent = time.monotonic(), {row["id"] for row in answers(file) if row["answers"]}, []
     for moment in moments:
         if moment["id"] in known:
             continue
@@ -203,7 +204,8 @@ def best(rows):
 
 
 def two_lines(rows):
-    """(doubt, sure) for `station.watch`. One wrong report counts as much as five doubts, and as many yes as no are taken for granted."""
+    """(doubt, sure) for `station.watch`. A wrong report counts as much as five doubts. At work nearly every look finds nothing wrong, so
+    what happens for nothing counts four times as much as what happens in a trouble."""
     yes, no = ([chance for fact, chance in rows if chance is not None and bool(fact) is wanted] for wanted in (True, False))
     if not yes or not no:
         return (best(rows),) * 2
@@ -211,7 +213,7 @@ def two_lines(rows):
     lines = [(a + b) / 2 for a, b in zip(seen, seen[1:])]
     missed, false = ([sum(good(chance, line) for chance in those) / len(those) for line in lines]
                      for those, good in ((yes, lambda chance, line: chance < line), (no, lambda chance, line: chance >= line)))
-    cost = lambda d, s: 5 * (missed[d] + false[s]) + (missed[s] - missed[d]) + (false[d] - false[s])
+    cost = lambda d, s: 5 * missed[d] + (missed[s] - missed[d]) + 4 * (5 * false[s] + (false[d] - false[s]))
     low = min(cost(d, s) for d in range(len(lines)) for s in range(d, len(lines)))
     d, s = max(((d, s) for d in range(len(lines)) for s in range(d, len(lines)) if cost(d, s) < low + 1e-9),
                key=lambda pair: (seen[pair[0] + 1] - seen[pair[0]]) + (seen[pair[1] + 1] - seen[pair[1]]))
@@ -237,15 +239,13 @@ def judge(moments, rows):
                            alarms_at_half=usual[1], other_no=len(more), other_alarms=sum(1 for chance in more if chance is None or chance >= line),
                            missed=Counter(one["note"] for one, (fact, chance) in pairs if fact and (chance is None or chance < line)),
                            alarmed=Counter(f"{one['kind']}: {one['note']}" for one, (fact, chance) in pairs if not fact and (chance is None or chance >= line)))
-    rows_of = lambda name, half: [(truth(one, name), likely[one["id"]].get(name)) for one in moments
-                                  if half in (None, one["id"] in first) and truth(one, name) is not None]
-    whole = {half: {name: two_lines(rows_of(name, half)) for name in (*watch.QUESTIONS, "view", "action")} for half in (True, False, None)}
+    rows_of = lambda name: [(truth(one, name), likely[one["id"]].get(name)) for one in moments if truth(one, name) is not None]
+    found["lines"] = {name: [round(min(max(v, 0.01), 0.99), 2) for v in two_lines(rows_of(name))] for name in (*watch.QUESTIONS, "view", "action")}
     own, table = [], []
     for one in moments:
         given, fits = said[one["id"]], one["truth"]["action"]
         own.append((one, "no answer" if not (given or {}).get("action") else given["action"]["one"], fits))
-        table.append((one, *by_table(one, given, whole[one["id"] not in first]), fits))
-    found["lines"] = {name: [round(min(max(v, 0.01), 0.99), 2) for v in pair] for name, pair in whole[None].items()}
+        table.append((one, *by_table(one, given), fits))
     fine = lambda one: "go on" in one["truth"]["action"]
     doubts = [one for one, _, sure, _ in table if not sure]
     found["not sure"] = dict(asked=len(table), trouble=sum(not fine(one) for one in doubts), nothing=sum(map(fine, doubts)))
@@ -259,9 +259,9 @@ def judge(moments, rows):
     return found
 
 
-def by_table(moment, given, lines):
+def by_table(moment, given):
     """What the watcher does after two looks that say the same: its most careful action, and whether it was sure. A doubt is the safe action."""
-    watcher = watch.Watcher(None, "", None, lines=lines)
+    watcher = watch.Watcher(None, "", None)
     if given is not None:
         given = {name: given.get(name) for name in watch.questions(moment["holding"])}
     new = watcher.judge(given) + watcher.judge(given)
@@ -360,11 +360,13 @@ def report(where, name, price, moments, chat_price):
     rows, chat_rows = (answers(where / f"answers-{who}.jsonl") for who in (name, "chat"))
     jobs = [json.loads(file.read_text(encoding="utf-8")) for file in sorted(where.glob(f"job-{name}-*.json"))]
     lines = ["PRETEND: these answers were made up by this program, with planted mistakes. They say NOTHING about any real AI.\n"] if name == "pretend" else []
+    silent = sum(not row["answers"] for row in rows)
+    rows = list({row["id"]: row for row in rows}.values())  # the last word on each moment counts
     if rows:
         found = judge(moments, rows)
         (where / f"report-{name}.json").write_text(json.dumps(found, indent=1))
         picture = where / f"picture-{name}.json"
-        lines += _questions(name, rows, found) + _costs(rows, price, json.loads(picture.read_text()) if picture.exists() else None)
+        lines += _questions(name, rows, found, silent) + _costs(rows, price, json.loads(picture.read_text()) if picture.exists() else None)
     if chat_rows:
         lines += _beside_chat(name, moments, rows, chat_rows, chat_price)
     if jobs:
@@ -374,22 +376,22 @@ def report(where, name, price, moments, chat_price):
     print(text)
 
 
-def _questions(name, rows, found):
+def _questions(name, rows, found, silent):
     names = (*watch.QUESTIONS, "view")
-    silent, counted = sum(not row["answers"] for row in rows), sum(found[key]["asked"] for key in (*names, "its own choice"))
-    say = [f"{name}: {len(rows)} moments, {silent} without an answer, {counted} questions with a known truth",
+    lost, counted = sum(not row["answers"] for row in rows), sum(found[key]["asked"] for key in (*names, "its own choice"))
+    say = [f"{name}: {len(rows)} moments, {counted} questions with a known truth. {silent} looks got no answer in time, and {lost} moments never got one",
            f"{'question':10}{'asked':>6}{'right':>7}{'misses':>8}{'false alarms':>14}{'line, by the other half':>25}{'right at 0.5':>14}{'false alarms, all other no':>28}"]
     for key in names:
         row = found[key]
         say.append(f"{key:10}{row['asked']:6}{row['right'] / max(row['asked'], 1):7.0%}{row['misses']:8}{row['alarms']:14}{' / '.join(map(str, row['lines'])):>25}"
                    f"{row['right_at_half'] / max(row['asked'], 1):14.0%}{row['other_alarms']:21} of {row['other_no']}")
-    for key in ("its own choice", "by our table"):
+    for key, title in (("its own choice", "its own choice"), ("by our table", "by the table and the lines of station.watch as they are now")):
         row = found[key]
         most = ", ".join(f"{what} ({n})" for what, n in row["wrong"].most_common(8)) or "none"
-        say.append(f"action, {key}: right {row['right']} of {row['asked']}, went on in a trouble {row['misses']}, did something for nothing {row['alarms']}. Wrong: {most}")
+        say.append(f"action, {title}: right {row['right']} of {row['asked']}, went on in a trouble {row['misses']}, did something for nothing {row['alarms']}. Wrong: {most}")
     doubt = found["not sure"]
     say.append(f"not sure, so the bigger AI is asked or the safe action counts: at {doubt['trouble']} troubles and {doubt['nothing']} times for nothing, of {doubt['asked']}")
-    say.append("the lines for each question (doubt, sure), from all moments: " + ", ".join(f"{key} {a} {b}" for key, (a, b) in found["lines"].items()))
+    say.append("the lines that would fit each question best (doubt, sure): " + ", ".join(f"{key} {a} {b}" for key, (a, b) in found["lines"].items()))
     say.append(f"why a picture is not clear: right in {found['view']['right_kind']} of {found['view']['yes']}")
     for key in names:
         for word in ("missed", "alarmed"):

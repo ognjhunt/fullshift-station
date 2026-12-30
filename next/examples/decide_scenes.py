@@ -660,25 +660,25 @@ def build(folder, seconds=1e9, only=None, part=0, parts=1):
 
     begun, folder, stage = time.monotonic(), Path(folder), None
     folder.mkdir(parents=True, exist_ok=True)
-    for kind, count in HOW_MANY.items():
-        for number in range(count if only is None else min(only, count)):
-            name = f"{kind.replace(' ', '-')}-{number:02d}"
-            if number % parts != part or (folder / f"{name}.json").exists():
+    todo = [(kind, number) for number in range(max(HOW_MANY.values())) for kind, count in HOW_MANY.items() if number < min(count, only or count)]
+    for kind, number in todo:  # one of each kind after the other, so that an unfinished set is a fair one too
+        name = f"{kind.replace(' ', '-')}-{number:02d}"
+        if number % parts != part or (folder / f"{name}.json").exists():
+            continue
+        if time.monotonic() - begun > seconds:
+            return False
+        stage = stage or Stage()
+        for again in range(60):
+            try:
+                facts, pictures = Moment(stage, kind, number, again).make()
+                break
+            except Hidden:
                 continue
-            if time.monotonic() - begun > seconds:
-                return False
-            stage = stage or Stage()
-            for again in range(60):
-                try:
-                    facts, pictures = Moment(stage, kind, number, again).make()
-                    break
-                except Hidden:
-                    continue
-            else:
-                raise RuntimeError(f"{name}: what matters cannot be seen in 60 tries.")
-            for view, picture in pictures.items():
-                (folder / f"{name}-{view}.jpg").write_bytes(picture)
-            (folder / f"{name}.json").write_text(json.dumps(dict(facts, id=name), indent=1))
+        else:
+            raise RuntimeError(f"{name}: what matters cannot be seen in 60 tries.")
+        for view, picture in pictures.items():
+            (folder / f"{name}-{view}.jpg").write_bytes(picture)
+        (folder / f"{name}.json").write_text(json.dumps(dict(facts, id=name), indent=1))
     return True
 
 
