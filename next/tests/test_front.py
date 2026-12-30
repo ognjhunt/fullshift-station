@@ -137,6 +137,17 @@ class OnePress(unittest.TestCase):
         self.assertEqual(self.over()["how"], "done")
         self.assertEqual((len(self.desk.tries()), sum(tools[0]["name"] == "sheet" for _, tools in self.mind.told)), (2, 1))
 
+    def test_one_round_is_written_down_only_for_a_robot_that_works_in_rounds(self):
+        many = dict(SAID, right="All jars are in the box.", wrong="", round="Put one jar in the box.", over="No jar is left on the table.")
+        for robot, round in ((self.desk, ""), (self.open(), many["round"])):
+            if round:
+                robot.batch = None
+            self.answers(sheet=many)
+            robot.front.words("Put all jars in the box." if round else "Put every single jar into the box.")
+            robot.front.reader.join(5)
+            job = robot.job.read()
+            self.assertEqual((job["right"], job["round"], bool(job["over"])), (many["right"], round, bool(round)))
+
     def test_a_silent_ai_does_not_keep_anybody_from_starting(self):
         def broken():
             raise urllib.error.URLError("no way out")

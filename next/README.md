@@ -344,7 +344,7 @@ For a model that runs inside the controller itself. One on another computer uses
 
 Everything else lies under **Details**: the whole job, photos, the job file, lessons, cameras, each step, earlier tries, a word to the AI while it works, and folding the arms by hand. Only on somebody's own desk also the AI, seconds and dollars.
 
-- **The AI fills in the rest of the job** from the sentence, in one call: a name, right when, wrong when, and one round where the same is done again and again (`station.fill`). It makes nothing up: a part with a number or a colour that nobody said is thrown away. Without an answer within 12 seconds Start works with the sentence alone. A job that already says when it is right is not filled in.
+- **The AI fills in the rest of the job** from the sentence, in one call: a name, right when, wrong when, and for a robot that works in rounds also one round and when it is over (`station.fill`). It makes nothing up: a part with a number or a colour that nobody said is thrown away. Without an answer within 12 seconds Start works with the sentence alone. A job that already says when it is right is not filled in.
 - **Another sentence is another job.** The earlier one goes aside with its lessons and photos (`jobs/`, as job files), and comes back when somebody writes its sentence again. A sentence that only says the same better keeps them.
 - **The one line** comes from the AI's own calls: each has a word for it (`say`). A call without it is told from its steps (`station.plain`).
 - **Where Stop has been, the next button is deaf for a moment**, so that whoever presses Stop twice starts nothing.

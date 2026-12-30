@@ -79,7 +79,9 @@ class Front:
             if job["do"] != do:  # somebody wrote on
                 return
             # A person's own words count more than the AI's, unless they were for another sentence.
-            row["wrote"] = {key: text for key, text in found.items() if text and (job[key] in ("", "New job") or before or job[key] == old.get(key))}
+            # One round is written down only where a robot works in rounds. Elsewhere an AI would take it for the whole job.
+            parts = found if hasattr(self.robot, "batch") else {key: text for key, text in found.items() if key not in ("round", "over")}
+            row["wrote"] = {key: text for key, text in parts.items() if text and (job[key] in ("", "New job") or before or job[key] == old.get(key))}
             if self.robot.phase == "ready":
                 self.robot.job.write(**row["wrote"])
                 write_json(self.home / FILE, row, private=True)
