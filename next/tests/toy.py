@@ -183,6 +183,7 @@ def make(test, act, house=(), job=(), brain=None, folder=None, **things):
     cell = Cell(**(things or dict(red=(*RED, 40), green=(*GREEN, 40))))
     made = robot.Robot(folder, cell.arms, cell, Apart(), Toy(), lambda: True, right=(0, -0.6, 0), brain=brain or Script(act))
     test.addCleanup(made.quit)
+    made.pair.max_age = 3  # a computer that stands still for a second is held by the program, and that is tried in test_two_arms
     made.cell_ = cell
     made.job.write(title="Tidy", do="Put the red and the green block in the tray.", trouble=list(job))
     return made

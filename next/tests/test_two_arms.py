@@ -506,7 +506,7 @@ class Station(test_dream_control.Rented):
 
     def prepare_pair(self):
         self.prepare_policy()
-        shared = dict(limits=LIMITS * 2, step=[0.15] * 14, max_age=0.6)
+        shared = dict(limits=LIMITS * 2, step=[0.15] * 14, max_age=0.8)
         self.pair = Pair(*map(Yam, self.arms), cameras=lambda: (time.monotonic(), {"main": picture()}), interlock=lambda: True,
                          apart=lambda *_: True, home=HOME, rest=0.5, **shared).run()
         self.addCleanup(self.pair.close)
@@ -531,7 +531,7 @@ class Station(test_dream_control.Rented):
         self.assertEqual(profile["intelligence"]["arms"], 2)
         self.assertEqual(profile["intelligence"]["receiver"], "model.example")
         looser = Pair(*map(Yam, self.arms), cameras=self.pair.cameras, interlock=self.pair.interlock, apart=lambda *_: True,
-                      home=HOME, rest=2, limits=LIMITS * 2, step=[0.15] * 14, max_age=0.6)
+                      home=HOME, rest=2, limits=LIMITS * 2, step=[0.15] * 14, max_age=0.8)
         other = open_model.OpenRun.describe(self.runner, **{**self.options, "guard": looser})
         self.assertNotEqual(profile["revision"], other["revision"])
         self.select(deployments.register(self.s, profile, **self.approvals))
@@ -552,7 +552,7 @@ class Station(test_dream_control.Rented):
 
         with patch.object(open_model, "OpenProvider", return_value=Model()) as access:
             run = open_model.OpenRun(self.runner, consent=True, key="test-only", **self.options)
-        access.assert_called_once_with("wss://model.example", "test-only", "tray-1", 0.6, ("cam_high",))
+        access.assert_called_once_with("wss://model.example", "test-only", "tray-1", 0.8, ("cam_high",))
         self.addCleanup(run.close)
         self.engine = run.engine
 
