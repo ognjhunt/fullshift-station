@@ -49,7 +49,8 @@ AGO, ONWARD = "a while ago", (0.3, 0.7)  # up to the first number nothing has mo
 
 COLOURS = ("red", "orange", "yellow", "green", "blue", "purple", "pink", "brown", "black", "white", "grey")
 MANY = 8  # colours at most that are asked for one by one
-ASTRAY = 0.85, 0.9  # how sure it has to be that a thing is where it should not be, on a desk and behind a guard, where two arms hide more
+ASTRAY = 0.85, 0.9  # how sure two looks running have to be of a thing that is where it should not be: on a desk, and behind a guard, where two arms hide more
+BOTH = 0.7, 0.6  # three looks running are enough if they are only so sure of that, and of the question whether anything fell
 PLACES = {"where it was": "It stands on the table where it stood at the start, also when the arm or a shadow is near it now or was near it then.",
           "in the hand": "The robot's fingers hold it.", "where the job wants it": "It lies or stands where the job says, such as in the tray or on the other things of a tower.",
           "fallen or pushed": "It clearly stands or lies in another place than at the start, and not where the job wants it: beside its goal, on its side, on the floor, "
@@ -67,6 +68,15 @@ UNSURE = {"person": "Look yourself: the AI that watches along is not sure whethe
           "camera": "The AI that watches along is not sure whether a camera was moved."}
 TOLD = ('- Another AI watches along. What it saw comes with an answer, after "The watcher saw". It can be wrong: look at the pictures '
         "yourself, then decide what to do.\n")
+
+
+def load():
+    """Fetch what works on pictures before the arms move. Its first import can keep the loop that moves them waiting."""
+    from PIL import Image
+
+    Image.preinit()
+    with contextlib.suppress(ImportError):
+        import cv2  # noqa: F401
 
 
 def called(view, views):
@@ -233,20 +243,22 @@ class Along(Watcher):
                                         ", so the robot stopped. See that all cameras have a clear view, then start again."), self.what, self.end)
 
     def _things(self, new):
-        """Whether one of the things of the job fell or was pushed away. Each is told of once, until it is in order again."""
+        """Whether one of the things of the job fell or was pushed away. Each is told of once, until it is in order again.
+        `astray` counts for each: a sure look is half of what it takes, and one in which both questions say so a third."""
         answers = (self.found or {}).get("answers") or {}
         if self.colours is None:
             self.colours = [colour for colour in COLOURS if (answers.get(colour) or {}).get("yes", 0) >= 0.6][:MANY] if answers else None
             return
         chance, lost = {colour: answers[f"{colour}-now"]["chances"]["fallen or pushed"] for colour in self.colours if answers.get(f"{colour}-now")}, []
         for colour, sure in chance.items():
-            times = self.astray.get(colour, 0)
-            self.astray[colour] = times + 1 if sure >= ASTRAY[self.inside] else 0 if sure < 0.4 or times < 2 else times
-            lost += [colour] if times == 1 and self.astray[colour] == 2 else []
+            before = self.astray.get(colour, 0)
+            more = 3 if sure >= ASTRAY[self.inside] else 2 if sure >= BOTH[0] and (answers.get("fell") or {}).get("yes", 0) >= BOTH[1] else 0
+            self.astray[colour] = before + more if more else before if before >= 6 and sure >= 0.4 else 0
+            lost += [colour] if before < 6 <= self.astray[colour] else []
         if not lost and any(report["what"] == "fell" and report["sure"] for report in new):
             likely = max((colour for colour in chance if chance[colour] >= 0.5), key=chance.get, default=None)
-            lost = [likely] if self.astray.get(likely, 0) < 2 else []
-            self.astray.update({likely: 2} if likely else {})
+            lost = [likely] if self.astray.get(likely, 0) < 6 else []
+            self.astray.update({likely: 6} if likely else {})
         if lost:
             names, where = " and ".join(f"the {colour} {_noun(colour, self.job) or 'thing'}" if colour else "one of the things" for colour in lost), self._answer("where")
             self._tell("fell", f"{names} fell, slipped out of the hand or was pushed away." + (f" Now it is {where}." if where and len(lost) == 1 else ""))

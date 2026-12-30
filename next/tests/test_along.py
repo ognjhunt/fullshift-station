@@ -248,6 +248,15 @@ class Looks(unittest.TestCase):
         self.look(2)
         self.look(4, **{"red-now": {"fallen or pushed": 0.8}})  # not sure enough
         self.assertIsNone(self.along.heard())
+        less = {"red-now": {"fallen or pushed": 0.75}, "fell": 0.65}
+        self.look(2, **less)
+        self.look()
+        self.look(2, **less)
+        self.assertIsNone(self.along.heard())
+        self.look(**less)  # the third running in which both questions say so
+        self.assertIn("the red cube fell", self.along.heard())
+        self.look(5, **less)
+        self.assertIsNone(self.along.heard())
 
     def test_what_it_cannot_name_stays_open(self):
         self.look()

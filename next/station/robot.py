@@ -146,7 +146,7 @@ class Robot:
             if self.practice:
                 self.practice.reset()
                 time.sleep(0.1)
-            name = self._name()
+            name, watcher = self._name(), self._watcher()
             (self.home / "tries" / name).mkdir(parents=True)
             self.stopped, self.through = threading.Event(), threading.Event()
             if not self.pair.start("job", name, LEASE):
@@ -158,7 +158,7 @@ class Robot:
             self.now = dict(id=name, at=time.time(), words=self._words(), ai=brain.name, practice=bool(self.practice),
                             arms=self.reach.arm.name, cameras=list(self.eyes.views))
             threading.Thread(target=self._renew, args=(name,), daemon=True).start()
-            threading.Thread(target=self._try, args=(name, brain, job), name="try", daemon=True).start()
+            threading.Thread(target=self._try, args=(name, brain, job, watcher), name="try", daemon=True).start()
 
     def _name(self):
         """By the clock, and never before the last one, also when the clock was set back."""
@@ -189,8 +189,10 @@ class Robot:
         """The AI that watches along, or None."""
         try:
             row = read_json(self.home / CHECKER)
+            if row:
+                along.load()
             return decide.make(row, along.WAIT) if row else None
-        except (OSError, ValueError) as problem:
+        except (OSError, ValueError, ImportError) as problem:
             print(f"Nobody can watch along ({type(problem).__name__}).", flush=True)
 
     def _seen(self, name, why):
@@ -199,12 +201,12 @@ class Robot:
             if self.now and self.now["id"] == name:
                 self.stop(why)
 
-    def _try(self, name, brain, job):
+    def _try(self, name, brain, job, watcher):
         begun, result, watched, folder = time.monotonic(), None, None, self.home / "tries" / name
         try:
             self.hands = agent.Hands(self.pair, self.reach, self.eyes, name, self.job, table=self.table, note=self._note, person=True)
             threading.Thread(target=self._rest, args=(self.hands,), daemon=True).start()
-            watched = self._watch(self._watcher(), job, folder, lambda why: self._seen(name, why), lambda why: self.end(), inside=True,
+            watched = self._watch(watcher, job, folder, lambda why: self._seen(name, why), lambda why: self.end(), inside=True,
                                   **(dict(patience=0) if isinstance(brain, brains.Movement) else {}))
             result = agent.work(self.hands, brain, right=self.right, simulated=bool(self.practice),
                                 stopped=self.stopped, seconds=SECONDS)
