@@ -40,7 +40,7 @@ function face(state) {
   if (simple.waits) return "wrong";
   if (batch?.state === "asks") return "asks";
   if (page === "change") return "change";
-  if (simple.hangs) return "main";
+  if (simple.hangs) return state.job.do ? "main" : "none";
   if (batch?.state && !simple.over && left !== batch.id + batch.round) return "batch";
   if (simple.over && simple.over.id !== seen) return "over";
   return state.job.do ? "main" : "none";

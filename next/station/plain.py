@@ -214,9 +214,20 @@ def _more(text, more):
     return (text + ("" if text[-1] in ".!?" else ".") + " " if text else "") + more
 
 
+def unpaid(why):
+    """Whether an AI's refusal means that the money is gone. The same number, 429, also stands for too many questions in one minute."""
+    low = why.lower()
+    return " 402" in low or "credits are depleted" in low or "insufficient" in low and "quota" in low
+
+
 def failed(row, desk):
     """Why the AI did not answer: one of `THEN`. Whose account it is decides what somebody can do."""
-    code = re.search(r"answered (\d{3})", str(row.get("why")))
-    if desk and code and code[1] == "400" and "api key" in row["why"].lower():  # so Google says it
+    why = str(row.get("why"))
+    code = re.search(r"answered (\d{3})", why)
+    if not desk or not code:
+        return "internet"
+    if unpaid(why):
+        return "money"
+    if code[1] == "400" and "api key" in why.lower():  # so Google says it
         return "key"
-    return {"401": "key", "403": "key", "402": "money", "429": "money", **dict.fromkeys(("500", "502", "503", "504", "529"), "busy")}.get(code and code[1], "internet") if desk else "internet"
+    return {"401": "key", "403": "key", **dict.fromkeys(("429", "500", "502", "503", "504", "529"), "busy")}.get(code[1], "internet")

@@ -75,6 +75,11 @@ class Moving(unittest.TestCase):
         self.assertEqual({k: move.state()[k] for k in ("unsent", "unjudged")}, dict(unsent=2, unjudged=1))
         self.assertEqual(files, {one: one.stat().st_mtime_ns for one in path.parent.rglob("*")})
 
+    def test_a_job_of_the_bench_without_a_run_yet_is_no_damage(self):
+        office(self.home, [dict(id="FS-1", site="Cedar", benchRuns={"since": 1})])
+        now = move.state()
+        self.assertEqual((now["jobs"], now["unjudged"], now.get("broken")), (1, 0, None))
+
     def test_a_damaged_office_is_said_and_leaves_no_half_file(self):
         path = office(self.home, [dict(id="FS-1", site="Cedar")])
         path.write_bytes(b"no database" * 900)

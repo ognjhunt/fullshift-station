@@ -249,6 +249,13 @@ class FrontPage(unittest.TestCase):
         self.button(tab, "Back").click()
         self.button(tab, "Start").wait_for()
 
+    def test_an_arm_that_hangs_and_has_no_job_asks_for_one(self):
+        tab = self.show("22-hangs", job=states.NONE)
+        tab.get_by_label("What should I do?").fill("stack the cubes")
+        self.button(tab, "Start").click()
+        self.until(self.starts)
+        self.assertEqual(self.starts()[0][1], "stack the cubes")
+
     def test_an_arm_that_brings_no_words_gets_no_made_up_ones(self):
         bare = {**states.DESK, "words": {}}
         for name in ("1-the-job-is-there", "2-working", "5-stopped"):

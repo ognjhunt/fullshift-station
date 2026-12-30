@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -194,7 +195,7 @@ class Brain(unittest.TestCase):
             self.assertEqual(self.run_it(says(None, ("finish", {"done": False, "note": ""})))["ended"], "finished")
 
     def test_a_busy_computer_is_asked_again_and_a_refusal_is_not(self):
-        with patch.object(brains.time, "sleep"):
+        with patch.object(brains, "AGAIN", (0, 0, 0, 0)):
             self.assertEqual(self.run_it((503, b"busy"), (429, b"slow"), says(None, ("finish", {})))["ended"], "finished")
             self.hands.result = None
             found = self.run_it((401, b"wrong key secret"))
@@ -202,13 +203,52 @@ class Brain(unittest.TestCase):
         self.assertEqual(found["why"], "The AI's computer answered 401: wrong key (key)")
         self.assertNotIn("secre", self.run_it((401, b"x" * 196 + b"secret"))["why"])
 
+    def lost(self, times, *answers, **more):
+        """The line is gone for the next `times` questions after the first answer. How it ended, and how often it was asked."""
+        opens, asked = brains._open, []
+
+        def one(request, wait):
+            asked.append(request)
+            if 1 < len(asked) < 2 + times:
+                raise urllib.error.URLError(OSError(54, "Connection reset by peer"))
+            return opens(request, wait)
+        with patch.object(brains, "_open", one):
+            return self.run_it(says(None, ("look", {})), *answers, **more), len(asked)
+
+    def test_a_line_that_is_gone_for_a_moment_does_not_end_the_job(self):
+        """The arm stands out there then, and somebody would have to bring it back and begin anew."""
+        with patch.object(brains, "AGAIN", (.01,) * 4):
+            found, asked = self.lost(4, says(None, ("finish", {})))
+            self.assertEqual((found["ended"], asked), ("finished", 6))
+            self.hands.result = None
+            found, asked = self.lost(99)
+            self.assertEqual((found["ended"], asked), ("failed", 6))
+            self.assertIn("Connection reset", found["why"])
+
+    def test_stop_and_the_end_of_the_time_end_that_patience_too(self):
+        with patch.object(brains, "AGAIN", (.4,) * 4):
+            threading.Timer(.6, self.stopped.set).start()
+            found, asked = self.lost(99)
+            self.assertEqual(found["ended"], "stopped")
+            time.sleep(.6)  # and nobody goes on asking behind its back
+            self.assertLessEqual(asked, 3)
+            self.stopped.clear()
+            begun = time.monotonic()
+            self.assertIn("too long", self.lost(99, seconds=1)[0]["why"])
+            self.assertLess(time.monotonic() - begun, 2)
+
+    def test_an_empty_account_is_not_asked_again(self):
+        with patch.object(brains, "_open", wraps=brains._open) as asked:
+            self.assertIn("depleted", self.run_it((429, b'{"error": {"message": "Your prepayment credits are depleted."}}'))["why"])
+        self.assertEqual(asked.call_count, 1)
+
     def test_a_line_that_breaks_off_for_a_moment_ends_nothing(self):
         def broken():
             raise SystemExit  # the line is cut, and no answer has come
-        with patch.object(brains.time, "sleep"):
+        with patch.object(brains, "AGAIN", (0, 0, 0, 0)):
             self.assertEqual(self.run_it((200, broken), says(None, ("finish", {})))["ended"], "finished")
             self.hands.result = None
-            found = self.run_it((200, broken), (200, broken))
+            found = self.run_it((200, broken), (200, broken))  # before anything has moved it is said soon that the internet is gone
         self.assertEqual((found["ended"], len(self.answers), len(self.got)), ("failed", 0, 4))
 
     def test_pictures_and_key_follow_no_redirect(self):

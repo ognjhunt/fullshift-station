@@ -72,7 +72,11 @@ class Front:
         else:
             if said:
                 self._without(said, differently)
-            self._go(stopped, on)
+            try:
+                self._go(stopped, on)
+            except Trouble as problem:  # the page may have drawn "Getting ready" meanwhile, and the button that would show the words is gone then
+                self.trouble = str(problem)
+                raise
 
     def _first(self, brain, job, said, differently, hangs, stopped):
         """What comes before the job itself: the AI reads, or an arm that hangs gets up."""
@@ -92,8 +96,9 @@ class Front:
                 stopped = robot.stopped  # that has one of its own
                 while robot.phase == "back":
                     time.sleep(0.05)
-                if robot.phase != "ready":
-                    return
+                with robot.lock:  # when it is back, it is "held" until it has read whether the arm rests
+                    if robot.phase != "ready":
+                        return
             gone = time.monotonic() - getattr(robot, "seen", time.monotonic()) > PAGE
             slept = ahead() - self.pressed > SLEPT  # whoever pressed has shut the lid since, and may have gone
             if gone or slept or stopped.is_set() or robot.over.is_set():
@@ -101,7 +106,7 @@ class Front:
                 self.unmoved = not self.trouble and not hangs
                 return
             self._go(stopped)
-        except (ValueError, OSError) as problem:
+        except (Exception, SystemExit) as problem:  # SystemExit: the packed app was moved or replaced, and a piece of it is not where it was
             self.trouble = plain.raw(problem)
         finally:
             self.now = self.reads = False
@@ -118,7 +123,7 @@ class Front:
             self.looked, self.tried = time.monotonic(), tried
             if stopped.is_set():  # in the very moment in which it started
                 self.robot.stop()
-        except (ValueError, OSError) as problem:
+        except (Exception, SystemExit) as problem:
             raise Trouble(plain.raw(problem)) from None
         finally:
             self.now = False
