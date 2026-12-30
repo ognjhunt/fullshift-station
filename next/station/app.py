@@ -378,7 +378,7 @@ class App:
     def _over(self):
         """Whether to end now. Somebody asked for it, or nobody needs this any more, and nothing can fall."""
         safe = self.safe()
-        self.leaving = self.leaving or safe and self._alone()
+        self.leaving = self.leaving or safe and self._alone() and self.arm() != "out"
         self._keep_awake(not safe)
         if self.leaving and not safe:
             self.robot.stopped.set()  # a try ends and the arms go home. What is on hold waits for a person, however long that takes

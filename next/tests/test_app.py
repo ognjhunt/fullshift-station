@@ -299,7 +299,11 @@ class Ends(Case):
             self.robot.fine = True
             time.sleep(1)
             self.assertTrue(self.main.is_alive())
+            self.robot.phase = "held"  # an arm on a desk that holds itself out there
             autostart.turn(False)
+            time.sleep(1)
+            self.assertTrue(self.main.is_alive())
+            self.robot.phase = "ready"
             self.main.join(5)
         self.assertFalse(self.main.is_alive())
 
