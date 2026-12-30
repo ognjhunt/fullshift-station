@@ -8,7 +8,7 @@ The computer beside a site's robot belongs to that one robot. Nobody types a cod
 2. **Your private link is on your phone.** Point its camera at the picture. The phone asks which words you see on this screen. Press them.
 3. **No phone and no link.** Call Fullshift and read out the two words.
 
-The top of the page then says which place this computer belongs to. If that is wrong, open **Details** and press **This is not the robot of ...**. Connecting moves nothing. A robot has one computer: when another one takes its place, or Fullshift cuts this one off, it loses the AI and shows a new picture.
+The top of the page then says which place this computer belongs to. If that is wrong, open **Details** and press **This is not the robot of ...**. When the computer gets the robot of another job, everything of the one before (job, lessons, photos, tries, runs, sizes) first goes into `robots/before/DATE JOB`, for this account only. No program opens that folder, and nothing in it is ever sent. Somebody has to delete it when the agreement about its photos ends. Connecting moves nothing. A robot has one computer: when another one takes its place, or Fullshift cuts this one off, it loses the AI and shows a new picture.
 
 | It says | What to do |
 | --- | --- |
@@ -16,7 +16,7 @@ The top of the page then says which place this computer belongs to. If that is w
 | This computer thinks that it is January 1, 1970 | Set the date and time. A secure connection needs them. |
 | This picture is used up (on the phone) | Each one works once, for ten minutes. Scan the new one. |
 
-The picture holds an address that is good once, and no secret. Whoever photographs it gets nothing without a private link of a visit that is still open. The key itself is in no picture, on no page and in no download. It lies in a file that only this user can read, and the Office keeps a fingerprint of it. The code is in [join.py](station/join.py). The app knows Fullshift's address from `office.json`, which is packed with it. Without that file nothing here speaks to Fullshift.
+The picture holds an address that is good once, and no secret. Whoever photographs it gets nothing without a private link of a visit that is still open. The key itself is in no picture, on no page and in no download. It lies in a file that only this user can read, and the Office keeps a fingerprint of it. The code is in [join.py](station/join.py). The app knows Fullshift's address from `office.json`, which is packed with it: `{"address": "https://...", "phone": "..."}`. The number stands wherever a page says to call Fullshift. Once a robot is connected, the number that the Office sends counts. Without that file nothing here speaks to Fullshift.
 
 Allow the work cameras for the local Station page. Station uses the saved devices and can match a complete set of unique camera names. If two cameras are identical, choose the requested picture. If the setup is incomplete, use **Choose the cameras**. Do not select personal cameras. Check the actual views against the approved plan before saving their first reference.
 
@@ -84,7 +84,8 @@ New photos for a managed job expire according to that job’s retention period. 
 
 - **The robot's own page**, when one is set up here or its cable is plugged in.
 - **What is missing**, such as an arm that does not answer.
-- **A picture to scan**, when there is no robot yet. That connects the computer to a site's robot, see [above](#connect-this-computer). "Something else" opens another robot, or drawn arms to try it without one.
+- **A picture to scan**, when there is no robot yet. That connects the computer to a site's robot, see [above](#connect-this-computer). An app without `office.json` also has "Something else", which opens another robot, or drawn arms to try it without one.
+- **Where the Office is a website and there is no robot**, the button that opens it.
 
 What it does, and what it never does:
 
@@ -94,6 +95,9 @@ What it does, and what it never does:
 - **After a power cut** the computer of a site's robot opens it again when somebody signs in. To switch that off use the computer's own list of programs that start by themselves. The computer also has to come back, and only a person can set that. Windows and Linux: *Restore on AC power loss* in the BIOS, and automatic sign-in. Mac: *Start up automatically after a power failure* and automatic sign-in.
 - **Everything lies in one folder:** `~/.local/share/fullshift`. `robots/NAME` is one robot with its job and its tries, `app.log` is for whoever looks after it. The Office of an earlier Fullshift app moves to the website with one press, and stays on this computer as it was.
 - **Cameras, shift and records**, under **Details**, is the older program (`station/server.py`). It stays until the robot's page sends the same.
+
+- **The page's own address is never in a command line**, which every account on a computer can read. The browser gets one that works once and within five minutes.
+- **On Linux it copies itself** out of Downloads into `~/.local/share/fullshift/program` when it is opened, and the menu and the start after a power cut point there. On Windows it still runs from where it was unpacked.
 
 From source: `python app.py`. To build it, on the same kind of computer as it is for:
 
