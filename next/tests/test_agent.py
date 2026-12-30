@@ -202,6 +202,15 @@ class Brain(unittest.TestCase):
         self.assertEqual(found["why"], "The AI's computer answered 401: wrong key (key)")
         self.assertNotIn("secre", self.run_it((401, b"x" * 196 + b"secret"))["why"])
 
+    def test_a_line_that_breaks_off_for_a_moment_ends_nothing(self):
+        def broken():
+            raise SystemExit  # the line is cut, and no answer has come
+        with patch.object(brains.time, "sleep"):
+            self.assertEqual(self.run_it((200, broken), says(None, ("finish", {})))["ended"], "finished")
+            self.hands.result = None
+            found = self.run_it((200, broken), (200, broken))
+        self.assertEqual((found["ended"], len(self.answers), len(self.got)), ("failed", 0, 4))
+
     def test_pictures_and_key_follow_no_redirect(self):
         self.assertIn("302", self.run_it((302, b""))["why"])
 
