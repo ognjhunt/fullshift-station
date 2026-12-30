@@ -229,6 +229,22 @@ class Whole(unittest.TestCase):
         self.until("ready")
         self.assertEqual(robot.tries()[-1]["note"], "Fine")
 
+    def test_the_one_press_on_a_robot_behind_a_guard(self):
+        robot = self.make(lambda call, stopped: call("move", say="Going over the red block", steps=PICK[:1]) and stopped.wait(20))
+        with self.assertRaisesRegex(Trouble, "Look first"):
+            robot.front.start("Put the red block into the tray.")
+        robot.front.start("Put the red block into the tray.", clear=True)
+        until = time.monotonic() + 10
+        while robot.state()["simple"]["line"] != "Going over the red block" and time.monotonic() < until:
+            time.sleep(0.05)
+        self.assertEqual(robot.state()["simple"]["line"], "Going over the red block")
+        robot.stop()
+        self.until("held")
+        self.assertIsNone(robot.state()["simple"]["over"])
+        robot.back(True)
+        self.until("ready")
+        self.assertEqual(robot.state()["simple"]["over"]["how"], "stopped")
+
     def test_arms_that_find_no_way_home_are_on_hold_and_not_ready(self):
         def act(call, stopped):
             call("move", steps=PICK[:1])

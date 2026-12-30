@@ -79,10 +79,10 @@ async function jpeg(file) {
 
 /** What a person has to do before there can be a job: the first thing that is missing. */
 function setup() {
-  if (state.desk) return desk.setup(state, kit);
+  if (state.desk && state.ready) return desk.setup(state, kit);
   const todo = Object.entries(state.setup?.measure || {});
   if (todo.length) return sizes(...todo[0]);
-  return [headline("Almost ready."), h("p.lead", {}, state.linked ? "Fullshift still has to connect this robot to its AI. That happens by itself." : "This robot is not connected to Fullshift yet. Please call Fullshift.")];
+  return [headline("Almost ready."), h("p.lead", {}, state.desk ? "This arm has no AI yet." : state.linked ? "Fullshift still has to connect this robot to its AI. That happens by itself." : "This robot is not connected to Fullshift yet. Please call Fullshift.")];
 }
 
 /** Under Details: what somebody who knows this robot may want to press. */
