@@ -4,7 +4,10 @@ The AI that works says with each call in a few words what it does and how many c
 steps tell. Whatever goes wrong has one sentence here, and that says what to do, never in which state the program is.
 """
 
+import errno
 import re
+
+from .files import Trouble
 
 WORDS = {
     "say": {"type": "string", "description": "What you do with this call, for the person who watches: two to seven plain words that begin with the "
@@ -26,6 +29,21 @@ SIDES = ("left", "right")
 MONEY, KEY = "Put money on your AI account.", "The AI does not take my key any more."
 THEN = {"money": MONEY, "key": KEY, "internet": "Please check the internet.", "sleep": "Please keep the computer open.",
         "camera": "Please plug my camera in again.", "page": "Please keep this page open.", "long": "It took me too long."}
+
+FULL, BROKEN = "This computer's disk is full.", "Something in me went wrong. Close Fullshift and open it again."
+
+
+def full(problem):
+    """Whether something could not be written because the disk takes no more."""
+    return isinstance(problem, OSError) and problem.errno == errno.ENOSPC
+
+
+def raw(problem):
+    """What a person reads when the program could not go on. Only a `Trouble` was written for them. All else is for the program's log."""
+    if isinstance(problem, Trouble):
+        return str(problem)
+    print(f"{type(problem).__name__}: {problem}", flush=True)
+    return FULL if full(problem) else BROKEN
 
 
 def _less(text):
@@ -115,6 +133,20 @@ def wrong(row):
         return " ".join(filter(None, (title, DID.get(row["how"]))))
     rule = row["rule"].lower()
     return f"{title} {DOES['stop'] if row['state'] == 'person' else next((says for do, says in DOES.items() if rule.startswith(do)), 'I deal with that first.')}"
+
+
+ASIDE = {"Dropped": "it fell down", "Doubt": "something was not right with it"}
+
+
+def aside(rows):
+    """What a batch put out of the way and why, in one sentence, or "". The note is by the AI that did it."""
+    things = []
+    for row in rows:
+        note = _short(_less(row["note"]).replace(". ", ", ").rstrip("."), TITLE)
+        note = re.sub(r"^(The|An?|One|It|Something)\b", lambda word: word[0].lower(), note)
+        things.append(f"{note} ({ASIDE.get(row['word']) or row['word'][:1].lower() + row['word'][1:]})")
+    n = len(things)
+    return f"{COUNTS[n] if n < len(COUNTS) else n} thing{' lies' if n == 1 else 's lie'} aside: {'; '.join(things)}." if n else ""
 
 
 def matters(row):

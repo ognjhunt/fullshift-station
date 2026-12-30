@@ -40,13 +40,13 @@ from types import SimpleNamespace
 
 from . import agent, along, brains, decide, fill, film, front, plain, whichcam
 from .eyes import Eyes, _and
-from .files import Trouble, read_json, slug, write_json
+from .files import Trouble, read_json, slug, write_bytes, write_json
+from .front import SLEPT
 from .jobfile import JobFile
 from .pair import Held
 from .robot import SECONDS, SHOWN, Page, Robot
 
 GONE, AWAY = 12, 90  # seconds without the page before a try is stopped: closed, or covered by another window (it then reports seldom)
-SLEPT = 5  # seconds that the clock on the wall may jump: more means that the computer slept in the middle of a try
 LATE = 2.0  # seconds without a new picture before nothing moves any more
 BLINK = 4.0  # seconds that the arm then stands and waits for one, before the AI hears of it
 DARK = 20.0  # seconds without one from the same camera before the try ends: that camera does not come back by itself
@@ -463,15 +463,22 @@ class Desk(Robot):
             self.trouble = self.arm.fault or self.trouble or (None if rests else "The arm is not in its rest pose.")
 
     def _plug(self):
-        """An arm that failed on its way is told nothing more. If it still answers, one of its motors has given up, and when it stops
-        answering then, somebody has pulled out its plug. If it does not answer at all, nobody can stop it any more."""
+        """An arm that failed on its way is told nothing more. If it still answers, one of its motors has given up, or the full disk of this
+        computer took no word of the movement. When it stops answering then, somebody has pulled out its plug. If it does not answer at all,
+        nobody can stop it any more."""
+        try:
+            write_bytes(self.home / ".room", bytes(100_000))
+            (self.home / ".room").unlink()
+            why = "motor"
+        except OSError as problem:
+            why = "disk" if plain.full(problem) else "motor"
         while not self.over.is_set():
             try:
                 self.arm.read()
             except OSError:
                 self.broken = "unplugged" if self.broken else "lost"
                 return
-            self.broken = "motor"
+            self.broken = why
             self.over.wait(1)
 
     def _settle(self):
@@ -505,7 +512,7 @@ class Desk(Robot):
             try:
                 why = act(stopped)
             except (Held, ValueError, OSError) as problem:
-                why = str(problem)
+                why = plain.FULL if plain.full(problem) else str(problem)
             except Exception as problem:  # whatever went wrong in here, the arm is told nothing more
                 why = "Something went wrong in this program."
                 print(f"{type(problem).__name__}: {problem}", flush=True)
@@ -733,7 +740,7 @@ class Desk(Robot):
         found = super().state()
         tries = [{key: one[key] for key in (*SHOWN, "ai", "usd", "said", "checked", "film", "ended", "calls") if key in one} for one in self.tries()[-20:]]
         return dict(found, linked=True, tries=tries, ending=self.stopped.is_set() and self.phase not in ("ready", "held"), desk=dict(
-            words=self.about, broken=self.broken, first=getattr(self, "first", None), line=getattr(self, "line", None),
+            words=self.about, broken=self.broken, first=getattr(self, "first", None), line=getattr(self, "line", None), view=getattr(self, "view", None),
             name=self.arm.name, confirmed=self.confirmed, looking=self.looking, needs=self.needs, roles=ROLES, ai=now, ais=[one["name"] for one in self.ais], second=self.second is not None, fault=self.arm.fault,
             shots=len(self.shots), places=len(self.arm.show), film=film.tool() is not None,
             guess={role: view for view, one in self.eyes.cameras.items() for role, source in (self.said or {}).items() if one["source"] == source}, learned={view: dict(at=kept[view].get("learned", 0), worst=round(kept[view].get("worst", 0) * 1000))

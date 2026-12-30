@@ -355,7 +355,7 @@ TOOLS = [
          inputSchema={"type": "object", "additionalProperties": False, "required": ["trouble", "how", "note"], "properties": {
              "trouble": {"type": "integer", "description": "Its number"}, "how": {"type": "string", "enum": list(HOW)},
              "which": {"type": "string", "description": "Only if the rule names different things: which of them it was"},
-             "note": {"type": "string", "description": "Where it is now, and what it looks like"}}}),
+             "note": {"type": "string", "description": "What it is and where it lies now, in a few plain words, such as: The red can, on the left beside the tray"}}}),
 ]
 ABOUT = """- When something goes wrong, that comes first, before the next piece. The program feels it when a hand loses something, and tells you with \
 its next answer what this site wants then. That counts more than the words of the job. You look out for the rest: {eyes}. If you see one of these, \
@@ -364,14 +364,18 @@ call `settle`. Until then `finish` is refused.
 - To set something aside means: {aside}
 - Never throw anything away. Say what you see and did, never who is to blame, and do not describe people. Never say that it is safe to reach in.
 """
+ASIDE = """- Earlier rounds have put something out of the way, because something went wrong with it: {}. Leave it where it lies. It is no part of this \
+job any more: nothing of it is left to do.
+"""
 FREE = "put it on a free place of the table, away from everything else, and say in the note where that is."
 
 
 class Watch:
     """What goes wrong in one try, from the moment it is noticed until it is settled. Without `levels` it does nothing."""
 
-    def __init__(self, levels=None, report=lambda one, what, note="": None, *, slow=None, aside=""):
-        self.levels, self.report, self.slow, self.aside, self.lock = levels, report, slow, aside, threading.RLock()
+    def __init__(self, levels=None, report=lambda one, what, note="": None, *, slow=None, aside="", lies=()):
+        """`lies`: what earlier rounds of a batch have put out of the way, as `station.batch` keeps it."""
+        self.levels, self.report, self.slow, self.aside, self.lies, self.lock = levels, report, slow, aside, lies, threading.RLock()
         self.hands, self.grips, self.begun = None, (Grip(), Grip()), time.monotonic()
         self.troubles, self.fresh, self.told, self.missed, self.seen, self.closed = [], [], [], 0, False, False
         self.felt = {"held": 0, "let go": 0, "lost": 0, "nothing": 0}
@@ -380,7 +384,8 @@ class Watch:
     def words(self):
         """What the AI is told at the start."""
         names = "; ".join(f'"{w}": {MEANS[w]}' if w in MEANS else f'"{w}"' for w in self.eyes)
-        return ABOUT.format(eyes=names, aside=self.aside or FREE) if self.eyes else ""
+        lies = "; ".join(one["note"] + (" (near x {:.2f}, y {:.2f})".format(*one["at"]) if one["at"] else "") for one in self.lies)
+        return (ABOUT.format(eyes=names, aside=self.aside or FREE) if self.eyes else "") + (ASIDE.format(lies) if lies else "")
 
     def tools(self, tools):
         """The tools of the AI, and the two that belong to rules."""
@@ -527,8 +532,8 @@ class Watch:
         raise ValueError(f"{why} Trouble {one['n']}, {one['word'].lower()}. The rule here: {one['rule']}")
 
     def gate(self, rows):
-        """While something is open, no hand takes anything that the rule does not want to be taken."""
-        if not self.open():
+        """While something is open, no hand takes anything that the rule does not want to be taken, and never what earlier rounds put out of the way."""
+        if not self.open() and not self.lies:
             return
         for k, grip in zip(GRIPPERS, self.grips):
             holds, wide = grip.thing is not None, rows[0][k]
@@ -538,11 +543,13 @@ class Watch:
                 wide = max(wide, row[k])
                 if holds or row[k] > wide - 0.03:
                     continue
+                here = self.hands.reach.hands(row)[GRIPPERS.index(k)][0]
+                if any(one["at"] and math.dist(here[:2], one["at"]) < NEAR for one in self.lies):
+                    raise ValueError("Nothing moved. An earlier round has put aside what lies there. Leave it alone.")
                 for one in self.open():
                     do = "stop" if one["state"] == "person" else min((r.do for r in one["found"]), key=DO.index)
                     if do in ("leave it", "stop") or do == "ask" and not one["answer"]:
                         self._no(one, "Nothing moved. Take nothing now.")
-                    here = self.hands.reach.hands(row)[GRIPPERS.index(k)][0]
                     if one["taken"] and not any(math.dist(here[:2], spot[:2]) < NEAR for spot in one["spots"]):  # else it did not work, and it tries once more
                         self._no(one, "Nothing moved. First say with settle how this ended.")
                 break
@@ -710,6 +717,14 @@ class Log:
 
 
 BUT = {"left": "something was left where it lay.", "set aside": "something was set aside.", "cannot": "a person has to look at it."}
+
+
+def _at(one):
+    """Where on the table the hands put it down last, or lost it. None where they have not felt it."""
+    place = (one["spots"] or [one["place"]])[-1]
+    return place and [round(place[0], 3), round(place[1], 3)]
+
+
 KEPT = "kept"  # a file with this name keeps a try from being tidied up
 WHOLE = ("Broken", "Spilled", "Person")
 CALLS = {"site": ("manager",), "fullshift": ("fullshift",), "nobody": ()}  # whom a stop calls by itself, by its word in `station.stops`. Everybody else: both
@@ -989,7 +1004,7 @@ class Desk:
                 usual.append(try_["seconds"])
         minutes = [float(found[0]) for level in levels for r in level if r.word == "Slow" for found in [re.search(r"\d+(\.\d+)?", r.which)] if found]
         slow = min(minutes) * 60 if minutes else 3 * statistics.median(usual) if len(usual) >= 3 else None
-        self.watch = Watch(levels, self.report, slow=slow, aside=self.house.read()["aside"])
+        self.watch = Watch(levels, self.report, slow=slow, aside=self.house.read()["aside"], lies=robot.batch.aside if robot.batch.running else ())
         if hasattr(brain, "_ask"):
             def before():
                 with contextlib.suppress(Exception):
@@ -1020,7 +1035,7 @@ class Desk:
         if not watch.troubles:
             return {}
         but = [f"{one['word']}: {BUT[one['how']]}" for one in watch.troubles if one["how"] in BUT]  # what the AI may keep quiet about
-        return {"troubles": [{key: one[key] for key in ("id", "word", "rule", "state", "how", "no") if key in one} for one in watch.troubles], **({"but": but} if but else {})}
+        return {"troubles": [dict({key: one[key] for key in ("id", "word", "rule", "state", "how", "no") if key in one}, note=self.robot.hide(one["note"]), at=_at(one)) for one in watch.troubles], **({"but": but} if but else {})}
 
     def _again(self, name, brain, watch):
         """A second look by an AI that did not do the work. Only what a person says about the try counts."""

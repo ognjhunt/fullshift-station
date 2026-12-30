@@ -18,7 +18,7 @@ try:
 except ImportError:
     raise unittest.SkipTest("Needs numpy and pillow")
 
-from station import along, batch, brains, plain, rules
+from station import along, batch, brains, check, plain, rules
 from station.files import Trouble
 from tests import test_stops, toy
 from tests.pretend_batch import World, quick
@@ -339,21 +339,31 @@ class Rounds(unittest.TestCase):
         none = {**well, "left": False, "over": True}
         self.assertEqual(batch.decide(dict(turn, wrong=True, left=False), [none]), ("end", "wrong", "all done"))
         self.assertEqual(batch.decide(dict(turn, end="trouble", wrong=True), []), ("end", "wrong", "trouble"))
+        aside = dict(turn, wrong=True, done=False)  # the thing of this round lies aside, and no other one was done
+        self.assertEqual(batch.decide(aside, [dict(well, right=False)]), ("go on", "wrong", None))
+        self.assertEqual(batch.decide(dict(aside, left=False), [dict(none, right=False)]), ("end", "wrong", "all done"))
+        self.assertEqual(batch.decide(aside, [dict(well, right=False)], ["wrong"]), ("end", "wrong", "twice"))
+        self.assertEqual(batch.decide(dict(turn, wrong=True), [dict(well, right=False)] * 2), ("ask", "unsure", "is it right"))  # it says that it did one, and nobody sees it
+        for sign in ("person", "strange"):  # whatever ends it there, such a round is not right
+            self.assertEqual(batch.decide(dict(turn, wrong=True), [dict(well, **{sign: True})] * 2), ("end", "wrong", sign))
 
-    def run_(self, troubles):
-        """A batch of four, with this in its second round."""
+    def run_(self, troubles, rounds=(2,)):
+        """A batch of four, with this in its second round, or in these."""
         world, folder = World(4), tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         for one in quick(lambda: world):
             one.start()
             self.addCleanup(one.stop)
-        robot = world.robot(folder.name)
-        rows = [dict(id=n, word=one["word"], words="", rule=one["rule"], state=one["state"], how=one["how"], **{"try": None}) for n, one in enumerate(troubles)]
+        self.robot = robot = world.robot(folder.name)
+        self.hidden = []  # what the checker is told
+        world.sees = lambda says, again, begun: self.hidden.append(list(robot.batch.aside))
+        troubles = [dict(one, id=n) for n, one in enumerate(troubles)]
+        rows = [dict(one, words="", **{"try": None}) for one in troubles]
         robot.desk = SimpleNamespace(rows=rows, check=lambda: None)
         work = robot._try
 
         def try_(this):
-            if this["round"] == 2:
+            if this["round"] in rounds:
                 for row in rows:
                     row["try"] = robot.now["id"]
             work(this)
@@ -362,7 +372,7 @@ class Rounds(unittest.TestCase):
 
         class With(type(robot)):
             def __setattr__(self, key, value):
-                if key == "last" and value and value.get("round") == 2:
+                if key == "last" and value and value.get("round") in rounds:
                     value["troubles"] = troubles
                 old(self, key, value)
         robot.__class__ = With
@@ -373,10 +383,34 @@ class Rounds(unittest.TestCase):
         row = self.run_([dict(word="Dropped", rule="Pick it up first.", state="settled", how="picked up")])
         self.assertEqual((row["why"], [one["went"] for one in row["rounds"]]), ("all done", ["right", "wrong", "right", "right"]))
 
-    def test_what_was_set_aside_ends_it_or_the_next_round_would_take_it(self):
-        row = self.run_([dict(word="Dropped", rule="Set it aside.", state="settled", how="set aside")])
-        self.assertEqual((row["state"], row["why"], [one["went"] for one in row["rounds"]]), ("stopped", "trouble", ["right", "wrong"]))
-        self.assertEqual(row["say"], "Something fell down. I set it aside. Take it away or put it right, then go on.")
+    FELL = dict(word="Dropped", rule="Set it aside.", state="settled", how="set aside", note="The red can, on the left.", at=[0.2, 0.3])
+
+    def test_it_goes_on_beside_what_fell_and_says_at_the_end_what_lies_there(self):
+        row = self.run_([self.FELL])
+        self.assertEqual((row["state"], row["why"], [one["went"] for one in row["rounds"]]), ("over", "all done", ["right", "wrong", "right", "right"]))
+        self.assertEqual(row["aside"], [dict(id=0, word="Dropped", note="The red can, on the left.", at=[0.2, 0.3], **{"try": row["rounds"][1]["id"]})])
+        self.assertEqual((row["rounds"][1]["trouble"], "trouble" in row["rounds"][0]), (["Dropped"], False))
+        self.assertEqual(self.robot.batch.state([])["say"], "Nothing is left. One thing lies aside: the red can, on the left (it fell down).")
+        self.assertEqual([len(one) for one in self.hidden], [0, 0, 1, 1, 1])  # the checker knows from that round on
+        self.robot.batch.start()  # the next batch begins without it: who presses has read what lies there
+        self.robot.until_over()
+        self.assertEqual(self.robot.batch.aside, [])
+
+    def test_twice_in_a_row_ends_it_and_what_is_strange_or_for_a_person_at_once(self):
+        row = self.run_([self.FELL], rounds=(2, 3))
+        self.assertEqual((row["why"], [one["went"] for one in row["rounds"]]), ("twice", ["right", "wrong", "wrong"]))
+        self.assertIn("Two things lie aside: ", self.robot.batch.state([])["say"])
+        for one in (dict(word="Strange", state="settled", how="left"), dict(word="Strange", state="settled", how="set aside"), dict(word="Dropped", state="person", how="cannot"),
+                    dict(word="The box is full", state="settled", how="left")):
+            row = self.run_([dict(one, rule=""), self.FELL])
+            self.assertEqual((row["state"], row["why"], len(row["rounds"])), ("stopped", "trouble", 2), one)
+            self.assertNotIn("fell down. I set it aside", row["say"])  # that is said with where it lies
+
+    def test_a_yes_does_not_make_a_round_right_in_which_something_fell(self):
+        row = self.run_([self.FELL])
+        row.update(state="asks", rounds=row["rounds"][:2])
+        self.robot.batch.answer(True)
+        self.assertEqual(row["rounds"][1]["went"], "wrong")
 
     def test_a_note_changes_nothing(self):
         row = self.run_([dict(word="Slow", rule="Go on.", state="settled", how="noted")])
@@ -386,8 +420,8 @@ class Rounds(unittest.TestCase):
 class WholeBatch(unittest.TestCase):
     """The real program with its batch, its rules and its page's words. Only the arms, the AI and the checker are pretended."""
 
-    def batch(self, act, house=()):
-        self.rounds, self.robot = 0, None
+    def batch(self, act, house=(), last=3):
+        self.rounds, self.robot, self.asked = 0, None, []
 
         def one(call):
             self.rounds += 1
@@ -395,7 +429,8 @@ class WholeBatch(unittest.TestCase):
         with patch.object(toy.Cell, "cameras", dict.fromkeys(toy.VIEWS, {}), create=True):
             self.robot = robot = toy.make(self, one, house=house)
             robot.job.write(round="Put one block in the tray.", over="No block is left.")
-            says = lambda *given, **more: dict(says={**CLEAN, "left": self.rounds < 3, "right": True, "wrong": False, "over": self.rounds >= 3}, chances={}, tokens=[1, 0], usd=0.0, seconds=0.1)
+            says = lambda ai, job, *given, **more: self.asked.append(job) or dict(
+                says={**CLEAN, "left": self.rounds < last, "right": True, "wrong": False, "over": self.rounds >= last}, chances={}, tokens=[1, 0], usd=0.0, seconds=0.1)
             with patch.object(batch.Batch, "missing", lambda *_: None), patch("station.batch.check.look", says), patch.object(batch, "STILL", 0):
                 robot.front.start(None, True)
                 self.until(lambda: not robot.batch.running)
@@ -412,18 +447,43 @@ class WholeBatch(unittest.TestCase):
         self.robot.cell_.slippery.add("red")
         call("move", steps=toy.take(toy.RED))
 
-    def test_set_aside_in_the_first_round(self):
+    def test_set_aside_in_the_first_round_and_left_alone_in_the_next_one(self):
+        said = []
+
         def act(call, n):
-            self.drop(call)
-            place = self.robot.cell_.where("red")
-            call("move", steps=toy.take(place))
-            call("move", steps=toy.put(0.2, 0.3))
-            call("settle", trouble=1, how="set aside", note="On the left")
+            if n == 1:
+                self.drop(call)
+                call("move", steps=toy.take(self.robot.cell_.where("red")))
+                call("move", steps=toy.put(0.2, 0.3))
+                call("settle", trouble=1, how="set aside", note="The red block, on the left")
+                return call("finish", done=False, note="It fell", left=True)
+            said.extend([self.robot.fixed.prompt, call("move", steps=toy.take(self.robot.cell_.where("red")))])
+            call("move", steps=toy.take(toy.GREEN))
+            call("move", steps=toy.put(0.4, -0.2))
+            call("finish", done=True, note="It is in the tray", left=False)
+        row = self.batch(act, last=2)
+        self.assertEqual((row["state"], row["why"], [one["went"] for one in row["rounds"]]), ("over", "all done", ["wrong", "right"]))
+        self.assertIn("something went wrong with it: The red block, on the left (near x 0.20, y 0.30). Leave it where it lies.", said[0])
+        self.assertIn("An earlier round has put aside what lies there", said[1])
+        self.assertEqual(self.robot.cell_.taken, ["red", "red", "green"])
+        self.assertEqual([job["aside"] for job in self.asked], [[], ["The red block, on the left"], ["The red block, on the left"]])
+        self.assertIn("nothing of it is left to do", check.notes(self.asked[-1], b"before"))
+        first = self.robot.tries()[0]
+        self.assertEqual(([(one["how"], one["note"], one["at"]) for one in first["troubles"]], first["went"], first["but"]),
+                         ([("set aside", "The red block, on the left", [0.2, 0.3])], "wrong", ["Dropped: something was set aside."]))
+        front = self.robot.front.state(self.robot.tries(), self.robot.job.read())
+        self.assertEqual((front["news"], front["waits"]), ([], None))  # the end of the batch says it already
+        self.assertEqual(self.robot.batch.state([])["say"], "Nothing is left. One thing lies aside: the red block, on the left (it fell down).")
+
+    def test_something_strange_in_the_first_round(self):
+        def act(call, n):
+            call("trouble", what="Strange", words="A phone lies there.", danger=False)
+            call("settle", trouble=1, how="left", note="A phone, at the edge")
             for _ in range(2):
                 call("finish", done=True, note="It is in the tray", left=True)
         row = self.batch(act)
         self.assertEqual((row["state"], row["why"], [one["went"] for one in row["rounds"]]), ("stopped", "trouble", ["wrong"]))
-        self.assertEqual(row["say"], "Something fell down. I set it aside. Take it away or put it right, then go on.")
+        self.assertEqual(row["say"], "Something lies here that is not part of the job. I left it where it is. Take it away or put it right, then go on.")
         self.assertEqual((self.robot.phase, self.robot.pair.fault), ("ready", None))
         self.assertFalse(self.robot.desk.calls(row["rounds"][-1]["id"]))  # the rule tells only the person here, so the end of the batch calls somebody
         self.assertEqual(self.robot.desk.rows[0]["called"], ["manager"])

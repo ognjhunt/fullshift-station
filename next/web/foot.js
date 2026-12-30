@@ -17,7 +17,7 @@ export async function act(path, body = {}) {
 
 function take(state) {
   if (state.leaving) return over("Fullshift is closed.", "You can close this window. To go on, open Fullshift Station again from its icon.");
-  if (state.on !== here) return location.reload();
+  if (state.on !== here) { closed = true; return location.reload(); }      // once: a slow computer would begin anew with each answer that comes meanwhile
   const own = state.site && state.on === "robot", key = JSON.stringify([state.chosen, state.site, state.place, state.number, state.office, state.move]);
   note.hidden = navigator.onLine && !state.silent;
   put(note, navigator.onLine ? "Fullshift does not answer. Look at this computer's internet. " : "This computer is not on the internet. ", "This page and Stop work, the AI does not. It goes on by itself.");
@@ -55,7 +55,8 @@ function over(title, words) {
 let lost = 0;
 async function beat() {
   if (closed) return;
-  try { const reply = await fetch("app", { signal: AbortSignal.timeout(5000) }); if (!reply.ok) throw new Error(reply.status); const state = await reply.json(); lost = 0; take(state); }
+  // Every question counts as somebody who looks, and keeps the program open. A page that is covered does not, once the arm has come to rest.
+  if (!document.hidden || document.getElementById("main").classList.contains("moves")) try { const reply = await fetch("app", { signal: AbortSignal.timeout(5000) }); if (!reply.ok) throw new Error(reply.status); const state = await reply.json(); lost = 0; take(state); }
   catch (error) { if (++lost > 3 && here === "home") return over("Fullshift has ended.", "Open Fullshift Station again from its icon. Everything saved is still there."); }
   setTimeout(beat, here === "home" ? 700 : 2500);
 }

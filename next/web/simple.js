@@ -60,7 +60,7 @@ export const alarm = state => face(state) === "broken" && state.desk.broken === 
 /** The page is drawn anew only when this changes. What changes every second is put in by `beat`, so that nobody loses a word or a press. */
 export function key(state) {
   const now = face(state), { simple, batch, desk: on, job } = state, why = [state.why, simple.trouble, simple.unmoved, simple.news];
-  return [now, ...{ main: [job, simple.clear, simple.hangs, why, state.approved, state.unseen, on?.first, rounds(state)], none: [simple.clear, why, state.approved], change: [simple.clear, why, job.do],
+  return [now, ...{ main: [job, simple.clear, simple.hangs, why, state.approved, state.unseen, on?.first, rounds(state)], none: [simple.clear, why, state.approved, on?.first], change: [simple.clear, why, job.do],
     over: [simple.over?.id, simple.over?.title, simple.over?.words, simple.over?.right, simple.clear, why, rounds(state)], broken: [on?.broken], held: [why, simple.held, simple.seen, on?.fault, state.bell, state.help, state.fallen], hands: [why],
     setup: [state.setup, state.join, state.ready, state.linked, on && [on.confirmed, on.shots, on.blind]], opening: [on?.needs], batch: [batch, simple.clear, why], asks: [batch, simple.clear, why], wrong: [simple.waits] }[now] || []];
 }
@@ -88,6 +88,10 @@ function starts(label, act, kind = "") {
   return one;
 }
 
+const KEEP = "Keep this page in front: then Esc stops me too.";
+/** Fullshift's own window around this page hears Esc from wherever somebody is, and says so to the page before it is loaded. */
+const everywhere = () => window.fullshiftWindow === true;
+
 /** What has to be so before every press, and the button, or what else stands beside it. Behind a guard somebody ticks it once in each session. */
 const also = ({ job }) => job.press ? " " + job.press.replace(/\.$/, "") : "";
 const away = state => h("p", {}, state.desk ? `Press when everybody is ${words(state).far ? words(state).far + " away from me" : "away from me"}${also(state)}.`
@@ -95,10 +99,11 @@ const away = state => h("p", {}, state.desk ? `Press when everybody is ${words(s
 function press(state, ...buttons) {
   const { desk: on, simple } = state;
   const box = !on && !simple.clear && h("input", { type: "checkbox", checked: looked, onchange: () => { looked = box.checked; } });
+  const keep = face(state) === "empty" && words(state).three || !everywhere() && KEEP;
   const look = () => { if (box && !box.checked) { box.focus(); throw told("Look first, then tick the box above."); } return true; };
   return h("div.press", {}, box ? h("label.guard-check", {}, box, h("span", {}, `The guard is shut, nobody is near${also(state)}, and only what I need is inside.`)) : away(state),
     h("div.line", {}, buttons.map(one => { if (one instanceof Node) return one; const [label, act, kind] = one; return starts(label, async () => { const clear = look(); await act(clear); looked = false; }, kind); })),
-    h("p.small", {}, face(state) === "empty" && words(state).three || "Keep this page in front: then Esc stops me too."), why(state));
+    keep && h("p.small", {}, keep), why(state));
 }
 const run = (state, kit, more = {}) => async clear => { const { over } = state.simple; await kit.act("start", { clear, ...(typeof more === "function" ? more() : more) }); page = typed = ""; seen = over?.id || seen; };
 
@@ -111,12 +116,13 @@ function asked(label, hint) {
 
 // ---------------------------------------------------------------- it rests
 
+const LINE = "inside the white line in the picture. I stay still until you press.";
 function main(state, kit) {
   const { job, simple, approved: from, desk: on } = state, out = job.out.replace(/[.!]$/, "");
   const title = simple.hangs ? "I get up first, then I go on." : simple.unmoved ? "Stopped." : says(state);
   return [(simple.hangs || simple.unmoved) && h("p.job", {}, says(state)), headline(title),
     simple.unmoved && lead("I had not moved yet."),
-    on?.first === "out" && lead(`${out ? `Put ${out[0].toLowerCase() + out.slice(1)}` : "Put the things"} inside the white line in the picture. I stay still until you press.`),
+    on?.first === "out" && lead(`Put ${out ? out[0].toLowerCase() + out.slice(1) : "the things"} ${LINE}`),
     from && approved(from, kit), news(state),
     press(state, ["Start", run(state, kit)]),
     state.unseen && h("p.small", {}, "First I look around, for about three minutes."), rounds(state)?.on && h("p.small", {}, "I go on by myself until nothing is left.")];
@@ -125,7 +131,7 @@ function main(state, kit) {
 const none = (state, kit) => {
   const what = asked("What should I do?", "In your own words");
   what.firstChild.className = "off-sight";
-  return [headline("What should I do?"), what, state.approved && approved(state.approved, kit),
+  return [headline("What should I do?"), what, state.desk?.first === "out" && lead(`Put the things ${LINE}`), state.approved && approved(state.approved, kit),
     press(state, ["Start", run(state, kit, () => { if (!typed.trim()) { what.input.focus(); throw told("Say first what I should do."); } return { do: typed }; })])];
 };
 
@@ -169,7 +175,7 @@ function line(state) {
   const { phase, simple, ending, question, batch, desk: on } = state, arms = on || state.one ? "My arm goes" : "My arms go";
   const stay = on ? "Keep your hands away. Stay where you can press Stop." : "Keep the guard shut. Stay where you can press Stop.";
   if (ending && (on || /pressed Stop/.test(state.why))) return ["Stopping", on ? "Keep your hands away." : "", ""];
-  if (ending || phase === "back") return [arms + " back", simple.reading ? "Then I go on with the job." : "A few seconds. Then press Start, and I go on with the job.", stay];
+  if (ending || phase === "back") return [arms + " back", simple.reading ? "Then I go on with the job." : `A few seconds. Then press Start${on?.first === "empty" || !state.job.do ? "" : ", and I go on with the job"}.`, stay];
   if (question) return [question.replace(/\.$/, ""), on ? "I stay still until you answer." : "", ""];      // what counts then stands over the answers
   if (phase === "showing" || on?.first === "looking") return ["I look around", "About three minutes. Then I tell you what I need.", stay];
   if (phase === "knowing") return ["I look around", "About three minutes. Then I start with the job.", stay];
@@ -262,7 +268,7 @@ function held(state, kit) {
   if (state.fallen) return [headline("My arms have dropped."), called(state), h("div.press", {}, h("div.line", {}, button("Fold them by hand", kit.fold, { kind: "big" }))), why(state)];
   if (!on) return [headline(person ? "Stopped." : "I stopped."), lead("Look from outside that nobody is near and nothing is caught."), called(state),
     h("div.press", {}, h("div.line", {}, starts(state.one ? "Bring my arm back" : "Bring my arms back", () => kit.act("back", { confirmed: true }))),
-      h("p.small", {}, "Keep this page in front: then Esc stops me too."), !person && why(state))];
+      !everywhere() && h("p.small", {}, KEEP), !person && why(state))];
   return [headline(person ? "Stopped." : "I stopped."), simple.seen && h("p", {}, simple.seen), lead(person && about.held || "My arm is still out. Keep your hands away until it is back."), about.caught && h("p", {}, about.caught),
     press({ ...state, why: "" }, ["Bring my arm back", () => kit.act("back", { confirmed: true })])];
 }
@@ -274,7 +280,9 @@ const hands = (state, kit) => [headline("Fold my arms."), lead("Fold both arms b
 /** Steps for a person's hands, as this kind of arm wants them. */
 const steps = ({ title, words: say = [], steps: list = [], after }) => [headline(title), say.map(lead), list.length > 0 && h("ol.steps", {}, list.map(text => h("li", {}, text))), after && h("p", {}, after)];
 const off = state => steps(words(state).off);
+const FULL = { title: "This computer's disk is full.", words: ["I make no more moves, but my arm can come down. Keep your hands away from under it.", "Delete something on this computer that you do not need. Then close Fullshift and open it again."] };
 function broken(state) {
+  if (state.desk.broken === "disk") return steps(FULL);
   const about = words(state)[{ motor: "motor", unplugged: "unplugged", lost: "cut" }[state.desk.broken]];
   return about ? steps(about) : steps({ title: state.desk.broken === "lost" ? "Cut my power now." : "Switch me off.", words: ["Keep your hands away from under my arm: it can come down.", "Then close Fullshift and open it again."] });
 }

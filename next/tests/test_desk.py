@@ -21,7 +21,7 @@ try:
 except ImportError:
     raise unittest.SkipTest("Needs numpy and pillow")
 
-from station import agent, brains, decide, desk, eyes, film
+from station import agent, brains, decide, desk, eyes, film, plain
 from station.files import Trouble
 from station.pair import Held
 from station.robot import Page
@@ -145,10 +145,10 @@ class OnTheDesk(unittest.TestCase):
         made, went = self.desk, []
         page = Page(made)
         self.addCleanup(page.server.server_close)
-        plain, made.start = made.state, lambda: went.append("looks around")
+        state, made.start = made.state, lambda: went.append("looks around")
         with self.assertRaises(FileNotFoundError):  # an arm that knows its place has nothing of it
             page.post("first", b'{"clear": true}')
-        made.state = lambda: {**plain(), "desk": {**plain()["desk"], "first": "empty"}}
+        made.state = lambda: {**state(), "desk": {**state()["desk"], "first": "empty"}}
         with self.assertRaisesRegex(Trouble, "Look first"):
             page.post("first", b"{}")
         self.assertEqual(went, [])
@@ -338,6 +338,45 @@ class OnTheDesk(unittest.TestCase):
         self.assertEqual(self.desk.phase, "held")
         with self.assertRaisesRegex(Trouble, "does not answer"):
             self.desk.back(True)
+
+    def test_a_full_disk_is_no_motor_that_has_given_up(self):
+        """`arm.py` writes down each movement before it sends it, and sends nothing more when it cannot."""
+        full = OSError(28, "No space left on device")
+
+        def fails(goal, slow, stop):
+            self.arm.fault = "This computer could not write down that the arm moves."
+            raise Held(self.arm.fault)
+        for disk, broken in ((None, "motor"), (full, "disk")):
+            self.desk.broken = self.arm.fault = None
+            self.arm.at.update(REST)
+            self.desk.ready()
+            with patch.object(self.arm, "go", fails), patch.object(desk, "write_bytes", side_effect=disk):
+                self.go(("move", {"steps": [{"z": .3}]}), set_up=broken == "motor")
+                self.until(lambda: self.desk.broken)
+                self.assertEqual(self.desk.state()["desk"]["broken"], broken)
+        self.assertFalse((self.home / ".room").exists())
+        self.arm.fault = self.desk.trouble = None
+        self.desk.ready()
+        with patch.object(self.desk, "_keep_all", side_effect=full):  # and where the arm has not moved yet
+            self.go(DONE, set_up=False)
+        self.assertEqual(self.desk.state()["why"], plain.FULL)
+
+    def until(self, test, seconds=15):
+        end = time.monotonic() + seconds
+        while not test():
+            self.assertLess(time.monotonic(), end, "It never happened.")
+            time.sleep(.01)
+
+    def test_the_page_hears_which_camera_gives_no_picture_any_more(self):
+        self.desk.cameras({"above": "camera1", "side": "camera2"})
+        self.assertEqual(self.desk.state()["late"], [])
+        with self.desk.eyes.lock:
+            self.camera("side").read = lambda: (_ for _ in ()).throw(OSError("no picture"))
+        time.sleep(.2)
+        with self.desk.eyes.lock:
+            taken, *rest = self.desk.eyes.newest["side"]
+            self.desk.eyes.newest["side"] = (taken - 5, *rest)
+        self.assertEqual(self.desk.state()["late"], ["side"])
 
     def test_an_ai_that_gives_up_is_checked_too(self):
         """It stacked three of six cubes and said so. Nobody had looked whether that was true."""
