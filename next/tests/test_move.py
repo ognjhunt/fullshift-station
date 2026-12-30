@@ -1,5 +1,6 @@
 """The old Office goes into one file: whole, without what opens its links, and without a change to the old one."""
 import hashlib
+import io
 import json
 import os
 import sqlite3
@@ -91,12 +92,19 @@ class Moving(unittest.TestCase):
         with patch.object(move.webbrowser, "open", lambda url: opened.append(url) or True):
             with self.assertRaisesRegex(Trouble, "does not know the address"):
                 move.post("open", {})
-            real, move_request = "https://office.example", move.urllib.request.Request
-            with patch.object(move.urllib.request, "Request", lambda url, **more: move_request(url.replace(real, there), **more)):
+            real, ask = "https://office.example", move.urllib.request.urlopen
+
+            def urlopen(wish, **more):                                     # the first address of the Office, and the one of today
+                if wish == "https://old.example/jobs":
+                    raise move.urllib.error.HTTPError(real + "/jobs", 404, "signed out", {}, io.BytesIO())
+                self.assertTrue(wish.full_url.startswith(real))
+                wish.full_url = wish.full_url.replace(real, there)
+                return ask(wish, **more)
+            with patch.object(move.urllib.request, "urlopen", urlopen):
                 for key in ("spare", "wrong"):
-                    with patch.object(move, "read_json", lambda _: dict(origin=real, key=key)):
+                    with patch.object(move, "read_json", lambda _: dict(origin="https://old.example", key=key)):
                         move.post("open", {})
-        self.assertEqual(opened, [real + "/session/open#ticket.move", real + "/jobs#/jobs/move"])
+        self.assertEqual(opened, [real + "/session/open#ticket.move", "https://old.example/jobs#/jobs/move"])
         self.assertEqual(asked[0], ("/session/ticket", "Bearer spare", real))
         self.assertNotIn("spare", "".join(opened))
         with self.assertRaises(FileNotFoundError):
