@@ -399,7 +399,7 @@ class Robot:
                 why=wrong or self.trouble or " ".join(filter(None, (self.pair and self.pair.fault, self._lost()))) or None, tries=[{k: v for k, v in t.items() if k in SHOWN} for t in tries[-20:]],
                 count=dict(same=len(same), right=sum(t["right"] for t in same), all=sum("right" in t for t in tries),
                            allright=sum(t.get("right") is True for t in tries)),
-                views=list(self.eyes.views), warm=self._heat() or None, simple=self.front.state(tries))
+                views=list(self.eyes.views), warm=self._heat() or None, simple=self.front.state(tries, job))
 
     def _setup(self):
         if not self.cell:

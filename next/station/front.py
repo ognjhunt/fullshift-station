@@ -13,7 +13,7 @@ import zipfile
 
 from . import brains, fill, plain
 from .files import Trouble, read_json, write_json
-from .jobfile import _parts
+from .jobfile import MOST, _parts
 
 FILE = ".filled.json"  # for which sentence the AI filled in what, and what that cost
 ASIDE, KEPT = "jobs", 40  # earlier jobs, each as the file that travels to other robots
@@ -35,9 +35,9 @@ class Front:
 
     def words(self, do, other=False):
         """Somebody wrote what it should do. `other` when they said themselves that it is something else than before."""
-        do = str(do or "").strip()
-        if not do:
-            raise Trouble("Say first what it should do.")
+        do = re.sub(r"(?m)^#+\s*", "", str(do or "").replace("\r", "")).strip()  # as `JobFile.write` keeps it
+        if not do or len(do) > MOST["do"]:
+            raise Trouble(f"Keep this to {MOST['do']} characters." if do else "Say first what it should do.")
         with self.robot.lock:
             self._still()
             job = self.robot.job.read()
@@ -98,35 +98,36 @@ class Front:
             if not self.clear() and clear is not True:
                 raise Trouble(LOOK)
             self.words(robot.job.read()["do"] if do is None else do, other)
-            self.trouble = None
-            if not self.reader or not self.reader.is_alive():
-                return self._go()
-            self.now, robot.stopped = True, threading.Event()  # what Stop sets on every robot
-            threading.Thread(target=self._after, args=(self.reader, robot.stopped), name="start", daemon=True).start()
+            self.trouble, self.now, stopped = None, True, threading.Event()
+            robot.stopped = stopped  # what Stop sets on every robot
+        if self.reader and self.reader.is_alive():
+            threading.Thread(target=self._after, args=(self.reader, stopped), name="start", daemon=True).start()
+        else:
+            self._go(stopped)
 
     def _after(self, reader, stopped):
         """Start as soon as the AI has read the sentence, or without that when it takes too long."""
-        robot, until = self.robot, time.monotonic() + fill.WAIT
+        until = time.monotonic() + fill.WAIT
         while reader.is_alive() and time.monotonic() < until and not stopped.is_set():
             time.sleep(0.05)
-        with robot.lock:
-            self.now = False
-            if stopped.is_set() or robot.over.is_set():
-                return
-            if time.monotonic() - getattr(robot, "seen", time.monotonic()) > PAGE:
-                self.trouble = "The page was closed, so nothing has started."
-                return
-            try:
-                self._go()
-            except (Trouble, ValueError, OSError) as problem:
-                self.trouble = str(problem)
-                return
-        if stopped.is_set():  # in the very moment in which it started
-            robot.stop()
+        gone = time.monotonic() - getattr(self.robot, "seen", time.monotonic()) > PAGE
+        if gone or stopped.is_set() or self.robot.over.is_set():
+            self.trouble, self.now = "The page was closed, so nothing has started." if gone else None, False
+            return
+        try:
+            self._go(stopped)
+        except (Trouble, ValueError, OSError) as problem:
+            self.trouble = str(problem)
 
-    def _go(self):
-        self.robot.start()
-        self.looked = time.monotonic()
+    def _go(self, stopped):
+        """Without the lock: arms that have to be connected again take some seconds, and the page and its Stop go on meanwhile."""
+        try:
+            self.robot.start()
+            self.looked = time.monotonic()
+            if stopped.is_set():  # in the very moment in which it started
+                self.robot.stop()
+        finally:
+            self.now = False
 
     def clear(self):
         """Whether somebody has looked in this session."""
@@ -166,7 +167,7 @@ class Front:
 
     # ------------------------------------------------------------ for the page
 
-    def state(self, tries):
+    def state(self, tries, job):
         """What the front shows. No price and no name of an AI."""
         robot, row = self.robot, tries[-1] if tries else {}
         if robot.phase != "ready" and self.looked is not None:
@@ -177,8 +178,9 @@ class Front:
         wrote, why = self._wrote(), None  # None: what the robot itself says. An empty text: nothing
         if row and robot.phase == "held" and robot.trouble and robot.trouble == row.get("note"):
             why = plain.over(row, self.desk)["words"]
-        return dict(clear=self.clear(), reading=self.now, line=plain.line(robot.events) if robot.phase == "running" else None, over=over,
-                    trouble=self.trouble, why=why, filled=bool(wrote.get("right")) and wrote["right"] == robot.job.read()["right"])
+        line = plain.line(robot.events) if robot.phase == "running" else "Reading what you wrote" if self.reader and self.reader.is_alive() else "Getting ready"
+        return dict(clear=self.clear(), reading=self.now, line=line, over=over,
+                    trouble=self.trouble, why=why, filled=bool(wrote.get("right")) and wrote["right"] == job["right"], usd=self._known().get("usd") if self.desk else None)
 
     def _last(self):
         return max((f.name for f in (self.home / "tries").glob("*-*-*")), default="")

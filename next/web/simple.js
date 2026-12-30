@@ -3,7 +3,7 @@
    Where other parts of Station are built in, their fields are shown here too: `knowing` (it measures itself), `batch`, `approved` (a job
    from the Office) and `join`. Without them nothing of that is drawn. */
 import * as desk from "./desk.js";
-import { h, headline, button, quiet, field, sentence, say, trouble, lasting, count } from "./ui.js";
+import { h, headline, button, quiet, field, sentence, say, trouble, lasting } from "./ui.js";
 
 const $ = id => document.getElementById(id);
 const REST = 1500;      // for so long a button that moves the arm does not hear a press that was meant for the Stop before it
@@ -31,7 +31,7 @@ export const alone = state => ["setup", "opening"].includes(face(state));
 /** The page is drawn anew only when this changes. What changes every second is put in by `beat`, so that nobody loses a word or a press. */
 export function key(state) {
   const now = face(state), { simple, batch, desk: on } = state, why = [state.why, simple.why, simple.trouble];
-  return [now, ...{ ready: [other, simple.clear, why, state.approved, state.unseen], over: [simple.over, simple.clear, why],
+  return [now, ...{ ready: [other, simple.clear, why, state.approved, state.unseen, on?.learned], over: [simple.over, simple.clear, why],
     setup: [state.setup, state.join, state.ready, state.linked, on && [on.confirmed, on.shots, on.blind]], held: [why, on?.fault], hands: [why], batch: [batch, simple.clear, why], asks: [batch] }[now] || []];
 }
 
@@ -76,7 +76,7 @@ function ready(at, kit) {
       await kit.act("start", { do: words.value, other: fresh, clear: seen() });
       typed = null; fresh = looked = false;
     }),
-    why(at), h("div.right-when", { id: "right-when" }), at.approved && approved(at, kit),
+    why(at), h("div.right-when", { id: "right-when" }), at.approved && approved(at, kit), at.desk && desk.unlearned(at, kit),
     at.unseen && h("p.small", {}, "First it gets to know the place, for about two minutes. There is nothing for you to do.")];
 }
 
@@ -106,7 +106,7 @@ function along({ phase, knowing, batch, simple, job }, kit) {
 function line({ phase, simple, ending, question, batch, desk: on }) {
   if (ending) return on ? "Stopping" : "Going back";
   if (question) return "It has a question";
-  if (simple.reading) return "Reading what you wrote";
+  if (simple.reading) return simple.line;
   return { back: "Going back", showing: "Looking at the desk", knowing: "Getting to know this place", between: { rests: "Resting, the motors are warm" }[batch?.doing] || "Looking at the result" }[phase] || simple.line || "Looking";
 }
 

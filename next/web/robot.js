@@ -2,7 +2,7 @@
    The front with its one field and one button is `simple.js`. Here is what lies under Details, and how all of it is drawn. */
 import * as desk from "./desk.js";
 import * as simple from "./simple.js";
-import { h, put, headline, button, quiet, field, rows, choices, mark, ask, say, clock, lasting, trouble } from "./ui.js";
+import { h, put, headline, button, quiet, field, rows, choices, mark, ask, say, clock, count, lasting, trouble } from "./ui.js";
 
 const $ = id => document.getElementById(id);
 let state = null, view = "", shown = {}, drawn = 0;
@@ -14,7 +14,7 @@ async function call(path, body, kind = "application/json") {
   if (!reply.ok) throw Object.assign(new Error(answer.trouble || "That did not work."), { told: true });
   return answer;
 }
-const act = async (path, body = {}, kind) => { state = await call(path, body, kind); draw(!/^(job|photo|snap|tell)/.test(path)); };
+const act = async (path, body = {}, kind) => { state = await call(path, body, kind); draw(!/^(job|photo|snap|tell|words|judge)/.test(path)); };
 const halt = () => act("stop").catch(error => { throw error.told ? error : Object.assign(new Error("The robot's program does not answer. " + danger()), { told: true }); });
 const danger = () => state?.desk ? "Switch the arm off." : "Press the red button on the guard.";
 
@@ -175,8 +175,8 @@ function feed() {
     if (event.kind === "says") return h("p", {}, event.text);
     if (event.kind === "person") return h("p.person", {}, "You: " + event.text);
     if (event.kind === "call" && event.tool === "ask") return h("p", {}, "It asks: " + (event.given?.question || ""));
-    if (event.kind === "call" && event.tool === "move") return h("p.doing", {}, `Moves in ${event.given?.steps?.length || 0} steps`);
-    if (event.kind === "call" && event.tool === "look") return h("p.doing", {}, "Looks");
+    if (event.kind === "call" && event.tool === "move") return h("p.doing", {}, `${event.given?.say || "Moves"} (${count(event.given?.steps?.length || 0, "step")})`);
+    if (event.kind === "call" && ["look", "where"].includes(event.tool)) return h("p.doing", {}, event.given?.say || "Looks");
     if (event.kind === "second") return h("p", {}, "Second look: " + event.say);
     if (event.kind === "answer" && event.wrong) return h("p.doing", {}, "Was refused: " + event.text);
     return null;
@@ -186,6 +186,7 @@ function feed() {
 
 const tries = () => state.tries.length > 0 && h("details", {}, h("summary", {}, `Tries so far (${state.tries.length})`), rows([...state.tries].reverse().map(one => [
   h("span", {}, clock(one.at * 1000), h("span.small", {}, " · " + (one.lesson ? `You said: ${one.lesson}` : one.note || "")),
+    one.truth && h("span.small", {}, " · In the tray, by the simulation itself: " + (Object.entries(one.truth).filter(([, yes]) => yes).map(([name]) => name).join(", ") || "nothing")),
     state.desk && desk.sums(one), one.film && h("a", { href: `try/${one.id}/film.mp4`, target: "_blank", rel: "noopener" }, "Watch the film")),
   h("span.line", {}, lasting(one.seconds), "right" in one ? mark(one.right ? "yes" : "no") : mark("ask"))])));
 

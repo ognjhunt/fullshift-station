@@ -1,6 +1,6 @@
 /* What is different on the page of an arm on a desk: no guard, one arm, a person beside it, and cameras that learn the desk
    from the tip of the hand. `robot.js` draws everything else and gives what is needed here as `kit`. */
-import { h, headline, button, quiet, choices, say, clock, listed, count } from "./ui.js";
+import { h, headline, button, quiet, choices, say, clock, count } from "./ui.js";
 
 export const names = { above: "From above", side: "From the side", wrist: "On the arm" };
 let roles = null, clicked = {}, later = false, choosing = false;
@@ -10,17 +10,23 @@ export const busy = ({ phase, desk }) => phase === "ready" && (!desk.confirmed |
 const marking = desk => desk.shots > 0 && desk.blind.length > 0 && !later;
 export const setup = (state, kit) => !state.desk.confirmed || choosing ? which(state, kit) : clicks(state, kit);
 
+/** The hand goes to a few places, and a person then clicks its tip. Until the robot does that by itself (`knowing`). */
+const show = (label, kit) => quiet(label, async () => {
+  if (await kit.sure("Clear the desk", ["The desk is empty. The things for the job are away too.", "My hands are off the desk, and I can reach the power switch."], "Start")) { clicked = {}; later = false; await kit.act("show", { given: true }); }
+});
+/** On the front, as long as no camera can say where a thing is. */
+export const unlearned = ({ desk }, kit) => !Object.keys(desk.learned).length && desk.blind.length > 0 && h("p.small", {}, "The arm does not know this desk yet, so it may miss things. ", show("Show it the desk, two minutes", kit));
+
 /** Under Details, between two tries. */
-export function more({ desk }, kit) {
+export function more({ desk, simple }, kit) {
   const told = Object.keys(desk.learned);
   return [h("div.stack.tight", {}, h("h3", {}, "Which AI"), choices(desk.ais.map(name => [name, name]), desk.ai, name => kit.act("choose", { given: name }).then(() => say(`${name} thinks from the next try on.`)), "Which AI")),
     h("div.stack.tight", {}, h("h3", {}, "Where things are"),
       h("p.small", {}, told.length ? told.map(view => `“${names[view]}” knows the desk to ${desk.learned[view].worst} mm, learned ${clock(desk.learned[view].at * 1000)}.`).join(" ") + " Show it again when a camera was moved."
         : "The cameras do not know the desk yet, so the AI goes by sight in small steps. Show them once, it takes about two minutes."),
-      quiet(told.length ? "Show the desk again" : "Show the cameras the desk", async () => {
-        if (await kit.sure("Clear the desk", ["The desk is empty. The things for the job are away too.", "My hands are off the desk, and I can reach the power switch."], "Start")) { clicked = {}; later = false; await kit.act("show", { given: true }); }
-      }),
+      show(told.length ? "Show the desk again" : "Show the cameras the desk", kit),
       quiet("Say again which camera is which", () => { roles = null; choosing = true; kit.redo(); })),
+    simple.usd > 0 && h("p.small", {}, `To fill in this job from its sentence cost $${simple.usd.toFixed(4)}.`),
     !desk.film && h("p.small", {}, "There is no film of the tries: ffmpeg is missing. The pictures are kept.")];
 }
 
@@ -67,8 +73,8 @@ function clicks(state, kit) {
     h("div.line", {}, quiet("I cannot see it here", () => next(null)), n > 0 && quiet("One back", () => { mine.pop(); kit.redo(); }), quiet("Later", () => { later = true; kit.redo(); }))];
 }
 
-/** "Gemini Robotics-ER 2 · 74 s · $0.021 · $1.03 an hour" */
+/** "Gemini Robotics-ER 2 · 74 s · $0.021 · $1.03 an hour · a second look agrees" */
 export function sums(one) {
   const usd = typeof one.usd === "number" && [`$${one.usd.toFixed(3)}`, one.seconds > 0 && `$${(one.usd / one.seconds * 3600).toFixed(2)} an hour`];
-  return h("p.small", {}, [one.ai, one.seconds + " s", ...(usd || [])].filter(Boolean).join(" · "));
+  return h("p.small", {}, [one.ai, one.seconds + " s", ...(usd || []), one.said && (one.checked ? "a second look agrees" : one.checked === false ? "a second look does not agree" : "nobody could look a second time")].filter(Boolean).join(" · "));
 }

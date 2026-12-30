@@ -72,13 +72,13 @@ class FrontPage(unittest.TestCase):
 
     def test_what_the_ai_takes_for_right_can_be_changed_where_it_stands(self):
         tab = self.show("2-ready")
-        right = tab.get_by_label("Right when")
+        right = tab.get_by_label("Right when", exact=True)
         self.assertEqual(right.input_value(), states.JOB["right"])
         right.fill("The blue cube lies in the middle of the tray.")
         right.press("Enter")
         self.until(lambda: self.robot.now["job"]["right"] == "The blue cube lies in the middle of the tray.")
         tab.get_by_label("What should it do?").fill("Something quite different")
-        self.assertEqual(tab.get_by_label("Right when").count(), 0)  # it belonged to the other sentence
+        self.assertEqual(tab.get_by_label("Right when", exact=True).count(), 0)  # it belonged to the other sentence
 
     def test_stop_is_always_in_sight_and_the_keyboard_stops_it(self):
         for name in ("3-reading", "4-working", "5-asks", "10-going-back", "21-guard-working", "30-getting-to-know", "31-batch"):

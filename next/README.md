@@ -331,9 +331,25 @@ For a model that runs inside the controller itself. One on another computer uses
 - Map `cam_high`, `cam_left_wrist` and `cam_right_wrist` to the approved synchronized views. The adapter presents `images` as channels-first RGB, a 14-value `state` and the approved `prompt`. Check the [YAM configuration](https://github.com/RoboColosseum/robocolosseum-finetune-yam/blob/main/configs/openpi/yam.py) and [Aloha transforms](https://github.com/Physical-Intelligence/openpi/blob/main/src/openpi/policies/aloha_policy.py) against the installed version. Return finite floating-point `actions` shaped `[N, 14]` in absolute commissioned units, left then right. Resolve any transformations inside the pinned policy.
 - Verify the physical safeguards at the installation. Offline fixtures cover the adapter interface only. Finding a public model or selecting a benchmark in Office cannot authorize motion. Releasing a session does not guarantee that rented infrastructure stops billing. Check actual provider invoices.
 
-### The robot's own page: say it, watch it, put it right
+### The robot's own page: one field and Start
 
-`python -m station.robot FOLDER` is the program that holds two YAM arms for the first tries. Its page opens on the robot's computer and nowhere else. A person writes the job down in plain words, adds photos of right and wrong, starts one try, watches it, says something in between, and then says whether it was right and what should change. That sentence is a lesson for the next try.
+`python -m station.robot FOLDER` is the program that holds two YAM arms for the first tries. Its page opens on the robot's computer and nowhere else, and it is the same one for an arm on a desk (`station.desk`). A person says in one sentence what the robot should do and presses **Start**. Before the first movement of a session, and again after half an hour without one, they tick that nobody is near.
+
+| The page says | What is there |
+| --- | --- |
+| **What should it do?** | One field, one tick, Start. Below it stands in one line when it counts as right, and that line can be changed |
+| "Going over the red cube." | The picture, one line of what it does now, how long it has worked, and **Stop**. Esc is one more Stop |
+| **Done**, **I could not do it** or **Is it done?** | What the AI says about it in plain words, **Try again** and **Something else**. "It should have ..." is a lesson for the next try. Whether it was right may be left open |
+| **Stopped** | What to look at, and **Bring it back** |
+
+Everything else lies under **Details**: the whole job, photos, the job file, lessons, cameras, each step, earlier tries, a word to the AI while it works, and folding the arms by hand. Only on somebody's own desk also the AI, seconds and dollars.
+
+- **The AI fills in the rest of the job** from the sentence, in one call: a name, right when, wrong when, and one round where the same is done again and again (`station.fill`). It makes nothing up: a part with a number or a colour that nobody said is thrown away. Without an answer within 12 seconds Start works with the sentence alone. A job that already says when it is right is not filled in.
+- **Another sentence is another job.** The earlier one goes aside with its lessons and photos (`jobs/`, as job files), and comes back when somebody writes its sentence again. A sentence that only says the same better keeps them.
+- **The one line** comes from the AI's own calls: each has a word for it (`say`). A call without it is told from its steps (`station.plain`).
+- **Where Stop has been, the next button is deaf for a moment**, so that whoever presses Stop twice starts nothing.
+- **Which camera is which**, on a desk, the AI sees by itself. The computer's own camera and phones are left out by their names, before they are opened. A person is asked when it cannot tell, when it sees it otherwise than last time, or when a camera has no name (`station.whichcam`).
+- `python -m tests.browser.states` shows every state of the page with made-up data.
 
 **No real arm has been moved with this yet.** It ran with simulated arms and with real AIs. The camera, guard and arm connections for real hardware are written after their makers' documents and tested against stand-ins only: `examples/virtual_box.py` is a pretend ABC Box, down to the messages of its motors, and this program runs on it unchanged.
 
@@ -352,7 +368,7 @@ For a model that runs inside the controller itself. One on another computer uses
 
 **When something is wrong both arms hold, as long as they have power.** The page says why. Then either somebody looks from outside the shut guard and lets the arms go back by themselves, slowly and under the same checks, or somebody stands at them and folds them back by hand. Arms that stand stretched out get hot, so they also go back while an AI thinks for longer than 40 seconds, and a job ends at 75 °C.
 
-**An opened guard or a pressed stop drops both arms**, because it cuts their power, unless they lie in their start pose. An arm falls alone when one of its motors fails or its cable comes out, and the other one holds. Choose **Fold them by hand instead**, fold both arms, shut the guard and press **They are folded**. The program then connects them again by itself, and each hand closes and opens once. Between two tries the arms lie folded. When somebody opens the guard then to lay things ready, only the hands nod down a few centimetres, and **Start one try** connects them again.
+**An opened guard or a pressed stop drops both arms**, because it cuts their power, unless they lie in their start pose. An arm falls alone when one of its motors fails or its cable comes out, and the other one holds. Under Details choose **Fold the arms by hand instead**, fold both arms, shut the guard and press **They are folded**. The program then connects them again by itself, and each hand closes and opens once. Between two tries the arms lie folded. When somebody opens the guard then to lay things ready, only the hands nod down a few centimetres, and **Start** connects them again.
 
 **This page protects nobody.** It may only be used with the closed guard, its stop button outside and a person watching. It gives no permission for paid or unattended work: that still needs the approved setup further down.
 
@@ -512,7 +528,7 @@ The job, the tools, the limits and the page stay the same. The AI hears where th
 #### Check it without arms
 
 - `python -m unittest tests.test_two_arms` uses pretend arms and needs nothing else.
-- `MUJOCO_GL=egl python -m examples.virtual_box FOLDER` starts the program for real arms on a pretend ABC Box, with a pretend AI that puts one block in a tray when you press **Start one try**. Type `guard open`, `power off`, `motor left 3 0xE`, `bus right off` or `camera wrist off` to see what happens then. `python -m unittest tests.test_virtual_box` does the same by itself. What is guessed in it stands at the top of the file.
+- `MUJOCO_GL=egl python -m examples.virtual_box FOLDER` starts the program for real arms on a pretend ABC Box, with a pretend AI that puts one block in a tray when you press **Start**. Type `guard open`, `power off`, `motor left 3 0xE`, `bus right off` or `camera wrist off` to see what happens then. `python -m unittest tests.test_virtual_box` does the same by itself. What is guessed in it stands at the top of the file.
 - `python -m unittest tests.test_two_arms_sdk` uses the real protocol on this computer and I2RT's simulated arms.
 - `python -m examples.replay_two_arms --limits demonstrations.parquet run.parquet` replays recorded runs through the same limits, as they were and with trouble put in. On 29 December 2026, with 75 RoboColosseum runs (tray, dustpan and microwave, 25 each):
   - None of the 75 was stopped. The limits of the tray came from people's demonstrations. Those of the other two came from the runs themselves, which proves less.
