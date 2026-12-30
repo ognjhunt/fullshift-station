@@ -322,7 +322,7 @@ class OnTheDesk(unittest.TestCase):
 
     def test_an_ai_that_gives_up_is_checked_too(self):
         """It stacked three of six cubes and said so. Nobody had looked whether that was true."""
-        for sure, agrees in ((second(), True), (Trouble("No answer."), None)):
+        for sure, agrees in ((second(), True), (decide.NoAnswer("too long"), None)):
             self.answers = [sure]
             row = self.go(("finish", {"done": False, "note": "Three of six."}))
             self.assertEqual((row["done"], row["note"], row["checked"]), (False, "Three of six.", agrees))
