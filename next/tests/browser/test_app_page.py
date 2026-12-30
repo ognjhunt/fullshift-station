@@ -5,6 +5,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from station import app
@@ -120,6 +121,33 @@ class AppPage(AppCase):
                 self.more("Another robot").click()
                 tab.get_by_role("heading", name="Plug in the robot.").wait_for()
 
+    def test_a_robot_shows_its_own_page_until_it_is_ready(self):
+        ready = threading.Event()
+        own = SimpleNamespace(get={"": ("text/html", b'<head></head><main id="main"><ol id="steps"><li>Plug me in.</ol></main>'), "state": ("application/json", b"{}")}.get, post=lambda path, body: {})
+
+        def make(app_, folder):
+            app_.getting = own
+            while not ready.is_set():
+                app_.stay(0.05)
+            return self.robot
+        self.app.kinds["one"] = app.Kind("one", "One arm", "", make)
+        tab = self.show()
+        tab.add_init_script("window.fullshiftWindow = true")  # as the Mac's window says it
+        tab.get_by_role("heading", name="Plug in the robot.").wait_for()
+        self.app.post("choose", {"name": "one"})
+        tab.get_by_text("Plug me in.").wait_for()  # loaded by itself
+        self.more("Another robot").click()
+        tab.get_by_role("heading", name="Plug in the robot.").wait_for()
+        self.assertEqual(tab.get_by_text("Close Fullshift").count(), 0)  # that window closes like any other
+        self.app.post("choose", {"name": "one"})
+        tab.get_by_text("Plug me in.").wait_for()
+        ready.set()
+        self.on_its_page()
+        ready.clear()
+        tab.route("**/app", lambda route: route.abort())  # the robot's page notices it too, and never says that the program is gone
+        self.app.again = True  # its plug was pulled out
+        tab.get_by_text("Plug me in.").wait_for()
+
     def test_the_page_says_that_the_hands_move_for_as_long_as_they_do(self):
         connected, tab = threading.Event(), self.show()
         self.addCleanup(connected.set)
@@ -155,6 +183,48 @@ class AppPage(AppCase):
         self.shot("closed")
         tab.wait_for_timeout(2500)
         self.assertEqual(wrong, [])
+
+    def test_when_the_computer_shuts_down_the_page_keeps_its_stop_until_the_arm_is_back(self):
+        tab, self.there = self.show(), True
+        self.app.page.robot, self.robot.now["phase"], self.robot.fine = self.robot, "running", False
+        tab.get_by_role("button", name="Stop").wait_for()
+        self.app.leave()
+        tab.wait_for_timeout(3000)
+        self.assertEqual((tab.get_by_role("button", name="Stop").is_visible(), tab.get_by_text("Fullshift is closed").count()), (True, 0))
+        self.robot.fine = True
+        tab.get_by_role("heading", name="Fullshift is closed.").wait_for()
+        self.app.page.server.shutdown()
+        tab.wait_for_timeout(2500)  # nobody answers any more, and that is no alarm now
+        self.assertNotIn("alarm", tab.locator("body").get_attribute("class") or "")
+
+    def test_a_slow_computer_loads_the_other_page_once(self):
+        """The page asks more often than a slow computer can load the next one. Each answer had begun that anew."""
+        asked, get = [], self.app.page.get
+
+        def slow(path, data):
+            if path == "" and self.app.page.robot:
+                asked.append(time.monotonic())
+                time.sleep(3)
+            return get(path, data)
+        tab = self.show()
+        tab.get_by_role("heading", name="Plug in the robot.").wait_for()
+        self.app.page.get = slow
+        self.app.page.robot = self.robot
+        self.on_its_page()
+        self.more("Close Fullshift").wait_for()
+        self.assertEqual(len(asked), 1)
+
+    def test_a_covered_page_is_nobody_who_looks_once_the_arm_rests(self):
+        self.app.page.robot = self.robot
+        tab = self.show()
+        self.on_its_page()
+        tab.evaluate("Object.defineProperty(document, 'hidden', { get: () => true, configurable: true })")
+        looks = lambda: (tab.wait_for_timeout(5500), time.monotonic() - self.app.seen < 5)[1]
+        self.assertFalse(looks())
+        self.assertTrue(self.robot.away)  # the robot hears as before that its page is still there
+        self.robot.now["phase"] = "running"
+        tab.wait_for_timeout(4500)
+        self.assertTrue(looks())
 
     def test_without_internet_the_page_says_what_still_works(self):
         tab = self.show()

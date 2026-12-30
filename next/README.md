@@ -91,13 +91,15 @@ What it does, and what it never does:
 
 - **Nothing moves because it opens.** Not after a power cut, not when a cable is plugged in, not when it is connected to Fullshift. Where a hand closes and opens when its arm is connected (I2RT YAM), somebody presses for that first.
 - **Closing the page ends nothing.** An arm on a desk stops then, because its Stop button is gone. **Details**, below every page, has **Close Fullshift**. It refuses while an arm stands out where it would fall. When the computer shuts down, a try ends and the arms go home first. No program can prevent a pulled plug, a killed program, or on a Mac and on Windows a shutdown that does not wait. The arms that fall only work with Linux, where the app also asks the computer to wait.
-- **It ends by itself** ten minutes after the last page was closed, but not on the computer of a site's robot.
+- **It ends by itself** ten minutes after the last page was closed or covered, but never while an arm is out there, and not on the computer of a site's robot.
 - **After a power cut** the computer of a site's robot opens it again when somebody signs in. To switch that off use the computer's own list of programs that start by themselves. The computer also has to come back, and only a person can set that. Windows and Linux: *Restore on AC power loss* in the BIOS, and automatic sign-in. Mac: *Start up automatically after a power failure* and automatic sign-in.
 - **Everything lies in one folder:** `~/.local/share/fullshift`. `robots/NAME` is one robot with its job and its tries, `app.log` is for whoever looks after it. The Office of an earlier Fullshift app moves to the website with one press, and stays on this computer as it was.
 - **Cameras, shift and records**, under **Details**, is the older program (`station/server.py`). It stays until the robot's page sends the same.
 
 - **The page's own address is never in a command line**, which every account on a computer can read. The browser gets one that works once and within five minutes.
 - **On Linux it copies itself** out of Downloads into `~/.local/share/fullshift/program` when it is opened, and the menu and the start after a power cut point there. On Windows it still runs from where it was unpacked.
+
+**With a window of its own around it** (`--app`), as Fullshift's own Mac app has it, no browser opens, and the program lives as long as the window. Every line on its input but `here` is a Stop, and so are four seconds without a word while an arm moves. What the two say to each other stands at `Window` in `station/app.py`.
 
 From source: `python app.py`. To build it, on the same kind of computer as it is for:
 
@@ -109,7 +111,7 @@ python -m PyInstaller --noconfirm app.spec
 
 **Run workflow** on the workflow `next` builds it for all three and puts the files into a new release, where Fullshift's website takes them from. It needs the variable `FULLSHIFT_OFFICE`, the address of that website.
 
-`FULLSHIFT_OWN` names a folder with robots of your own: a file `own_robots.py` with a list `ROBOTS` of `station.app.Kind`, and `check()` for the build. A `needs.txt` there names what they need besides. Films need `imageio-ffmpeg`, whose program is under the GPL, so it is not in the public app. `app.log` and the messages of a packed app are in the folder above.
+`FULLSHIFT_OWN` names a folder with robots of your own: a file `own_robots.py` with a list `ROBOTS` of `station.app.Kind`, and `check()` for the build. A `needs.txt` there names what they need besides, and every other file there lies beside them in the app too. Films need `imageio-ffmpeg`, whose program is under the GPL, so it is not in the public app. `app.log` and the messages of a packed app are in the folder above.
 
 ## Start only the program that watches
 
@@ -468,7 +470,7 @@ The box is full: ask.
 - **Who notices it.** The hand feels a lost part and grips on nothing. The AI that watches along sees what fell, a strange thing on the table and a damaged one, where it is sure in two answers running. The AI at work reports the rest, so it can miss it. If the watcher was wrong the AI at work may say so, and that is written down.
 - **The page** says it in its own words: one line while the robot works, one sentence after it. Nobody presses for having read it. After a stop nothing starts until somebody has pressed **It is put right**. All of it is under Details as **What went wrong**, and in `log/log.jsonl`, where a line that somebody changed later is noticed.
 - **The program tells people, never the AI**: with the check-in in one more field, `events`, and after five minutes without a press the next one in the line. An Office that does not know the field gets the rest, as before. Where the arms stopped, or a batch ended and calls somebody of the site, the rule does not call the same person again.
-- **In a batch** a round with trouble is no good round. If something was set aside or left, the batch ends there, or the next round would take it.
+- **In a batch** a round with trouble never counts as right. If something fell and lies aside now, the batch goes on: the next rounds hear what lies there and where, no hand may take it, and the checker does not count it as left. It ends after two rounds in a row with trouble, and at anything broken, strange or for a person. At the end the page says what lies aside and why (`"aside"` in `batches/`).
 - A robot model hears no rules. With a boss it stops and the boss does what the rule says. Without one the arms go back and a person takes over.
 
 An arm on a desk has no such rules. `python -m examples.rules_kept` makes trouble in the simulated cell and says from the simulation whether the rule was kept. All of it ran with scripted AIs and simulated arms: **no real AI and no real arm has tried it.** The site stays responsible for its own safety.
@@ -504,7 +506,7 @@ After each round the program decides, and no AI alone. It believes that a round 
 
 `station/desk.py` gives the same page, job and tools to a hobby arm that takes a place and a time instead of a hundred setpoints a second, such as Hiwonder's NexArm. There is no guard, so its rules are others:
 
-- **A person stands beside it** and starts every single try. Stop on the page, Esc on the page, Enter in the program's window and the arm's own power switch all stop it. The arm then stays where it is, and only a press brings it back. A page that is closed or covered for 12 seconds stops it too, because its Stop button is gone.
+- **A person stands beside it** and starts every single try. Stop on the page, Esc on the page, Enter in the program's window and the arm's own power switch all stop it. The arm then stays where it is, and only a press brings it back. A page that is closed for 12 seconds stops it too, because its Stop button is gone. A window around the page that hears Esc from everywhere sets `window.fullshiftWindow = true` before the page loads, and then nobody is told to keep the page in front.
 - **Nothing moves when the program starts.** The AI looks at one picture of each camera and says which is which. A person is asked when it cannot tell, or sees it otherwise than last time.
 - **The cameras learn the desk from the hand itself.** On the empty desk the closed fingertips go to a few places, and a person clicks the tip in each picture. After that `where` gives metres in the arm's own numbers, for things about 2 cm high. A camera on the arm only shows how things look.
 - **"Done" is only believed when a second look agrees.** An AI that only decides (`station/decide.py`) compares the pictures from before and after with the two questions by which Fullshift's Office judges finished work. The AI that works hears a no and may go on, twice.

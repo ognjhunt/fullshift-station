@@ -2,7 +2,9 @@
 
     (nothing)        what the icon does: show the page, and start the program behind it when it does not run yet
     --serve          the program itself, with --open also its page. So a computer starts it after a power cut
+    --app            the same inside a window of its own, as on a Mac. It opens no browser, and talks with the window (`Window`)
     --check-build    whether everything was packed into the app
+    --measure FOLDER a robot of `own_robots` works something out in a program of its own, so that a Stop can end it
 
 It opens to the right thing by itself. A robot is set up here, or its cable is plugged in: its page (`station.robot`). Something needs a
 person, such as an arm that does not answer: that first. Neither: the picture that connects this computer to a site's robot.
@@ -14,7 +16,7 @@ shuts down, and each time only once no arm stands out where it would fall.
 
 Everything of the app lies in one folder, `~/.local/share/fullshift`: `app.json` says which robot opens, `robots/NAME` is one robot,
 `app.log` is for whoever looks after it. Fullshift's own build adds robots that this repository does not have: a module `own_robots`
-with a list ROBOTS of `Kind`.
+with a list ROBOTS of `Kind`, and `measure(folder)` for that last word.
 """
 
 import contextlib
@@ -45,6 +47,8 @@ from .robot import WEB, Page
 ROOT = WEB.parent
 QUIET = 10 * 60  # seconds without anybody at the page before a program that nobody asked to stay ends
 AGAIN = 20  # seconds between two looks at something that comes back by itself, such as the internet
+SILENT = 4  # seconds without a word from the window while an arm moves, after which it is stopped. The window waits as long for a word from here
+RESTS = {"ready": "rests", "held": "out", "hands": "out"}  # in every other phase an arm moves, or may at any moment
 KEY = "google.key"
 GOOGLE = "https://generativelanguage.googleapis.com/v1beta"
 # Who thinks for a robot without Fullshift's Office. Dollars for a million tokens in and out, and for repeated text, by
@@ -65,7 +69,7 @@ class Left(Exception):
 class Kind:
     """A robot to choose from. `make(app, folder)` gives it to its page (a `station.robot.Robot`), and asks with `app.step` and
     `app.person` for what has to be there first. It runs in the main thread, because a Mac asks for its cameras only there.
-    When it gives words instead, something else was opened, and the page says them."""
+    When it gives words instead, something else was opened, and the page says them. It may show a page of its own meanwhile (`App.getting`)."""
 
     name: str
     title: str
@@ -191,10 +195,73 @@ def also(name):
 
 # ---------------------------------------------------------------- the program
 
+class Window:
+    """The window of its own around this program. It reads these lines, and nothing else that this program says begins like them:
+
+        The page: http://127.0.0.1:PORT/WORD/
+        Arm: rests | moves | out | lost    on every change, and once a second as a sign of life
+        Cameras: ask                       a camera is there, and the computer has not been asked yet whether this app may use it
+        Open: camera settings              somebody pressed the button for it
+
+    `moves` begins with the press, also while an AI still reads what somebody wrote. `lost`: no Stop reaches the arm any more.
+    From the window the line "here" is a sign of life, twice a second. Every other line is a Stop. So are four seconds without a word while an
+    arm moves: the window hangs then, and nobody can press Stop there. The end of its lines means that it is gone: a Stop, and the end."""
+
+    def __init__(self, out):
+        self.out, self.app, self.here, self.gone = out, None, time.monotonic(), threading.Event()
+        self.signs = threading.Thread(target=self._signs, name="signs", daemon=True)
+        threading.Thread(target=self._listen, name="window", daemon=True).start()
+
+    def say(self, words):
+        with contextlib.suppress(OSError, ValueError):  # a window that is gone takes no more words
+            print(words + "\n", end="", file=self.out, flush=True)  # in one piece, whatever else is said at the same moment
+
+    def around(self, app):
+        """From now on it is the window of this program."""
+        self.app = app
+        self.say(f"The page: {app.page.url}")
+        self.signs.start()
+        if self.gone.is_set():
+            app.leave()
+
+    def _listen(self):
+        with contextlib.suppress(OSError, ValueError), open(0, "rb", buffering=0, closefd=False) as lines:  # a buffer would be locked when the program ends
+            for word in lines:
+                if word.strip() == b"here":
+                    self.here = time.monotonic()
+                elif self.app:
+                    self.app.stop()
+        self.gone.set()
+        if self.app:
+            self.app.stop()
+            self.app.leave()
+
+    def _signs(self):
+        """When these lines stop while an arm moves, the window tells people to cut its power."""
+        last, at, since = None, 0, 0
+        while not self.app.done.is_set():
+            now = self.app.arm()
+            if now != last:
+                since = time.monotonic()
+            if now != last or time.monotonic() - at >= 1:
+                last, at = now, time.monotonic()
+                self.say(f"Arm: {now}")
+            if now == "moves" and time.monotonic() - max(self.here, since) > SILENT:
+                since = time.monotonic()
+                self.app.stop()
+            time.sleep(0.05)
+
+    def bye(self):
+        """The last word, before the program lets go of the arm. The window must not believe that it still moves."""
+        self.signs.join()
+        self.say(f"Arm: {self.app.arm()}")
+
+
 class App:
     """Which robot is open here, what is still missing, and when this program may end. `run` is the main thread."""
 
-    def __init__(self):
+    def __init__(self, window=None):
+        self.window = window
         self.kinds, self.steps, self.asks, self.ask, self.answers = kinds(), [], 0, None, queue.Queue()
         self.site = data() / "robots/fullshift"  # the robot of a site that works with Fullshift
         self.wanted, self.joined, self.done = self.saved("open"), False, threading.Event()
@@ -207,7 +274,8 @@ class App:
             self.join.number = self.number
             self.join.on = self.join.on or bool(fullshift.GIVEN)
         self.trouble = self.told = self.lock = self.awake = None
-        self.leaving = self.other = self.cut = self.moves = False
+        self.leaving = self.other = self.again = self.cut = self.moves = False
+        self.getting = None  # what shows a page of its own until its robot is ready: `get(path)`, None for what it does not have, and `post(path, body)`
         self.seen = time.monotonic()
         self.page = Front(self)
 
@@ -240,12 +308,17 @@ class App:
         self.answers, self.ask, until = queue.Queue(), dict(ask, id=self.asks), time.monotonic() + (wait or 1e9)
         try:
             while time.monotonic() < until:
-                if self.leaving or self.other or self.cut or self._alone():
-                    raise Left
+                self.stay()
                 with contextlib.suppress(queue.Empty):
                     return self.answers.get(timeout=0.2)
         finally:
             self.ask = None
+
+    def stay(self, seconds=0):
+        """Wait a moment while a robot gets ready, or end that when nobody wants it any more."""
+        time.sleep(seconds)
+        if self.leaving or self.other or self.cut or self._alone():
+            raise Left
 
     # ------------------------------------------------------------ the main thread
 
@@ -258,7 +331,9 @@ class App:
                 self._close()
                 self.aside.add(self.wanted)
                 self.wanted = None
-            self.other = False
+            elif self.again and self.safe():  # its plug was pulled out at rest, so it gets ready anew
+                self._close()
+            self.other = self.again = False
             joined, self.joined, self.cut = self.joined, brains.linked(self.site), False
             if joined and not self.joined and self._watched():  # nothing of this robot is open any more when the next one comes
                 api.running.server.shutdown()
@@ -280,6 +355,8 @@ class App:
                 self._open(self.kinds.get(self.wanted))
             time.sleep(0.2)
         self.done.set()
+        if self.window:
+            self.window.bye()
         self._close()
 
     def _still(self):
@@ -301,15 +378,15 @@ class App:
     def _over(self):
         """Whether to end now. Somebody asked for it, or nobody needs this any more, and nothing can fall."""
         safe = self.safe()
-        self.leaving = self.leaving or safe and self._alone()
+        self.leaving = self.leaving or safe and self._alone() and self.arm() != "out"
         self._keep_awake(not safe)
         if self.leaving and not safe:
             self.robot.stopped.set()  # a try ends and the arms go home. What is on hold waits for a person, however long that takes
         return self.leaving and safe
 
     def _alone(self):
-        """Nobody has looked for a while, and this is not the computer of a robot that works for its site."""
-        return time.monotonic() - self.seen > QUIET and self.wanted != "fullshift" and not autostart.on() and not self._watched()
+        """Nobody has looked for a while, and this is not the computer of a robot that works for its site. A window counts as somebody."""
+        return not self.window and time.monotonic() - self.seen > QUIET and self.wanted != "fullshift" and not autostart.on() and not self._watched()
 
     @staticmethod
     def _watched():
@@ -320,7 +397,7 @@ class App:
         return not self.robot or self.robot.safe()
 
     def _open(self, kind):
-        self.steps, self.trouble, self.told = [], None, None
+        self.steps, self.trouble, self.told, self.getting = [], None, None, None
         try:
             if not kind:
                 raise Trouble("This version of Fullshift does not know the robot that was open here.")
@@ -354,7 +431,7 @@ class App:
 
     def _close(self):
         """Let go of the robot. Only called when nothing can fall."""
-        made, self.page.robot, self.steps = self.robot, None, []
+        made, self.page.robot, self.steps, self.getting = self.robot, None, [], None
         if made:
             made.quit()
         self.lock = let_go(self.lock)
@@ -386,6 +463,27 @@ class App:
         """The computer shuts down, or somebody ended this program from outside. See `_over`."""
         self.leaving = True
 
+    # ------------------------------------------------------------ for the window
+
+    def tell(self, words):
+        if self.window:
+            self.window.say(words)
+
+    def stop(self):
+        if self.robot:
+            self.robot.stop()
+
+    def arm(self):
+        """How the arm is, in one of the four words of `Window`. Asking for its `state` would count as a page that somebody looks at."""
+        robot = self.robot
+        if not robot:
+            return "moves" if self.moves else "rests"
+        if getattr(getattr(robot, "arm", None), "fault", None) and not robot.fresh and robot.broken in (None, "lost"):
+            return "lost"  # no Stop reaches it any more, and it may still be on its way
+        if robot.front.now:
+            return "moves"  # somebody has pressed. An AI still reads what they wrote, and then it goes at once
+        return "rests" if robot.front.hangs() else RESTS.get(robot.phase, "moves")  # nobody has to bring one back that lay there before the program began
+
     # ------------------------------------------------------------ for the page
 
     def number(self):
@@ -403,11 +501,11 @@ class App:
 
     def state(self):
         self.seen, home = time.monotonic(), not self.wanted and not self.robot
-        return dict(on="robot" if self.robot else "home", choices=[dict(name=one.name, title=one.title, words=one.words, drawn=one.drawn) for one in self.kinds.values() if self._offered(one)],
+        return dict(on="robot" if self.robot else "setup" if self.getting else "home", choices=[dict(name=one.name, title=one.title, words=one.words, drawn=one.drawn) for one in self.kinds.values() if self._offered(one)],
                     own=any(one.there for one in self.kinds.values()), number=self.number(),
                     chosen=self.wanted and getattr(self.kinds.get(self.wanted), "title", None), site=self.wanted == "fullshift", place=self.saved("place") if self.joined else None,
-                    steps=self.steps, moves=self.moves, ask=self.ask, trouble=self.trouble, told=self.told, leaving=self.leaving, silent=self.joined and fullshift.silent, office=office(), move=self.old(),
-                    visit=self.join.visit(self.page.server.server_port, 0) if self.join and home else None, join=self.join.look() if self.join and home else None)
+                    steps=self.steps, moves=self.moves, ask=self.ask, trouble=self.trouble, told=self.told, leaving=self.leaving and self.safe(), silent=self.joined and fullshift.silent, office=office(), move=self.old(),
+                    visit=self.join.visit(self.page.server.server_port, 0) if self.join and home and not self.window else None, join=self.join.look() if self.join and home else None)
 
     def post(self, path, body):
         if path == "answer":
@@ -488,14 +586,16 @@ class Front(Page):
             return "application/json", json.dumps({"open": self.way_in()}).encode()
         if path in self.MINE:
             return self.MINE[path], (WEB / path).read_bytes()
-        if path == "" and not self.robot:
+        own = not self.robot and self.app.getting
+        there = own and own.get(path)
+        if path == "" and not self.robot and not there:
             return "text/html; charset=utf-8", (WEB / "home.html").read_bytes()
-        if not self.robot and path not in robot.FILES:
+        if not self.robot and not there and path not in robot.FILES:
             raise FileNotFoundError
-        kind, found = super().get(path, data_)
+        kind, found = there or super().get(path, data_)
         if path == "":
             found = found.replace(b"</head>", b'<link rel="stylesheet" href="home.css">\n<script type="module" src="foot.js"></script>\n</head>')
-        elif path == "state":
+        elif path == "state" and not there:
             found = json.dumps(dict(json.loads(found), app=True, place=self.app.saved("place") if self.app.joined else None)).encode()
         return kind, found
 
@@ -514,8 +614,15 @@ class Front(Page):
                 return "application/json", json.dumps(answer).encode()
             self.app.join.press(body.get("do"))
             return "application/json", json.dumps(self.app.state()).encode()
+        own = self.app.getting
+        if not self.robot and own:
+            return "application/json", json.dumps(own.post(path, json.loads(data_ or b"{}"))).encode()
         if not self.robot:
             raise FileNotFoundError
+        if path in ("start", "first", "show", "batch") and self.app.leaving:  # nobody could stop what begins now
+            raise Trouble("I was closed. Please open me again.")
+        if path in ("start", "first", "back", "batch") and hasattr(self.robot, "press"):  # it wants to know when somebody pressed
+            self.robot.press()
         return super().post(path, data_)
 
 
@@ -563,29 +670,52 @@ def launch():
         raise Trouble("Fullshift runs, but this computer has no browser to show its page.")
 
 
-def serve(browser=False):
+def alone(browser, window):
+    """The lock of the one program. None when it runs already: then `browser` shows its page. But a window takes the place of a program without
+    one, such as that of an earlier version. It asks it to end, as "Close Fullshift" does. While an arm is out there that one refuses, and its
+    page has the Stop and the way back. So that page opens in the browser, and the window waits."""
+    shown = False
+    while True:
+        try:
+            return hold(data() / ".app.lock", 2)
+        except Trouble:
+            there = running()
+        if browser and there:
+            show(there)
+        if not window or window.gone.is_set():
+            return None
+        try:
+            if there:
+                brains.HERE.open(urllib.request.Request(there + "app/quit", b"{}"), timeout=5).close()
+        except urllib.error.HTTPError:
+            shown = shown or show(there)
+        except OSError:
+            pass  # it is ending already
+
+
+def serve(browser=False, window=None):
     """The program behind the page, until nobody needs it. Returns at once when it runs already."""
     data().mkdir(parents=True, exist_ok=True, mode=0o700)
-    try:
-        only = hold(data() / ".app.lock", 2)
-    except Trouble:
-        there = running()
-        return browser and there and show(there)
+    only = alone(browser, window)
+    if not only:
+        return
     if autostart.on():  # the app may lie somewhere else since then
         with contextlib.suppress(Trouble, OSError):
             autostart.turn(True)
-    app = App()
+    app = App(window)
     threading.Thread(target=app.page.server.serve_forever, daemon=True).start()
     write_json(data() / ".here.json", {"url": app.page.url, "pid": os.getpid()}, private=True)
-    print(f"The page: {app.page.url}", flush=True)  # for a window of its own around it, such as the one that the Mac gets
     for name in ("SIGINT", "SIGHUP", "SIGTERM"):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), app.leave)
+    if window:
+        window.around(app)
     if browser:
         webbrowser.open(app.page.way_in())
     try:
         app.run()
-        time.sleep(1.5)  # the page hears that it was the last answer
+        if not window:
+            time.sleep(1.5)  # the page hears that it was the last answer
     finally:
         (data() / ".here.json").unlink(missing_ok=True)
         app.page.server.shutdown()
@@ -649,6 +779,8 @@ def check():
 
 def main(words):
     os.umask(0o077)  # keys, jobs and pictures are for this account only
+    if "--measure" in words:
+        return importlib.import_module("own_robots").measure(Path(words[-1]))
     if getattr(sys, "frozen", False) and sys.platform == "linux":  # the browser that opens the page needs its own libraries, not the app's
         os.environ.pop("LD_LIBRARY_PATH", None)
         if os.environ.get("LD_LIBRARY_PATH_ORIG"):
@@ -665,7 +797,8 @@ def main(words):
             log.write_text(traceback.format_exc(), encoding="utf-8")
             print(traceback.format_exc(), flush=True)
             sys.exit(1)
-    if "--serve" in words:
+    if "--serve" in words or "--app" in words:
+        window = Window(sys.stdout) if "--app" in words else None  # before anything else is printed somewhere else
         data().mkdir(parents=True, exist_ok=True, mode=0o700)
         if getattr(sys, "frozen", False):  # it has no window to print to
             path = data() / "app.log"
@@ -673,7 +806,7 @@ def main(words):
                 with contextlib.suppress(OSError, subprocess.SubprocessError):
                     ask_for_cameras_anew()
             sys.stdout = sys.stderr = path.open("w" if path.is_file() and path.stat().st_size > 2_000_000 else "a", encoding="utf-8", buffering=1)
-        return serve("--open" in words)
+        return serve("--open" in words, window)
     try:
         if getattr(sys, "frozen", False) and sys.platform == "linux":
             if not running():  # never under the feet of a program that runs from there

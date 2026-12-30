@@ -87,6 +87,8 @@ class Words(unittest.TestCase):
         self.assertEqual(plain.over(row, desk=True)["title"], "Put money on your AI account.")
         site = plain.over(row)
         self.assertEqual((site["title"], site["words"]), ("Please check the internet.", "If that does not help, call Fullshift."))
+        row["why"] = "The AI's computer answered 400: API key not valid. Please pass a valid API key."  # as Google says it
+        self.assertEqual(plain.over(row, desk=True)["title"], plain.KEY)
         self.assertNotRegex(json.dumps(site), "402|credit|account")
 
     def test_what_it_could_not_do_counts_as_not_right_and_nothing_else_does_by_itself(self):
@@ -191,7 +193,7 @@ class OnePress(unittest.TestCase):
         many = dict(SAID, right="All jars are in the box.", wrong="", round="Put one jar in the box.", over="No jar is left on the table.")
         for said, round in (("Put every single jar into the box.", ""), ("Put all jars in the box.", many["round"])):
             if round:
-                self.desk.batch = SimpleNamespace(rounds=True, missing=lambda: "not yet", state=lambda tries: None)
+                self.desk.batch = SimpleNamespace(rounds=True, missing=lambda: "not yet", state=lambda tries: None, aside=())
             job = self.tell(said, dict(many, means="another", do=said))
             self.assertEqual((job["right"], job["round"], bool(job["over"])), (many["right"], round, bool(round)))
 
@@ -249,6 +251,31 @@ class OnePress(unittest.TestCase):
         self.until(lambda: not self.front.now)
         self.assertEqual(self.arm.went, [])
         self.assertIn("closed this page", self.desk.state()["simple"]["trouble"])
+
+    def test_who_shut_the_lid_after_the_press_does_not_start_anything(self):
+        """The computer's own clock stands still meanwhile, so nothing but the clock on the wall knows."""
+        gate, slept, ahead = threading.Event(), [0], front.ahead
+        self.addCleanup(gate.set)
+        self.mind.calls[:] = [lambda: gate.wait(5) and None, test_desk.DONE]
+        with patch.object(front, "ahead", lambda: ahead() + slept[0]):
+            self.front.start(DO, clear=True)
+            slept[0] = 600
+            gate.set()
+            self.until(lambda: not self.front.now)
+        state = self.desk.state()["simple"]
+        self.assertEqual((self.arm.went, state["trouble"], state["unmoved"]), ([], front.ASLEEP, False))
+
+    def test_the_page_never_shows_raw_words_of_the_program(self):
+        for n, (problem, words) in enumerate(((ValueError("invalid literal for int() with base 10: 'x'"), plain.BROKEN), (OSError(28, "No space left on device", "/home/x"), plain.FULL), (Trouble("The motors are still warm."), "The motors are still warm."))):
+            self.mind.calls[:] = [("sheet", dict(SAID, means="another", do=DO))]
+            with patch.object(self.desk, "start", side_effect=problem):
+                self.front.start(DO + " now" * n, clear=True)
+                self.until(lambda: not self.front.now)
+                self.assertEqual(self.desk.state()["simple"]["trouble"], words)
+                with self.assertRaises(Trouble) as refused:  # and where no AI reads anything before it
+                    self.front.start(clear=True)
+            self.assertEqual(str(refused.exception), words)
+        self.assertEqual(self.arm.went, [])
 
     def test_a_person_looks_again_after_a_long_pause_and_after_a_new_start_of_the_program(self):
         self.answers(test_desk.DONE)
@@ -333,6 +360,9 @@ class OnePress(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as refused:
             post("start", do=DO)
         self.assertIn("Look first", refused.exception.read().decode())
+        with patch.object(self.front, "start", side_effect=OSError(28, "No space left on device")), self.assertRaises(urllib.error.HTTPError) as refused:
+            post("start", do=DO, clear=True)
+        self.assertIn(plain.FULL, refused.exception.read().decode())
         self.answers(test_desk.DONE)
         post("start", do=DO, clear=True)
         over = self.over()

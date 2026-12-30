@@ -15,6 +15,7 @@ import time
 from . import check, plain
 from .decide import NoAnswer
 from .files import Trouble, read_json, write_json
+from .front import SLEPT, ahead
 
 MINUTES, ROUNDS = 60, 100  # the most from one press to the next
 DOLLARS, TOKENS = 5.0, 5_000_000  # and the most it may use. A robot that was told no prices counts tokens
@@ -33,6 +34,7 @@ WHY = {  # why a batch ended, for the person at the robot
     "ended": "You ended the last round.",
     "enough": "You asked it to stop after that round.",
     "guard": "The guard was opened.",
+    "slept": "The computer slept. Keep its lid open, then go on.",
     "program": "The program ended in the middle of the batch. Look at the last thing it did.",
     "broken": "Something went wrong in this program. Please call Fullshift.",
     "lost": "The robot's AI did not answer. Check the internet connection of this computer, then go on. If that does not help, call Fullshift.",
@@ -62,7 +64,7 @@ def decide(turn, looks, before=(), limit=None, enough=False):
     """What comes next: (what, how the round went, why).
 
     `turn` is how the round ended: {"end", "done", "left"}, the last two as the AI that worked says it (True, False or None for no word).
-        "wrong": whether something went wrong on the way and was dealt with by a rule (`station.rules`). Such a round is not a good one.
+        "wrong": whether something went wrong on the way and was dealt with by a rule (`station.rules`). Such a round never counts as right.
         "end": "finished", "short" (it ran out of time, fell silent, or its motors got hot), or one of WHY, which ends the batch at once.
         None before the first round.
     `looks` are what the checker said since then, one or two: {name: True, False or None}, or None when it did not answer.
@@ -74,8 +76,9 @@ def decide(turn, looks, before=(), limit=None, enough=False):
     look, last = looks[-1] if looks else None, len(looks) > 1
     if turn and turn["end"] not in ("finished", "short"):
         return "end", "wrong" if turn["end"] == "trouble" else "unsure", turn["end"]
-    went = _went(turn, looks) if look else "unsure"
-    bad = went == "right" and bool(turn.get("wrong"))  # the thing is where it belongs, but not on the straight way
+    went, bad = _went(turn, looks) if look else "unsure", bool(turn and turn.get("wrong"))
+    if bad and went == "right":  # the thing is where it belongs, but not on the straight way
+        went = "wrong"
 
     # Whether the cell is in order comes first: with a hand in the picture nothing else counts.
     if not look:
@@ -89,7 +92,7 @@ def decide(turn, looks, before=(), limit=None, enough=False):
 
     if not turn:  # whoever pressed Start says that there is something to do, and the AI that works sees whether it is so
         return "go on", None, None
-    if went == "wrong":  # the AI itself says that it did not work
+    if went == "wrong" and not bad:  # the AI itself says that it did not work
         if turn["left"] is False and look["left"] is False:  # it found nothing to do. Then the round before was the last one, or something is gone
             return ("end", "nothing", "is it over" if before else "nothing there") if last else ("look", went, None)
         if before and before[-1] == "wrong":
@@ -103,13 +106,12 @@ def decide(turn, looks, before=(), limit=None, enough=False):
         return ("ask", went, "is it right") if last else ("look", went, None)
 
     if bad:
-        went = "wrong"
         if before and before[-1] == "wrong":
             return "end", went, "twice"
         if [*before, went][-LAST:].count("wrong") > WRONG:
             return "end", went, "too many"
 
-    # Done right. Another round only if both see something left, and the end only if neither does.
+    # Done, or put aside. Another round only if both see something left, and the end only if neither does.
     says = {turn["left"], look["left"]} if turn["left"] is not None else {one and one["left"] for one in looks} if last else {None}
     if last:
         says.add(None if look["over"] is None else not look["over"])
@@ -120,6 +122,11 @@ def decide(turn, looks, before=(), limit=None, enough=False):
     if enough or limit:
         return "end", went, "enough" if enough else limit
     return "go on", went, None
+
+
+def _aside(row):
+    """Whether what went wrong lies out of the way now, so that the next rounds can go on beside it. Something strange is for a person."""
+    return row["state"] == "settled" and (row["how"] == "set aside" and row["word"] != "Strange" or row["how"] == "left" and row["word"] == "Dropped")
 
 
 def _went(turn, looks):
@@ -140,6 +147,7 @@ class Never:
     """For a robot that a person starts for every single try, such as a small arm on a desk with nobody's guard around it."""
 
     running = enough = rounds = False
+    aside = ()
 
     def missing(self, tries=None):
         return "This robot does one try at a time."
@@ -167,7 +175,7 @@ class Batch:
         self.robot, self.home, self.warm = robot, robot.home / "batches", warm
         self.running = self.enough = False
         self.doing = self.broke = self.before = self.after = None
-        self.began, self.first, self.newest, self.off = 0.0, 0, {}, threading.Event()
+        self.began, self.pressed, self.first, self.newest, self.off = 0.0, 0.0, 0, {}, threading.Event()
         self.home.mkdir(parents=True, exist_ok=True)
         self.row = None
         with contextlib.suppress(OSError, ValueError, IndexError):  # a damaged file is no reason not to start
@@ -197,12 +205,12 @@ class Batch:
                 raise Trouble("Shut the guard first.")
             if not on:
                 self.row = dict(id=robot._name(), at=time.time(), words=robot._words(), title=robot.job.read()["title"], practice=bool(robot.practice),
-                                seconds=0, rounds=[], events=[])
+                                seconds=0, rounds=[], events=[], aside=[])
                 if robot.practice:
                     robot.practice.reset()
             self.row.update(state="running", why=None, say=None, detail=None)
             self.running, self.enough, self.broke, self.off, robot.phase = True, False, None, threading.Event(), "between"
-            self.began, self.first, self.doing = time.monotonic(), len(self.row["rounds"]), "looks"
+            self.began, self.pressed, self.first, self.doing = time.monotonic(), ahead(), len(self.row["rounds"]), "looks"
             self._save()
         threading.Thread(target=self._watch, args=(self.off,), name="batch-guard", daemon=True).start()
         threading.Thread(target=self._work, name="batch", daemon=True).start()
@@ -221,7 +229,7 @@ class Batch:
                 raise Trouble("There is no question open.")
             one = self.row["rounds"][-1]
             self.robot.judge(one["id"], right)
-            one["went"] = "right" if right else "wrong"
+            one["went"] = "right" if right and not one.get("trouble") else "wrong"
             self.row.update(state="stopped", why="answered", say="Thank you." if right else "Thank you. Put it right, or take it away.")
             self._save()
 
@@ -298,8 +306,11 @@ class Batch:
         one.update(seconds=last["seconds"], usd=last["usd"], tokens=sum(last.get("tokens") or ()))
         wrong = [row for row in last.get("troubles") or () if row["how"] not in ("noted", "not so")]
         end = "held" if robot.phase == "held" else self.broke or {"finished": "finished", "failed": "lost"}.get(last["ended"], "short")
-        if end not in ("held", "lost") and not self.broke and any(row["state"] == "person" or row["how"] in ("left", "set aside") for row in wrong):
-            end = "trouble"  # the next round starts afresh and would take what was left or set aside
+        aside = [row for row in wrong if _aside(row)]
+        self.row["aside"] = [*self.aside, *(dict(id=row["id"], word=row["word"], note=row.get("note") or "something", at=row.get("at"), **{"try": one["id"]}) for row in aside)]
+        one.update({"trouble": [row["word"] for row in wrong]} if wrong else {})
+        if end not in ("held", "lost") and not self.broke and any(row["state"] == "person" or row["how"] in ("left", "set aside") for row in wrong if row not in aside):
+            end = "trouble"
         if end == "lost":
             self.row["detail"] = last.get("why")
         return dict(end=end, done=last["done"], left=last.get("left"), wrong=bool(wrong))
@@ -326,7 +337,8 @@ class Batch:
 
     def _wrong(self):
         """What the last round left for a person, in plain words."""
-        rows = [dict(row, state="settled") for row in self.robot.desk.rows if row["try"] == self.row["rounds"][-1]["id"] and row["how"] not in ("noted", "not so") and row["word"] not in plain.OWN]
+        aside = [row["id"] for row in self.aside]  # the page says of these where they lie
+        rows = [dict(row, state="settled") for row in self.robot.desk.rows if row["id"] not in aside and row["try"] == self.row["rounds"][-1]["id"] and row["how"] not in ("noted", "not so") and row["word"] not in plain.OWN]
         return " ".join(dict.fromkeys(map(plain.wrong, rows))) + " Take it away or put it right, then go on."
 
     def _look(self, one, before, looks):
@@ -343,7 +355,7 @@ class Batch:
         self.after, shown = pictures[still[0]], pictures if again else {view: pictures[view] for view in still}
         try:
             during = self.robot.sight.get(still[0]) if before else None  # the folded arms hide a part of the table, and a stretched one another part
-            found = check.look(self.checker, self.robot.job.read(), shown, before or None, again, during)
+            found = check.look(self.checker, dict(self.robot.job.read(), aside=[row["note"] for row in self.aside]), shown, before or None, again, during)
         except NoAnswer as problem:
             print(f"The checker: {problem} {problem.words}", flush=True)
             found, self.row["detail"] = dict(says=None, usd=None), str(problem)
@@ -387,6 +399,8 @@ class Batch:
         return True
 
     def _go(self):
+        if ahead() - self.pressed > SLEPT:  # nobody may be there any more
+            self.halt("slept")
         if self.broke:
             raise Ended(self.broke, None)
 
@@ -412,6 +426,11 @@ class Batch:
                 robot.phase = "ready"
             self.running, self.doing = False, None
         self._tell(event)
+
+    @property
+    def aside(self):
+        """What the rounds of this batch put out of the way, because something had gone wrong with it: [{"id", "word", "note", "at", "try"}]."""
+        return (self.row or {}).get("aside") or []
 
     def _event(self, what, say):
         event = dict(kind="batch", id=self.row["id"], at=time.time(), what=what, why=self.row["why"], say=say, **self.count())
@@ -458,7 +477,7 @@ class Batch:
         asks, last = row.get("state") == "asks", (row.get("rounds") or [None])[-1]
         shots = [f"902-{view}.jpg" for view in self._still()] if asks else ()
         return dict(id=row.get("id"), running=self.running, doing=self.doing, ending=bool(self.broke or self.enough) and self.running, state=row.get("state"), why=row.get("why"),
-                    say=row.get("say"), round=len(row.get("rounds") or ()), minutes=round(self._spent() / 60) if row else 0, **self.count(),
+                    say=" ".join(filter(None, (row.get("say"), plain.aside(self.aside)))) or None, round=len(row.get("rounds") or ()), minutes=round(self._spent() / 60) if row else 0, **self.count(),
                     asks=dict(id=last["id"], pictures=[shot for shot in shots if (self.robot.home / "tries" / last["id"] / shot).is_file()]) if asks else None,
                     missing=None if self.running else self.missing(tries), earned=None if self.running else self.earned(tries), of=EARNED, checked=bool(check.current(self.robot.home)), on=not self.running and self._may_go_on())
 

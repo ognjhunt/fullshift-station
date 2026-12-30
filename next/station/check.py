@@ -79,6 +79,9 @@ def notes(job, before, during=None):
     parts = (("The job", "do"), ("One round is", "round"), ("Over when", "over"), ("Right when", "right"), ("Wrong when", "wrong"))
     lines = ["Robot arms work at a table, one round after the other.", *(f"{name}: {job[key]}" for name, key in parts if job.get(key))]
     lines += [f"Also: {lesson}" for lesson in job.get("lessons") or ()]
+    if job.get("aside"):
+        lines.append(f"The robot has put this out of the way, because something went wrong with it: {'; '.join(job['aside'])}. It stays where it lies and is no part of the job any "
+                     "more: nothing of it is left to do, it is not strange there, and it makes no round wrong.")
     lines.append(f'"{BEFORE}" is the table from above just before the last round. All other pictures are from now, after it.' if before
                  else "The first round has not begun yet. All pictures are from now.")
     if during:

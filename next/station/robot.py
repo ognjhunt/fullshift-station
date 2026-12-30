@@ -40,6 +40,7 @@ from .pair import LEASE, Held, Pair
 WEB = Path(__file__).resolve().parent.parent / "web"
 SECONDS, QUIET = 600, 40  # the longest try, and how long an AI may think while the arms stand stretched out
 KEEP = 60  # tries with their pictures
+LATE = 4  # seconds without a new picture from a camera, after which the page asks for its plug
 CHECKER = ".checker.json"  # the AI that only decides, as Fullshift chose it and `decide.make` takes it. Only its owner can read this file
 COOL = 60  # degrees Celsius to be under before the next try
 UPLOAD = 30_000_000
@@ -151,9 +152,9 @@ class Robot:
         if self.cell and setups.unmeasured(self.cell):
             raise Trouble("First check the sizes of this robot with a ruler.")
         if self.phase == "ready" and (self._gone() or self.pair and self.pair.fault):
-            pressed = time.monotonic()
+            pressed = time.time()  # it goes on while the computer sleeps
             self.ready()
-            if time.monotonic() - pressed > 20:  # the page has given up by then, and so has whoever pressed it
+            if time.time() - pressed > 20:  # the page has given up by then, and so has whoever pressed it
                 raise Trouble("The arms are connected again. Look at them, then press Start again.")
 
     def start(self, turn=None):
@@ -558,7 +559,7 @@ class Robot:
                 why=wrong or self.trouble or " ".join(filter(None, (self.pair and self.pair.fault, self._lost()))) or None, tries=[{k: v for k, v in t.items() if k in SHOWN} for t in tries[-20:]],
                 count=dict(same=len(same), right=sum(t["right"] for t in same), all=sum("right" in t for t in tries),
                            allright=sum(t.get("right") is True for t in tries)),
-                views=list(self.eyes.views), warm=self._heat() or None, watch=self._line(), simple=self.front.state(tries, job),
+                views=list(self.eyes.views), late=getattr(self.eyes, "late", lambda most: [])(LATE), warm=self._heat() or None, watch=self._line(), simple=self.front.state(tries, job),
                 knowing=self.knowing.now, known=self.knowing.last, unseen=bool(self.cell) and self.cell.get("known", True) is None, batch=self.batch.state(tries), **self.bell.shown(),
                 **(self.desk.shown() if self.desk else {}))
 
@@ -692,6 +693,10 @@ class Page:
                     self._send(400, "application/json", json.dumps({"trouble": str(problem)}).encode())
                 except FileNotFoundError:
                     self._send(404, "text/plain", b"Not here.")
+                except OSError as problem:
+                    if not plain.full(problem):
+                        raise
+                    self._send(400, "application/json", json.dumps({"trouble": plain.FULL}).encode())
 
             def _send(self, status, kind, data):
                 part = re.fullmatch(r"bytes=(\d{1,12})-(\d{0,12})", self.headers.get("Range") or "") if kind == "video/mp4" else None

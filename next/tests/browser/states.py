@@ -21,7 +21,8 @@ NONE = {**{key: "" for key in JOB}, "lessons": [], "photos": []}
 SIMPLE = dict(clear=True, reading=False, line="Working", left="", held=None, over=None, trouble=None, unmoved=False, hangs=False, usd=None)
 WORDS = json.loads((Path(__file__).resolve().parents[2] / "assets/arms/hiwonder-nexarm/words.json").read_text(encoding="utf-8"))
 DESK = dict(name="NexArm", confirmed=True, looking=False, needs=None, roles={}, ai="Gemini 4 Helium", ais=["Gemini 4 Helium", "Gemini Robotics-ER 2"], second=True, fault=None, shots=0, places=9,
-            film=True, learned={"above": dict(at=1798591707, worst=6)}, blind=[], words=WORDS, broken=None, first=None, line=None)
+            film=True, learned={"above": dict(at=1798591707, worst=6)}, blind=[], words=WORDS, broken=None, first=None, line=None, view=None)
+LINE = dict(view="above", points=[[.3, .55], [.9, .5], [.98, .95], [.2, .95]])
 SAYS = [dict(n=1, at=2, kind="call", tool="look", given=dict(say="Looking for the jars")), dict(n=2, at=3, kind="answer", tool="look", wrong=False, text=""),
         dict(n=3, at=30, kind="call", tool="move", given=dict(say="Putting jar 4 into the tray", left=2, steps=[{}, {}]))]
 TRY = dict(id="20261230-010203-0a1b", at=1798591707, seconds=240, done=True, note="All six jars are in the tray.", ai="Gemini 4 Helium", usd=.0399, ended="finished", film=False)
@@ -30,7 +31,7 @@ SITE = dict(approved=dict(version=1, by="Dana Birch", at=1798591707000, changed=
 
 def state(desk=True, simple=None, **more):
     one = dict(phase="ready", practice=False, ready=True, linked=True, ending=False, job=copy.deepcopy(JOB), events=[], seconds=0, question=None, answers=None, why=None, setup=None,
-               tries=[], count=dict(same=0, right=0, all=0, allright=0), views=["above", "side", "wrist"], warm=None, simple={**SIMPLE, **(simple or {})})
+               tries=[], count=dict(same=0, right=0, all=0, allright=0), views=["above", "side", "wrist"], late=[], warm=None, simple={**SIMPLE, **(simple or {})})
     if desk:
         one["desk"] = copy.deepcopy(DESK if desk is True else desk)
     else:
@@ -77,12 +78,19 @@ STATES = {
     "22-hangs": state(phase="held", simple=dict(hangs=True, clear=False, held="program"), why=None),
     "23-motor": state(phase="held", desk=dict(DESK, broken="motor", fault="Motor 2.")),
     "24-unplugged": state(phase="held", desk=dict(DESK, broken="unplugged", fault="Motor 2.")),
+    "28-the-disk-is-full": state(phase="held", desk=dict(DESK, broken="disk", fault="This computer could not write down that the arm moves.")),
     "25-cut-my-power": state(phase="held", desk=dict(DESK, broken="lost", fault="The arm does not answer.")),
     "26-no-camera-above": state(desk=dict(DESK, confirmed=False, looking=True, needs="above")),
     "27-getting-ready": state(desk=dict(DESK, confirmed=False, looking=True)),
     "30-empty": state(**SITE, desk=dict(DESK, first="empty")),
     "31-looking-around": state(**SITE, phase="showing", desk=dict(DESK, first="looking")),
-    "32-put-out": state(**SITE, desk=dict(DESK, first="out", line=dict(view="side", points=[[.3, .55], [.9, .5], [.98, .95], [.2, .95]]))),
+    "32-put-out": state(**SITE, desk=dict(DESK, first="out", line=LINE, view="above")),
+    "33-put-out-without-a-job": state(job=NONE, desk=dict(DESK, first="out", line=LINE, view="above")),
+    "34-stopped-while-looking-around": state(job=NONE, phase="back", desk=dict(DESK, first="empty")),
+    "35-a-camera-is-out": state(**SITE, late=["wrist"]),
+    "36-a-camera-is-out-while-it-works": state(**SITE, **RUNS, simple=WORKS, late=["side"]),
+    "37-the-computer-slept": state(**SITE, simple=dict(trouble="The computer slept, so I have not started.")),
+    "38-something-broke": state(**SITE, simple=dict(trouble="Something in me went wrong. Close Fullshift and open it again.")),
     "40-guard-first": state(desk=None, simple=dict(clear=False)),
     "41-guard-working": state(desk=None, **RUNS, simple=dict(line="Picking up the green block")),
     "42-guard-stopped": state(desk=None, phase="held", why="Somebody pressed Stop.", simple=dict(held="person")),
@@ -92,6 +100,7 @@ STATES = {
     "51-batch": state(desk=None, **{**RUNS, "seconds": 312}, simple=dict(line="Picking up the next can"), batch=rounds(running=True, right=5, minutes=5, round=6, state="running", missing=None, earned=None)),
     "52-is-this-right": state(desk=None, batch=rounds(right=5, unsure=1, minutes=5, state="asks", round=6, asks=dict(id=TRY["id"], pictures=["902-above.jpg"]), **KNOWN)),
     "53-batch-over": state(desk=None, batch=rounds(right=8, minutes=9, state="over", round=8, say="Nothing is left.", **KNOWN)),
+    "56-batch-over-something-aside": state(desk=None, batch=rounds(right=7, wrong=1, minutes=9, state="over", round=8, say="Nothing is left. One thing lies aside: the red can, on the left beside the tray (it fell down).", **KNOWN)),
     "54-batch-stopped": state(desk=None, batch=rounds(right=5, wrong=1, minutes=9, state="stopped", round=6, say="Something fell down, or lies where I cannot get it.", on=True, **KNOWN)),
     "45-first-piece": state(desk=None, **after("done", "Done.", "I put the red block in the tray.", left=True), batch=rounds()),
     "46-third-piece": state(desk=None, **after("done", "Done.", "I put the blue can in the tray.", left=True), batch=rounds(earned=2)),

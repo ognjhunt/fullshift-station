@@ -52,7 +52,7 @@ THE JOB
 
 ROUND = """
 THIS IS ONE ROUND OF MANY. Do what "One round" says, once, and then call `finish`. The next round is a fresh start of its own. \
-With `left` in `finish` you say whether anything is left to do after this round, by "Over when": look at the newest picture for that. \
+With `left` in `finish` you say whether anything is left to do after this round, by "Over when": look at the newest picture for that. What a rule had you set aside or leave does not count as left. \
 Your own folded arms hide a part of the table. If you see nothing to do, first move each hand up and aside, look at the place where it was, and only \
 then finish with done false and left false.
 """

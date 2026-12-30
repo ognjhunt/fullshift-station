@@ -9,7 +9,7 @@ import { joining } from "./join.js";
 import { h, put, headline, button, quiet, field, rows, choices, mark, ask, say, clock, count, lasting, svg, trouble } from "./ui.js";
 
 const $ = id => document.getElementById(id);
-let state = null, view = "", shown = {}, drawn = 0;
+let state = null, view = "", chosen = "", shown = {}, drawn = 0;      // `view`: the camera on the page. `chosen`: the one that a person took under Details
 
 /** An answer that was asked for before the one on the page is old news, however late it comes. */
 let asked = 0, newest = 0;
@@ -18,6 +18,7 @@ async function call(path, body, kind = "application/json") {
   const signal = ["state", "hidden", "stop"].includes(path) ? AbortSignal.timeout(3000) : undefined;      // a program that hangs must not look like one that works
   const reply = await fetch(path, body === undefined ? { signal } : { signal, method: "POST", headers: { "Content-Type": kind }, body: kind === "application/json" ? JSON.stringify(body) : body });
   const answer = await reply.json().catch(() => null);      // an answer that broke off half way is none
+  if (["state", "hidden"].includes(path) && (reply.status === 404 || answer && !answer.phase)) { location.reload(); return new Promise(() => {}); }      // no robot is open any more: the app shows another page here
   if (!reply.ok || !answer) throw Object.assign(new Error(answer ? answer.trouble || "That did not work." : "The robot's program does not answer. Look at its window."), { told: true });
   if (n < newest && state) return state;
   newest = n;
@@ -106,7 +107,7 @@ const fold = async () => { if (await sure("The arms go loose", ["I stand at the 
 function more() {
   const { phase } = state, { same, right, all, allright } = state.count, seen = state.desk ? desk.names : views;
   return [h("h2", {}, "The robot"),
-    state.views.length > 1 && choices(Object.entries(seen).filter(([key]) => state.views.includes(key)), view, key => { view = key; fresh(); }, "Camera"),
+    state.views.length > 1 && view === usual() && choices(Object.entries(seen).filter(([key]) => state.views.includes(key)), view, key => { chosen = view = key; fresh(); }, "Camera"),
     phase === "running" && !state.ending && talk("Tell it something while it works", "Say it"),
     ["running", "knowing"].includes(phase) && !state.ending && !state.desk && quiet("End this and go back", () => act("end")),
     phase === "held" && state.byhand && !state.fallen && quiet("Fold the arms by hand instead", fold),
@@ -249,15 +250,19 @@ const tries = () => state.tries.length > 0 && h("details", {}, h("summary", {}, 
 
 const views = { above: "Above", side: "Side", wrist: "Left hand", wrist2: "Right hand" };
 let picture = null;
+const usual = () => [chosen, "side", "above", state.views[0]].find(one => state.views.includes(one));
 function drawPicture() {
-  const drawn = simple.drawing(state), seen = JSON.stringify([state.views, drawn, (state.desk?.line || state.desk?.reach) && [state.desk.line, state.desk.reach, view]]);
+  const late = state.late || [], rests = state.phase === "ready" && !simple.moving(state);
+  view = [state.desk?.view, rests && late[0], usual()].find(one => state.views.includes(one));      // first the camera that the words speak of, or that somebody has to plug in
+  const drawn = simple.drawing(state), dark = late.includes(view), seen = JSON.stringify([state.views, drawn, dark && [view, rests], (state.desk?.line || state.desk?.reach) && [state.desk.line, state.desk.reach, view]]);
   if (picture?.seen !== seen) {
-    if (!state.views.includes(view)) view = state.views.includes("side") ? "side" : state.views[0];
-    picture = { seen, image: drawn ? null : h("img", { alt: "What the robot sees now" }) };
-    put($("picture"), drawn ? h("figure.photo.live.drawn", {}, h("img", drawn)) : h("figure.photo.live", {}, picture.image, line(), h("span.tag", { id: "time", hidden: true })), h("div", { id: "beside" }));
+    picture = { seen, image: drawn || dark ? null : h("img", { alt: "What the robot sees now", decoding: "sync" }) };      // sync: Safari shows black for a moment while it unpacks the next one
+    put($("picture"), drawn ? h("figure.photo.live.drawn", {}, h("img", drawn)) : h("figure.photo.live", {}, picture.image || missing(rests), !dark && line(), h("span.tag", { id: "time", hidden: true })), h("div", { id: "beside" }));
   }
   put($("beside"), simple.beside(state));
 }
+/** In the place of a picture that is old. Nobody is sent to a cable while the arm is out there. */
+const missing = rests => h("div.none", { role: "status" }, h("p", {}, rests ? "Please plug this camera in again." : "There is no picture from this camera."), h("p.small", {}, (state.desk ? desk.names : views)[view]));
 /** How far the arm reaches, where its program says so: points from 0 to 1 in the picture of one camera. */
 function line() {
   const reach = state.desk?.line || state.desk?.reach && { view: "above", points: state.desk.reach };
@@ -289,7 +294,7 @@ function draw(all) {
   part("off", [simple.key(state)[0], state.desk?.words?.off?.link], () => simple.offlink(state, kit));
   awake(works);
   if (shown.job !== jobKey() && !$("job").contains(document.activeElement?.closest?.("textarea, input"))) { shown.job = jobKey(); put($("job"), job()); }
-  part("more", [state.phase, state.ending, state.simple.reading, state.count, state.views, doorShut, state.setup, state.desk, state.byhand, state.fallen, state.known], more);
+  part("more", [state.phase, state.ending, state.simple.reading, state.count, state.views, view === usual(), doorShut, state.setup, state.desk, state.byhand, state.fallen, state.known], more);
   part("feed", state.phase === "ready" && !state.events.length ? 0 : state.events.length + (state.events[0]?.n || 0), feed);
   part("tries", [state.tries.length, state.count], tries);
   follow(state, { act, call, pick, jpeg });
@@ -309,6 +314,7 @@ async function awake(on) {
 
 /** Nobody hears a Stop any more. Where an arm may be moving, only cutting its power helps. */
 function silent() {
+  if ($("main").hidden) return;      // it was closed, and the page says so
   const moves = !!state && (simple.moving(state) || owed), about = state?.desk?.words?.cut;
   document.body.classList.toggle("alarm", moves); $("main").classList.remove("moves"); shown = { ...shown, now: "", links: "", off: "" };
   put($("links")); put($("off"));
