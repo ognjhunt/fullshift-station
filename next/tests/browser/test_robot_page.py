@@ -141,7 +141,8 @@ class RobotPage(unittest.TestCase):
         del setup["measure"]["right_foot"]
         tab.get_by_role("heading", name="camera post").wait_for()
         tab.get_by_role("button", name="Inches").click()
-        for name, inches in (("Back edge, ahead", "-2"), ("Front edge, ahead", "0"), ("Left edge, to the right", "11"), ("Right edge, to the right", "13"), ("Bottom", "0"), ("Top", "25")):
+        for name, inches in (("How far ahead its back edge is", "-2"), ("How far ahead its front edge is", "0"), ("How far right its left edge is", "11"),
+                             ("How far right its right edge is", "13"), ("How high it begins", "0"), ("How high it ends", "25")):
             tab.get_by_label(name + ", in inches").fill(inches)
         tab.get_by_role("button", name="I measured it. This is right").click()
         self.until(lambda: any(one[:2] == ("size", "blocks") for one in self.robot.pressed))

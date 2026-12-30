@@ -113,6 +113,30 @@ class Box(unittest.TestCase):
         cell = json.loads((robot.folder / "cell.json").read_text())
         self.assertLess(abs(cell["room"][2][0] - virtual_box.ROOM[2][0]), 0.004)  # it was told 3 cm higher
 
+    def test_cameras_that_show_no_hand_are_asked_for_and_then_known(self):
+        """Grey pictures do not tell which camera is on which hand. So the page asks, once, and nothing starts before that."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        file = virtual_box.Path(folder.name) / "cell.json"
+        file.write_text('{"setup": "abc-box"}')
+        self.box = virtual_box.Box(virtual_box.THINGS, draw=False)
+        self.addCleanup(self.box.close)
+        for _ in range(2):
+            robot = virtual_box.Program(self.box, folder.name)
+            self.addCleanup(robot.end)
+            self.assertTrue(robot.open(), robot.window())
+            now = robot.call()
+            if not now["setup"]["measure"]:
+                break
+            asked = now["setup"]["measure"]["cameras"]
+            self.assertEqual(asked["places"], {"above": "above", "wrist": "on the left hand", "wrist2": "on the right hand"})
+            self.assertIn("where each camera is", robot.call("start", clear=True)["trouble"])
+            now = robot.call("cameras", given=dict(zip(("wrist2", "above", "wrist"), asked["views"])))
+            self.assertEqual((now["views"], now["setup"]["measure"], now["phase"]), (["above", "wrist", "wrist2"], {}, "ready"))
+            robot.end()
+            self.fold()
+        self.assertEqual((now["views"], json.loads(file.read_text())["cameras"]["wrist2"]), (["above", "wrist", "wrist2"], {"source": "realsense:130322270001", "on": "right"}))
+
     def test_shutting_an_opened_guard_is_enough_to_go_on(self):
         """An opened guard cuts the motors' power. So the arms fall, and the maker's software gives both of them up."""
         self.reach_out()

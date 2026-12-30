@@ -154,13 +154,13 @@ function sizes(key, { words, value }) {
     right_foot: () => [h("div.three", {}, box("Ahead", value[0]), box("To the right", value[1], -1), box("Higher", value[2]))],
     room: () => six(["Room behind", "Room ahead", "Room to the right", "Room to the left", "Height of the table", "Height of the ceiling"], value, [-1, 1, -1, 1, 1, 1]),
     blocks: () => value.map(([name, ...three]) => h("div.stack.tight", {}, h("h3", {}, name),
-      six(["Back edge, ahead", "Front edge, ahead", "Left edge, to the right", "Right edge, to the right", "Bottom", "Top"], [three[0], [three[1][1], three[1][0]], three[2]], [1, 1, -1, -1, 1, 1]))) };
+      six(["How far ahead its back edge is", "How far ahead its front edge is", "How far right its left edge is", "How far right its right edge is", "How high it begins", "How high it ends"], [three[0], [three[1][1], three[1][0]], three[2]], [1, 1, -1, -1, 1, 1]))) };
   const whole = { right_foot: read, room: () => pairs(read()),
     blocks: () => value.map(([name], i) => { const [ahead, [left, right], up] = pairs(read().slice(6 * i, 6 * i + 6)); return [name, ahead, [right, left], up]; }) };
   const all = parts[key]();
   boxes.forEach(one => one.show());
   return [headline("Measure this."), h("p.lead", {}, `This robot is set up as: ${state.setup.title}. Measure ${words}.`),
-    h("p.small", {}, key === "room" ? "Behind, ahead, right and left are seen from the left arm's foot, with your back to the robot." : "Seen from the left arm's foot. What lies on the other side counts as less than zero.", " A guess is only a guess: measure all of it. A wrong number here can send an arm into something."),
+    h("p.small", {}, key === "room" ? "Behind, ahead, right and left are seen from the left arm's foot, with your back to the robot." : "Measure from the left arm's foot, with your back to the robot. Is something behind the foot, left of it or lower? Then write a minus before the number.", " A guess is only a guess: measure all of it. A wrong number here can send an arm into something."),
     choices([["in", "Inches"], ["cm", "Centimetres"]], unit, picked => { unit = picked; boxes.forEach(one => one.show()); }, "Measured in"),      // it empties the boxes: no number counts in another unit
     ...all, button("I measured it. This is right", async () => {
       if (read().some(Number.isNaN)) throw Object.assign(new Error("Write a number in every box."), { told: true });
