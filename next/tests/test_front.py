@@ -84,11 +84,16 @@ class Words(unittest.TestCase):
             end = plain.over(dict(done=False, ended="stopped"), True, [call("move")], cause)
             self.assertEqual((end["how"], end["title"]), ("broke", title))
         row = dict(done=False, ended="failed", why="The AI's computer answered 402: Your credit is used up.")
-        self.assertEqual(plain.over(row, desk=True)["title"], "Put money on your AI account.")
+        end = plain.over(row, desk=True)
+        self.assertEqual((end["title"], end["words"]), ("Put money on your AI account.", "For Gemini: aistudio.google.com/billing."))
         site = plain.over(row)
         self.assertEqual((site["title"], site["words"]), ("Please check the internet.", "If that does not help, call Fullshift."))
         row["why"] = "The AI's computer answered 400: API key not valid. Please pass a valid API key."  # as Google says it
-        self.assertEqual(plain.over(row, desk=True)["title"], plain.KEY)
+        end = plain.over(row, desk=True)
+        self.assertEqual((end["title"], end["words"]), (plain.KEY, "Close Fullshift and open it again. Then I ask for a new one."))
+        row["why"] = "The AI's computer answered 503: The model is overloaded. Please try again later."  # the internet works then
+        end = plain.over(row, desk=True)
+        self.assertEqual((end["title"], end["words"], plain.over(row)["title"]), ("The AI has too much to do now.", "Try again in a minute.", "Please check the internet."))
         self.assertNotRegex(json.dumps(site), "402|credit|account")
 
     def test_what_it_could_not_do_counts_as_not_right_and_nothing_else_does_by_itself(self):
