@@ -11,11 +11,16 @@
 THIS IS A HELP AND PROTECTS NOBODY. It looks only now and then, a hand is seen a few seconds late or not at all, and without the
 internet nobody looks. What protects people stays as it is: the guard, the Stop button, the arm's own switch and hands kept away.
 
-How good one look is, with gemini-decision-2 (30 December 2026). On a desk with a simulated NexArm and at real pictures of small arms: 36 of 36
-drawn and 30 of 30 real hands at the arm were seen, and none in 230 pictures without one, also not in a hand at the edge, somebody behind the
-desk or faces in a newspaper. 12 of 12 covered cameras. 12 of 22 moved ones, with OpenCV. Things that fell from a tower 10 of 16, but things that
-were pushed by 4 to 8 cm only 2 of 16, and none of 168 was a false alarm. At two arms behind a guard: 22 of 23 hands, 19 of 24 things that slipped out
-of the hand, and a false alarm about a thing in 2 of 40 looks. Real hands at a real desk with this program are still to be tried.
+How good one look is, with gemini-decision-2 (30 December 2026):
+
+- A hand at the arm: 30 of 30 real ones and 35 of 36 drawn ones. No false stop in five minutes of films of eight real arms, also not with
+  somebody sitting beside the arm or with faces in a newspaper on the table. A brown soft toy in the gripper was taken for a hand until the
+  question said that it is none. Behind a guard 22 of 23 drawn hands.
+- A covered camera: 12 of 12 drawn ones. A moved one: 12 of 22, with OpenCV. Where the desk is plain it often cannot tell.
+- A thing that fell from a tower 10 of 16, one that slipped out of the hand behind a guard 19 of 24, but one that was pushed by 4 to 8 cm
+  only 2 of 16. A false one in 0 of 168 looks at a desk, and in 2 of 40 behind a guard, where two arms hide much.
+
+None of this has been tried at a real robot with this program yet.
 
 It never asks an arm or a cable for anything and never waits for the AI at work, so neither of them gets slower by it. One
 question is on its way at a time. Every look is kept in `looks.jsonl` beside the try, with its answers and what it cost.
