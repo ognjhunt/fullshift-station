@@ -96,6 +96,7 @@ class Past:
             picture = picture.crop((round(inside[0] * wide), round(inside[1] * tall), round(inside[2] * wide), round(inside[3] * tall)))
         elif not self.robot.eyes.cameras[view].get("on"):
             return None
+        picture.thumbnail((1600, 1600))  # larger ones the Office does not read, and an AI costs more for them
         for quality, half in ((70, 1), (50, 1), (30, 1), (30, 2)):
             out = io.BytesIO()
             picture.reduce(half).save(out, "JPEG", quality=quality)
