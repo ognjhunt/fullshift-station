@@ -30,6 +30,7 @@ from .watch import ask_chat
 SURE = 0.7  # the line for every answer. It fits one model only: `examples/decide_test.py` measures it
 MESH = 8  # pixels between two measured points. Close to a thing it is every pixel
 LOW, TALL = 0.012, 0.15  # metres above the table: less is flat, more is an arm
+THIN = 0.012  # metres: what is thinner is a rim or an edge
 ARM = 0.07  # metres around the middle line of an arm where nothing is taken for a thing
 ALIKE = 0.012, 0.03  # how far the colours of two neighbours may differ on a flat area, and on a thing
 AREA = 0.08, 0.5  # metres: the sides that a tray may have
@@ -116,8 +117,8 @@ def find(picture, spot, arms=(), table=0.0):
         middle, sides, turn = _frame(np, high[:, :2])
         area = next((n for n, one in enumerate(areas) if _well_inside(one, *middle, 0.01)), None)
         base, top = table if area is None else areas[area].base, float(np.median(high[:, 2]))
-        if sides[1] < 0.008 or top - base < 0.008 or any(math.dist(middle, one.at[:2]) < one.sides[1] / 2 for one in things):
-            continue  # nothing, or the side of a thing that is known already
+        if sides[1] < THIN or top - base < 0.008 or any(math.dist(middle, one.at[:2]) < one.sides[1] / 2 for one in things):
+            continue  # a piece of a rim, or the side of a thing that is known already
         things.append(Thing((*middle, top), sides, turn, top - base, base, _name(np.median(paint[cells], axis=0)), at, area))
     return sorted(things, key=lambda one: one.pixel)[:9], areas[:8]
 
@@ -401,7 +402,8 @@ class Driver:
         plain, numbered = mark(picture, things, places, _pixels(spot, picture, places))
         job = hands.job.path.read_text(encoding="utf-8") if hands.job.path.is_file() else ""
         sent = questions(things, places), {"above": plain, "numbered": numbered}, "\n".join([notes(job, things, areas, places), *self.said[-3:]])
-        look = {"by": "decide", "things": [one.words() for one in things], "at": [[*one.at, one.turn] for one in things], "places": len(places), "finding": round(time.monotonic() - begun, 2)}
+        look = {"by": "decide", "things": [one.words() for one in things], "at": [[*one.at, one.turn] for one in things], "places": len(places),
+                "finding": round(time.monotonic() - begun, 2)}
         try:
             got = self.ai.decide(*sent)
             found["tokens"], found["calls"] = [a + b for a, b in zip(found["tokens"], got["tokens"] or (0, 0))], found["calls"] + 1
@@ -480,19 +482,22 @@ class Driver:
         grip = thing.base + min(max(thing.tall * 0.5, 0.015), thing.tall)
         wide, high = min(thing.sides[1] * 1000 + 40, int(hands.wide)), max(hands.table + HIGH, top + 0.06)
         others = [one for one in things if one is not thing]
-        square = abs(thing.sides[0] - thing.sides[1]) < 0.01
+        square, there = abs(thing.sides[0] - thing.sides[1]) < 0.01, {}
         with hands.lock:
             pose = hands.pair.commanded(hands.attempt)
             feet = [hands.reach.hands(pose)[arm][0][:2] for arm in range(len(hands.sides))]
             for goal in goals:
                 for lean in LEANS:
                     for arm in sorted(range(len(feet)), key=lambda k: math.dist(feet[k], (x, y)) + math.dist(feet[k], goal)):
-                        for turn in sorted([thing.turn, thing.turn + 90] if square else [thing.turn], key=lambda t: _crowded(x, y, t, wide, others)):
-                            way, side = self._grip(hands, arm, (x, y, grip), lean, turn), SIDES[arm]
-                            back = self._grip(hands, arm, (*goal, 0), lean, area.turn)
-                            if lean < 85:
-                                back["twist"] = way["twist"]
-                            if not self._reaches(hands, pose, arm, (x, y, grip), way) or not self._reaches(hands, pose, arm, (*goal, high), back):
+                        ahead, side = hands.reach.bearing(arm, (x, y)), SIDES[arm]
+                        best = lambda t: _crowded(x, y, t, wide, others) if lean > 85 else abs(_half(t - ahead))
+                        for turn in sorted([thing.turn, thing.turn + 90] if square else [thing.turn], key=best):
+                            # A leaning hand turns towards the thing. Twisted instead, one finger would be lower than the other
+                            way = {"down": lean, "turn": _half(turn) if lean > 85 else ahead + _half(turn - ahead), "twist": 0}
+                            back = dict(way, turn=_half(area.turn) if lean > 85 else hands.reach.bearing(arm, goal) + way["turn"] - ahead)
+                            if (arm, lean, turn) not in there:
+                                there[arm, lean, turn] = self._reaches(hands, pose, arm, (x, y, grip), way)
+                            if not there[arm, lean, turn] or not self._reaches(hands, pose, arm, (*goal, high), back):
                                 continue  # quick to find out, while a whole way that fails takes long
                             pick = [{side: dict(way, x=x, y=y, z=high, open=wide)}, {side: {"z": grip}}, {side: {"open": 0}}, {side: {"z": high}}]
                             put = [{side: dict(back, x=goal[0], y=goal[1], z=high)}, {side: {"z": grip - thing.base + area.base + 0.005}},
@@ -500,14 +505,6 @@ class Driver:
                             if self._fits(hands, pose, pick + put):
                                 return pick, put, arm
         return None, None, None
-
-    def _grip(self, hands, arm, place, lean, along):
-        """How a hand has to point so that its fingers close across a thing that lies `along` so many degrees."""
-        half = lambda angle: (angle + 90) % 180 - 90  # two fingers are the same after half a turn
-        if lean > 85:
-            return {"down": lean, "turn": half(along), "twist": 0}
-        turn = hands.reach.bearing(arm, place)
-        return {"down": lean, "turn": turn, "twist": half(turn - along)}
 
     def _reaches(self, hands, pose, arm, place, way):
         try:
@@ -524,6 +521,11 @@ class Driver:
             return True
         except ValueError:
             return False
+
+
+def _half(angle):
+    """Two fingers are the same after half a turn."""
+    return (angle + 90) % 180 - 90
 
 
 def _crowded(x, y, turn, wide, others):

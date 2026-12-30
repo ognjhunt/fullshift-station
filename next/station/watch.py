@@ -12,9 +12,14 @@ the start, a few readings in words and one fixed list of closed questions. It an
 - The action comes from the yes and no answers, by the table below. These AIs contradict themselves at times ("go on" and "a
   hand is in the picture"), so their own choice of an action only counts when it is the more careful one.
 
-The lines below fit gemini-decision-2 on the drawn pictures of `examples/decide_test.py`. Only those of `fell`, `holds`, `done` and
-`action` have been measured there (30 December 2026, 151 moments), the others are guesses. `fell` is the weak one: things that a
-folded arm hid at the start seem to have come from nowhere, so only a very sure answer counts.
+How good that is has been measured with gemini-decision-2 on 304 drawn moments (`examples/decide_test.py`, 30 December 2026), and never
+at a real cell. The table did what fits in 281 of them. It went on in 16 of 184 troubles and did something for nothing in 5 of 120 other
+moments. The model's own choice of an action was right in 217 and went on in 82 troubles. Do not count on it for these:
+
+- a camera that was pushed by about 3 cm or less: none of 8 was seen, but 15 of 16 that were pushed or turned more
+- a small dent: 4 of 8 dented blocks were not seen
+- `fell`: things that a folded arm hid at the start seem to have come from nowhere, so only a very sure answer counts
+- whatever an arm hides, also a hand
 
 It only reports. What follows from a report while a robot works is up to `station.along`. Nobody is protected by either of them.
 """
