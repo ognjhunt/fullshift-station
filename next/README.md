@@ -342,6 +342,8 @@ For a model that runs inside the controller itself. One on another computer uses
 | "Putting jar 4 into the tray." | The picture, one line of what it does now, how much is left where the job can say it, and **Stop** as a bar at the lower edge |
 | **Stopping**, then **Stopped** | The second only when the arm stands still. Then **Bring my arm back** |
 | **Done**, **I could not pack this jar**, **Is it done?** | What the AI says about it, and what a person can do. On somebody's own bench a field for the next thing |
+| **Is it right?** | Only for a job that is done with one thing after the other, until it does the rest by itself. **Yes, next one** goes on with the same press. After three in a row it is **Yes, do the rest** |
+| **I look around** | The first time in a new place, and after a camera was moved. Then it starts with the job by itself |
 | **Cut my power now** | By itself, when nobody can stop the arm any more |
 
 Everything else lies under **Details**: the whole job, photos, the job file, lessons, whether the last try was right, cameras, each step, earlier tries, a word to the AI while it works, and folding the arms by hand. Only on somebody's own desk also the AI, seconds and dollars.
@@ -354,7 +356,7 @@ Everything else lies under **Details**: the whole job, photos, the job file, les
 - **The words for switch, plugs and distance come from the kind of arm**: `assets/arms/NAME/words.json` with its drawings, by the arm's name, or `words` of the arm's own program. Where an arm says nothing, the sentence is left out.
 - **The one line** comes from the AI's own calls: each has a word for it (`say`) and how many come after it (`left`). A call without it is told from its steps (`station.plain`), which also has the one sentence for each thing that goes wrong.
 - **Which camera is which**, on a desk, the AI sees by itself. The computer's own camera and phones are left out by their names, before they are opened. Without a camera above it says so and waits until there is one. A person is asked when the AI cannot tell, when it sees it otherwise than last time, or when a camera has no name (`station.whichcam`).
-- **What it could not do counts as not right** without a question. That it is right only a person says, under Details.
+- **What it could not do counts as not right** without a question. That it is right only a person says: with **Is it right?**, or under Details.
 - `python -m tests.browser.states` shows every state of the page with made-up data.
 
 **No real arm has been moved with this yet.** It ran with simulated arms and with real AIs. The camera, guard and arm connections for real hardware are written after their makers' documents and tested against stand-ins only: `examples/virtual_box.py` is a pretend ABC Box, down to the messages of its motors, and this program runs on it unchanged.
@@ -388,7 +390,7 @@ Everything else lies under **Details**: the whole job, photos, the job file, les
 
 #### One press, a whole batch
 
-Once a job says what **one round** is and when it is **over** (`## One round` and `## Over when` in `job.md`), and a person has marked three tries in a row right with these words, cameras and arms, the page offers **Start a batch**. A batch is a row of rounds (`station/batch.py`). Each round is a fresh start of the AI with the job and the newest pictures, so an old mistake is not carried along.
+Once a job says what **one round** is and when it is **over** (`## One round` and `## Over when` in `job.md`), and a person has marked three tries in a row right with these words, cameras and arms, **the same Start does all the rest**. There is no other button for it: the program knows whether a press is one try or a row of rounds (`station/batch.py`), and the page says which. Each round is a fresh start of the AI with the job and the newest pictures, so an old mistake is not carried along.
 
 After each round the program decides, and no AI alone. It believes that a round went right only when the AI that worked says so **and** a second AI, the checker, sees it in the pictures. It begins another round only when both see something left.
 
@@ -403,7 +405,7 @@ After each round the program decides, and no AI alone. It believes that a round 
 | More than 2 of the last 10 not right, 60 minutes, 100 rounds, or as much as it may use | It stops |
 | Warm motors | They rest until they are down to 50 °C, then it goes on by itself |
 
-**A batch that has stopped never starts again by itself.** Somebody looks and presses **Go on**, also after the program ended in the middle. **Stop** holds both arms at once. **Stop after this one** lets the round end first. Every round is kept as a try with what the checker said, and every batch in `batches/`. Whoever rings a phone sets `robot.batch.tell`.
+**A batch that has stopped never starts again by itself.** Somebody looks and presses **Go on**, also after the program ended in the middle. **Stop** holds both arms at once. **Stop after this one** lets the round end first. Every round is kept as a try with what the checker said, and every batch in `batches/`. If somebody has to come, Fullshift's Office hears it within a second (`station/bell.py`, the word `waits`), although the arms rest. If nobody has pressed after five minutes, its phone rings.
 
 **The checker** is one of the AIs that only decide (`station/decide.py`). Fullshift's Office sends it with the check-in as `"checker"`, beside `"ai"`, and the page never shows it. Its questions and the lines between yes, no and not sure are in `station/check.py`. They were set with pictures of the simulated table, so they have to be measured again with real ones. **No batch has run on real arms yet.**
 
