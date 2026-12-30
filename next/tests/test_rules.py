@@ -711,11 +711,11 @@ class Tries(unittest.TestCase):
         tell = lambda: (lambda more: self.desk.heard(more, brains.ask_office(self.robot.home, "ready", [], more)))(self.desk.more())
         with patch("station.fullshift.ask", old):
             tell()
-            # Try the managed protocol, then legacy with events, then the
-            # old minimum body. An HTTP rejection never acknowledges delivery.
+            # The protocol is a header. Only rejection of the events field
+            # requires a retry, and that retry must not mark the event sent.
             self.assertEqual([(body.get("protocol"), "events" in body) for body in got],
-                             [(2, True), (None, True), (None, False)])
-            self.assertEqual(got[0]["events"], got[1]["events"])
+                             [(None, True), (None, False)])
+            self.assertEqual(got[0]["events"][0]["id"], name)
             self.assertEqual(brains.current(self.robot.home).name, "First")
             tell()
             self.assertEqual("events" in got[-1], False)  # it is not asked again for an hour
