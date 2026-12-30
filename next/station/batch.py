@@ -221,7 +221,7 @@ class Batch:
         if n < EARNED:
             return f"After {EARNED} tries in a row that you marked right it can keep going by itself. {f'{n} so far' if n else 'None yet'}."
         if not check.current(robot.home):
-            return "Fullshift still has to connect the check of its work. That happens by itself."
+            return "Fullshift still has to connect the check of its work."
 
     def earned(self, tries=None):
         """How many tries in a row a person marked right with this job, up to `EARNED`. None for a job that does not go in rounds."""

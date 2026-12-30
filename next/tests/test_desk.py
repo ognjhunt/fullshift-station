@@ -137,6 +137,20 @@ class OnTheDesk(unittest.TestCase):
         self.answers = []
         self.desk = self.open()
 
+    def test_the_first_press_of_all_needs_no_words_where_the_arm_looks_around_first(self):
+        made, went = self.desk, []
+        page = Page(made)
+        self.addCleanup(page.server.server_close)
+        plain, made.start = made.state, lambda: went.append("looks around")
+        with self.assertRaises(FileNotFoundError):  # an arm that knows its place has nothing of it
+            page.post("first", b'{"clear": true}')
+        made.state = lambda: {**plain(), "desk": {**plain()["desk"], "first": "empty"}}
+        with self.assertRaisesRegex(Trouble, "Look first"):
+            page.post("first", b"{}")
+        self.assertEqual(went, [])
+        page.post("first", b'{"clear": true}')
+        self.assertEqual(went, ["looks around"])
+
     def camera(self, view):
         """The camera behind this picture. It keeps the name that it was opened by."""
         return next(self.desk.eyes.open[first] for first, name in self.desk.eyes.called.items() if name == view)

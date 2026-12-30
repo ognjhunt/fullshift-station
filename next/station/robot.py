@@ -794,6 +794,10 @@ class Page:
                 robot.bell.calm(body.get("name"), body.get("over"))
             elif path == "first" and hasattr(robot, "look_around"):  # the first press of all: an arm that finds out by itself where it stands
                 robot.look_around(body.get("clear") is True)
+            elif path == "first" and (robot.state().get("desk") or {}).get("first") == "empty":  # or its own Start does that while nothing is known
+                if body.get("clear") is not True:
+                    raise Trouble(front.LOOK)
+                robot.start()
             elif path in ("back", "free"):
                 getattr(robot, path)(body.get("confirmed"))
             elif path == "start":

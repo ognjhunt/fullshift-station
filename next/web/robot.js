@@ -96,7 +96,7 @@ function setup() {
   if (state.desk && state.ready) return desk.setup(state, kit);
   const todo = Object.entries(state.setup?.measure || {});
   if (todo.length) return todo[0][0] === "cameras" ? places(todo[0][1]) : sizes(...todo[0]);
-  return [headline("Almost ready."), h("p.lead", {}, state.desk ? "This arm has no AI yet." : state.linked ? "Fullshift still has to give this robot its AI. That happens by itself." : "This copy of Station was not made for Fullshift's Office.")];
+  return [headline("Almost ready."), h("p.lead", {}, state.desk ? "This arm has no AI yet." : state.linked ? "Fullshift still has to give this robot its AI. They have been told." : "This copy of Station was not made for Fullshift's Office.")];
 }
 
 const fold = async () => { if (await sure("The arms go loose", ["I stand at the arms and hold both of them.", "I have taken out what the hands hold."], "Let them go loose")) await act("free", { confirmed: true }); };
@@ -247,7 +247,7 @@ const tries = () => state.tries.length > 0 && h("details", {}, h("summary", {}, 
 const views = { above: "Above", side: "Side", wrist: "Left hand", wrist2: "Right hand" };
 let picture = null;
 function drawPicture() {
-  const drawn = simple.drawing(state), seen = JSON.stringify([state.views, drawn, state.desk?.line && [state.desk.line, view]]);
+  const drawn = simple.drawing(state), seen = JSON.stringify([state.views, drawn, (state.desk?.line || state.desk?.reach) && [state.desk.line, state.desk.reach, view]]);
   if (picture?.seen !== seen) {
     if (!state.views.includes(view)) view = state.views.includes("side") ? "side" : state.views[0];
     picture = { seen, image: drawn ? null : h("img", { alt: "What the robot sees now" }) };
@@ -257,7 +257,7 @@ function drawPicture() {
 }
 /** How far the arm reaches, where its program says so: points from 0 to 1 in the picture of one camera. */
 function line() {
-  const reach = state.desk?.line;
+  const reach = state.desk?.line || state.desk?.reach && { view: "above", points: state.desk.reach };
   if (!reach || reach.view !== view) return null;
   const el = svg("M" + reach.points.map(([x, y]) => `${x * 100} ${y * 100}`).join("L") + "Z", 100, 0.6);
   el.setAttribute("preserveAspectRatio", "none"); el.classList.add("draw"); return el;
