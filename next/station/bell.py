@@ -141,8 +141,8 @@ class Bell:
         if self._danger():
             raise Trouble("There is an emergency. First somebody has to say that it is over.")
 
-    def _keep(self, alarm=None):
-        """On disk, so that a new start of the program does not forget it. `alarm` is one that is over and told.
+    def _keep(self):
+        """On disk, so that a new start of the program does not forget it.
 
         Never while `lock` is held: a slow disk must not keep somebody waiting who presses Stop or the red button.
         """
@@ -154,7 +154,7 @@ class Bell:
                     now = [dict(id=now["id"], at=round(now["at"], 1), code="ended", resting=False, holds=[])]
                 else:
                     now = []
-                rows, alarm = [dict(one) for one in self.stops] + now, dict(self.alarm or alarm or {})
+                rows, alarm = [dict(one) for one in self.stops] + now, dict(self.alarm or {})
             write_json(self.robot.home / OPEN, rows, private=True)
             if alarm:
                 write_json(self.robot.home / ALARM, alarm, private=True)
@@ -217,18 +217,20 @@ class Bell:
             return True
         stop, alarm, call = more.get("stop"), more.get("alarm"), reply.get("call")
         self.past.asked(reply)
-        keep, over = False, None
+        keep = done = None
         with self.lock:
             if stop and reply.get("heard") == stop["id"]:
                 self.heard[stop["id"]] = "over" in stop
                 self.stops, keep = [one for one in self.stops if not (self.heard.get(one["id"]) and "over" in one)], True
             if alarm and self.alarm and all(self.alarm.get(key) == alarm.get(key) for key in ("id", "kind", "over")):
                 self.alarm["told"], keep = True, True
-                if not self._danger():
-                    over, self.alarm = self.alarm, None
+                done = None if self._danger() else self.alarm
             self.call = {key: call[key] for key in ("called", "taken") if type(call.get(key)) in (int, float)} if isinstance(call, dict) else {}
         if keep:
-            self._keep(over)
+            self._keep()
+        with self.lock:
+            if done and self.alarm is done:  # it stands on the disk as over and told, and nobody has pressed again
+                self.alarm = None
         return not self._owes()
 
     def listen(self, every):
