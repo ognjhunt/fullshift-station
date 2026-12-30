@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 from contextlib import redirect_stderr
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 try:
@@ -304,6 +305,21 @@ class OnTheDesk(unittest.TestCase):
         said = json.dumps(self.mind.told)
         self.assertIn("The person says: Not that one", said)
         self.assertIn("because the person said something", said)
+
+    def test_who_judges_the_work_knows_what_the_person_said_on_the_way(self):
+        """Or the block that was put beside the bowl on their word has "fallen", and the page asks whether it is done."""
+        self.go(("ask", {"question": "In the bowl or beside it?", "answers": ["Beside it", "In the bowl"]}), DONE, wait=False)
+        while not self.desk.state()["question"]:
+            time.sleep(.01)
+        self.desk.along = watcher = SimpleNamespace(job="Put the block into the bowl.", line=None)
+        self.desk.tell("In the bowl")
+        self.assertTrue(watcher.job.endswith('?": In the bowl'), watcher.job)
+        self.wait()
+        goal = self.looked[2]
+        self.assertTrue(goal.startswith("Visual criterion\nPut the block into the bowl."), goal)
+        self.assertTrue(goal.endswith('it counts instead: When asked "In the bowl or beside it?": In the bowl'), goal)
+        self.go(DONE, set_up=False)
+        self.assertNotIn("Meanwhile", self.looked[2])
 
     # ------------------------------------------------------------ every way to an end
 
