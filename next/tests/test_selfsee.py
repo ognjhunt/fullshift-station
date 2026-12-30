@@ -51,9 +51,10 @@ def places(r, n):
 
 
 class Finding(unittest.TestCase):
-    def pairs(self, real, n, seed=1, off=0.0):
+    def pairs(self, real, n, seed=1, off=0.0, arm=0):
         r, hand = random.Random(seed), Hand()
-        return [((*p, 1), (*p, 0), hand.changes(real, 0, tuple(v + r.gauss(0, off) for v in p) + (1,), None) * np.uint8(2)) for p in places(r, n)]
+        return [(arm, (*p, 1), (*p, 0), hand.changes(real.of(arm), arm, tuple(v + r.gauss(0, off) for v in p) + (1,), None) * np.uint8(2))
+                for p in ((x, y - 0.5 * arm, *rest) for x, y, *rest in places(r, n))]
 
     def off(self, real, found):
         """How far off the places on the ground are that the found camera gives, in metres: the middle and the worst."""
@@ -81,31 +82,31 @@ class Finding(unittest.TestCase):
     def test_a_camera_that_nobody_measured_is_found_with_its_lens(self):
         for n, (place, f, bend) in enumerate((((0.4, -0.3, 1.15), 380, -0.06), ((0.42, -0.2, 0.95), 520, 0.0), ((1.25, -0.5, 0.6), 470, 0.0), ((0.4, 0.75, 0.5), 430, -0.04))):
             real, found = camera(place, (0.35, -0.25, 0.05), f, bend), Camera((640, 480))
-            self.assertGreaterEqual(selfsee.find(Hand(), found, 0, self.pairs(real, 16, seed=n, off=0.002)), 12)
+            self.assertGreaterEqual(selfsee.find(Hand(), found, self.pairs(real, 16, seed=n, off=0.002)), 12)
             middle, worst = self.off(real, found)
             self.assertLess(middle, 0.02, place)
             self.assertLess(worst, 0.03, place)
-            self.assertLess(max(selfsee.proof(Hand(), found, 0, self.pairs(real, 4, seed=50 + n))), 0.015)
+            self.assertLess(max(selfsee.proof(Hand(), found, self.pairs(real, 4, seed=50 + n))), 0.015)
 
     def test_the_proof_fails_when_the_camera_is_somewhere_else(self):
         real, found = camera((0.4, -0.3, 1.1), (0.35, -0.25, 0)), Camera((640, 480))
-        self.assertTrue(selfsee.find(Hand(), found, 0, self.pairs(real, 16)))
+        self.assertTrue(selfsee.find(Hand(), found, self.pairs(real, 16)))
         moved = camera((0.43, -0.3, 1.1), (0.41, -0.25, 0))
-        self.assertGreater(max(selfsee.proof(Hand(), found, 0, self.pairs(moved, 4, seed=9))), 0.03)
-        nothing = [(a, b, seen * 0) for a, b, seen in self.pairs(real, 4, seed=9)]
-        self.assertEqual(set(selfsee.proof(Hand(), found, 0, nothing)), {math.inf})
+        self.assertGreater(max(selfsee.proof(Hand(), found, self.pairs(moved, 4, seed=9))), 0.03)
+        nothing = [(*one, seen * 0) for *one, seen in self.pairs(real, 4, seed=9)]
+        self.assertEqual(set(selfsee.proof(Hand(), found, nothing)), {math.inf})
 
     def test_people_who_walk_by_do_not_matter_and_too_little_is_no_answer(self):
         real, found = camera((0.4, -0.3, 1.1), (0.35, -0.25, 0), 450), Camera((640, 480))
         pairs = self.pairs(real, 16)
         for k in range(5):  # somebody is larger than the fingers, now and then
-            cv2.rectangle(pairs[3 * k][2], (20 + 90 * k, 5), (110 + 90 * k, 130), 2, -1)
-        self.assertGreaterEqual(selfsee.find(Hand(), found, 0, pairs), 9)
+            cv2.rectangle(pairs[3 * k][3], (20 + 90 * k, 5), (110 + 90 * k, 130), 2, -1)
+        self.assertGreaterEqual(selfsee.find(Hand(), found, pairs), 9)
         self.assertLess(self.off(real, found)[1], 0.03)
-        self.assertEqual(selfsee.find(Hand(), Camera((640, 480)), 0, pairs[:5]), 0)
+        self.assertEqual(selfsee.find(Hand(), Camera((640, 480)), pairs[:5]), 0)
         r = np.random.default_rng(3)
-        noise = [(a, b, cv2.circle(np.zeros((480, 640), np.uint8), tuple(int(v) for v in r.uniform(60, 420, 2)), 20, 1, -1)) for a, b, _ in self.pairs(real, 16)]
-        self.assertLess(selfsee.find(Hand(), Camera((640, 480)), 0, noise), 8)
+        noise = [(*one, cv2.circle(np.zeros((480, 640), np.uint8), tuple(int(v) for v in r.uniform(60, 420, 2)), 20, 1, -1)) for *one, _ in self.pairs(real, 16)]
+        self.assertLess(selfsee.find(Hand(), Camera((640, 480)), noise), 8)
 
     def test_a_few_places_that_fit_by_chance_are_not_sure(self):
         """Hands that were only high up do not tell the lens from the distance, however well they fit."""
@@ -113,17 +114,22 @@ class Finding(unittest.TestCase):
         real.known, r = False, random.Random(2)
         spots = np.array([(x, y, 0.0) for x in (0.22, 0.34, 0.46) for y in (-0.5, -0.3, 0.0)])
         for low, n, sure in ((0.36, 8, False), (0.05, 24, True)):
-            there = np.array([(r.uniform(0.2, 0.5), r.uniform(-0.6, 0.1), r.uniform(low, 0.45)) for _ in range(n)], np.float32)
-            real.marks = there, real.pixels(there).astype(np.float32)
+            there = np.array([(r.uniform(0.2, 0.5), r.uniform(-0.6, 0.1), r.uniform(low, 0.45)) for _ in range(n)])
+            real.marks = np.zeros(n, int), there, real.pixels(there)
             self.assertEqual(selfsee.doubt(real, spots, random.Random(1))[1] < 0.02, sure, (low, n))
 
     def test_the_right_arm_stands_where_the_camera_sees_it(self):
-        real, turn = camera((0.4, -0.3, 1.1), (0.35, -0.25, 0)), math.radians(3)
-        way = np.array([[math.cos(turn), -math.sin(turn), 0], [math.sin(turn), math.cos(turn), 0], [0, 0, 1]])
-        told = camera((0, 0, 1), (1, 1, 0))  # what comes out for the camera if the right arm is taken to stand as it was told
-        told.axes, told.place = way.T @ real.axes, way.T @ (real.place - [0.02, -0.01, 0.005])
-        found, move = selfsee.between(real, told)
-        self.assertTrue(np.allclose(found, way) and np.allclose(move, [0.02, -0.01, 0.005]))
+        real = camera((0.4, -0.35, 1.15), (0.36, -0.33, 0), 420)
+        real.right, real.foot = np.array([0, -0.61, 0]), np.array([0.018, -0.02, 0.006, math.radians(3)])
+        found = Camera((640, 480), None, (0, -0.61, 0))
+        pairs = self.pairs(real, 10, seed=5, off=0.002) + self.pairs(real, 10, seed=6, off=0.002, arm=1)
+        self.assertGreaterEqual(selfsee.find(Hand(), found, pairs), 15)
+        self.assertLess(self.off(real, found)[1], 0.02)
+        hand = np.array([0.35, -0.6, 0.1])  # by the right arm, if it stood where it was told
+        there = lambda one: selfsee.upright(one.foot[3]) @ (hand - one.right) + one.right + one.foot[:3]
+        self.assertLess(math.dist(there(found), there(real)), 0.01)
+        self.assertGreater(math.dist(hand, there(real)), 0.015)
+        self.assertLess(max(selfsee.proof(Hand(), found, self.pairs(real, 4, seed=8, arm=1))), 0.01)
 
 
 class Pictures(unittest.TestCase):

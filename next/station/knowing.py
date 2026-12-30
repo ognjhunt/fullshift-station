@@ -10,7 +10,6 @@ lies below does that hand go down, straight, to `OVER` above it: what is seen ne
 ground. `station.pair` checks every movement as always.
 """
 
-import copy
 import itertools
 import math
 import random
@@ -36,10 +35,11 @@ class Unsure(ValueError):
 
 
 def proven(seen):
-    """Whether new places are where they should be: as a rule within `STILL`, and all but one within `WORST`, as somebody may
-    walk by once. How far off the second worst is, or None."""
+    """Whether new places are where they should be: as a rule within `STILL`, and all but one in five within `WORST`, as somebody
+    may walk by. How far off the worst of the others is, or None."""
     seen = sorted(seen)
-    return seen[-2] if len(seen) >= 3 and seen[len(seen) // 2] < STILL and seen[-2] < WORST else None
+    worst = seen[-1 - max(1, len(seen) // 5)] if len(seen) >= 3 else math.inf
+    return worst if worst < WORST and seen[len(seen) // 2] < STILL else None
 
 
 class Places:
@@ -243,9 +243,9 @@ class Look:
         self.places, self.sides = Places(gap, Reach(gap), self.chance), (0,) if gap.one else (0, 1)
         self.grip = [k * (self.places.count + 1) + self.places.count for k in (0, 1)]
         still = {view: self.eyes.newest[view] for view, one in self.eyes.cameras.items() if not one.get("on")}
-        self.cameras = {view: selfsee.Camera(picture.shape[1::-1], lens and (lens[0], lens[2], lens[3])) for view, (_, picture, _, lens) in still.items()}
+        self.cameras = {view: selfsee.Camera(picture.shape[1::-1], lens and (lens[0], lens[2], lens[3]), gap.right) for view, (_, picture, _, lens) in still.items()}
         self.model = selfsee.Model(gap, [camera.size for camera in self.cameras.values()] or [(640, 480)])
-        self.pairs, self.shots = {}, []  # {(camera, arm): what `selfsee.find` takes}, and pictures of the still cameras
+        self.pairs, self.shots = {view: [] for view in self.cameras}, []  # what `selfsee.find` takes, and pictures of the still cameras
         # The arms come to rest a little late, and so do pictures, those of a network camera by a second or two.
         self.late = 2.0 if any("://" in str(one["source"]) for one in self.eyes.cameras.values()) else 0.2
         self.left = {}  # the still cameras that it could not find, and why
@@ -269,12 +269,9 @@ class Look:
 
     def _proof(self, sure):
         """The cameras that also know where the hands are at new places, and how far off. What was seen there counts from then on."""
-        before, self.pairs = self.pairs, {}
-        try:
-            self.knowing.out(lambda hands: self._around(hands, PROOF), self._home)
-            found = {view: proven(self.see.proof(self.model, self.cameras[view], 0, self.pairs[view, 0])) for view in sure}
-        finally:
-            self.pairs = {key: before[key] + self.pairs.get(key, []) for key in before}
+        before = len(self.pairs[sure[0]])
+        self.knowing.out(lambda hands: self._around(hands, PROOF), self._home)
+        found = {view: proven(self.see.proof(self.model, self.cameras[view], self.pairs[view][before:])) for view in sure}
         return {view: off for view, off in found.items() if off is not None}
 
     def _leave(self, lost):
@@ -331,7 +328,7 @@ class Look:
                     raise Unsure(f"The {('left', 'right')[k]} hand holds something. Take it out, then press Start again.")
                 row2, after = self._shoot()
                 for view in self.cameras:
-                    self.pairs.setdefault((view, k), []).append((row, row2, self.see.moved(before[view][0], after[view][0])))
+                    self.pairs[view].append((k, row, row2, self.see.moved(before[view][0], after[view][0])))
                 self.shots.append({view: after[view][0][::4, ::4].copy() for view in self.cameras})
                 row, before = row2, after
             if rows:
@@ -380,32 +377,31 @@ class Look:
 
     # ------------------------------------------------------------ the sums
 
-    def _find(self, view, camera=None, k=0, near=False):
-        """Whether this still camera is found by the hand of arm `k`, and well enough for the places on the ground where that works."""
-        np, camera = self.np, camera or self.cameras[view]
-        if self.see.find(self.model, camera, k, self.pairs[view, k], near=near) < 8:
+    def _find(self, view):
+        """Whether this still camera is found, and well enough for the places on the ground where the hands work."""
+        np, camera = self.np, self.cameras[view]
+        if self.see.find(self.model, camera, self.pairs[view]) < 8:
             return False
         (ahead, left), places = self.robot.reach.arm.work, self.places
         spots = np.array([(x + ahead, 2 * places.middle - y - left if side else y + left, places.floor)
-                          for side in ((k,) if k else self.sides) for x in (0.22, 0.34, 0.46) for y in (-0.3, -0.1, 0.1)])
+                          for side in self.sides for x in (0.22, 0.34, 0.46) for y in (-0.3, -0.1, 0.1)])
         usual, worst = self.see.doubt(camera, spots, self.chance)
         return usual < STILL and worst < WORST
 
     def _foot(self):
-        """Where the right arm stands and how far it is turned, by the cameras that see both hands well, or as it was told."""
+        """Where the right arm stands and how far it is turned, by the cameras that see both hands, or as it was told."""
         np, told, found = self.np, self.robot.apart, []
         for view, camera in self.cameras.items() if not told.one else ():
-            other = copy.deepcopy(camera)
-            other.known = True  # the same lens
-            if self._find(view, other, 1, near=True) or self._find(view, other, 1):
-                turn, move = self.see.between(camera, other)
-                found.append([*(turn @ np.array(told.right) + move), math.degrees(math.atan2(turn[1, 0], turn[0, 0]))])
+            seen = self.see.proof(self.model, camera, [one for one in self.pairs[view] if one[0] == 1])
+            if len(seen) < 6:  # it hardly sees that hand
+                continue
+            if np.median(seen) > 0.05 or np.linalg.norm(camera.foot[:3]) > 0.08 or abs(camera.foot[3]) > math.radians(10):
+                raise Unsure("The right arm does not stand where this setup has it. Look at its foot, or call Fullshift.")
+            found.append(camera.foot)
         if not found:
             return {}
         *foot, turn = np.mean(found, axis=0)
-        if math.dist(foot, told.right) > 0.08 or abs(turn) > 10:
-            raise Unsure("The right arm does not stand where this setup has it. Look at its foot, or call Fullshift.")
-        return dict(right_foot=[round(float(x), 4) for x in foot], right_turn=round((told.turn + float(turn) + 180) % 360 - 180, 2))
+        return dict(right_foot=[round(float(a + b), 4) for a, b in zip(told.right, foot)], right_turn=round((told.turn + math.degrees(turn) + 180) % 360 - 180, 2))
 
     def _found(self, foot, proof):
         """What the robot keeps. None takes away what was known before."""
@@ -448,15 +444,15 @@ class Look:
         np = self.np
         pictures = [one[view] for one in self.shots]
         light, flat = (float(np.median([how(picture) for picture in pictures])) for how in (np.mean, np.std))
-        changed = sum(self.see.middle(seen) is not None for _, _, seen in self.pairs[view, 0])
+        seen = [self.see.middle(seen) is not None for *_, seen in self.pairs[view]]
         if light < 25:
             return f"It is too dark for the camera {name(view)}. Switch on the light."
         if light > 235:
             return f"The light is too bright for the camera {name(view)}. Shade it."
         if flat < 8:
             return f"Something covers the camera {name(view)}. Uncover it."
-        if changed < len(self.pairs[view, 0]) / 2:
-            return f"The camera {name(view)} does not see enough of the left hand. Turn it to where the hands work."
+        if sum(seen) < len(seen) / 2:
+            return f"The camera {name(view)} does not see enough of the hands. Turn it to where they work."
         return f"The robot cannot follow its hand well enough in the camera {name(view)}. See that the camera is screwed tight, that nothing hides the hands and that nobody walks through its picture."
 
 

@@ -21,7 +21,8 @@ import numpy as np
 
 ALIKE = 0.45  # how much what changed has to look like the fingers, from 0 to 1
 BLUR = 1.5  # how many pixels a hand is seen beside where it is: joints are a little off, and so are pictures. In one 480 high
-BEND = 0.08  # how much the lens of an ordinary camera bends its picture
+BEND = 0.04  # how much the lens of an ordinary camera bends its picture, as a rule
+FOOT = (0.02, 0.02, 0.01, 0.04)  # how far the right arm stands from where it was told, as a rule: metres, and how far it is turned
 LENSES = [330 * 1.1**n for n in range(14)]  # focal lengths to try for a camera that does not tell its own, in a picture 480 high
 
 
@@ -85,12 +86,22 @@ class Model:
 
 class Camera:
     """One that stands still: `size` of its picture, `lens` as (focal length, middle x, middle y, bend) in pixels, its
-    `place`, and as the columns of `axes` its right, down and ahead."""
+    `place`, and as the columns of `axes` its right, down and ahead. `right` is where the right arm was told to stand, and `foot`
+    how much further it really does as this camera sees it: x, y, z, and the turn to the left."""
 
-    def __init__(self, size, lens=None):
+    def __init__(self, size, lens=None, right=(0, 0, 0)):
         self.size, self.known = size, lens is not None
         self.lens = np.array([*lens, 0.0] if self.known else [size[1], (size[0] - 1) / 2, (size[1] - 1) / 2, 0.0], dtype=float)
         self.place, self.axes = np.zeros(3), np.eye(3)
+        self.right, self.foot = np.array(right, dtype=float), np.zeros(4)
+
+    def of(self, arm):
+        """This camera as it stands for that arm, if the arm is taken to stand where it was told."""
+        if not arm:
+            return self
+        seen, turn = copy.copy(self), upright(self.foot[3])
+        seen.axes, seen.place = turn.T @ self.axes, turn.T @ (self.place - self.right - self.foot[:3]) + self.right
+        return seen
 
     def matrix(self):
         f, x, y, _ = self.lens
@@ -109,30 +120,40 @@ class Camera:
         far = (height - self.place[2]) / way[2] if abs(way[2]) > 0.02 else -1
         return self.place + way * far if 0 < far < 10 else None
 
-    def fit(self, places, pixels, rounds=30):
-        """Move it to where it sees these places at these pixels best, and change its lens if it does not tell that itself.
-        A pixel that is far off has little to say. A real lens bends the picture only a little (`BEND`)."""
-        turn, move, tall = cv2.Rodrigues(self.axes.T)[0].ravel(), -self.axes.T @ self.place, self.size[1] / 480
+    def fit(self, arms, places, pixels, rounds=30, told=(0, 0, 0, 0)):
+        """Move it to where it sees these places of the left (0) and the right arm (1) at these pixels best, together with the
+        right arm's foot, and change its lens if it does not tell that itself. A pixel that is far off has little to say. A
+        real lens bends the picture only a little (`BEND`), and an arm stands about where it was `told` (`FOOT`)."""
+        turn, move, tall, right = cv2.Rodrigues(self.axes.T)[0].ravel(), -self.axes.T @ self.place, self.size[1] / 480, arms[:, None] == 1
+        rule = np.diag((BLUR * tall / np.array([*[1e3] * 6, *FOOT, 1e6, BEND])) ** 2)
         for _ in range(rounds):
-            spots, slope = cv2.projectPoints(places, turn, move, self.matrix(), np.array([self.lens[3], 0, 0, 0, 0]))
+            out, sideways = places - self.right, upright(self.foot[3])
+            there = np.where(right, out @ sideways.T + self.right + self.foot[:3], places)
+            spots, slope = cv2.projectPoints(there, turn, move, self.matrix(), np.array([self.lens[3], 0, 0, 0, 0]))
             off = pixels - spots[:, 0]
             far = np.linalg.norm(off, axis=1)
             say = np.repeat(1 / (1 + (far / max(2 * np.median(far), 3 * tall)) ** 2), 2)[:, None]
-            slope = np.c_[slope[:, :6], slope[:, 6] + slope[:, 7], slope[:, 10]][:, : 6 if self.known else 8]
-            whole, pull = (slope * say).T @ slope, (slope * say).T @ off.ravel()
-            if not self.known:
-                whole[7, 7] += (3 * tall / BEND) ** 2
-                pull[7] -= self.lens[3] * (3 * tall / BEND) ** 2
-            by = np.linalg.solve(whole + np.diag(1e-3 * np.diag(whole) + 1e-9), pull)
+            step = slope[:, 3:6].reshape(-1, 2, 3) @ cv2.Rodrigues(turn)[0] * right[..., None]  # what a metre of the foot moves
+            around = step @ (out @ (upright(math.pi / 2) @ sideways).T * [1, 1, 0])[..., None]
+            slope = np.c_[slope[:, :6], np.concatenate([step, around], axis=2).reshape(-1, 4), slope[:, 6] + slope[:, 7], slope[:, 10]]
+            now = np.array([*np.zeros(6), *np.subtract(self.foot, told), 0, self.lens[3]])
+            whole, pull = (slope * say).T @ slope + rule, (slope * say).T @ off.ravel() - rule @ now
+            some = slice(0, 10 if self.known else 12)
+            by = np.zeros(12)
+            by[some] = np.linalg.solve(whole[some, some] + np.diag(1e-3 * np.diag(whole)[some] + 1e-9), pull[some])
             by *= min(1, 0.3 / max(abs(by[:6]).max(), 1e-9))
-            turn, move = turn + by[:3], move + by[3:6]
-            if not self.known:
-                self.lens[0], self.lens[3] = np.clip(self.lens[0] + by[6], 0.4 * self.size[1], 4 * self.size[1]), np.clip(self.lens[3] + by[7], -0.3, 0.3)
+            turn, move, self.foot = turn + by[:3], move + by[3:6], self.foot + by[6:10]
+            self.lens[0], self.lens[3] = np.clip(self.lens[0] + by[10], 0.4 * self.size[1], 4 * self.size[1]), np.clip(self.lens[3] + by[11], -0.3, 0.3)
         self._stand(turn, move)
 
     def _stand(self, turn, move):
         self.axes = cv2.Rodrigues(turn)[0].T
         self.place = -self.axes @ np.ravel(move)
+
+
+def upright(turn):
+    """A turn to the left by so much."""
+    return np.array([[math.cos(turn), -math.sin(turn), 0], [math.sin(turn), math.cos(turn), 0], [0, 0, 1]])
 
 
 def ray(lens, x, y):
@@ -188,41 +209,40 @@ def slid(should, seen, reach):
     return np.subtract(at, reach) if most > ALIKE else None
 
 
-def find(model, camera, arm, pairs, rounds=4, near=False):
-    """Where a still camera is, from [(pose, pose, what `moved` between their pictures)] of one arm, which only opened or
-    closed its hand in between. Changes `camera`, which is `near` when it stands about right already. Gives how many of them fit
-    in the end, 0 if it is not found."""
+def find(model, camera, pairs, rounds=4):
+    """Where a still camera is, from [(arm, pose, pose, what `moved` between their pictures)], where that arm only opened or
+    closed its hand in between. Changes `camera`. Gives how many of them fit in the end, 0 if it is not found."""
     tall = camera.size[1] / 480
-    pairs = [(a, b, seen) for a, b, seen in pairs if middle(seen) is not None]
+    pairs = [one for one in pairs if middle(one[3]) is not None]
     if len(pairs) < 7:
         return 0
-    places = np.array([model.middle(arm, a, b) for a, b, _ in pairs])
-    if not near:
-        maybe = [(place, spot) for place, (_, _, seen) in zip(places, pairs) for spot in clusters(seen)]
-        best = 0, None
-        for f in [camera.lens[0]] if camera.known else [f * tall for f in LENSES]:
-            camera.lens[0] = f
-            good, turn, move, fit = cv2.solvePnPRansac(*(np.array(part) for part in zip(*maybe)), camera.matrix(), None, reprojectionError=16 * tall,
-                                                       iterationsCount=1500, flags=cv2.SOLVEPNP_AP3P)
-            if good and len(fit) > best[0]:
-                best = len(fit), (f, turn, move)
-        if best[0] < 6:
-            return 0
-        camera.lens[0] = best[1][0]
-        camera._stand(*best[1][1:])
+    arms = np.array([arm for arm, *_ in pairs])
+    places = np.array([model.middle(arm, a, b) for arm, a, b, _ in pairs])
+    maybe = [(place, spot) for place, (*_, seen) in zip(places, pairs) for spot in clusters(seen)]
+    best = 0, None
+    for f in [camera.lens[0]] if camera.known else [f * tall for f in LENSES]:
+        camera.lens[0] = f
+        good, turn, move, fit = cv2.solvePnPRansac(*(np.array(part) for part in zip(*maybe)), camera.matrix(), None, reprojectionError=16 * tall,
+                                                   iterationsCount=1500, flags=cv2.SOLVEPNP_AP3P)
+        if good and len(fit) > best[0]:
+            best = len(fit), (f, turn, move)
+    if best[0] < 6:
+        return 0
+    camera.lens[0], camera.lens[3], camera.foot = best[1][0], 0, np.zeros(4)
+    camera._stand(*best[1][1:])
     keep = np.zeros(0)
     for n in range(rounds):
-        shift, keep = np.zeros((len(pairs), 2)), np.zeros(len(pairs), bool)
-        for k, (a, b, seen) in enumerate(pairs):
-            off = slid(model.changes(camera, arm, a, b), seen, int((44 - 10 * n) * tall))
+        goal, miss = np.zeros((len(pairs), 2)), np.full(len(pairs), np.inf)
+        for k, (arm, a, b, seen) in enumerate(pairs):
+            seen_by = camera.of(arm)
+            off = slid(model.changes(seen_by, arm, a, b), seen, int((44 - 10 * n) * tall))
             if off is not None:
-                shift[k], keep[k] = off, True
-        miss = np.linalg.norm(shift, axis=1)
+                goal[k], miss[k] = seen_by.pixels(places[k : k + 1])[0] + off, np.linalg.norm(off)
+        keep = np.isfinite(miss)
         keep &= miss < max(3 * np.median(miss[keep]) if keep.any() else 0, 3 * tall)
         if keep.sum() < 6:
             return 0
-        goal = (camera.pixels(places) + shift)[keep].astype(np.float32)
-        camera.marks = places[keep].astype(np.float32), goal
+        camera.marks = arms[keep], places[keep], goal[keep]
         camera.fit(*camera.marks)
     return int(keep.sum())
 
@@ -230,16 +250,16 @@ def find(model, camera, arm, pairs, rounds=4, near=False):
 def doubt(camera, spots, chance, tries=30, share=0.9):
     """How far off places on the ground may be, in metres, as a rule and at the worst of these `spots`: by how much they move when
     the sum is made again with other choices of the same marks, each `BLUR` pixels beside itself, as no arm and no picture is better."""
-    places, goal = camera.marks
+    marks = camera.marks
     pixels, moves = camera.pixels(spots), []
     inside = (pixels > 0).all(axis=1) & (pixels < camera.size).all(axis=1) & (camera.place[2] - spots[:, 2] > 0.17 * np.linalg.norm(spots - camera.place, axis=1))
     for _ in range(tries if inside.any() else 0):
-        some = [chance.randrange(len(places)) for _ in places]
+        some = [chance.randrange(len(marks[0])) for _ in marks[0]]
         if len(set(some)) < 6:
             continue
-        other = copy.deepcopy(camera)
+        other, (arms, places, goal) = copy.deepcopy(camera), (part[some] for part in marks)
         beside = np.array([[chance.gauss(0, BLUR), chance.gauss(0, BLUR)] for _ in some]) * camera.size[1] / 480
-        other.fit(places[some], (goal[some] + beside).astype(np.float32), 12)
+        other.fit(arms, places, goal + beside, 12, [chance.gauss(0, most) for most in FOOT])
         found = [other.ground(*pixel, spot[2]) for pixel, spot in zip(pixels[inside], spots[inside])]
         moves.append([math.inf if place is None else math.dist(place, spot) for place, spot in zip(found, spots[inside])])
     if len(moves) < tries / 2:
@@ -248,22 +268,16 @@ def doubt(camera, spots, chance, tries=30, share=0.9):
     return float(each.mean()), float(each.max())
 
 
-def proof(model, camera, arm, pairs):
+def proof(model, camera, pairs):
     """For pairs that were not in the sum: how far the fingers are from where the camera now says, in metres."""
     found = []
-    for a, b, seen in pairs:
-        should = model.changes(camera, arm, a, b)
+    for arm, a, b, seen in pairs:
+        seen_by = camera.of(arm)
+        should = model.changes(seen_by, arm, a, b)
         if should.sum() > 40:  # else this camera does not see that place
             off = slid(should, seen, 40)
-            found.append(math.inf if off is None else float(np.linalg.norm(off)) * camera.far(model.middle(arm, a, b)) / camera.lens[0])
+            found.append(math.inf if off is None else float(np.linalg.norm(off)) * seen_by.far(model.middle(arm, a, b)) / camera.lens[0])
     return found
-
-
-def between(one, other):
-    """How the same thing stands seen from two cameras that are the same: the turn and the move from the second to the first.
-    With `other` found by the right arm, as it is told to stand, that is how the right arm really stands."""
-    turn = one.axes @ other.axes.T
-    return turn, one.place - turn @ other.place
 
 
 def mount(looks):

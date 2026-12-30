@@ -274,12 +274,18 @@ class Knows(unittest.TestCase):
         self.assertEqual((state["phase"], state["why"]), ("ready", None))
 
     def test_a_right_arm_that_faces_the_left_one_can_be_turned_either_way(self):
-        look = knowing.Look.__new__(knowing.Look)
-        look.np, look.cameras, look._find = np, {"above": camera((0.4, 0, 1), (0.4, 0, 0), 400)}, lambda *_, **__: True
+        look, one = knowing.Look.__new__(knowing.Look), camera((0.4, 0, 1), (0.4, 0, 0), 400)
+        look.np, look.cameras, look.pairs, look.model, seen = np, {"above": one}, {"above": [(1,)] * 9}, None, [0.004] * 9
         look.robot = SimpleNamespace(apart=SimpleNamespace(one=False, right=(0.94, 0.0, 0.0), turn=180.0))
+        look.see = SimpleNamespace(proof=lambda *_: seen)
         for turn, right in ((3.0, -177.0), (-3.0, 177.0)):
-            look.see = SimpleNamespace(between=lambda *_: (cv2.Rodrigues(np.array([0, 0, math.radians(turn)]))[0], np.zeros(3)))
-            self.assertAlmostEqual(look._foot()["right_turn"], right)  # -180 to 180, or `Gap` does not take it
+            one.foot = np.array([0.01, -0.02, 0, math.radians(turn)])
+            self.assertEqual(look._foot(), dict(right_foot=[0.95, -0.02, 0.0], right_turn=right))  # -180 to 180, or `Gap` does not take it
+        seen[:5] = [math.inf] * 5
+        with self.assertRaisesRegex(knowing.Unsure, "does not stand where this setup has it"):
+            look._foot()
+        seen[4:] = []
+        self.assertEqual(look._foot(), {})  # it hardly sees that hand
 
     def test_it_stays_high_and_apart_until_it_knows(self):
         told = robot.gap_of(setups.full(CELL))
