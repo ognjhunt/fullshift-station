@@ -3,7 +3,7 @@
 import { h, put, quiet, headline, ask } from "./ui.js";
 
 export const heard = [];
-const here = document.getElementById("job") ? "robot" : "home", under = document.getElementById("details"), foot = h("footer.foot.small"), note = h("p.warn.foot", { role: "status", hidden: true });
+const here = document.getElementById("job") ? "robot" : document.getElementById("steps") ? "setup" : "home", under = document.getElementById("details"), foot = h("footer.foot.small"), note = h("p.warn.foot", { role: "status", hidden: true });
 (under || document.body).append(foot); document.body.append(note);
 let drawn = "", closed = false;
 
@@ -32,7 +32,7 @@ function take(state) {
         }),
         state.move && quiet("The old Office on this computer", () => old(state)),
         state.office && h("a.quiet", { href: state.office, target: "_blank", rel: "noopener" }, "Open the Office"),
-        quiet("Close Fullshift", () => act("app/quit")));
+        !window.fullshiftWindow && quiet("Close Fullshift", () => act("app/quit")));      // a window of its own closes like any other
     put(foot, under ? all : h("details", { open: foot.querySelector("details")?.open }, h("summary", {}, "Details"), all));
   }
   heard.forEach(use => use(state));
@@ -56,7 +56,7 @@ let lost = 0;
 async function beat() {
   if (closed) return;
   try { const reply = await fetch("app", { signal: AbortSignal.timeout(5000) }); if (!reply.ok) throw new Error(reply.status); const state = await reply.json(); lost = 0; take(state); }
-  catch (error) { if (++lost > 3 && here === "home") return over("Fullshift has ended.", "Open Fullshift Station again from its icon. Everything saved is still there."); }
-  setTimeout(beat, here === "home" ? 700 : 2500);
+  catch (error) { if (++lost > 3 && here !== "robot") return over("Fullshift has ended.", "Open Fullshift Station again from its icon. Everything saved is still there."); }
+  setTimeout(beat, here === "robot" ? 2500 : 700);
 }
 beat();

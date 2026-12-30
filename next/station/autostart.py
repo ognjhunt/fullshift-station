@@ -19,6 +19,8 @@ WINDOWS = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 def command():
     """The app that runs now, as the computer has to start it."""
+    if os.environ.get("FULLSHIFT_WINDOW"):  # the program of the window around this one, which starts this one
+        return [os.environ["FULLSHIFT_WINDOW"]]
     if getattr(sys, "frozen", False):
         return [sys.executable, "--serve", "--open"]
     return [sys.executable, str(Path(__file__).resolve().parent.parent / "app.py"), "--serve", "--open"]

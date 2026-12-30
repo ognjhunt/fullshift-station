@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from station import app, autostart
@@ -26,6 +27,7 @@ class Robot:
 
     def __init__(self):
         self.fine, self.phase, self.ended, self.stopped, self.heard = True, "ready", 0, threading.Event(), 0
+        self.front, self.pressed = SimpleNamespace(now=False, hangs=lambda: False), 0
 
     def safe(self):
         return self.fine
@@ -36,6 +38,12 @@ class Robot:
 
     def listen(self):
         self.heard += 1
+
+    def stop(self):
+        self.stopped.set()
+
+    def press(self):
+        self.pressed += 1
 
     def state(self):
         return {"phase": self.phase}
@@ -324,6 +332,74 @@ class Ends(Case):
             self.assertIsNotNone(holder.returncode)
 
 
+class Getting(Case):
+    """A robot with a page of its own until it is ready."""
+
+    def test_its_page_comes_until_it_is_ready_and_again_when_its_plug_was_pulled_out(self):
+        there = threading.Event()
+        own = SimpleNamespace(get={"": ("text/html", b"<head></head>Plug me in"), "state": ("application/json", b"{}")}.get, post=lambda path, body: [path, body])
+
+        def make(app_, folder):
+            app_.getting = own
+            while not there.is_set():
+                app_.stay(0.05)
+            return self.robot
+        self.run_app(make)
+        page = self.app.page
+        self.assertIn(b"home.js", page.get("", b"")[1])
+        self.app.post("choose", {"name": "one"})
+        for _ in range(2):
+            self.until(lambda: self.app.state()["on"] == "setup")
+            self.assertIn(b"foot.js", page.get("", b"")[1])
+            self.assertIn(b"Plug me in", page.get("", b"")[1])
+            self.assertEqual((page.get("state", b"")[1], page.get("mark.svg", b"")[0]), (b"{}", "image/svg+xml"))
+            self.assertEqual(json.loads(page.post("key", b'{"key": 1}')[1]), ["key", {"key": 1}])
+            there.set()
+            self.until(lambda: self.app.state()["on"] == "robot")
+            there.clear()
+            self.app.again = True
+        self.until(lambda: self.app.state()["on"] == "setup")
+        self.app.post("other", {})
+        self.until(lambda: self.app.state()["on"] == "home")
+        self.assertEqual(self.robot.ended, 2)
+
+
+class InWindow(Case):
+    """A window of its own around the program."""
+
+    def test_the_four_words_for_how_the_arm_is(self):
+        self.run_app()
+        self.assertEqual(self.app.arm(), "rests")
+        for word, robot in (("rests", {}), ("moves", dict(phase="running")), ("moves", dict(phase="something new")), ("out", dict(phase="held")), ("out", dict(phase="hands")),
+                            ("rests", dict(phase="held", hangs=True)),  # it lay there before the program began
+                            ("moves", dict(now=True)),  # the AI still reads
+                            ("lost", dict(phase="running", fault="no answer")), ("lost", dict(phase="held", fault="no answer", broken="lost")),
+                            ("out", dict(phase="held", fault="no answer", broken="motor")), ("out", dict(phase="held", fault="no answer", fresh=True))):
+            with self.subTest(robot):
+                self.app.page.robot = SimpleNamespace(phase=robot.get("phase", "ready"), fresh=robot.get("fresh", False), broken=robot.get("broken"), arm=SimpleNamespace(fault=robot.get("fault")),
+                                                      front=SimpleNamespace(now=robot.get("now", False), hangs=lambda: robot.get("hangs", False)), safe=lambda: True, quit=lambda: None)
+                self.assertEqual(self.app.arm(), word)
+
+    def test_a_press_is_heard_and_one_that_comes_after_the_window_is_gone_moves_nothing(self):
+        self.run_app()
+        self.app.page.robot = self.robot
+        with mock.patch.object(app.Page, "post", lambda page, path, data: path):
+            self.assertEqual((self.app.page._post("start", b"{}"), self.app.page._post("stop", b"{}"), self.robot.pressed), ("start", "stop", 1))
+            self.robot.fine = False
+            self.app.leave()
+            for path in ("start", "first", "show", "batch"):
+                with self.assertRaisesRegex(Trouble, "open me again"):
+                    self.app.page._post(path, b"{}")
+            self.assertEqual(self.app.page._post("back", b"{}"), "back")  # what is on hold still waits for a person
+
+    def test_a_window_counts_as_somebody_who_looks(self):
+        self.run_app()
+        with mock.patch.object(app, "QUIET", -1):
+            self.assertTrue(self.app._alone())
+            self.app.window = SimpleNamespace(bye=lambda: None)
+            self.assertFalse(self.app._alone())
+
+
 class Program(Case):
     """The real program in a process of its own, with practice as far as it goes without an AI."""
 
@@ -375,6 +451,35 @@ class Program(Case):
                 opener.open(way, timeout=5)
             self.assertEqual(again.exception.code, 403)
             self.assertNotIn(url.split("/")[3], again.exception.read().decode())
+
+    def test_a_window_takes_the_place_of_a_program_without_one_and_ends_it_when_it_closes(self):
+        first = self.start("--serve")
+        self.until(app.running, 30)
+        url = app.running()
+        window = subprocess.Popen([sys.executable, str(ROOT / "app.py"), "--app"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        self.addCleanup(lambda: (window.kill(), window.wait(), window.stdin.close(), window.stdout.close()))
+        self.assertRegex(window.stdout.readline(), r"^The page: http://127\.0\.0\.1:\d+/[\w-]{20,}/\n$")
+        self.assertEqual((first.wait(20), window.stdout.readline()), (0, "Arm: rests\n"))
+        self.assertNotEqual(app.running(), url)
+        window.stdin.close()
+        self.assertEqual(window.wait(20), 0)
+        self.assertIsNone(app.running())
+
+    def test_a_window_waits_while_the_program_without_one_has_an_arm_out_there(self):
+        only, shown = hold(app.data() / ".app.lock", 0), []
+        self.addCleanup(let_go, only)
+        no = urllib.error.HTTPError("", 400, "", {}, None)
+        window = SimpleNamespace(gone=threading.Event())
+        with mock.patch.object(app, "running", lambda: "http://127.0.0.1:1/x/"), mock.patch.object(app.brains.HERE, "open", side_effect=no) as asked, \
+                mock.patch.object(app, "show", lambda there: shown.append(there) or True):
+            waits = threading.Thread(target=lambda: found.append(app.alone(False, window)), daemon=True)
+            found = []
+            waits.start()
+            self.until(lambda: asked.call_count == 2)
+            self.assertEqual((shown, found), (["http://127.0.0.1:1/x/"], []))  # its page has the Stop, and comes once
+            window.gone.set()
+            waits.join(5)
+        self.assertEqual(found, [None])
 
     def test_a_way_in_that_nobody_used_ends_by_itself(self):
         page = app.robot.Page(None)
