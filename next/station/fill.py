@@ -55,7 +55,8 @@ MEANS = ("another", "differently", "better")
 MORE = {"means": {"type": "string", "enum": list(MEANS), "description": "What the person means"},
         "do": TEXT("The whole job from now on, as a person would say it to somebody new, such as: Put the jars into the tray, four in each.")}
 COLOURS = {"red", "blue", "green", "yellow", "black", "white", "orange", "purple", "violet", "pink", "brown", "grey", "gray", "silver", "gold"}
-NUMBERS = {"three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "twenty", "hundred", "millimetres", "centimetres", "seconds", "minutes"}
+NUMBERS = {word: str(n) for n, word in enumerate("two three four five six seven eight nine ten eleven twelve".split(), 2)}  # "6 in a tray" and "six in each" are the same
+UNITS = {"millimetres", "centimetres", "seconds", "minutes", "mm", "cm"}
 
 
 class NoSheet(Exception):
@@ -104,9 +105,9 @@ def clean(given, known):
 
 def _text(given, key, most, known):
     text = " ".join(given[key].split()) if isinstance(given.get(key), str) else ""
-    new = {word for word in _words(text) if word in COLOURS or word in NUMBERS or word[0].isdigit()} - _words(known)
+    new = {word for word in _words(text) if word in COLOURS or word in UNITS or word[0].isdigit() and word != "2"} - _words(known)
     return "" if len(text) > most or new or re.fullmatch(r"(?i)(empty|none|n/?a|unknown|-+)\.?", text) else text.lstrip("#").strip()
 
 
 def _words(text):
-    return set(re.findall(r"[a-zà-ÿ]+|\d+(?:[.,]\d+)?", str(text).lower()))
+    return {NUMBERS.get(word, word) for word in re.findall(r"[a-zà-ÿ]+|\d+(?:[.,]\d+)?", str(text).lower())}

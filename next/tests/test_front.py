@@ -103,6 +103,8 @@ class Sheet(unittest.TestCase):
     def test_what_nobody_said_is_thrown_away(self):
         found = fill.clean(dict(SAID, right="The red cube stands on the green one.", wrong="It stands 2 cm beside it."), DO)
         self.assertEqual((found["right"], found["wrong"], found["title"]), ("", "", SAID["title"]))
+        six = "I pack six jam jars into each tray."
+        self.assertEqual([fill.clean(dict(says=six), said)["says"] for said in ("we pack jam jars, 6 in a tray", "six in a tray", "we pack jam jars")], [six, six, ""])
         self.assertEqual(fill.clean(dict(SAID, round="Put one cube there."), DO)["round"], "")  # without an end it is of no use
         self.assertEqual(fill.clean(dict(right=["x"], wrong="n/a", title="x" * 99), DO), dict.fromkeys(fill.MOST, ""))
         both = fill.clean(dict(SAID, round="Put one jar in the box.", over="No jar is left on the table."), "Put all jars in the box.")
