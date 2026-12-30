@@ -377,6 +377,8 @@ After each round the program decides, and no AI alone. It believes that a round 
 
 **The checker** is one of the AIs that only decide (`station/decide.py`). Fullshift's Office sends it with the check-in as `"checker"`, beside `"ai"`, and the page never shows it. Its questions and the lines between yes, no and not sure are in `station/check.py`. They were set with pictures of the simulated table, so they have to be measured again with real ones. **No batch has run on real arms yet.**
 
+**Measured on the simulated table, 30 December 2026.** Six batches with 41 blocks and cans: 35 right, 5 cans knocked off the table, 1 not reached. The checker saw every fall. In three of four cases the AI that worked had not noticed it and reported that all was well. No batch stopped without need. One thing took 85 seconds and 6 cents on average, of which the checker cost less than a tenth of a cent. On 72 drawn pictures that no wording had been tried on, it missed one of 35 needed stops: a block lying on the rim of the tray. It sees a camera that was pushed by a few pixels only by half, so `eyes.moved()` has to notice that. Trouble that begins right after a check is seen after the next round.
+
 `python -m examples.batch_troubles FOLDER --url ... --model ... --trouble tape` runs a whole batch on the simulated table with trouble in the middle, and counts what went through and what stopped it.
 
 #### One small arm on a desk
