@@ -85,9 +85,8 @@ class Front:
                 while reader.is_alive() and time.monotonic() < until and not stopped.is_set():  # nobody waits longer for it, whatever it does
                     reader.join(0.05)
                 self.reads = False
-                if not stopped.is_set():
-                    with robot.lock:
-                        self._take(found[0] if found else None, job, said, differently)
+                with robot.lock:  # after a Stop too: what somebody wrote is never lost, or the next press would do the job before it
+                    self._take(None if stopped.is_set() or not found else found[0], job, said, differently)
             if hangs and not stopped.is_set():
                 robot.back(True)
                 stopped = robot.stopped  # that has one of its own

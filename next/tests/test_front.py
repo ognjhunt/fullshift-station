@@ -246,6 +246,12 @@ class OnePress(unittest.TestCase):
         time.sleep(.3)
         self.assertEqual((self.arm.went, self.desk.phase, self.desk.tries()), ([], "ready", []))
         self.assertTrue(self.desk.state()["simple"]["unmoved"])  # "I had not moved yet."
+        self.mind.calls[:] = [lambda: gate.wait(5) and None]
+        gate.clear()
+        self.front.start("Fold the towels.", clear=True)
+        self.desk.stop()
+        self.until(lambda: not self.front.now)
+        self.assertEqual((self.arm.went, self.desk.job.read()["do"]), ([], "Fold the towels."))  # so the next press does not do the job before it
 
     def test_who_left_the_page_does_not_start_anything(self):
         gate = threading.Event()
