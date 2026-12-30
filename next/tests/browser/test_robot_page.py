@@ -84,6 +84,18 @@ class RobotPage(unittest.TestCase):
         tab.keyboard.press("Enter")
         self.until(lambda: ("stop",) in self.robot.pressed)
 
+    def test_what_the_watcher_saw_stands_in_one_line_and_takes_no_words_away(self):
+        tab = self.show()
+        self.assertFalse(tab.locator("#watch").is_visible())
+        words = tab.get_by_label("Tell it something, or answer")
+        words.type("Not the")
+        self.robot.now["watch"] = "The red cube fell down."
+        tab.get_by_text("The red cube fell down.").wait_for()
+        words.type(" green one")
+        self.assertEqual(words.input_value(), "Not the green one")
+        self.robot.now["watch"] = None
+        self.until(lambda: not tab.locator("#watch").is_visible())
+
     def test_a_program_that_hangs_does_not_look_like_one_that_works(self):
         tab = self.show()
         self.robot.slow = 20

@@ -354,6 +354,18 @@ For a model that runs inside the controller itself. One on another computer uses
 
 **An opened guard or a pressed stop drops both arms**, because it cuts their power, unless they lie in their start pose. An arm falls alone when one of its motors fails or its cable comes out, and the other one holds. Choose **Fold them by hand instead**, fold both arms, shut the guard and press **They are folded**. The program then connects them again by itself, and each hand closes and opens once. Between two tries the arms lie folded. When somebody opens the guard then to lay things ready, only the hands nod down a few centimetres, and **Start one try** connects them again.
 
+**Another AI watches along** while the robot works, on a desk and behind a guard (`station/along.py`, `station/watch.py`). It only decides: every 2 seconds it gets the newest small pictures and a few closed questions, and answers with chances. What follows from that is fixed here:
+
+| It sees | What happens |
+| --- | --- |
+| A person's hand or arm at the robot, sure in two answers running | The arms are held at once, just as by Stop. A person has to press to go on |
+| A camera is covered, dark, frozen or was moved | Nothing moves until it is clear. After 30 seconds the try ends with one sentence for the person |
+| Something fell, was pushed away or stands wrong | No stop. The AI at work hears it with its next answer: "The watcher saw: the red cube fell down." |
+| Nothing has moved on for 75 seconds, or a grip failed a third time at one place | The AI at work hears that too |
+| It is not sure, or there is no answer | Neither "all is well" nor a stop. After five looks in a row a person reads one line |
+
+It costs about 50 cents for an hour of work. Every look is in `looks.jsonl` beside the try. Fullshift's Office chooses this AI (`.checker.json` in the robot's folder, as `decide.make` takes it). Without one, or without the internet, the robot works as before and the page says "Nobody is watching along". **It is a help and protects nobody:** a hand is seen some seconds late, or not at all.
+
 **This page protects nobody.** It may only be used with the closed guard, its stop button outside and a person watching. It gives no permission for paid or unattended work: that still needs the approved setup further down.
 
 #### One small arm on a desk

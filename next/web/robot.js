@@ -198,6 +198,7 @@ function feed() {
     if (event.kind === "call" && event.tool === "ask") return h("p", {}, "It asks: " + (event.given?.question || ""));
     if (event.kind === "call" && event.tool === "move") return h("p.doing", {}, `Moves in ${event.given?.steps?.length || 0} steps`);
     if (event.kind === "call" && event.tool === "look") return h("p.doing", {}, "Looks");
+    if (event.kind === "watch") return h("p", {}, "The watcher saw: " + event.say);
     if (event.kind === "second") return h("p", {}, "Second look: " + event.say);
     if (event.kind === "answer" && event.wrong) return h("p.doing", {}, "Was refused: " + event.text);
     return null;
@@ -241,6 +242,7 @@ function draw(all) {
   part("now", open || [state.phase, state.why, state.ending, state.count, state.tries.length, doorShut, state.ready, state.linked, state.setup, state.desk], now);
   const asks = $("asks");      // only this line changes, so that nobody loses the words they are typing
   if (asks) { asks.hidden = !state.question; asks.lastChild.textContent = state.question || ""; }
+  $("watch").hidden = !state.watch; $("watch").textContent = state.watch || "";
   part("feed", state.phase === "ready" && !state.events.length ? 0 : state.events.length + (state.events[0]?.n || 0), feed);
   part("tries", [state.tries.length, state.count], tries);
 }
