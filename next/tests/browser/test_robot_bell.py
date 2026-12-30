@@ -107,9 +107,11 @@ class RobotBell(unittest.TestCase):
         tab.get_by_text("The hottest motor is at 71 degrees. At this pace it is 75 in about 4 minutes. The motors get warm. Look from outside, then bring the arms back.").wait_for()
         self.robot.now["bell"] = {"heat": 75, "minutes": None}
         tab.get_by_text("The hottest motor is at 75 degrees. Keep everybody away from the box. The arms can drop.").wait_for()
-        self.robot.now["byhand"] = True
-        self.robot.now["count"]["all"] = 1
+        # An opened guard has cut the power of both. Then "leave the door shut" is no help any more, and hands are the only way.
+        self.robot.now.update(byhand=True, fallen=True, bell={})
         tab.get_by_role("button", name="Fold them by hand instead").wait_for()
+        tab.get_by_text("The arms have no power and drop. Stay clear until they lie still.").wait_for()
+        self.assertEqual(tab.get_by_text(CARD).count(), 0)
 
     def test_it_is_in_sight_and_fits_on_every_screen(self):
         for size in ((1366, 641), (1280, 720), (390, 664)):
