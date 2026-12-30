@@ -160,17 +160,17 @@ class DeskEyes(Eyes):
 class DeskHands(agent.Hands):
     """The tools of one job for an arm on a desk."""
 
-    def __init__(self, arm, eyes, attempt, job, stop, *, note=lambda **event: None, judge=None, person=True):
+    def __init__(self, arm, eyes, attempt, job, stop, *, note=lambda **event: None, judge=None, person=True, awake=lambda: True):
         self.arm, self.eyes, self.attempt, self.job, self.stop = arm, eyes, attempt, job, stop
-        self.note, self.judge, self.person = note, judge, person
+        self.note, self.judge, self.person, self.awake = note, judge, person, awake
         self.lock, self.said, self.reply = threading.Lock(), queue.Queue(), queue.Queue()
         self.result, self.asked, self.closed, self.last, self.lost = None, None, False, time.monotonic(), None
         self.tools, self.way, self.seen, self.doubts = tools(arm, eyes, bool(job.photos())), None, {}, 0
         self.pair = SimpleNamespace(commanded=lambda attempt: self._able())  # what `_ask` looks at while it waits
 
     def _able(self):
-        """Nothing moves after a stop or a fault, or without fresh pictures."""
-        if self.stop.is_set():
+        """Nothing moves after a stop or a fault, without fresh pictures, or when the computer has just woken up."""
+        if self.stop.is_set() or not self.awake():
             raise Held("This try was stopped.")
         if self.arm.fault:
             self.stop.set()  # there is nothing left to think about
@@ -399,15 +399,13 @@ class Desk(Robot):
     def _go(self, phase, act):
         """One piece of work of the arm in its own thread, which ends when the page is gone."""
         self.phase, self.stopped, self.seen = phase, threading.Event(), time.monotonic()
-        stopped, over = self.stopped, threading.Event()
+        stopped, over, self.woken = self.stopped, threading.Event(), time.time()
 
         def watch():
-            last = time.time()
             while not over.wait(0.5):
-                slept, last = time.time() - last > SLEPT, time.time()
-                if slept and not stopped.is_set():  # its own clock stands still meanwhile, and the AI's answer would move the arm on waking up
-                    self.trouble = "The computer slept, or was too busy to watch the arm. So the arm was stopped. Keep it awake and its lid open."
+                if not self._awake():
                     stopped.set()
+                self.woken = time.time()
                 if time.monotonic() - self.seen > (AWAY if self.away else GONE) and not stopped.is_set():
                     self.trouble = "The page was closed, and with it the Stop button. So the arm was stopped. Open it again."
                     stopped.set()
@@ -429,6 +427,16 @@ class Desk(Robot):
                     self.ready()
         threading.Thread(target=watch, daemon=True).start()
         threading.Thread(target=go, name=phase, daemon=True).start()
+
+    def _awake(self):
+        """Whether the computer slept a moment ago. Its own clock stands still meanwhile, and the answer of an AI would move the arm on
+        waking up. So this is looked at right before each movement too, and not only twice a second."""
+        if time.time() - self.woken <= SLEPT:
+            return True
+        if not self.stopped.is_set():
+            self.trouble = "The computer slept, or was too busy to watch the arm. So the arm was stopped. Keep it awake and its lid open."
+            self.stopped.set()
+        return False
 
     def start(self):
         """One try. A person has cleared the desk, laid the things ready and taken the hands away."""
@@ -463,7 +471,7 @@ class Desk(Robot):
             found = self._second(job, before, after)
             looks.append(found)
             return {key: found[key] for key in ("agrees", "say", "chances") if key in found}
-        self.hands = DeskHands(self.arm, self.eyes, name, self.job, stopped, note=self._note, judge=judge if self.second else None)
+        self.hands = DeskHands(self.arm, self.eyes, name, self.job, stopped, note=self._note, judge=judge if self.second else None, awake=self._awake)
         try:
             result = work(self.hands, brain, stopped, SECONDS)
         finally:

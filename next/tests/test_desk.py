@@ -462,6 +462,14 @@ class OnTheDesk(unittest.TestCase):
         self.assertEqual(row["ended"], "stopped")
         self.assertIn("The computer slept", self.desk.state()["why"])
 
+    def test_the_answer_of_an_ai_does_not_move_the_arm_on_waking_up(self):
+        def wakes():
+            self.desk.woken = time.time() - 600  # and the one that looks twice a second has not looked yet
+            return "move", {"steps": [{"z": .3}]}
+        row = self.go(wakes)
+        self.assertEqual((row["ended"], self.arm.went), ("stopped", ["take"]))
+        self.assertIn("The computer slept", self.desk.state()["why"])
+
     @unittest.skipIf(sys.platform == "win32", "A window of Mac and Linux")
     def test_a_window_that_is_closed_holds_the_arm_before_the_program_ends(self):
         import pty
