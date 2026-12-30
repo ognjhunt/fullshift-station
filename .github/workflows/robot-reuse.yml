@@ -1,0 +1,19 @@
+name: Review robot dependencies
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  existing-software:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 tools/check_robot_reuse.py --self-test
+      - name: Check changed robot integrations
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || 'HEAD^' }}
+        run: python3 tools/check_robot_reuse.py "$BASE"

@@ -561,7 +561,11 @@ class Desk(Robot):
                 raise Trouble("First say which camera is which.")
             if not job["do"]:
                 raise Trouble("Write down first what it should do.")
+            from . import approved
+            if job["trouble"]:
+                raise Trouble("This arm cannot enforce exception rules. Ask Fullshift to qualify a supported controller.")
             brain = brains.current(self.home)
+            approved.permit(self,brain)
             if not brain:
                 raise Trouble("No AI is chosen.")
             name = self._name()

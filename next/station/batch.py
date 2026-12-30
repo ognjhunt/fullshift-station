@@ -191,6 +191,8 @@ class Batch:
         robot = self.robot
         robot.awake()
         with robot.lock:
+            from . import approved
+            approved.permit(robot)
             robot.bell.check()
             if getattr(robot, "desk", None):
                 robot.desk.check()  # as before every single try
@@ -240,7 +242,7 @@ class Batch:
             return "To let it keep going, write down what one round is and when it is over."
         if n < EARNED:
             return f"After {EARNED} tries in a row that you marked right it can keep going by itself. {f'{n} so far' if n else 'None yet'}."
-        if not check.current(robot.home):
+        if not (getattr(robot, "simulation_check", None) if getattr(robot, "practice", None) else None) and not check.current(robot.home):
             return "Fullshift still has to connect the check of its work."
 
     def earned(self, tries=None):
@@ -356,7 +358,8 @@ class Batch:
         self.after, shown = pictures[still[0]], pictures if again else {view: pictures[view] for view in still}
         try:
             during = self.robot.sight.get(still[0]) if before else None  # the folded arms hide a part of the table, and a stretched one another part
-            found = check.look(self.checker, dict(self.robot.job.read(), aside=[row["note"] for row in self.aside]), shown, before or None, again, during)
+            inspect = getattr(self.robot, "simulation_check", check.look) if self.robot.practice else check.look
+            found = inspect(self.checker, dict(self.robot.job.read(), aside=[row["note"] for row in self.aside]), shown, before or None, again, during)
         except NoAnswer as problem:
             print(f"The checker: {problem} {problem.words}", flush=True)
             found, self.row["detail"] = dict(says=None, usd=None), str(problem)
@@ -480,7 +483,7 @@ class Batch:
         return dict(id=row.get("id"), running=self.running, doing=self.doing, ending=bool(self.broke or self.enough) and self.running, state=row.get("state"), why=row.get("why"),
                     say=" ".join(filter(None, (row.get("say"), plain.aside(self.aside)))) or None, round=len(row.get("rounds") or ()), minutes=round(self._spent() / 60) if row else 0, **self.count(),
                     asks=dict(id=last["id"], pictures=[shot for shot in shots if (self.robot.home / "tries" / last["id"] / shot).is_file()]) if asks else None,
-                    missing=None if self.running else self.missing(tries), earned=None if self.running else self.earned(tries), of=EARNED, checked=bool(check.current(self.robot.home)), on=not self.running and self._may_go_on())
+                    missing=None if self.running else self.missing(tries), earned=None if self.running else self.earned(tries), of=EARNED, checked=bool(check.current(self.robot.home) or getattr(self.robot,"simulation_check",None)), on=not self.running and self._may_go_on())
 
     def report(self):
         """The last batch, for Fullshift's Office. `detail` is what an AI's computer said when it did not work: for Fullshift only, never for the page."""

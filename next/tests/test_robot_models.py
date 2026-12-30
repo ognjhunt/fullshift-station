@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from station import brains
+from station.arms import YAM
 from .bench import unittest
 from .test_two_arms import HOME, LIMITS, picture, yam
 from station.pair import Pair
@@ -27,13 +28,14 @@ class Models(unittest.TestCase):
     def setUp(self):
         self.pair = Pair(Yam(yam()), Yam(yam()), cameras=self.see, interlock=lambda: True, apart=lambda pose, share: True, home=HOME,
                          limits=LIMITS * 2, step=([0.08] * 6 + [0.15]) * 2, max_age=0.8).run()
+        self.pair.apart.gripper = "linear_4310"
         self.addCleanup(self.pair.close)
         self.assertTrue(self.pair.start("job", "one", 1.8))
         going = threading.Event()
         self.addCleanup(going.set)
         threading.Thread(target=lambda: [self.pair.renew("one", 1.8) for _ in iter(lambda: going.wait(0.3), True)], daemon=True).start()
         self.hands = SimpleNamespace(pair=self.pair, attempt="one", sequence=0, result=None, last=0, job=SimpleNamespace(
-            read=lambda: {"do": "Put  the cup\non the plate."}), _heat=lambda: self.heat, reach=SimpleNamespace(one=False),
+            read=lambda: {"do": "Put  the cup\non the plate."}), _heat=lambda: self.heat, reach=SimpleNamespace(one=False, arm=YAM),
             eyes=SimpleNamespace(views=("above", "wrist", "wrist2")), said=SimpleNamespace(empty=lambda: True), home=self.back)
 
     heat = 0

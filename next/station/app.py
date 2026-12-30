@@ -124,6 +124,14 @@ def _fullshift(app, folder):
     if (folder / "station.json").is_file():  # what it still has to send goes out meanwhile
         with contextlib.suppress(Trouble):
             app.watch()
+    if importlib.util.find_spec("own_robots"):
+        extension = importlib.import_module("own_robots")
+        if hasattr(extension, "rehearsal"):
+            from urllib.parse import urlsplit
+            local = urlsplit(fullshift.ADDRESS)
+            if local.scheme != "https" or local.hostname not in ("127.0.0.1","127.0.0.2"):
+                raise Trouble("This test build can only use a local simulated installation.")
+            return extension.rehearsal(app,folder)
     return _real(app, folder)
 
 
@@ -370,8 +378,12 @@ class App:
 
     def _still(self):
         """Whether a site's robot that waits for a person still belongs to this computer. An open one asks by itself."""
-        while not self.done.wait(AGAIN):
+        next_check = time.monotonic() + AGAIN
+        while not self.done.wait(min(AGAIN, robot.SOON)):
             if self.joined and not self.robot:
+                if not (self.site / ".managed-job").is_file() and time.monotonic() < next_check:
+                    continue
+                next_check = time.monotonic() + AGAIN
                 brains.ask_office(self.site, "ready", [])
                 self.cut = not brains.linked(self.site)
 

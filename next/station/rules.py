@@ -938,8 +938,10 @@ class Desk:
 
     def more(self):
         """What a check-in with the Office says of all this. At most ten, the open ones first."""
-        if self._deaf():
-            return {}
+        return {} if self._deaf() else self.export_events()
+
+    def export_events(self):
+        """Serialize the local record without contacting a recipient."""
         with self.lock:
             rows = sorted((row for row in self.rows if row["id"] in self.owed), key=lambda row: (row["state"] == "settled", -row["id"]))[:10]
             return {"events": [dict(id=row["id"], at=row["at"], what=row["word"][:60], words=row["words"][:200], rule=row["rule"][:200], by="AI" if row["by"] == "watcher" else row["by"],
@@ -997,7 +999,9 @@ class Desk:
 
     def begin(self, name, brain=None):
         """The rules for a new try, as they are now."""
+        from . import approved
         levels, robot, usual = self.levels(), self.robot, []
+        levels = (*levels, *([read(line) for line in level] for level in approved.required(robot)))
         for try_ in robot.tries():
             if try_.get("right") is True and try_.get("words") == robot.now["words"]:
                 usual.append(try_["seconds"])

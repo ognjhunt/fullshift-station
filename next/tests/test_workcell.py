@@ -199,6 +199,14 @@ class Installation(Bench):
 
     @skipUnless(find_spec("rtde"), "Install Universal Robots RTDE library for the loopback test")
     def test_ur_library_on_loopback(self):
+        self._roundtrip("UR5e")
+
+    @skipUnless(find_spec("rtde"), "Install Universal Robots RTDE library for the loopback test")
+    def test_ur10e_library_on_loopback(self):
+        self.assign(driver="ur10e")
+        self._roundtrip("UR10e")
+
+    def _roundtrip(self, reported):
         from rtde.rtde import RTDE
         seen = []
         receive = threading.Event()
@@ -243,7 +251,7 @@ class Installation(Bench):
                 client.connect()
                 workcell.subscribe_ur(client)
                 receive.set()
-                self.tick(client)
+                self.tick(client, model=reported)
                 self.assertTrue(self.check()["verified"])
                 self.assertEqual(self.check()["cell"],"trial")
             finally:

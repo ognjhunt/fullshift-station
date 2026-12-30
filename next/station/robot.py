@@ -73,7 +73,7 @@ class Robot:
         self.fixed, self.wiring, self.around = brain, threading.Lock(), around
         if not brain and not practice:
             self.join = join.of_robot(folder)
-        self.job, self.lock = JobFile(self.home / "job"), threading.RLock()
+        self.job, self.lock = approved.opened(self.home), threading.RLock()
         self.now, self.desk = None, rules.Desk(self)
         self.limits = [tuple(map(float, x)) for side in reach.range for x in [*side, (0, 1.0001)]]
         self.sight = {}
@@ -147,6 +147,11 @@ class Robot:
         """Keep the permit alive while there is a job, also on the way back after somebody ended it."""
         stopped, through = self.stopped, self.through
         while not through.wait(0.4):
+            try:
+                approved.permit(self, continuing=True)
+            except (Trouble, KeyError, OSError, TypeError, ValueError):
+                self.pair.stop(attempt)
+                return stopped.set()
             if not self.pair.protected():
                 self.pair.stop(attempt)  # an arm or the guard no longer answers as it should
             if not self.pair.renew(attempt, LEASE):
@@ -190,6 +195,7 @@ class Robot:
         brain = self.fixed or brains.current(self.home)
         if not brain:
             raise Trouble("Fullshift has not connected an AI to this robot yet.")
+        approved.permit(self,brain,continuing=bool(turn))
         if self.practice and isinstance(brain, (brains.Movement, brains.Boss)):
             raise Trouble("This kind of AI has only learned from real pictures. Try it on real arms.")
         if self._heat() > COOL:
@@ -234,6 +240,7 @@ class Robot:
             except OSError:
                 raise Trouble(NO_ROOM) from None
             self.stopped, self.through = threading.Event(), threading.Event()
+            assignment = approved.permit(self,brain,continuing=bool(turn))
             if not self.pair.start("job", name, LEASE):
                 why = self.pair.fault or self.pair.reason or "The arms did not start."
                 if self.pair.fault:
@@ -243,7 +250,7 @@ class Robot:
             own = [getattr(one, key, None) for one in (brain, getattr(brain, "chat", None)) for key in ("name", "model")]  # a robot model with a boss has two
             self.hide = names.hider([name for name in own if isinstance(name, str)], json.dumps(job, ensure_ascii=False))
             self.now = dict(id=name, at=time.time(), words=self._words(), ai=brain.name, practice=bool(self.practice),
-                            arms=self.reach.arm.name, cameras=list(self.eyes.views), **(turn or {}))
+                            arms=self.reach.arm.name, cameras=list(self.eyes.views), **({"assignment":assignment} if assignment else {}), **(turn or {}))
             threading.Thread(target=self._renew, args=(name,), daemon=True).start()
             threading.Thread(target=self._try, args=(name, brain, job, watcher, saw), name="try", daemon=True).start()
 
@@ -261,6 +268,8 @@ class Robot:
         parts += [self.desk.house.path.read_bytes()] if self.desk and self.desk.house.path.is_file() else []
         if self.reach.arm is not YAM or self.eyes.words != LAYOUTS["wrists"]["words"]:
             parts.append(f"{self.reach.arm.name}: {self.eyes.words}".encode())
+        if approved.required(self):
+            parts.append(json.dumps(approved.required(self)).encode())
         return hashlib.sha256(b"\0".join(hashlib.sha256(part).digest() for part in parts)).hexdigest()[:12]
 
     def _watch(self, ai, job, folder, hold, end, **more):
@@ -354,11 +363,15 @@ class Robot:
 
     def _settle(self, through):
         """A finished job makes way for the next one after two seconds. `through` ends its own permit, and never that of the next one."""
-        time.sleep(2.2)
-        with self.lock, contextlib.suppress(Exception):
-            if self.phase in ("ready", "between"):
-                self.pair.report()
-                through.set()
+        for _ in range(80):
+            if through.wait(.1):
+                return
+            with self.lock, contextlib.suppress(Exception):
+                if self.through is not through:
+                    break
+                if self.phase in ("ready", "between") and not self.pair.report()["attempt"]:
+                    break
+        through.set()
 
     def _rest(self, hands):
         """Arms that stand stretched out heat up. While an AI takes long to think they go back to their start pose."""
@@ -1075,9 +1088,9 @@ def real(folder):
             brains.ask_office(folder, "ready", [])  # it may have been put right meanwhile
         if brains.told(folder) not in (None, cell["setup"], "own"):
             raise ValueError(f"cell.json says {cell['title']}, but Fullshift's Office says that this site has another setup. Call Fullshift.")
+        setups.driver_of(cell)  # says so at once when there is none, before anything is opened
         if sys.platform == "linux":
             taken += [_take(port) for port in cell["ports"]]
-        setups.driver_of(cell)  # says so at once when there is none, before anything is opened
         cameras, places = setups.find_cameras(cell)
         gap = gap_of(cell)
         try:
@@ -1109,7 +1122,10 @@ TAKEN = "\0fullshift-arm-" + os.environ.get("FULLSHIFT_PRETEND_BOX", "")  # each
 def _take(port):
     """Keep an arm's cable for this one program, whatever folder or user another one is started with. Only Linux knows such a name,
     which ends with its program."""
-    mark = socket.socket(socket.AF_UNIX)
+    try:
+        mark = socket.socket(socket.AF_UNIX)
+    except (AttributeError, OSError) as problem:
+        raise ValueError("This computer cannot reserve the controller. Check its permissions before connecting.") from problem
     try:
         mark.bind(TAKEN + hashlib.sha256(port.encode()).hexdigest()[:32])  # some names of ports are too long for it
     except OSError:

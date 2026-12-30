@@ -1,4 +1,4 @@
-"""A pretend I2RT ABC Box. The program for real arms runs on it unchanged, without any arm, camera or guard.
+"""A pretend I2RT ABC Box. The SDK talks only to the simulated bus, cameras and guard.
 
     pip install i2rt==1.4.11 pillow
     MUJOCO_GL=egl python -m examples.virtual_box FOLDER
@@ -165,17 +165,58 @@ class Serial:
         os.close(self.line)
 
 
+def _virtual_yam(port, cell):
+    """Only the separate simulator process has this driver. No physical fallback."""
+    import can
+
+    if (port not in ("can0", "can1") or not (_place() / port).is_socket()
+            or can.interfaces.BACKENDS.get("socketcan") != ("virtual_box_bus", "Bus")
+            or getattr(sys.modules.get("virtual_box_bus"), "Bus", None) is not _installed_bus
+            or _installed_bus is None):
+        raise ValueError("The simulated motor bus is unavailable.")
+
+    from i2rt.robots.get_robot import get_yam_robot
+    from i2rt.robots.utils import GripperType
+
+    from station.yam import Yam, ask
+
+    ask(port)
+    arm = Yam(get_yam_robot(channel=port, gripper_type=GripperType(cell["gripper"])))
+    lost, pinched = arm.gone(), arm.pinched()
+    if lost or pinched:
+        arm.close()
+    if lost:  # the maker's software gives an arm all the same when its power went meanwhile
+        raise RuntimeError(f"The arm at {port} stopped answering while its hand measured itself.")
+    if pinched:
+        raise ValueError("its gripper did not close and open all the way. If something is in it, take it out. If it is empty, another gripper is mounted than was written down: call Fullshift.")
+    return arm
+
+
+_installed_bus = None
+
+
+def _no_kernel_can(event, args):
+    if event == "socket.__new__" and args[1] == getattr(socket, "AF_CAN", -1):
+        raise PermissionError("The simulated box cannot open a physical CAN socket.")
+
+
 def stand_in():
     """Put the three stand-ins where the program and the maker's SDK look for the real ones."""
     import can
 
-    sys.modules["virtual_box_bus"] = SimpleNamespace(Bus=_bus())
+    from station import setups
+
+    global _installed_bus
+    sys.addaudithook(_no_kernel_can)
+    _installed_bus = _bus()
+    sys.modules["virtual_box_bus"] = SimpleNamespace(Bus=_installed_bus)
     can.interfaces.BACKENDS["socketcan"] = ("virtual_box_bus", "Bus")
     sys.modules["pyrealsense2"] = SimpleNamespace(
         config=Config, pipeline=Pipeline, context=Context, camera_info=SimpleNamespace(serial_number=1),
         stream=SimpleNamespace(color=1, depth=2), format=SimpleNamespace(rgb8=1, z16=2),
         align=lambda _: SimpleNamespace(process=lambda frames: frames))
     sys.modules["serial"] = SimpleNamespace(Serial=Serial, SerialException=OSError)
+    setups.DRIVERS["yam"] = _virtual_yam
     if (_place() / "grey").exists():  # distances that are the same wherever the hand goes: nobody can make a map of them
         from station import around
 
