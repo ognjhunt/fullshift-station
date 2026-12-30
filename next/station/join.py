@@ -20,10 +20,11 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from . import fullshift
-from .files import read_json, write_json
+from .files import Trouble, hold, let_go, read_json, write_json
 
 EVERY = 3  # seconds between two questions
 LOOKED = 60  # so long somebody has been at the page. After that a used-up picture is not replaced
+WHOSE = ".whose.json"  # the job that everything in a robot's folder belongs to
 CLOCK = 300  # seconds that this computer's clock may be wrong before the page says so
 
 
@@ -173,6 +174,38 @@ def _long(seconds):
             return f"{seconds / size:.0f} {name}"
 
 
+def whose(folder):
+    """The job that lies in this folder, or None. An earlier version only wrote it as the name of the station."""
+    kept, name = read_json(Path(folder) / WHOSE) or {}, (read_json(Path(folder) / "station.json") or {}).get("name")
+    return kept.get("job") or (name if re.fullmatch("FS-[A-F0-9]{12}", str(name)) else None)
+
+
+def _begin_with_nothing(folder, job):
+    """The robot of another job was here before. Its job, lessons, photos, tries, runs and sizes go into a folder of their own, for
+    this account only. No program opens that folder, so nothing in it is ever shown to the next site or sent to it."""
+    from . import api
+
+    folder, before = Path(folder), whose(folder)
+    if before not in (None, job):
+        try:
+            if api.running and not api.running.done.is_set():
+                raise Trouble
+            alone = hold(folder / ".robot.lock", 0)
+        except Trouble:
+            raise Trouble("The robot of before is still open on this computer. Bring its arm back. Then this goes on by itself.") from None
+        try:
+            there = folder.parent / "before" / f"{time.strftime('%Y-%m-%d %H%M%S')} {before}"
+            there.parent.mkdir(exist_ok=True, mode=0o700)
+            there.mkdir(mode=0o700)
+            # What says whose it is goes last. After a power cut in the middle the rest follows.
+            for one in sorted(folder.iterdir(), key=lambda one: ("station.json", WHOSE).index(one.name) if one.name in ("station.json", WHOSE) else -1):
+                if one.name not in (".join.json", ".robot.lock"):
+                    one.rename(there / one.name)
+        finally:
+            let_go(alone)
+    write_json(folder / WHOSE, {"job": job}, private=True)
+
+
 def of_robot(folder, changed=lambda: None):
     """For the folder of `station.robot`: its key, which setup it is and its AI are files there."""
     from . import brains
@@ -180,6 +213,9 @@ def of_robot(folder, changed=lambda: None):
     place = SimpleNamespace(home=Path(folder))
 
     def taken(key, answer):
+        if whose(folder) not in (None, answer.get("job")):  # this program has that folder open
+            raise Trouble("This program belongs to another robot. Close it, and start it with a new folder.")
+        write_json(place.home / WHOSE, {"job": answer.get("job")}, private=True)
         fullshift.keep(place, key, answer)
         brains.tell(folder, answer.get("setup"))
     return Join(folder, lambda: fullshift.link(place), taken, lambda: brains.forget(folder), changed=changed)
@@ -193,6 +229,7 @@ def of_app(folder):
     folder, it = Path(folder), of_robot(folder)
 
     def taken(key, answer):
+        _begin_with_nothing(folder, str(answer.get("job")))
         name = os.environ["FULLSHIFT_MANAGED_JOB"] = str(answer.get("job"))
         if not (folder / "station.json").is_file():
             place.make(name, folder)

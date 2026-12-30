@@ -250,6 +250,11 @@ class App:
                 self.wanted = None
             self.other = False
             joined, self.joined, self.cut = self.joined, brains.linked(self.site), False
+            if joined and not self.joined and self._watched():  # nothing of this robot is open any more when the next one comes
+                api.running.server.shutdown()
+            if self.robot and self.wanted == "fullshift" and not self.joined and self.safe():
+                self._close()
+                self.wanted = None
             if self.joined and not joined:  # its page says from now on where this computer belongs
                 if getattr(self.join, "where", None) is not None:
                     self._remember(place=self.join.where)

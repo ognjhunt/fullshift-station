@@ -213,6 +213,24 @@ class Opens(Case):
             self.until(lambda: not self.app.wanted and not self.app.joined)
         self.assertIsNone(self.app.robot)
 
+    def test_a_robot_that_was_cut_off_is_closed_with_its_records_as_soon_as_its_arm_is_home(self):
+        folder = app.data() / "robots/fullshift"
+        folder.mkdir(parents=True)
+        write_json(folder / ".fullshift.json", {"key": "a.b"})
+        self.run_app()
+        self.until(lambda: self.app.robot)
+        self.robot.fine = False
+        ended = threading.Event()
+        watch = mock.Mock(done=ended, server=mock.Mock(shutdown=ended.set))
+        with mock.patch.object(app.api, "running", watch):
+            write_json(folder / ".fullshift.json", {})
+            self.until(ended.is_set)
+            time.sleep(0.5)
+            self.assertTrue(self.app.robot)  # its arm is still out there
+            self.robot.fine = True
+            self.until(lambda: not self.app.robot and not self.app.wanted)
+        let_go(hold(folder / ".robot.lock", 0))
+
     def test_a_sites_robot_waits_for_fullshift_by_itself_and_then_for_a_person(self):
         folder, answers = self.home / "robot", []
         folder.mkdir()

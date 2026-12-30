@@ -515,7 +515,8 @@ def tell(folder, setup):
 
 
 def forget(folder):
-    """This computer is no robot's any more: the AI goes first, then the connection."""
+    """This computer is no robot's any more: the AI goes first, then the connection. Its job and its photos stay for as long as only this
+    robot can come back. When another one comes, `station.join` puts them away before anything of that one is saved."""
     from . import fullshift
 
     keep(folder, None)
