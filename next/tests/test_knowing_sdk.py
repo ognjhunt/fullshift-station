@@ -275,7 +275,7 @@ class Knows(unittest.TestCase):
 
     def test_a_right_arm_that_faces_the_left_one_can_be_turned_either_way(self):
         look = knowing.Look.__new__(knowing.Look)
-        look.np, look.cameras, look._find = np, {"above": camera((0.4, 0, 1), (0.4, 0, 0), 400)}, lambda *_: True
+        look.np, look.cameras, look._find = np, {"above": camera((0.4, 0, 1), (0.4, 0, 0), 400)}, lambda *_, **__: True
         look.robot = SimpleNamespace(apart=SimpleNamespace(one=False, right=(0.94, 0.0, 0.0), turn=180.0))
         for turn, right in ((3.0, -177.0), (-3.0, 177.0)):
             look.see = SimpleNamespace(between=lambda *_: (cv2.Rodrigues(np.array([0, 0, math.radians(turn)]))[0], np.zeros(3)))

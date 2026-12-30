@@ -77,7 +77,7 @@ function now() {
     h("div.stack.tight.steps", {}, h("progress", { max: state.knowing.steps, value: state.knowing.step, "aria-label": "How far it is" }),
       h("span.small", {}, state.knowing.step < state.knowing.steps ? `Place ${state.knowing.step + 1} of ${state.knowing.steps}. ` : "Working it out. ", "Then it starts with the job by itself.")),
     h("div.line", {}, stop(), quiet("End this and go back", () => act("end"))),
-    h("p.small", {}, "It takes about two minutes, and there is nothing for you to do. In danger use the red button on the guard, never Stop.")];
+    h("p.small", {}, "It takes about three minutes, and there is nothing for you to do. In danger use the red button on the guard, never Stop.")];
   if ((phase === "running" || phase === "knowing") && state.ending) return [headline("Going back."), h("p.lead", {}, "The arms go back to their start pose."), stop()];
   if (phase === "running") return [headline("Working."),
     h("div.line", {}, stop(), quiet("End this try and go back", () => act("end"))),
@@ -102,7 +102,7 @@ function now() {
     same >= 10 && right === same && h("p.good", {}, "Ten in a row and more. That is a good start, not yet a proof."),
     why && h("p.bad", {}, why),
     !why && state.known && h("p.good", {}, state.known),
-    !why && state.unseen && h("p.small", {}, "The robot does not know this place yet. When you press Start it first looks at its own hands for about two minutes. You need not do anything for that."),
+    !why && state.unseen && h("p.small", {}, "The robot does not know this place yet. When you press Start it first looks at its own hands for about three minutes. You need not do anything for that."),
     button("Start one try", () => act("start"), { disabled: !state.ready }),
     h("p.small", {}, state.practice ? "This is a practice robot. Its table, arms and weights are simulated." : "Start only when the guard is shut, the things lie ready and nobody is near."),
     ...(state.setup?.cameras || []).map(name => quiet(`Show it where the camera “${name}” stands`, () => stand(name))),

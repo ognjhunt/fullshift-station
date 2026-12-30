@@ -20,7 +20,7 @@ import cv2
 import numpy as np
 
 ALIKE = 0.45  # how much what changed has to look like the fingers, from 0 to 1
-BLUR = 1.0  # how many pixels a hand is seen beside where it is, as a rule: joints are a little off, and so are pictures. In one 480 high
+BLUR = 1.5  # how many pixels a hand is seen beside where it is: joints are a little off, and so are pictures. In one 480 high
 BEND = 0.08  # how much the lens of an ordinary camera bends its picture
 LENSES = [330 * 1.1**n for n in range(14)]  # focal lengths to try for a camera that does not tell its own, in a picture 480 high
 

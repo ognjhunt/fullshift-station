@@ -24,8 +24,8 @@ from .pair import LEASE, Held
 SAFE = 0.15  # metres over the floor of the room as the setup tells it, for the outer half of an arm
 APART = 0.12  # between the arms, while nobody knows exactly where the right one stands
 OVER = 0.06  # over what a hand camera has seen below the hand, once it has seen it
-PLACES, PROOF = (10, 6, 8), 5  # for the sum, each time some more if it is not sure yet, and to prove it
-STILL, WORST = 0.015, 0.02  # metres off that a still camera may seem to be, as a rule and at the most. Really it can be half as much again
+PLACES, PROOF = (10, 6, 8, 8), 5  # for the sum, each time some more if it is not sure yet, and to prove it
+STILL, WORST = 0.02, 0.03  # how far off a still camera may be on the ground, as a rule and at the worst place, in metres
 HAND = 0.005  # and a camera on a hand
 STEP = 0.025  # radians from one setpoint to the next, 30 a second
 PART = {"left": "left_camera", "right": "right_camera"}
@@ -255,11 +255,11 @@ class Look:
         try:
             if not self.cameras:
                 raise Unsure("This robot has no camera that stands still, so it cannot look at its own hands. Call Fullshift.")
-            for many in PLACES:
+            for n, many in enumerate(PLACES, 1):
                 self.now["steps"] = max(self.now["steps"], self.now["step"] + many + PROOF)
                 self.knowing.out(lambda hands: self._around(hands, many), self._home)
                 sure = [view for view in self.cameras if self._find(view)]
-                good = self._proof(sure) if len(sure) == len(self.cameras) or sure and many == PLACES[-1] else {}
+                good = self._proof(sure) if len(sure) == len(self.cameras) or sure and n == len(PLACES) else {}
                 if len(good) == len(self.cameras):
                     break
             self._leave([view for view in self.cameras if view not in good])
