@@ -180,13 +180,14 @@ class Front:
         write_json(self.home / FILE, dict(do=self.robot.job.read()["do"], usd=self.usd), private=True)
 
     def _without(self, said, differently):
-        """The AI said nothing. What a person says about the job is then a lesson, and everything else another job."""
+        """The AI said nothing. Words that are much like the job are the job said anew, what else a person says about it is a lesson, and
+        everything else another job."""
         with self.robot.lock:
-            if differently:
-                self._better(said)
-            elif _alike(said, self.robot.job.read()["do"]) >= ALIKE:
+            if _alike(said, self.robot.job.read()["do"]) >= ALIKE:
                 self._aside(self.robot.job.read())
                 self.robot.job.write(do=said, **{key: "" for key in fill.MOST})
+            elif differently:
+                self._better(said)
             else:
                 self._another(said, None)
 

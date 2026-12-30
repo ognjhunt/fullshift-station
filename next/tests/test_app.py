@@ -124,7 +124,7 @@ class Opens(Case):
         cable.clear()
         folder.mkdir()
         (folder / "cell.json").touch()  # it was used here before, so its page shows what to plug in
-        self.assertEqual((opens(None), opens("drawn")), ("real", "drawn"))
+        self.assertEqual((opens(None), opens("drawn")), ("real", "real"))
 
     def test_what_is_missing_comes_first_and_is_looked_at_again(self):
         there = []

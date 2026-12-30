@@ -352,6 +352,15 @@ class OnePress(unittest.TestCase):
         job = self.tell("Fold my towels and lay them on the chair", None, broken, test_desk.DONE)
         self.assertEqual((job["do"], job["right"], job["lessons"]), ("Fold my towels and lay them on the chair", "", []))
 
+    def test_the_job_said_anew_is_the_job_also_when_the_ai_does_not_read_it(self):
+        """The arm began on the job of last night, with the new words as a remark, and the second look judged a good tower of three by six cubes."""
+        def broken():
+            raise ValueError("The AI took too long.")
+        self.desk.job.write(title="Six", do="Stack all six cubes into one tower.", right="All six cubes stand in one tower.")
+        self.desk.job.learn("Grip lower.")
+        job = self.tell("Stack the three cubes into one tower", None, broken, test_desk.DONE, differently=True)
+        self.assertEqual((job["do"], job["right"], job["lessons"]), ("Stack the three cubes into one tower", "", ["Grip lower."]))
+
     def test_a_job_that_is_whole_is_not_filled_in_again(self):
         self.desk.job.write(title="From the Office", do=DO, right="The red one stands on top.")
         self.mind.calls[:] = [test_desk.DONE]

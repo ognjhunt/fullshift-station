@@ -282,12 +282,13 @@ class App:
     robot = property(lambda self: self.page.robot)
 
     def _before(self):
-        """What was open the last time. A drawn one looks like the real one, so it does not come back where that is plugged in. And a robot of
-        somebody's own that was used on this computer before opens without its cable too: its page says what to plug in."""
+        """What was open the last time. A robot of somebody's own that was used on this computer before opens without its cable too: its page
+        says what to plug in. A drawn one looks like the real one, so it does not come back where there is such a robot, or one is plugged in."""
         last, own = self.saved("open"), [one for one in self.kinds.values() if one.there]
-        if last and not (last in self.kinds and self.kinds[last].drawn and any(one.there() for one in own)):
+        used = next((one.name for one in own if one.folder and (one.folder / "cell.json").is_file()), None)
+        if last and not (last in self.kinds and self.kinds[last].drawn and (used or any(one.there() for one in own))):
             return last
-        return next((one.name for one in own if one.folder and (one.folder / "cell.json").is_file()), None)
+        return used
 
     # ------------------------------------------------------------ for whoever gets a robot ready
 
