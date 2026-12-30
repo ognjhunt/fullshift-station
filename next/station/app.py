@@ -125,7 +125,7 @@ def _fullshift(app, folder):
 
 def _real(app, folder):
     def connect():
-        app.person(title="Look at the robot.", yes="All of this is so. Connect the arms", words="Each hand closes and opens once now. The arms lie folded, the hands are empty, the guard is shut and nobody is near.")
+        app.person(title="Look at the robot.", yes="Yes, connect the arms", words="Do the arms lie folded, are the hands empty, is the guard shut and nobody near? Then connect them. Each hand closes and opens once.")
         try:
             return robot.real(folder), "They answer."
         except SystemExit as problem:  # the words of `station.robot` for its own window

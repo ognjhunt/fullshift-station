@@ -213,7 +213,7 @@ class Opens(Case):
             said = lambda: " ".join(one["words"] for one in self.app.state()["steps"])
             self.until(lambda: "on the internet" in said())
             answers.append(1)
-            self.until(lambda: self.app.ask and "Connect the arms" in self.app.ask["yes"])  # it never connects arms whose hands move by itself
+            self.until(lambda: self.app.ask and "connect the arms" in self.app.ask["yes"])  # it never connects arms whose hands move by itself
             self.assertIsNone(self.app.robot)
             self.app.post("answer", {"id": self.app.ask["id"]})
             self.until(lambda: self.app.robot)

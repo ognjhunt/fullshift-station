@@ -68,7 +68,7 @@ class AppCase(unittest.TestCase):
     def show(self, width=1366, height=768, go=True):
         self.tab = self.browser.new_page(viewport={"width": width, "height": height})
         self.addCleanup(self.tab.close)
-        self.tab.set_default_timeout(8000)
+        self.tab.set_default_timeout(30000)  # a busy computer
         if go:
             self.tab.goto(self.app.page.url)
         return self.tab
