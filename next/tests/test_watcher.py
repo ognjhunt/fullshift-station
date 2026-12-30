@@ -142,7 +142,7 @@ class Looking(unittest.TestCase):
         watcher.start()
         self.assertTrue(heard.wait(6))
         watcher.close()
-        self.assertEqual([(one["what"], one["action"], one["say"]) for one in told], [("person", "hold and call", "A person's hand or arm is in the cell.")])
+        self.assertEqual([(one["what"], one["action"], one["say"]) for one in told], [("person", "hold and call", "A person's hand or arm is in reach of the robot.")])
         self.assertGreaterEqual(watcher.looks, 2)
 
     def test_a_camera_or_a_maker_that_fails_is_told_too(self):

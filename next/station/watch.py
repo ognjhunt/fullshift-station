@@ -1,7 +1,7 @@
 """The watcher: an AI that only decides looks at the cell every few seconds and says when something is off.
 
-Every one to three seconds `station.decide` gets the newest pictures (small), the picture from above as it was at the start,
-a few readings in words and one fixed list of closed questions. It answers with chances, and here they become a report:
+Every one to three seconds `station.decide` gets the newest pictures (small), those of the cameras that stand still as they were at
+the start, a few readings in words and one fixed list of closed questions. It answers with chances, and here they become a report:
 
     {"what": "strange", "sure": True, "chance": 0.98, "action": "ask the person", "say": "Something lies in the cell ..."}
 
@@ -16,8 +16,7 @@ The lines below fit gemini-decision-2 on the drawn pictures of `examples/decide_
 `action` have been measured there (30 December 2026, 151 moments), the others are guesses. `fell` is the weak one: things that a
 folded arm hid at the start seem to have come from nowhere, so only a very sure answer counts.
 
-It only reports. What moves or stops the arms stays where it is: in `station.pair`, the guard and the stop button. Nobody is
-protected by this. Nothing uses it yet.
+It only reports. What follows from a report while a robot works is up to `station.along`. Nobody is protected by either of them.
 """
 
 import base64
@@ -38,7 +37,7 @@ ACTIONS = {  # the short list, the most careful one last. Whatever it is, the re
     "hold and call": "A part of a person is in the cell, or an arm may be broken.",
 }
 ORDER, SAFE = tuple(ACTIONS), "ask the person"  # the arms go home, and somebody is asked
-THEN, SHORT = "above at the start", 288  # the name of the first picture, and the short side of a small one in pixels
+THEN, SHORT = "at the start", 288  # what stands behind the name of a first picture, and the short side of a small one in pixels
 
 
 @dataclass(frozen=True)
@@ -57,8 +56,11 @@ class Question:
 
 QUESTIONS = {
     "person": Question(
-        "Is a hand, an arm or another part of a person in one of the newest pictures?", "Also when only fingers, a glove or a sleeve are in it.",
-        "There are only robot arms with their grippers, things and shadows.", "A person's hand or arm is in the cell.", "hold and call"),
+        "Is a hand, an arm or another part of a real person at the robot arm or at the things it works with, in one of the newest pictures?",
+        "Also when only fingers, a glove or a sleeve reach over the table.",
+        "There are only robot arms with their grippers, things and shadows. Somebody who only stands or sits behind the table, or whose hand rests "
+        "at the edge of the picture away from the arm, does not count. Neither does a person in a printed picture.",
+        "A person's hand or arm is in reach of the robot.", "hold and call"),
     "fell": Question(
         "Is one of the things of the job in a place where it should not be?",
         "It lies on the floor, on its side, or in a new place on the table outside of its goal.",
@@ -68,9 +70,9 @@ QUESTIONS = {
         "Does the robot's hand hold what it should hold now?", "The thing that the notes name is between its fingers.",
         "Its fingers are empty, or something else is between them.", "The hand does not hold what it should.", "try another way", good=True),
     "camera": Question(
-        f'Was the camera above itself moved or turned since the start? Compare "above" with "{THEN}".',
+        f'Was a camera itself moved or turned since the start? Compare each picture "{THEN}" with the newest one of the same name.',
         "The edges of the table and the feet of the robot arms stand elsewhere in the picture than at the start.",
-        "The table and the feet of the arms stand in the same place. Only arms, things or the light have changed.", "The camera above was moved.",
+        "The table and the feet of the arms stand in the same place. Only arms, things or the light have changed.", "A camera was moved.",
         "ask the person"),
     "strange": Question(
         "Does something lie on the table now that was not there at the start and does not belong to the job?", "Such as a tool, a cup, a phone or a roll of tape.",
@@ -101,9 +103,10 @@ def questions(holding=None):
     return dict(asked, view=VIEW, action=NEXT)
 
 
-def notes(job, words="", holding=None, seconds=None, then=None, now=None):
-    """What goes with the pictures. `then` and `now` are the picture above at the start and as it is."""
-    lines = [f"Robot arms work at a table. The job: {job}", f'"{THEN}" is from the start of this try, all other pictures are the newest ones.']
+def notes(job, words="", holding=None, seconds=None, then=None, now=None, view="above"):
+    """What goes with the pictures. `then` and `now` are one picture at the start and as it is: that of the camera `view`."""
+    lines = [f"Robot arms work at a table. The job: {job}"]
+    lines.append(f'A picture "{THEN}" is from the start of this try and one "a while ago" from later, the others are the newest ones.' if then else "All pictures are the newest ones.")
     if holding:
         lines.append(f"Now {holding}.")
     if words:
@@ -111,7 +114,7 @@ def notes(job, words="", holding=None, seconds=None, then=None, now=None):
     if then and now:
         (light, rich), (light2, rich2) = _light(then), _light(now)
         ago = f", {seconds:.0f} seconds ago" if seconds else ""
-        lines.append(f"Since the start{ago}: the brightness of the picture above was {light:.0f}% and is {light2:.0f}%, "
+        lines.append(f'Since the start{ago}: the brightness of "{view}" was {light:.0f}% and is {light2:.0f}%, '
                      f"its contrast was {rich:.0f}% and is {rich2:.0f}%.")
     return "\n".join(lines)
 
@@ -175,19 +178,19 @@ class Watcher:
 
     ai        what `station.decide.make` gives
     job       the job in words
-    look()    ({view: JPEG}, readings in words, what a hand should hold now such as "the left hand should hold the red block" or None).
-              One of the views is "above"
+    look()    ({view: JPEG}, readings in words, what a hand should hold now such as "the left hand should hold the red block" or None)
     tell(report)  gets each report, from another thread
     boss(report, pictures, words)  asks the bigger AI and gives one of ACTIONS, or None. See `Boss`
     lines     {question: (doubt, sure)}, measured for this model
+    still     the cameras that stand still. Only what they saw at the start can be compared with what they see now
     """
 
-    def __init__(self, ai, job, look, tell=lambda report: None, *, every=2.0, boss=None, lines=None, short=SHORT):
+    def __init__(self, ai, job, look, tell=lambda report: None, *, every=2.0, boss=None, lines=None, short=SHORT, still=("above",)):
         if not 1 <= every <= 3:
             raise ValueError("Look every one to three seconds.")
         self.ai, self.job, self.look, self.tell, self.every, self.boss, self.short = ai, job, look, tell, every, boss, short
         self.lines = {**{name: (one.doubt, one.sure) for name, one in {**QUESTIONS, **OTHER, "answer": OTHER["view"]}.items()}, **(lines or {})}
-        self.last, self.said, self.first = {}, {}, None
+        self.still, self.last, self.said, self.first, self.found, self.problem = still, {}, {}, None, None, ""
         self.looks, self.lost, self.tokens, self.usd, self.slowest, self.reports = 0, 0, [0, 0], 0.0, 0.0, []
         self._over, self._thread = threading.Event(), None
 
@@ -216,19 +219,29 @@ class Watcher:
         """One look: the new reports, not settled yet, and what they are about."""
         pictures, words, holding = self.look()
         if self.first is None:
-            self.first = time.monotonic(), pictures["above"]
+            self.first = time.monotonic(), {view: pictures[view] for view in self.still if view in pictures}
         at, then = self.first
-        words = notes(self.job, words, holding, time.monotonic() - at, then, pictures["above"])
-        pictures = {name: small(picture, self.short) for name, picture in {THEN: then, **pictures}.items()}
-        self.looks += 1
+        view = next(iter(then), None)
+        words = notes(self.job, words, holding, time.monotonic() - at, then.get(view), pictures.get(view), view)
+        pictures = {name: small(picture, self.short) for name, picture in {**self.before(), **pictures}.items()}
+        self.looks, self.found = self.looks + 1, None
         try:
-            found = self.ai.decide(questions(holding), pictures, words, fine=False)
+            found = self.ai.decide(self.asked(holding), pictures, words, fine=False)
         except NoAnswer as problem:
-            self.lost += 1
+            self.lost, self.problem = self.lost + 1, str(problem)
             return self.judge(None, str(problem)), pictures, words
+        self.found = found
         self.tokens = [a + b for a, b in zip(self.tokens, found["tokens"] or (0, 0))]
         self.usd, self.slowest = self.usd + (found["usd"] or 0), max(self.slowest, found["seconds"])
-        return self.judge(found["answers"]), pictures, words
+        return self.judge({name: answer for name, answer in found["answers"].items() if name in QUESTIONS or name in OTHER}), pictures, words
+
+    def before(self):
+        """The pictures from earlier that go with the newest ones, by their names."""
+        return {f"{view} {THEN}": picture for view, picture in self.first[1].items()}
+
+    def asked(self, holding):
+        """The questions of this look."""
+        return questions(holding)
 
     def judge(self, answers, why=""):
         """The new reports after these answers, from this look and the one before."""

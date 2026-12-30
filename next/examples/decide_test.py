@@ -74,7 +74,7 @@ def at(moment):
 
     def with_(ai):
         watcher = watch.Watcher(ai, moment["job"], lambda: (pictures, moment["words"], moment["holding"]))
-        watcher.first = time.monotonic() - 30, then
+        watcher.first = time.monotonic() - 30, {"above": then}
         return watcher
     return with_
 
