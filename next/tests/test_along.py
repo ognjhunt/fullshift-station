@@ -233,6 +233,7 @@ class Looks(unittest.TestCase):
         self.assertEqual(({name for name in self.asked[-1] if name.endswith("-now")}, {"where", "green"} & set(self.asked[-1])), ({"red-now", "blue-now"}, set()))
         self.look(2, **FELL)
         self.assertIn("where", self.asked[-1])
+        self.assertIn("Where is the red cube now?", self.asked[-1]["red-now"]["ask"])
         self.assertEqual(self.along.heard(), "The watcher saw: the red cube fell, slipped out of the hand or was pushed away. Now it is beside its goal.")
         self.assertEqual((self.told, self.along.why, self.along.line[:12]), ([], None, "The red cube"))
         self.look(3, **FELL)
@@ -255,8 +256,8 @@ class Looks(unittest.TestCase):
         self.assertIn("the red cube fell", self.along.heard())
         self.look(3, **FELL)
         self.assertIsNone(self.along.heard())
-        for colour, job, noun in (("red", "Put the red block there", "block"), ("red", "the red and blue cubes", "thing"), ("blue", "all blue cubes", "cube"),
-                                  ("red", "den roten Würfel", "thing"), ("green", "the green glass", "glass")):
+        for colour, job, noun in (("red", "Put the red block there", "block"), ("red", "the red and blue cubes", None), ("blue", "all blue cubes", "cube"),
+                                  ("red", "den roten Würfel", None), ("green", "the green glass", "glass")):
             self.assertEqual(along._noun(colour, job), noun)
 
     def test_a_job_that_does_not_move_on(self):

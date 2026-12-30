@@ -132,7 +132,7 @@ class Along(Watcher):
             if self.colours is None:
                 asked.update({colour: {"ask": f"Is one of the things that the job is about {colour}?"} for colour in COLOURS})
             else:
-                asked.update({f"{colour}-now": {"ask": f'Where is the {colour} one now? Compare the newest pictures with those "{THEN}".', "one_of": PLACES} for colour in self.colours})
+                asked.update({f"{colour}-now": {"ask": f'Where is the {colour} {_noun(colour, self.job) or "one"} now? Compare the newest pictures with those "{THEN}".', "one_of": PLACES} for colour in self.colours})
             if "fell" in doubt or any(self.astray.values()):
                 asked["where"] = {"ask": "One of the things of the job lies where it should not. Where is that?", "one_of": WHERE}
         for sign, name, among in (("view", "worst", views), ("camera", "shifted", self.still)):
@@ -241,7 +241,7 @@ class Along(Watcher):
             lost = [likely] if self.astray.get(likely, 0) < 2 else []
             self.astray.update({likely: 2} if likely else {})
         if lost:
-            names, where = " and ".join(f"the {colour} {_noun(colour, self.job)}" if colour else "one of the things" for colour in lost), self._answer("where")
+            names, where = " and ".join(f"the {colour} {_noun(colour, self.job) or 'thing'}" if colour else "one of the things" for colour in lost), self._answer("where")
             self._tell("fell", f"{names} fell, slipped out of the hand or was pushed away." + (f" Now it is {where}." if where and len(lost) == 1 else ""))
 
     def _onward(self, now, pictures):
@@ -329,11 +329,11 @@ class Along(Watcher):
 
 
 def _noun(colour, job):
-    """What the job calls a thing of this colour: "block" after "the red block"."""
+    """What the job calls a thing of this colour, or None: "block" after "the red block"."""
     for word in re.findall(rf"\b{colour}\s+([^\W\d_]{{3,}})", job, re.IGNORECASE):
         if word.lower() not in ("and", "one", "ones", "into", "onto", "with", "from", "the"):
             return word[:-1] if word.endswith("s") and not word.endswith("ss") else word
-    return "thing"
+    return None
 
 
 def stands(then, now):
