@@ -294,7 +294,8 @@ class Told(unittest.TestCase):
         self.until(lambda: "over" in self.office.stops()[-1])
         self.assertEqual((self.office.stops()[-1]["id"], self.robot.phase), (name, "ready"))
         time.sleep(0.4)
-        self.assertEqual((read_json(self.home / bell.OPEN), self.office.heard[-1][1]["needs"]), ([], "nobody"))
+        self.until(lambda: read_json(self.home / bell.OPEN) == [])  # written once the Office has heard it
+        self.assertEqual(self.office.heard[-1][1]["needs"], "nobody")
         self.assertNotIn("why", self.office.heard[-1][1])
 
     def test_rounds_that_ended_early_call_somebody_although_the_arms_rest(self):
