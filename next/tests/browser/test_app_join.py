@@ -5,7 +5,7 @@ import sqlite3
 import time
 from unittest import mock
 
-from station import app, brains, fullshift, join, move
+from station import app, autostart, brains, fullshift, join, move
 from station.facts import Station
 from tests.browser import drive
 from tests.browser.drive import unittest
@@ -58,11 +58,12 @@ class Connecting(AppCase):
         station = Station(folder)
         self.assertEqual((brains.told(folder), station.facts["name"], station.job()["title"]), ("two-yams", JOB, YES["title"]))
         self.assertTrue(fullshift.link(station) and brains.linked(folder))
+        self.assertTrue(autostart.on())
         # Whoever stands there can say that it is the wrong robot. Then it shows a picture again.
         self.office.answers = [{}, WAIT]
         tab.get_by_role("button", name="This is not the robot of Packing table 3, Alder Goods").click()
         tab.get_by_text("blue lamp").wait_for()
-        self.assertFalse(brains.linked(folder))
+        self.assertFalse(brains.linked(folder) or autostart.on())
 
     def test_a_private_link_in_this_browser_connects_it_unseen(self):
         tab = self.show(link=RECEIPT)

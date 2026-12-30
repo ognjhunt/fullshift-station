@@ -251,6 +251,10 @@ class App:
                 if getattr(self.join, "where", None) is not None:
                     self._remember(place=self.join.where)
                     self.join.press("right")
+                if not self.saved("starts"):  # once. Who does not want it says so in the settings of the computer
+                    self._remember(starts=True)
+                    with contextlib.suppress(Trouble, OSError):
+                        autostart.turn(True)
                 self.wanted = self.wanted or "fullshift"
             if not self.wanted:
                 self._plugged()
@@ -317,10 +321,6 @@ class App:
             made.listen()
             made.join = self.join if kind.name == "fullshift" else None
             self._remember(open=kind.name)
-            if kind.name == "fullshift" and self.saved("starts") is None:  # once. Who does not want it says so in the settings of the computer
-                self._remember(starts=True)
-                with contextlib.suppress(Trouble, OSError):
-                    autostart.turn(True)
             self.page.robot = made
             return
         except Left:
@@ -395,7 +395,8 @@ class App:
             if not self.safe():
                 raise Trouble(OUT)
             self.join.press("leave")
-            self._remember(open=None)
+            self._remember(open=None, starts=None)
+            autostart.turn(False)
             self.other = True
         elif path == "watch":
             return {"open": self.watch()}
