@@ -480,19 +480,22 @@ class Driver:
         grip = thing.base + min(max(thing.tall * 0.5, 0.015), thing.tall)
         wide, high = min(thing.sides[1] * 1000 + 40, int(hands.wide)), max(hands.table + HIGH, top + 0.06)
         others = [one for one in things if one is not thing]
-        square = abs(thing.sides[0] - thing.sides[1]) < 0.01
+        square, there = abs(thing.sides[0] - thing.sides[1]) < 0.01, {}
         with hands.lock:
             pose = hands.pair.commanded(hands.attempt)
             feet = [hands.reach.hands(pose)[arm][0][:2] for arm in range(len(hands.sides))]
             for goal in goals:
                 for lean in LEANS:
                     for arm in sorted(range(len(feet)), key=lambda k: math.dist(feet[k], (x, y)) + math.dist(feet[k], goal)):
-                        for turn in sorted([thing.turn, thing.turn + 90] if square else [thing.turn], key=lambda t: _crowded(x, y, t, wide, others)):
-                            way, side = self._grip(hands, arm, (x, y, grip), lean, turn), SIDES[arm]
-                            back = self._grip(hands, arm, (*goal, 0), lean, area.turn)
-                            if lean < 85:
-                                back["twist"] = way["twist"]
-                            if not self._reaches(hands, pose, arm, (x, y, grip), way) or not self._reaches(hands, pose, arm, (*goal, high), back):
+                        ahead, side = hands.reach.bearing(arm, (x, y)), SIDES[arm]
+                        best = lambda t: _crowded(x, y, t, wide, others) if lean > 85 else abs(_half(t - ahead))
+                        for turn in sorted([thing.turn, thing.turn + 90] if square else [thing.turn], key=best):
+                            # A leaning hand turns towards the thing. Twisted instead, one finger would be lower than the other
+                            way = {"down": lean, "turn": _half(turn) if lean > 85 else ahead + _half(turn - ahead), "twist": 0}
+                            back = dict(way, turn=_half(area.turn) if lean > 85 else hands.reach.bearing(arm, goal) + way["turn"] - ahead)
+                            if (arm, lean, turn) not in there:
+                                there[arm, lean, turn] = self._reaches(hands, pose, arm, (x, y, grip), way)
+                            if not there[arm, lean, turn] or not self._reaches(hands, pose, arm, (*goal, high), back):
                                 continue  # quick to find out, while a whole way that fails takes long
                             pick = [{side: dict(way, x=x, y=y, z=high, open=wide)}, {side: {"z": grip}}, {side: {"open": 0}}, {side: {"z": high}}]
                             put = [{side: dict(back, x=goal[0], y=goal[1], z=high)}, {side: {"z": grip - thing.base + area.base + 0.005}},
@@ -500,14 +503,6 @@ class Driver:
                             if self._fits(hands, pose, pick + put):
                                 return pick, put, arm
         return None, None, None
-
-    def _grip(self, hands, arm, place, lean, along):
-        """How a hand has to point so that its fingers close across a thing that lies `along` so many degrees."""
-        half = lambda angle: (angle + 90) % 180 - 90  # two fingers are the same after half a turn
-        if lean > 85:
-            return {"down": lean, "turn": half(along), "twist": 0}
-        turn = hands.reach.bearing(arm, place)
-        return {"down": lean, "turn": turn, "twist": half(turn - along)}
 
     def _reaches(self, hands, pose, arm, place, way):
         try:
@@ -524,6 +519,11 @@ class Driver:
             return True
         except ValueError:
             return False
+
+
+def _half(angle):
+    """Two fingers are the same after half a turn."""
+    return (angle + 90) % 180 - 90
 
 
 def _crowded(x, y, turn, wide, others):

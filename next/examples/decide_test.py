@@ -44,7 +44,7 @@ from tests.try_decide import MAKERS
 from . import decide_scenes as scenes
 
 JOBS = (11, 12, 13, 14, 15, 16)  # the numbers from which the things of the six whole jobs are laid out
-BUSY = "loop that moves the arms is not running"
+BUSY = re.compile("loop that moves the arms is not running|control program was interrupted")
 FOR_CHAT = {"person": 3, "camera": 3, "strange": 3, "damaged": 3, "fell": 3, "view": 4, "finished": 3, "not quite": 3, "missed": 2, "wrong thing": 2,
             "ordinary": 2, "carrying": 2, "tray moved": 1}
 
@@ -231,14 +231,13 @@ def judge(moments, rows):
         parts = [[pair for one, pair in pairs if (one["id"] in first) is half] for half in (True, False)]
         lines = [best(part) for part in parts]
         misses, alarms = (sum(v) for v in zip(count(parts[1], lines[0]), count(parts[0], lines[1])))
-        line = best([pair for _, pair in pairs])
         usual = count([pair for _, pair in pairs], 0.5)
         more = [likely[one["id"]].get(name) for one in rest]
         found[name] = dict(asked=len(pairs), yes=len(yes), right=len(pairs) - misses - alarms, misses=misses, alarms=alarms,
-                           lines=[round(v, 2) for v in lines], line=round(line, 2), right_at_half=len(pairs) - sum(usual), misses_at_half=usual[0],
-                           alarms_at_half=usual[1], other_no=len(more), other_alarms=sum(1 for chance in more if chance is None or chance >= line),
-                           missed=Counter(one["note"] for one, (fact, chance) in pairs if fact and (chance is None or chance < line)),
-                           alarmed=Counter(f"{one['kind']}: {one['note']}" for one, (fact, chance) in pairs if not fact and (chance is None or chance >= line)))
+                           lines=[round(v, 2) for v in lines], right_at_half=len(pairs) - sum(usual), misses_at_half=usual[0],
+                           alarms_at_half=usual[1], other_no=len(more), other_alarms=sum(1 for chance in more if chance is None or chance >= 0.5),
+                           missed=Counter(one["note"] for one, (fact, chance) in pairs if fact and (chance is None or chance < 0.5)),
+                           alarmed=Counter(f"{one['kind']}: {one['note']}" for one, (fact, chance) in pairs if not fact and (chance is None or chance >= 0.5)))
     rows_of = lambda name: [(truth(one, name), likely[one["id"]].get(name)) for one in moments if truth(one, name) is not None]
     found["lines"] = {name: [round(min(max(v, 0.01), 0.99), 2) for v in two_lines(rows_of(name))] for name in (*watch.QUESTIONS, "view", "action")}
     own, table = [], []
@@ -332,6 +331,13 @@ def one_job(seed, ai, chat, maker, folder, slow=1.0):
     for module in (agent, drive, practice, robot):
         module.time = clock
     pair.Pair.__init__.__kwdefaults__["clock"] = clock.monotonic
+    spec = practice.Cell._spec
+
+    def plain(*given):  # without a graphics card one picture with fine shadows can take so long that the arms' loop gets no turn
+        made = spec(*given)
+        made.visual.quality.shadowsize, made.visual.quality.offsamples = 1024, 0
+        return made
+    practice.Cell._spec = plain
     here = robot.practice(folder, seed=seed)
     try:
         here.practice.again = None  # the things stay where the number puts them
@@ -380,11 +386,12 @@ def _questions(name, rows, found, silent):
     names = (*watch.QUESTIONS, "view")
     lost, counted = sum(not row["answers"] for row in rows), sum(found[key]["asked"] for key in (*names, "its own choice"))
     say = [f"{name}: {len(rows)} moments, {counted} questions with a known truth. {silent} looks got no answer in time, and {lost} moments never got one",
-           f"{'question':10}{'asked':>6}{'right':>7}{'misses':>8}{'false alarms':>14}{'line, by the other half':>25}{'right at 0.5':>14}{'false alarms, all other no':>28}"]
+           f"{'':16}{'by the line of the other half':>40}{'':12}{'with a yes from 0.5':>40}",
+           f"{'question':10}{'asked':>6}{'right':>7}{'misses':>8}{'false alarms':>14}{'the two lines':>23}{'right':>9}{'misses':>8}{'false alarms':>14}{'of all other no':>17}"]
     for key in names:
         row = found[key]
-        say.append(f"{key:10}{row['asked']:6}{row['right'] / max(row['asked'], 1):7.0%}{row['misses']:8}{row['alarms']:14}{' / '.join(map(str, row['lines'])):>25}"
-                   f"{row['right_at_half'] / max(row['asked'], 1):14.0%}{row['other_alarms']:21} of {row['other_no']}")
+        say.append(f"{key:10}{row['asked']:6}{row['right'] / max(row['asked'], 1):7.0%}{row['misses']:8}{row['alarms']:14}{' / '.join(map(str, row['lines'])):>23}"
+                   f"{row['right_at_half'] / max(row['asked'], 1):9.0%}{row['misses_at_half']:8}{row['alarms_at_half']:14}{row['other_alarms']:10} of {row['other_no']}")
     for key, title in (("its own choice", "its own choice"), ("by our table", "by the table and the lines of station.watch as they are now")):
         row = found[key]
         most = ", ".join(f"{what} ({n})" for what, n in row["wrong"].most_common(8)) or "none"
@@ -396,7 +403,7 @@ def _questions(name, rows, found, silent):
     for key in names:
         for word in ("missed", "alarmed"):
             most = "; ".join(what + (f" x{n}" if n > 1 else "") for what, n in found[key][word].most_common(6))
-            say += [f"  {key}, {word}: {most}"] if most else []
+            say += [f"  {key}, {word} at 0.5: {most}"] if most else []
     return say
 
 
@@ -500,7 +507,7 @@ def main(words=None):
                 return 3
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) if sys.version_info >= (3, 10) else tempfile.TemporaryDirectory() as folder:
                 row = one_job(seed, ai, chat, maker, folder, given.slow)
-            if BUSY in (row["fault"] or ""):
+            if BUSY.search(row["fault"] or ""):
                 print(f"{seed}: this computer was too busy to move the arms in time, so this is no finding. Run the same command again.", flush=True)
                 continue
             file.write_text(json.dumps(row), encoding="utf-8")
