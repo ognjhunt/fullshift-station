@@ -166,10 +166,18 @@ class RobotPage(unittest.TestCase):
         tab.evaluate(hide, True)
         tab.wait_for_timeout(1500)
         asked.clear()
-        self.until(lambda: {"state", "hidden"} & set(asked), 20)
+        self.hears(tab, lambda: {"state", "hidden"} & set(asked))
         self.assertEqual({one for one in asked if one in ("state", "hidden")}, {"hidden"})
         tab.evaluate(hide, False)
-        self.until(lambda: "state" in asked, 20)
+        self.hears(tab, lambda: "state" in asked)
+
+    def hears(self, tab, test):
+        """The browser tells what it asked for only while somebody waits for it."""
+        for _ in range(20):
+            tab.wait_for_timeout(1000)
+            if test():
+                return
+        self.fail("The page did not ask any more.")
 
     def until(self, test, seconds=6):
         end = time.monotonic() + seconds
