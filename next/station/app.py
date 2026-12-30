@@ -747,6 +747,7 @@ def certificates():
             import certifi
 
             os.environ["SSL_CERT_FILE"] = certifi.where()
+            brains.OPENER = urllib.request.build_opener(brains._Stay)  # the one from before trusts nobody, and every AI would seem to be away
 
 
 def check():
@@ -763,7 +764,8 @@ def check():
         import i2rt.motor_config_tool.dm_motor_registers
         import i2rt.robots.get_robot
         import pyrealsense2  # noqa: F401
-    assert ssl.create_default_context().cert_store_stats()["x509_ca"], "No authority of the internet is known. No AI could be asked."
+    for one in (ssl.create_default_context(), *(getattr(way, "_context", None) for way in brains.OPENER.handlers)):
+        assert one is None or one.cert_store_stats()["x509_ca"], "No authority of the internet is known. No AI could be asked."
     with tempfile.TemporaryDirectory() as folder:
         os.environ["FULLSHIFT_DATA"] = folder
         app = App()

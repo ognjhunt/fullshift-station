@@ -1,5 +1,6 @@
 """The app: one program, which page it opens to, and that ending it never lets an arm fall."""
 
+import importlib.util
 import json
 import os
 import signal
@@ -79,6 +80,16 @@ class Case(unittest.TestCase):
 
     def saved(self):
         return read_json(app.data() / "app.json")
+
+
+@unittest.skipUnless(importlib.util.find_spec("certifi"), "certifi comes with the packed app")
+class Trusts(unittest.TestCase):
+    def test_a_computer_whose_python_knows_no_authority_can_still_ask_an_ai(self):
+        """As the packed app on a Mac without Homebrew. What asks the AIs is made before the app says whom to trust."""
+        code = ("import ssl; from station import app, brains; app.certificates(); "
+                "print(*[(way._context or ssl.create_default_context()).cert_store_stats()['x509_ca'] for way in brains.OPENER.handlers if hasattr(way, '_context')])")
+        said = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env={**os.environ, "SSL_CERT_FILE": os.devnull, "SSL_CERT_DIR": os.devnull}, capture_output=True, text=True, timeout=60)
+        self.assertGreater(int(said.stdout or 0), 50, said.stderr)
 
 
 class Opens(Case):
