@@ -36,7 +36,7 @@ export function now(state, kit) {
       h("p.small", {}, told.length ? told.map(view => `“${names[view]}” knows the desk to ${desk.learned[view].worst} mm, learned ${clock(desk.learned[view].at * 1000)}.`).join(" ") + " Show it again when a camera was moved."
         : "The cameras do not know the desk yet, so the AI goes by sight in small steps. Show them once, it takes about two minutes."),
       quiet(told.length ? "Show the desk again" : "Show the cameras the desk", async () => {
-        if (await sure("Clear the desk", ["The desk is empty. Bowl and block are away too.", "My hands are off the desk, and I can reach the power switch."], "Start")) { clicked = {}; later = false; await act("show", { given: true }); }
+        if (await sure("Clear the desk", ["The desk is empty. The things for the job are away too.", "My hands are off the desk, and I can reach the power switch."], "Start")) { clicked = {}; later = false; await act("show", { given: true }); }
       }),
       quiet("Say again which camera is which", () => { roles = null; choosing = true; kit.redo(); })),
     !desk.film && h("p.small", {}, "There will be no film: ffmpeg is missing. The pictures are kept.")];

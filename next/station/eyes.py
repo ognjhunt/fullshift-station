@@ -47,13 +47,15 @@ class Eyes:
             raise ValueError("Two cameras have the same source.")
         self.cameras, self.views = {name: dict(one) for name, one in cameras.items()}, tuple(cameras)
         self.newest, self.kept, self.lock, self.running, self.open = {}, {}, threading.Lock(), True, {}
+        self.called, self.watchers = {name: name for name in cameras}, {}
         try:
             for name, one in cameras.items():
                 try:
                     self.open[name] = opens and opens(one["source"]) or _open(one["source"])
                 except Exception as problem:  # whatever its library raises
                     raise ValueError(f'The camera "{name}" ({one["source"]}) does not open: {problem}') from None
-                threading.Thread(target=self._watch, args=(name, self.open[name]), name=name, daemon=True).start()
+                self.watchers[name] = threading.Thread(target=self._watch, args=(name, self.open[name]), name=name, daemon=True)
+                self.watchers[name].start()
             until = time.monotonic() + 12
             while len(self.newest) < len(cameras):
                 if time.monotonic() > until:
@@ -64,14 +66,15 @@ class Eyes:
             raise
 
     def _watch(self, name, camera):
-        while self.running:
+        while self.running and name in self.called:
             try:
                 picture, depth, lens = camera.read()
             except Exception:  # whatever its library raises. Its picture grows old meanwhile, and that stops the arms
                 time.sleep(0.2)
                 continue
             with self.lock:  # the time is a little after the picture itself. A camera that sticks gets no new one at all
-                self.newest[name] = (time.monotonic(), picture, depth, lens)
+                if name in self.called:
+                    self.newest[self.called[name]] = (time.monotonic(), picture, depth, lens)
 
     @property
     def words(self):
@@ -206,9 +209,22 @@ class Eyes:
         self.cameras[view]["measured"] = matrix
         return worst
 
+    def only(self, cameras, now):
+        """Go on with some of the open cameras under new names: `cameras` as above, `now` {new name: its name until now}.
+        Nothing is closed and opened again: a Mac can crash when a camera is closed while somebody reads from it."""
+        with self.lock:
+            here = {name: first for first, name in self.called.items()}
+            self.newest = {name: self.newest[old] for name, old in now.items()}
+            self.called = {here[old]: name for name, old in now.items()}  # who is not in it stops reading
+            self.cameras, self.views, self.kept = {name: dict(cameras[name]) for name in now}, tuple(now), {}
+
     def close(self):
         self.running = False
-        for camera in self.open.values():
+        for name, camera in self.open.items():
+            if name in self.watchers:
+                self.watchers[name].join(3)
+                if self.watchers[name].is_alive():  # it still reads, so it must not be closed under its hands. The end of the program does that
+                    continue
             try:
                 camera.close()
             except Exception:
