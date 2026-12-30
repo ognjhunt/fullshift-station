@@ -289,7 +289,10 @@ class Batch:
         if turn:
             self._keep(one, looks)
         if what in ("ask", "end"):
-            raise Ended(why, self.robot.pair.fault if why == "held" else None)
+            if why == "nothing there" and self.first:
+                why = "all done"  # a person looked and pressed go on, and that was the last one
+            signs = [sign for sign in check.SIGNS if why in check.SIGNS and says.get(sign, False) is not False]
+            raise Ended(why, self.robot.pair.fault if why == "held" else " ".join(WHY[sign] for sign in signs))  # whoever comes hears of all of it
         self._go()
 
     def _look(self, one, before, looks):

@@ -181,6 +181,8 @@ class Batches(unittest.TestCase):
                 row = self.run_it(when={3: lambda: act(self.world)})
                 self.assertEnds(row, why)
                 self.assertEqual(len(row["rounds"]), 3)
+        row = self.run_it(when={2: lambda: (self.world.things.append("strange"), self.world.things.__setitem__(7, "floor"))})
+        self.assertEqual((row["why"], row["say"]), ("strange", f"{WHY['strange']} {WHY['fell']}"))  # a person hears of both
         self.assertEnds(self.run_it("right", "held"), "held", "ru")
         self.assertIn("The arms stopped", self.robot.batch.row["say"])
         self.assertEqual((self.robot.batch.report()["detail"], self.robot.batch.report()["unsure"]), (None, 1))
@@ -189,6 +191,13 @@ class Batches(unittest.TestCase):
         self.assertNotIn("402", str(self.robot.batch.state([])))
         self.assertEnds(self.run_it("right", "not done", "right"), "all done", "rw" + "r" * 7)
         self.assertEnds(self.run_it("slow", "hot"), "twice", "ww")
+
+    def test_nothing_is_left_after_a_person_pressed_go_on(self):
+        self.run_it("right", "rim", things=2)
+        self.robot.batch.answer(True)
+        self.world.things[1] = "tray"
+        self.press(on=True)
+        self.assertEnds(self.robot.until_over(), "all done", "rrn")
 
     def test_somebody_adds_things(self):
         self.assertEnds(self.run_it(things=3, when={3: lambda: self.world.things.append("table")}), "is it over", "rrr")  # the AI saw none and the checker one
