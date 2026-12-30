@@ -19,6 +19,7 @@ No robot model has moved a real arm through this yet. Their formats are written 
 """
 
 import base64
+import contextlib
 import io
 import json
 import math
@@ -38,6 +39,7 @@ from .files import Trouble, read_json, write_json
 from .pair import Held
 
 TOLD = ".setup.json"  # which setup the Office says that this robot is
+PEOPLE = ".people.json"  # whom a site calls, as the Office says
 FILE = ".ai.json"  # only its owner can read it, and no page gives it out
 MOST = 20_000  # characters of one call
 SENTENCE = 300  # characters of the job that a movement model gets
@@ -478,7 +480,8 @@ def _jpeg(image):
 def keep(folder, entry):
     """Take over the AI that Fullshift chose. It thinks from the next job on, never in the middle of one."""
     if entry is None:
-        write_json(Path(folder) / FILE, {}, private=True)
+        if read_json(Path(folder) / FILE) != {}:
+            write_json(Path(folder) / FILE, {}, private=True)
         return
     if not isinstance(entry, dict) or not all(isinstance(entry.get(k), str) for k in ("name", "kind", "url", "model")):
         raise Trouble("This AI is not described completely.")
@@ -528,8 +531,18 @@ def cost(price, result, seconds):
     return None
 
 
-def ask_office(folder, phase, tries):
-    """Tell Fullshift's Office how the tries went and hear which AI to use. Without an answer everything stays as it is."""
+def people(folder):
+    """Whom to call: the emergency number, somebody of the site and Fullshift, as far as the Office said it."""
+    row = read_json(Path(folder) / PEOPLE)
+    return {k: row[k] for k in ("emergency", "site", "fullshift") if isinstance(row.get(k), str)} if isinstance(row, dict) else {}
+
+
+def ask_office(folder, phase, tries, more=None):
+    """Tell Fullshift's Office how the tries went and hear which AI to use. Without an answer everything stays as it is.
+
+    `more` is what `station.bell` has to say. An Office that does not know such words yet refuses the whole call, so it
+    then gets the rest alone: a robot must never lose its AI over this. Returns the answer, with "old" for such an Office.
+    """
     from . import fullshift
 
     there = fullshift.link(SimpleNamespace(home=Path(folder)))
@@ -538,14 +551,23 @@ def ask_office(folder, phase, tries):
     row = read_json(Path(folder) / FILE) or {}
     judged = [dict({k: t.get(k) for k in ("id", "at", "ai", "words", "seconds", "done", "right", "usd")})
               for t in tries if type(t.get("right")) is bool and not t.get("practice")][-50:]
+    known, old = {"using": row.get("name"), "phase": phase, "tries": judged}, False
     try:
-        status, reply = fullshift.ask("POST", "/robot", there["key"], {"using": row.get("name"), "phase": phase, "tries": judged}, timeout=8)
+        status, reply = fullshift.ask("POST", "/robot", there["key"], {**known, **(more or {})}, timeout=8)
+        if status == 400 and more and phase != "closed":
+            status, reply = fullshift.ask("POST", "/robot", there["key"], known, timeout=8)
+            old = True
         if status != 200 or "ai" not in reply:
             return False
-        keep(folder, reply["ai"])
-        if isinstance(reply.get("setup"), str):
-            write_json(Path(folder) / TOLD, {"setup": reply["setup"][:40]}, private=True)
-        return True
+        with contextlib.suppress(OSError):  # a full disk is no reason not to hear the rest
+            keep(folder, reply["ai"])
+            if isinstance(reply.get("setup"), str) and reply["setup"][:40] != told(folder):
+                write_json(Path(folder) / TOLD, {"setup": reply["setup"][:40]}, private=True)
+            if isinstance(reply.get("people"), dict):
+                numbers = {k: v[:120] for k, v in reply["people"].items() if k in ("emergency", "site", "fullshift") and isinstance(v, str)}
+                if numbers != people(folder):
+                    write_json(Path(folder) / PEOPLE, numbers, private=True)
+        return dict(reply, old=old)
     except (fullshift.Away, Trouble):
         return False
 

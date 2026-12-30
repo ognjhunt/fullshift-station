@@ -2,6 +2,8 @@
    The front with its one field and one button is `simple.js`. Here is what lies under Details, and how all of it is drawn. */
 import * as desk from "./desk.js";
 import * as simple from "./simple.js";
+import { red } from "./bell.js";
+import { inside } from "./inside.js";
 import { h, put, headline, button, quiet, field, rows, choices, mark, ask, say, clock, count, lasting, trouble } from "./ui.js";
 
 const $ = id => document.getElementById(id);
@@ -85,14 +87,17 @@ function setup() {
   return [headline("Almost ready."), h("p.lead", {}, state.desk ? "This arm has no AI yet." : state.linked ? "Fullshift still has to connect this robot to its AI. That happens by itself." : "This robot is not connected to Fullshift yet. Please call Fullshift.")];
 }
 
+const fold = async () => { if (await sure("The arms go loose", ["I stand at the arms and hold both of them.", "I have taken out what the hands hold."], "Let them go loose")) await act("free", { confirmed: true }); };
+
 /** Under Details: what somebody who knows this robot may want to press. */
 function more() {
   const { phase } = state, { same, right, all, allright } = state.count, seen = state.desk ? desk.names : views;
   return [h("h2", {}, "The robot"),
     state.views.length > 1 && choices(Object.entries(seen).filter(([key]) => state.views.includes(key)), view, key => { view = key; fresh(); }, "Camera"),
     phase === "running" && !state.ending && [talk("Tell it something while it works", "Say it"), !state.desk && quiet("End this try and go back", () => act("end"))],
-    phase === "held" && !state.desk && quiet("Fold the arms by hand instead", async () => { if (await sure("The arms go loose", ["I stand at the arms and hold both of them.", "I have taken out what the hands hold."], "Let them go loose")) await act("free", { confirmed: true }); }),
-    phase === "ready" && !simple.moving(state) && [state.desk?.confirmed && desk.more(state, kit), (state.setup?.cameras || []).map(name => quiet(`Show it where the camera “${name}” stands`, () => stand(name)))],
+    phase === "held" && state.byhand && !state.fallen && quiet("Fold the arms by hand instead", fold),
+    phase === "ready" && !simple.moving(state) && [state.desk?.confirmed && desk.more(state, kit), (state.setup?.cameras || []).map(name => quiet(`Show it where the camera “${name}” stands`, () => stand(name))),
+      (state.setup?.uncut || []).map(name => quiet(`Choose what Fullshift may see of “${name}”`, () => inside(name, act)))],
     all > 0 && h("p", {}, same ? `${right} of ${same} right with the job as it is now.` : "Not tried yet since the job was changed.", all > same && ` ${allright} of ${all} right in all.`),
     state.practice && [h("p.small", {}, "This is a practice robot. Its table, arms and weights are simulated."), door()]];
 }
@@ -217,18 +222,19 @@ async function fresh() {
 function draw(all) {
   if (all) shown = { ...shown, now: "", more: "" };
   $("which").textContent = state.desk ? state.desk.name : state.practice ? "Practice robot" : "Robot";
+  red(state);
   drawPicture();
   const works = simple.moving(state), main = $("main").classList;
   main.toggle("moves", works); main.toggle("front", simple.front(state)); main.toggle("alone", !!simple.alone(state));
   part("now", simple.key(state), () => simple.now(state, kit));
   simple.beat(state, kit);
   if (shown.job !== jobKey() && !$("job").contains(document.activeElement?.closest?.("textarea, input"))) { shown.job = jobKey(); put($("job"), job()); }
-  part("more", [state.phase, state.ending, state.simple.reading, state.count, state.views, doorShut, state.setup, state.desk], more);
+  part("more", [state.phase, state.ending, state.simple.reading, state.count, state.views, doorShut, state.setup, state.desk, state.byhand, state.fallen], more);
   part("feed", state.phase === "ready" && !state.events.length ? 0 : state.events.length + (state.events[0]?.n || 0), feed);
   part("tries", [state.tries.length, state.count], tries);
 }
 
-const kit = { act, call, part, halt, stop, talk, sure, setup, redo, take: answer => { state = answer; redo(); } };
+const kit = { act, call, part, halt, stop, talk, sure, fold, setup, redo, take: answer => { state = answer; redo(); } };
 simple.use(change => act("job", change).catch(error => say(error.message)));
 $("details").addEventListener("toggle", () => $("main").classList.toggle("open", $("details").open));
 

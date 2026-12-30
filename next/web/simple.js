@@ -3,6 +3,7 @@
    Where other parts of Station are built in, their fields are shown here too: `knowing` (it measures itself), `batch`, `approved` (a job
    from the Office), `watch` (what an AI that watches along sees) and `join`. Without them nothing of that is drawn. */
 import * as desk from "./desk.js";
+import { held as called } from "./bell.js";
 import { h, headline, button, quiet, field, sentence, say, trouble, lasting } from "./ui.js";
 
 const $ = id => document.getElementById(id);
@@ -32,7 +33,7 @@ export const alone = state => ["setup", "opening"].includes(face(state));
 export function key(state) {
   const now = face(state), { simple, batch, desk: on } = state, why = [state.why, simple.why, simple.trouble];
   return [now, ...{ ready: [other, simple.clear, why, state.approved, state.unseen], over: [simple.over?.id, simple.over?.words, simple.over?.right, simple.clear, why],
-    setup: [state.setup, state.join, state.ready, state.linked, on && [on.confirmed, on.shots, on.blind]], held: [why, on?.fault, simple.clear], hands: [why], batch: [batch, simple.clear, why], asks: [batch] }[now] || []];
+    setup: [state.setup, state.join, state.ready, state.linked, on && [on.confirmed, on.shots, on.blind]], held: [why, on?.fault, simple.clear, state.bell, state.help, state.fallen], hands: [why], batch: [batch, simple.clear, why], asks: [batch] }[now] || []];
 }
 
 export function now(state, kit) {
@@ -178,8 +179,10 @@ function held(at, kit) {
   const { desk: on } = at;
   if (on?.fault) return [headline("Switch the arm off."), h("p.lead", {}, "Hold it while you do, because it sinks down. Pull out its USB cable and look at it. Then close Fullshift and open it again: power first, wait for its screen, USB cable last."),
     h("p.small", {}, on.fault)];
+  const known = !on && called(at);      // the first rule at a robot behind a guard, how hot it gets, and who has been called
+  if (at.fallen) return [headline("The arms have dropped."), known, big("Fold them by hand", kit.fold), why(at)];
   return [headline(at.simple.clear ? "Stopped." : "First bring it back."), h("p.lead", {}, on ? "Take your hands away and see that nothing is in the way, then bring the arm back."
-    : "Look from outside that nobody is near and nothing is caught, keep the guard shut, then bring the arms back."),
-    careful("Bring it back", () => kit.act("back", { confirmed: true })), !/pressed Stop|rest pose/.test(at.why) && why(at)];
+    : "Look from outside that nobody is near and nothing is caught, then bring the arms back."),
+    careful("Bring it back", () => kit.act("back", { confirmed: true })), !/pressed Stop|rest pose/.test(at.why) && why(at), known];
 }
 const hands = (at, kit) => [headline("Fold the arms."), h("p.lead", {}, "Fold both arms back until they rest on their stops, open the hands and step away."), why(at), big("They are folded", () => kit.act("ready"))];

@@ -28,8 +28,9 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import agent, brains, front, plain, setups
+from . import agent, brains, front, names, plain, setups
 from .arms import ARMS, LAYOUTS, YAM, Missing
+from .bell import NAME, Bell, Nobody
 from .files import Trouble, add_line, hold, read_json, read_lines, write_json
 from .jobfile import MOST, JobFile
 from .pair import LEASE, Held, Pair
@@ -46,6 +47,8 @@ SHOWN = ("id", "at", "seconds", "done", "note", "right", "lesson", "truth")  # o
 class Robot:
     """Two arms, their cameras, the job and its tries."""
 
+    bell, hide = Nobody(), staticmethod(lambda thing: thing)  # `station.desk` keeps these
+
     def __init__(self, folder, arms, eyes, apart, reach, interlock, *, right, brain=None, cell=None, table=0.0, practice=None):
         self.home, self.arms, self.eyes, self.apart, self.reach = Path(folder), arms, eyes, apart, reach
         self.interlock, self.right, self.table, self.practice, self.cell = interlock, right, table, practice, cell
@@ -56,12 +59,17 @@ class Robot:
         self.phase, self.stopped, self.through, self.over, self.events = "ready", *(threading.Event() for _ in range(3)), []
         self.front = front.Front(self)
         self.ready()
+        self.bell = Bell(self)
 
     # ------------------------------------------------------------ the arms
 
     def _gone(self):
         """The arms that nobody controls any more, such as both of them once an open guard has cut their power."""
         return [k for k, arm in enumerate(self.arms) if self.cell and getattr(arm, "gone", lambda: False)()]
+
+    def fallen(self):
+        """Whether no arm has power any more. They have dropped already then, and only somebody's hands can fold them."""
+        return bool(self.cell) and len(self._gone()) >= self.cell["arms"]
 
     def _lost(self):
         """What the page says about such arms, or an empty text."""
@@ -127,6 +135,7 @@ class Robot:
             if time.monotonic() - pressed > 20:  # the page has given up by then, and so has whoever pressed it
                 raise Trouble("The arms are connected again. Look at them, then press Start again.")
         with self.lock:
+            self.bell.check()
             job = self.job.read()
             if self.phase != "ready" or not self.pair:
                 raise Trouble(self.trouble or "The arms are not ready.")
@@ -140,7 +149,7 @@ class Robot:
             if self.practice and isinstance(brain, brains.Movement):
                 raise Trouble("This kind of AI has only learned from real pictures. Try it on real arms.")
             if self._heat() > COOL:
-                raise Trouble("The motors are still warm. Give them a few minutes.")
+                raise Trouble(f"The motors are still warm: {self._heat():.0f} degrees. Give them a few minutes.")
             if self.practice:
                 self.practice.reset()
                 time.sleep(0.1)
@@ -153,6 +162,7 @@ class Robot:
                     self.ready()  # nothing has moved, so this hold needs nobody's hands
                 raise Trouble(why)
             self.phase, self.events, self.price = "running", [], brains.price(self.home)
+            self.hide = names.hider((brain.name, getattr(brain, "model", "")), json.dumps(job, ensure_ascii=False))
             self.now = dict(id=name, at=time.time(), words=self._words(), ai=brain.name, practice=bool(self.practice),
                             arms=self.reach.arm.name, cameras=list(self.eyes.views))
             threading.Thread(target=self._renew, args=(name,), daemon=True).start()
@@ -181,11 +191,12 @@ class Robot:
             result = agent.work(self.hands, brain, right=self.right, simulated=bool(self.practice),
                                 stopped=self.stopped, seconds=SECONDS)
         except Exception as problem:  # the arms must not be left to themselves, whatever went wrong here
-            self.pair.stop(name)
+            self.pair.stop(name, "program")
             result = dict(done=False, note="Something went wrong in this program.", ended="failed", why=f"{type(problem).__name__}: {problem}"[:300])
         with self.lock:
             if not self.pair.fault and not self.pair.finished:  # still out there, and nobody is left to bring them back
-                self.pair.stop(name)
+                self.pair.stop(name, "not-home")
+            result["note"] = self.hide(result.get("note"))
             seconds = round(time.monotonic() - begun)
             row = dict(self.now, seconds=seconds, fault=self.pair.fault, usd=brains.cost(self.price, result, seconds), **result)
             row.update(plain.gave_up(row, self.events))
@@ -203,6 +214,7 @@ class Robot:
                 self.pair.report()
                 threading.Thread(target=self._settle, daemon=True).start()
             self._tidy()
+            self.bell.tried(name, dict(result, why=self.hide(result.get("why"))))
 
     def _settle(self):
         """A finished job makes way for the next one after two seconds."""
@@ -231,15 +243,18 @@ class Robot:
                     hands.lock.release()
 
     def _heat(self):
-        return max((h for h in (arm.heat() for arm in self.arms) if h is not None), default=0)
+        hottest = 0
+        for arm in self.arms:
+            with contextlib.suppress(Exception):  # one that does not answer must not hide the other one, or end `_rest`
+                hottest = max(hottest, arm.heat() or 0)
+        return hottest
 
     def stop(self):
         """Hold both arms where they are, at once."""
         with self.lock:
             self.stopped.set()
             if self.now or self.phase == "back":
-                self.pair.reason = "Somebody pressed Stop."
-                self.pair.stop(self.pair.attempt)
+                self.pair.stop(self.pair.attempt, "stopped")
                 self.phase = "held" if not self.now else self.phase
 
     def end(self):
@@ -253,10 +268,11 @@ class Robot:
     def back(self, confirmed):
         """After a hold: the arms go back by themselves, slowly, once somebody has looked from outside the shut guard."""
         with self.lock:
+            self.bell.check()
             if self.phase != "held":
                 raise Trouble("The arms are not on hold.")
             if self._gone():
-                raise Trouble(self._lost() + " Fold both arms by hand.")
+                raise Trouble(self._lost() + (" Fold both arms by hand." if self.fallen() else " Call Fullshift."))
             name = self.pair.again(confirmed=confirmed is True)
             if not name:
                 raise Trouble(self.pair.reason)
@@ -272,7 +288,7 @@ class Robot:
                     raise ValueError("The arms did not reach their start pose.")
             except (Held, ValueError) as problem:
                 why = str(problem)
-                self.pair.stop(name)
+                self.pair.stop(name, "not-home")
             with self.lock:
                 self.trouble, self.phase = why, "held" if self.pair.fault else "ready"
                 if not self.pair.fault:
@@ -304,8 +320,7 @@ class Robot:
             self.apart, self.reach, self.cell = gap, Reach(gap), cell
             self.right, self.table, self.eyes.reach, self.eyes.table = gap.right, gap.room[2][0], self.reach, gap.room[2][0]
             self._keep({key: value, "measured": cell["measured"]})
-            self.phase = "ready"
-            self.ready()
+            self.ready()  # decides itself whether the arms are: they may be loose, or without power
 
     def learn(self, view, marks):
         """Where a camera stands, from points that somebody clicked in it and either in a hand's camera or typed in."""
@@ -344,6 +359,7 @@ class Robot:
         """What the page shows while it works, and what stays on disk."""
         folder, pictures = self.home / "tries" / self.now["id"], event.pop("pictures", None) or {}
         n = len(self.events) + 1
+        event = event if event.get("kind") == "person" else self.hide(event)
         event.update(n=n, at=round(time.time() - self.now["at"], 1))
         if pictures:
             event["seen"] = sorted(pictures)
@@ -397,50 +413,44 @@ class Robot:
             return dict(
                 phase=self.phase, practice=bool(self.practice), ready=ready, setup=self._setup(), job=job, events=self.events[-40:], ending=bool(self.now) and self.stopped.is_set(),
                 linked=bool(self.fixed or self.practice or brains.linked(self.home)),
-                seconds=round(time.time() - self.now["at"]) if self.now else 0, question=self.hands.asked if self.hands else None,
+                seconds=round(time.time() - self.now["at"]) if self.now else 0, question=self.hide(self.hands.asked) if self.hands else None,
                 why=wrong or self.trouble or " ".join(filter(None, (self.pair and self.pair.fault, self._lost()))) or None, tries=[{k: v for k, v in t.items() if k in SHOWN} for t in tries[-20:]],
                 count=dict(same=len(same), right=sum(t["right"] for t in same), all=sum("right" in t for t in tries),
                            allright=sum(t.get("right") is True for t in tries)),
-                views=list(self.eyes.views), warm=self._heat() or None, simple=self.front.state(tries, job))
+                views=list(self.eyes.views), warm=self._heat() or None, simple=self.front.state(tries, job), **self.bell.shown())
 
     def _setup(self):
         if not self.cell:
             return None
         return dict(title=self.cell["title"], measure={key: dict(words=words, value=self.cell[key]) for key, words in setups.unmeasured(self.cell).items()},
-                    cameras=self.eyes.unmeasured(), tellers=[view for view in self.eyes.views if self.eyes.cameras[view].get("on") and self.eyes.tells(view)])
+                    cameras=self.eyes.unmeasured(), uncut=self.bell.past.uncut(), tellers=[view for view in self.eyes.views if self.eyes.cameras[view].get("on") and self.eyes.tells(view)])
 
     def listen(self):
         """Check in with Fullshift's Office from time to time. Nothing that comes back moves an arm."""
-        def loop():
-            while not self.over.wait(OFFICE):
-                try:
-                    brains.ask_office(self.home, self.phase, self.tries())
-                except Exception as problem:  # the arms never depend on the Office
-                    print(f"The Office check-in failed ({type(problem).__name__}).", flush=True)
-        threading.Thread(target=loop, name="office", daemon=True).start()
+        self.bell.listen(OFFICE)
 
     def safe(self):
         """Whether the program may end without an arm falling."""
         return bool(self.practice) or not self.pair or self.phase == "hands" or not self.now and self.pair.resting()
 
     def quit(self):
-        """The arms fall when this program ends, unless they lie in their start pose."""
-        for event in (self.stopped, self.through, self.over):
-            event.set()
-        if self.pair and self.pair.attempt:
-            self.pair.stop(self.pair.attempt)
+        """The arms fall when this program ends, unless they lie in their start pose. They still hold while the Office hears of it."""
+        self.over.set()
+        self.stopped.set()
+        if self.pair and self.pair.attempt and not self.pair.finished:
+            self.pair.stop(self.pair.attempt, "ended")
+        self.bell.bye()
+        self.through.set()
         for thing in (self.pair, self.eyes, *self.arms):
             if hasattr(thing, "close"):
                 thing.close()
-
-
-NAME = re.compile(r"\d{8}-\d{6}-[0-9a-f]{4}")
 
 
 # ---------------------------------------------------------------- the page
 
 FILES = {"": ("robot.html", "text/html; charset=utf-8"), "robot.js": ("robot.js", "text/javascript"),
          "ui.js": ("ui.js", "text/javascript"), "desk.js": ("desk.js", "text/javascript"), "simple.js": ("simple.js", "text/javascript"),
+         "bell.js": ("bell.js", "text/javascript"), "inside.js": ("inside.js", "text/javascript"),
          "simple.css": ("simple.css", "text/css"), "app.css": ("app.css", "text/css"), "robot.css": ("robot.css", "text/css"),
          "mark.svg": ("mark.svg", "image/svg+xml")}
 FONT = "/fonts/schibsted-grotesk-latin-wght-normal.woff2"
@@ -574,6 +584,8 @@ class Page:
                 except (KeyError, TypeError, IndexError):
                     raise Trouble("Click each point in both pictures, or type where it is.") from None
                 return "application/json", json.dumps(dict(robot.state(), worst=round(worst * 1000))).encode()
+            elif path == "inside":
+                robot.bell.past.cut(body.get("view"), body.get("corners"))
             elif path == "judge":
                 robot.judge(body.get("id"), body.get("right"), body.get("lesson"))
             elif path == "tell":
@@ -582,6 +594,10 @@ class Page:
                 getattr(robot, path)(body.get("given"))
             elif path == "state":  # a page says goodbye. One that was covered must not count as covered any longer
                 robot.away = False
+            elif path == "alarm":
+                robot.bell.press(body.get("kind"))
+            elif path == "calm":
+                robot.bell.calm(body.get("name"), body.get("over"))
             elif path in ("back", "free"):
                 getattr(robot, path)(body.get("confirmed"))
             elif path == "words":
@@ -603,17 +619,18 @@ class Line:
     """The guard as one wire: a USB serial plug whose CTS pin is on only while the safety relay is closed.
 
     A pulled plug or a broken wire reads as open. It only tells Station. The relay itself has to cut the power.
+    With `stop`, a spare contact of the stop button brings DTR back to DSR, and an open guard and a pressed stop are told apart.
     """
 
-    def __init__(self, port):
-        self.name, self.again = port, 0.0
+    def __init__(self, port, stop=False):
+        self.name, self.stop, self.again = port, stop, 0.0
         self.port = self._open()  # a wrong name has to show at the start
 
     def _open(self):
         import serial
 
         port = serial.Serial(self.name)
-        port.rts = True  # the relay's own contact brings this back to CTS
+        port.rts = port.dtr = True  # the relay's own contact brings the first one back to CTS
         return port
 
     def __call__(self):
@@ -622,12 +639,20 @@ class Line:
             if port is None and time.monotonic() >= self.again:
                 self.again = time.monotonic() + 1
                 port = self.port = self._open()
-            return port is not None and port.cts is True
+            return port is not None and port.cts is True and (not self.stop or port.dsr is True)
         except OSError:  # pulled out. It only gets its old name back once nobody holds the old one
             self.port = None
             with contextlib.suppress(Exception):
                 port.close()
             return False
+
+    def code(self):
+        """Which of the two it was, by a word of `station.stops`."""
+        port = self.port
+        with contextlib.suppress(OSError):
+            if self.stop and port and port.dsr is not True:
+                return "stop-button"
+        return "guard"
 
 
 def gap_of(cell):
@@ -657,7 +682,7 @@ def real(folder):
         setups.find_cameras(cell)
         gap = gap_of(cell)
         try:
-            reach, guard = Reach(gap), setups.plug(cell["guard"])() if ":" in cell["guard"] else Line(cell["guard"])
+            reach, guard = Reach(gap), setups.plug(cell["guard"])() if ":" in cell["guard"] else Line(cell["guard"], cell["stop"] is True)
         except OSError as problem:
             raise ValueError(f"The guard's plug does not open: {problem}") from None
         arms = list(setups.open_arms(cell, gap))  # the cameras and the page keep using this list when an arm is connected anew

@@ -6,7 +6,7 @@ from PyInstaller.utils.hooks import collect_submodules
 
 here = Path(SPECPATH)
 sys.path.insert(0, str(here))
-made = Analysis([str(here / "desktop.py")], pathex=[str(here)], datas=[(str(here / "web"), "web"), (str(here / "assets"), "assets")],
+made = Analysis([str(here / "desktop.py")], pathex=[str(here)], datas=[(str(here / "web"), "web"), (str(here / "assets"), "assets"), (str(here / "station" / "*.json"), "station")],
                 hiddenimports=collect_submodules("station"), excludes=["tkinter", "numpy", "cv2", "PIL", "setuptools", "pip"])
 code = PYZ(made.pure)
 look = dict(name="Fullshift", console=False, upx=False)

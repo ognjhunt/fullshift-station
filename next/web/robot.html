@@ -9,10 +9,12 @@
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="robot.css">
 <link rel="stylesheet" href="simple.css">
+<script type="module" src="bell.js"></script>
 <script type="module" src="robot.js"></script>
 </head>
 <body>
-<header class="top"><span class="brand"><img src="mark.svg" alt="">Fullshift</span><span class="where" id="which">Robot</span></header>
+<header class="top"><span class="brand"><img src="mark.svg" alt="">Fullshift</span><span class="where" id="which">Robot</span><button class="button plain less" id="red" type="button" hidden>Somebody is hurt, smoke or fire</button></header>
+<section class="stack" id="alarm" role="alert" aria-label="Emergency" hidden></section>
 <main id="main" class="simple" tabindex="-1">
   <section class="words" id="now"></section>
   <section id="picture"></section>
