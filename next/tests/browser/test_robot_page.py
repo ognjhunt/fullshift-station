@@ -94,6 +94,16 @@ class RobotPage(unittest.TestCase):
         tab.keyboard.press("Enter")
         self.until(lambda: ("stop",) in self.robot.pressed)
 
+    def test_what_the_watcher_saw_stands_in_one_line_and_takes_no_words_away(self):
+        tab = self.show()
+        tab.locator("#doing").wait_for()
+        self.assertEqual(tab.locator("#along").inner_text(), "")
+        self.robot.now["watch"] = "The red cube fell down."
+        tab.locator("#along").get_by_text("The red cube fell down.").wait_for()
+        self.assertTrue(tab.get_by_role("button", name="Stop").first.is_visible())
+        self.robot.now["watch"] = None
+        self.until(lambda: not tab.locator("#along").inner_text())
+
     def test_a_call_that_nobody_can_read_does_not_hide_the_rest(self):
         self.robot.now["events"] = [dict(n=1, kind="says", text="First words"), dict(n=2, kind="call", tool="move", given=None),
                                     dict(n=3, kind="call", tool="ask", given=None), dict(n=4, kind="says", text="Second words")]

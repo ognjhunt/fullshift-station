@@ -386,6 +386,18 @@ Everything else lies under **Details**: the whole job, photos, the job file, les
 
 **The red button** stands at the top of every page: somebody is hurt, or there is smoke or fire. It says whom to call before anything is sent, so it also helps without internet. The arms stop as with **Stop**, and no try starts until somebody at the robot writes a name and ticks that the emergency is over. The name stays in `alarm.json` on this computer.
 
+**Another AI watches along** while the robot works, on a desk and behind a guard (`station/along.py`, `station/watch.py`). It only decides: every 2 seconds it gets the newest small pictures and a few closed questions, and answers with chances. What follows from that is fixed here:
+
+| It sees | What happens |
+| --- | --- |
+| A person's hand or arm at the robot, sure in two answers running | The arms are held at once, just as by Stop. A person has to press to go on |
+| A camera is covered, dark, frozen or was moved | Nothing moves until it is clear. After 30 seconds the try ends with one sentence for the person |
+| Something fell, was pushed away or stands wrong | No stop. The AI at work hears it with its next answer: "The watcher saw: the red cube fell, slipped out of the hand or was pushed away. Now it is beside its goal." |
+| Nothing has moved on for 90 seconds, or a grip failed a third time at one place | The AI at work hears that too |
+| It is not sure, or there is no answer | Neither "all is well" nor a stop. After five looks in a row a person reads one line |
+
+It costs about 50 cents for an hour of work. Every look is in `looks.jsonl` beside the try. Fullshift's Office chooses this AI (`.checker.json` in the robot's folder, as `decide.make` takes it). Without one, or without the internet, the robot works as before and the page says "Nobody is watching along". **It is a help and protects nobody:** a hand is seen some seconds late, or not at all.
+
 **This page protects nobody.** It may only be used with the closed guard, its stop button outside and a person watching. It gives no permission for paid or unattended work: that still needs the approved setup further down.
 
 #### One press, a whole batch

@@ -2,6 +2,7 @@
   "guard": {"say": "The guard is open or the stop is pressed.", "needs": "site", "level": "soon", "look": false},
   "stop-button": {"say": "The stop button is pressed.", "needs": "site", "level": "soon", "look": false},
   "stopped": {"say": "Somebody pressed Stop on the page.", "needs": "site", "level": "soon", "look": false},
+  "hand": {"say": "The AI that watches along saw a hand near the robot and stopped it. Do not count on that: it looks only every few seconds and can miss you.", "needs": "site", "level": "soon", "look": false},
   "no-follow": {"say": "An arm does not follow.", "known": "The {arm} arm does not follow at its {joint}.", "needs": "both", "level": "now", "look": true, "do": "Look for something in its way.", "also": {
     "still": "Something still holds an arm."}},
   "too-close": {"say": "The arms came or would come too close to each other or to the edge of the cell.", "needs": "both", "level": "now", "look": true, "also": {

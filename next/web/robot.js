@@ -200,6 +200,7 @@ function feed() {
     if (event.kind === "call" && event.tool === "ask") return h("p", {}, "It asks: " + (event.given?.question || ""));
     if (event.kind === "call" && event.tool === "move") return h("p.doing", {}, `${event.given?.say || "Moves"} (${count(event.given?.steps?.length || 0, "step")})`);
     if (event.kind === "call" && ["look", "where"].includes(event.tool)) return h("p.doing", {}, event.given?.say || "Looks");
+    if (event.kind === "watch") return h("p", {}, "The watcher saw: " + event.say);
     if (event.kind === "second") return h("p", {}, "Second look: " + event.say);
     if (event.kind === "answer" && event.wrong) return h("p.doing", {}, "Was refused: " + event.text);
     return null;

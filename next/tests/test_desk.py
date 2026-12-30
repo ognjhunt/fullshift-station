@@ -144,6 +144,7 @@ class OnTheDesk(unittest.TestCase):
     def open(self, cameras=("a", "b", "c")):
         made = desk.Desk(self.home, self.arm, [{"source": one} for one in cameras], [ENTRY, OTHER],
                          dict(name="Second", kind="gemini", url="https://an.ai/v1", model="d", key="very-secret"), Camera)
+        made.watcher = None  # `tests.test_along` has one
         made.second.decide = lambda questions, pictures, words, **_: self._second(questions, pictures, words)
         self.addCleanup(made.quit)
         return made
