@@ -83,7 +83,7 @@ STATES = {
     "26-no-camera-above": state(desk=dict(DESK, confirmed=False, looking=True, needs="above")),
     "27-getting-ready": state(desk=dict(DESK, confirmed=False, looking=True)),
     "30-empty": state(**SITE, desk=dict(DESK, first="empty")),
-    "39-it-did-not-see-enough": state(**SITE, why="I did not see my arm well enough. Look whether the camera above me shows the whole place in front of me. Then press Start once more.",
+    "39-it-did-not-see-enough": state(**SITE, why="I did not see my arm well enough. Look whether the camera above me shows the whole place in front of me. If the table is dark, lay a large sheet of light paper there. Then press Start once more.",
                                       desk=dict(DESK, first="empty", skip=True, view="above")),
     "31-looking-around": state(**SITE, phase="showing", desk=dict(DESK, first="looking")),
     "32-put-out": state(**SITE, desk=dict(DESK, first="out", line=LINE, view="above")),
