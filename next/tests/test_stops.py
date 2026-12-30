@@ -517,6 +517,23 @@ class Told(unittest.TestCase):
         self.robot.cell["hands"] = "tried"
         self.assertTrue(self.robot.state()["byhand"])
 
+    def test_only_arms_that_have_all_dropped_are_folded_by_hand(self):
+        """An opened guard cuts their power. Without that button nobody could go on. While one still holds, nobody goes there."""
+        self.out()
+        self.robot.arms[0].gone = lambda: True
+        self.robot.stop()
+        self.until(lambda: self.robot.phase == "held")
+        now = self.robot.state()
+        self.assertEqual((now["fallen"], now["byhand"]), (False, False))
+        self.assertIn("The other arm still holds, and falls when the guard opens", now["why"])
+        with self.assertRaisesRegex(Trouble, "lie still. Call Fullshift."):
+            self.robot.back(True)
+        self.robot.arms[1].gone = lambda: True
+        now = self.robot.state()
+        self.assertEqual((now["fallen"], now["byhand"]), (True, True))
+        with self.assertRaisesRegex(Trouble, "Fold both arms by hand"):
+            self.robot.back(True)
+
     def test_a_lost_ai_is_told_and_is_over_with_the_next_good_try(self):
         self.script.act = lambda hands, stopped: {"ended": "failed", "why": "Alphabrain's computer answered 401."}
         self.robot.start()

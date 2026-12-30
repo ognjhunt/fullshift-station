@@ -63,9 +63,9 @@ export function red(now) {
 }
 
 /** Under "On hold.": what to do first, how hot it gets, who knows and whom to call. */
-export function held({ bell = {}, help = {} }) {
+export function held({ bell = {}, help = {}, fallen }) {
   const { called, taken, heat, minutes } = bell;
-  return [h("p", {}, h("strong", {}, "Leave the door shut. If you open it, the arms can drop.")),
+  return [h("p", {}, h("strong", {}, fallen ? "The arms have no power and drop. Stay clear until they lie still." : "Leave the door shut. If you open it, the arms can drop.")),
     heat && h("p.bad", {}, `The hottest motor is at ${heat} degrees. `, minutes && `At this pace it is 75 in about ${minutes} ${minutes === 1 ? "minute" : "minutes"}. `,
       heat >= 75 ? "Keep everybody away from the box. The arms can drop."
         : "The motors get warm. Look from outside, then bring the arms back. Until then keep everybody away: the arms can drop."),

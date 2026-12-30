@@ -241,6 +241,7 @@ def workspace():
             app = Example(place.make("Fictional site"))
             api.running = app
             populate(app.station)
+            before = set(threading.enumerate())
             with server.Server(("127.0.0.1", 0), Preview) as local:
                 local.app, app.server = app, local
                 thread = threading.Thread(
@@ -253,6 +254,10 @@ def workspace():
                     app.close()
                     local.shutdown()
                     thread.join(5)
+                    # An answer that is still on its way may write a last file. The folder goes only after it.
+                    for other in threading.enumerate():
+                        if other not in before and other is not threading.current_thread():
+                            other.join(2)
     finally:
         api.running = previous
         for key in list(os.environ):

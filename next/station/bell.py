@@ -284,7 +284,7 @@ class Bell:
 
     def shown(self):
         """What the page needs for the red button and for a hold."""
-        robot, people, cell = self.robot, brains.people(self.robot.home), self.robot.cell or {}
+        robot, people, cell, fallen = self.robot, brains.people(self.robot.home), self.robot.cell or {}, self.robot.fallen()
         with self.lock:
             hot = robot.phase == "held" and self.heats.get("now", 0) >= WARM
             return dict(
@@ -292,7 +292,7 @@ class Bell:
                 if self._danger() else None,
                 help={**people, "emergency": str(cell.get("emergency") or people.get("emergency") or "911")},
                 bell={**self.call, **(dict(heat=int(self.heats["now"]), minutes=self._pace()) if hot else {})} if robot.phase in ("held", "hands") else {},
-                byhand=bool(robot.practice) or cell.get("hands") == "tried")
+                fallen=fallen, byhand=bool(robot.practice) or fallen or cell.get("hands") == "tried")
 
 
 def _sound(one):

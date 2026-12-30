@@ -31,6 +31,7 @@ GRIPPERS = (6, 13)
 JOINTS = tuple(k for k in range(14) if k not in GRIPPERS)
 LEASE = 1.8  # the longest permit Station gives at once
 BEAT = 0.01
+EYES = {"above": "above", "wrist": "on the left hand", "wrist2": "on the right hand"}
 
 
 class Held(RuntimeError):
@@ -56,7 +57,7 @@ class Pair:
     """
 
     def __init__(self, left, right, *, cameras, interlock, apart, home, limits, step, max_age,
-                 near=0.25, rest=1.0, clock=time.monotonic):
+                 near=0.25, rest=1.0, wrist=0.0, clock=time.monotonic):
         self.arms = (left, right)
         self.lag = tuple(x for arm in self.arms for x in (*arm.lag, math.inf))  # a gripper trails what it holds
         self.stuck = tuple(x for arm in self.arms for x in (*arm.stuck, math.inf))
@@ -73,12 +74,12 @@ class Pair:
             or len(self.lag) != 14
             or len(self.stuck) != 14
             or not all(0 < self.stuck[k] <= self.lag[k] <= 1 for k in JOINTS)
-            or not all(workcell.number(x) for x in (near, rest, max_age))
-            or not (0 < near <= 0.5 and 0.5 <= rest <= 10 and 0 < max_age <= 0.8)
+            or not all(workcell.number(x) for x in (near, rest, max_age, wrist))
+            or not (0 < near <= 0.5 and 0 <= wrist <= 0.15 and 0.5 <= rest <= 10 and 0 < max_age <= 0.8)
         ):
             raise ValueError("Check both arms and their measured limits.")
         self.cameras, self.interlock, self.apart, self.clock = cameras, interlock, apart, clock
-        self.near, self.rest, self.max_age = near, rest, max_age
+        self.near, self.rest, self.max_age, self.wrist = near, rest, max_age, wrist  # `wrist`: how much further a loose fourth joint may hang
         self.lock = threading.RLock()
         self.fault = self.cause = self.reason = self.doubt = self.attempt = self.rows = self.finished = None
         self.until = self.played = self.sequence = self.hz = self.returns = 0
@@ -92,7 +93,7 @@ class Pair:
         self._stop, self._thread = threading.Event(), None
         # Part of what is approved: another distance check or start pose is another setup.
         self.settings = digest("two-arms-1", self.home, [(self.lag[k], self.stuck[k]) for k in JOINTS], near, rest,
-                               getattr(apart, "settings", None))
+                               getattr(apart, "settings", None), *([wrist] if wrist else []))
 
     # ------------------------------------------------------------ the arms
 
@@ -203,7 +204,7 @@ class Pair:
         self.close()
 
     def _at_home(self, pose):
-        return all(abs(pose[k] - self.home[k]) <= self.near for k in JOINTS)
+        return all(abs(pose[k] - self.home[k]) <= self.near + self.wrist * (k % 7 == 3) for k in JOINTS)
 
     def _clear(self, rows, last=None):
         """Whether the whole way through these setpoints keeps the arms apart, not only its corners."""
@@ -384,9 +385,9 @@ class Pair:
         taken, images = self.cameras()
         with self.lock:
             self._current(attempt)
-            same = next((view for view, picture in images.items() if self.seen.get(view) == picture), None)
-            if same is not None:
-                self._hold("camera-stuck", camera=same)
+            same = [view for view, picture in images.items() if self.seen.get(view) == picture]
+            if same:  # unplugged, or it sends the same picture again and again
+                self._hold("camera-stuck", how="plug", camera=same[0], cameras=" and the one ".join(EYES.get(view, f'"{view}"') for view in same))
                 raise Held(self.fault)
             self.seen = dict(images)
             # Passed on as it came: a time by another clock has to fail Station's check of its age.
@@ -456,7 +457,10 @@ class Pair:
                 or not 0 <= now - captured <= self.max_age
                 or now >= self.until
             ):
-                self._hold("refused-move")
+                if now - captured > self.max_age:
+                    self._hold("camera-stuck", how="old")
+                else:
+                    self._hold("refused-move")
                 return False
             if not self._clear(rows, under_way and under_way[-1]):
                 self._hold("too-close", how="next")

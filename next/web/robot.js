@@ -234,7 +234,7 @@ function draw(all) {
   drawPicture();
   if (shown.job !== jobKey() && !$("job").contains(document.activeElement?.closest?.("textarea, input"))) { shown.job = jobKey(); put($("job"), job()); }
   const last = state.tries[state.tries.length - 1], open = state.phase === "ready" && last && !("right" in last) && last.id;
-  part("now", open || [state.phase, state.why, state.ending, state.count, state.tries.length, doorShut, state.ready, state.linked, state.setup, state.bell, state.help], now);
+  part("now", open || [state.phase, state.why, state.ending, state.count, state.tries.length, doorShut, state.ready, state.linked, state.setup, state.bell, state.help, state.fallen], now);
   const asks = $("asks");      // only this line changes, so that nobody loses the words they are typing
   if (asks) { asks.hidden = !state.question; asks.lastChild.textContent = state.question || ""; }
   part("feed", state.phase === "ready" && !state.events.length ? 0 : state.events.length + (state.events[0]?.n || 0), feed);

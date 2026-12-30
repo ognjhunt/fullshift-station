@@ -49,7 +49,7 @@ class Robot:
     def __init__(self, folder, arms, eyes, apart, reach, interlock, *, right, brain=None, cell=None, table=0.0, practice=None):
         self.home, self.arms, self.eyes, self.apart, self.reach = Path(folder), arms, eyes, apart, reach
         self.interlock, self.right, self.table, self.practice, self.cell = interlock, right, table, practice, cell
-        self.fixed = brain
+        self.fixed, self.wiring = brain, threading.Lock()
         self.job, self.lock = JobFile(self.home / "job"), threading.RLock()
         self.limits = [tuple(map(float, x)) for side in reach.range for x in [*side, (0, 1.0001)]]
         self.pair = self.hands = self.now = self.trouble = self.price = self.still = None
@@ -60,8 +60,47 @@ class Robot:
 
     # ------------------------------------------------------------ the arms
 
+    def _gone(self):
+        """The arms that nobody controls any more, such as both of them once an open guard has cut their power."""
+        return [k for k, arm in enumerate(self.arms) if self.cell and getattr(arm, "gone", lambda: False)()]
+
+    def fallen(self):
+        """Whether no arm has power any more. They have dropped already then, and only somebody's hands can fold them."""
+        return bool(self.cell) and len(self._gone()) >= self.cell["arms"]
+
+    def _lost(self):
+        """What the page says about such arms, or an empty text."""
+        names = " and ".join(f"the {agent.SIDES[k]} arm" for k in self._gone())
+        words = names and names[0].upper() + names[1:] + (" have" if " and " in names else " has") + " no power, no connection or a failed motor."
+        if words and " and " not in names and self.phase == "held" and self.cell["arms"] == 2:
+            words += " The other arm still holds, and falls when the guard opens. Stay clear of both until they lie still."
+        return words + " Shut the guard. That comes back when you start." if words and self.phase == "ready" else words
+
+    def _reconnect(self):
+        """Take such arms back. Each hand closes and opens once then, so the guard has to be shut. It takes some seconds,
+        and the page goes on meanwhile."""
+        if not self.wiring.acquire(blocking=False):
+            raise Trouble("The arms are being connected again. Wait ten seconds.")
+        try:
+            for k in self._gone():
+                if self.interlock() is not True:
+                    raise Trouble("Shut the guard first. The hands close and open once when the arms get their power back.")
+                with contextlib.suppress(Exception):
+                    self.arms[k].close()
+                try:
+                    self.arms[k] = setups.open_arm(self.cell, k)
+                except ValueError as problem:
+                    raise Trouble(str(problem)) from None
+                except Exception as problem:  # whatever the maker's software raises
+                    print(f"The {agent.SIDES[k]} arm: {problem}", flush=True)
+                    raise Trouble(f"The {agent.SIDES[k]} arm does not answer. Look at its power and its cable, then try again.") from None
+        finally:
+            self.wiring.release()
+
     def ready(self):
         """Take the arms over from the hands of a person, or for the first time. They must be in the start pose."""
+        if self.phase in ("ready", "hands"):
+            self._reconnect()
         with self.lock:
             if self.phase not in ("ready", "hands"):
                 raise Trouble("The arms are still busy.")
@@ -69,7 +108,8 @@ class Robot:
                 self.pair.close()
             self.pair, self.trouble, arm = None, None, self.reach.arm
             try:
-                self.pair = Pair(*self.arms, cameras=self.eyes.alive, interlock=self.interlock, apart=self.apart, home=(*arm.home, 1.0) * 2,
+                # By the maker's model the wrist of a loose, folded YAM comes to rest 0.25 rad below its start pose.
+                self.pair = Pair(*self.arms, cameras=self.eyes.alive, interlock=self.interlock, apart=self.apart, home=(*arm.home, 1.0) * 2, wrist=0.1,
                                  limits=self.limits, step=([arm.step] * 6 + [0.15]) * 2, max_age=0.8).run()
                 self.phase = "ready"
             except ValueError as problem:
@@ -86,11 +126,16 @@ class Robot:
 
     def start(self):
         """One try. A person has seen that the guard is shut and the things lie ready."""
+        if self.phase == "ready" and self._gone():
+            pressed = time.monotonic()
+            self.ready()
+            if time.monotonic() - pressed > 20:  # the page has given up by then, and so has whoever pressed it
+                raise Trouble("The arms are connected again. Look at them, then press Start one try.")
         with self.lock:
             self.bell.check()
             job = self.job.read()
             if self.phase != "ready" or not self.pair:
-                raise Trouble("The arms are not ready.")
+                raise Trouble(self.trouble or "The arms are not ready.")
             if not job["do"]:
                 raise Trouble("Write down first what it should do.")
             if self.cell and setups.unmeasured(self.cell):
@@ -179,6 +224,9 @@ class Robot:
         """Arms that stand stretched out heat up. While an AI takes long to think they go back to their start pose."""
         while not hands.closed and not self.pair.fault:
             time.sleep(1)
+            if self._heat() >= agent.HOT and not self.stopped.is_set():
+                self.stopped.set()  # it was asked to finish, and has not
+                hands.tell("The motors are too hot. This try is over.")
             if time.monotonic() - hands.last > QUIET and hands.lock.acquire(blocking=False):
                 try:
                     if not hands.closed and not hands.result and time.monotonic() - hands.last > QUIET and not self.pair.resting():
@@ -215,6 +263,8 @@ class Robot:
             self.bell.check()
             if self.phase != "held":
                 raise Trouble("The arms are not on hold.")
+            if self._gone():
+                raise Trouble(self._lost() + (" Fold both arms by hand." if self.fallen() else " Call Fullshift."))
             name = self.pair.again(confirmed=confirmed is True)
             if not name:
                 raise Trouble(self.pair.reason)
@@ -356,7 +406,7 @@ class Robot:
                 phase=self.phase, practice=bool(self.practice), ready=ready, setup=self._setup(), job=job, events=self.events[-40:], ending=bool(self.now) and self.stopped.is_set(),
                 linked=bool(self.fixed or self.practice or brains.linked(self.home)),
                 seconds=round(time.time() - self.now["at"]) if self.now else 0, question=self.hide(self.hands.asked) if self.hands else None,
-                why=wrong or self.trouble or (self.pair.fault if self.pair else None), tries=[{k: v for k, v in t.items() if k in SHOWN} for t in tries[-20:]],
+                why=wrong or self.trouble or " ".join(filter(None, (self.pair and self.pair.fault, self._lost()))) or None, tries=[{k: v for k, v in t.items() if k in SHOWN} for t in tries[-20:]],
                 count=dict(same=len(same), right=sum(t["right"] for t in same), all=sum("right" in t for t in tries),
                            allright=sum(t.get("right") is True for t in tries)),
                 views=list(self.eyes.views), warm=self._heat() or None, **self.bell.shown())
@@ -535,18 +585,34 @@ class Line:
     """
 
     def __init__(self, port, stop=False):
+        self.name, self.stop, self.again = port, stop, 0.0
+        self.port = self._open()  # a wrong name has to show at the start
+
+    def _open(self):
         import serial
 
-        self.port, self.stop = serial.Serial(port), stop
-        self.port.rts = self.port.dtr = True  # the relay's own contact brings the first one back to CTS
+        port = serial.Serial(self.name)
+        port.rts = port.dtr = True  # the relay's own contact brings the first one back to CTS
+        return port
 
     def __call__(self):
-        return self.port.cts is True and (not self.stop or self.port.dsr is True)
+        port = self.port
+        try:
+            if port is None and time.monotonic() >= self.again:
+                self.again = time.monotonic() + 1
+                port = self.port = self._open()
+            return port is not None and port.cts is True and (not self.stop or port.dsr is True)
+        except OSError:  # pulled out. It only gets its old name back once nobody holds the old one
+            self.port = None
+            with contextlib.suppress(Exception):
+                port.close()
+            return False
 
     def code(self):
         """Which of the two it was, by a word of `station.stops`."""
+        port = self.port
         with contextlib.suppress(OSError):
-            if self.stop and self.port.dsr is not True:
+            if self.stop and port and port.dsr is not True:
                 return "stop-button"
         return "guard"
 
@@ -577,14 +643,17 @@ def real(folder):
             raise ValueError(f"cell.json says {cell['title']}, but Fullshift's Office says that this site has another setup. Call Fullshift.")
         setups.find_cameras(cell)
         gap = gap_of(cell)
-        reach, guard = Reach(gap), setups.plug(cell["guard"])() if ":" in cell["guard"] else Line(cell["guard"], cell["stop"] is True)
-        arms = setups.open_arms(cell, gap)
+        try:
+            reach, guard = Reach(gap), setups.plug(cell["guard"])() if ":" in cell["guard"] else Line(cell["guard"], cell["stop"] is True)
+        except OSError as problem:
+            raise ValueError(f"The guard's plug does not open: {problem}") from None
+        arms = list(setups.open_arms(cell, gap))  # the cameras and the page keep using this list when an arm is connected anew
         eyes = Eyes(cell["cameras"], reach, lambda: arms[0].read() + arms[1].read(), gap.room[2][0])
         return Robot(folder, arms, eyes, gap, reach, guard, right=gap.right, cell=cell, table=gap.room[2][0])
-    except (ValueError, ImportError) as problem:
+    except (ValueError, ImportError, RuntimeError, AssertionError) as problem:  # the last two are the arms' own software
         for arm in arms:
             arm.close()
-        raise SystemExit(str(problem)) from None
+        raise SystemExit(f"The robot's program did not start. {problem}") from None
     except BaseException:
         for arm in arms:
             arm.close()

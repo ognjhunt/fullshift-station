@@ -89,6 +89,39 @@ class AnyCamera(unittest.TestCase):
         self.assertLess(made.learn("above", [(pixel(m), m) for m in marks]), 0.005)
         self.assertTrue(np.allclose(made.spot("above", *pixel((0.4, -0.2, 0.0))), (0.4, -0.2, 0.0), atol=0.005))
 
+    def test_one_too_far_away_for_its_distances_goes_by_the_table(self):
+        made = self.make({"above": {"source": "realsense:2"}, "wrist": {"source": "realsense:1", "on": "left"}}, far=("above", "wrist"))
+        self.assertNotIn("off", made.words)
+        self.open["above"].depth = self.open["above"].depth * (1 + 0.05 * np.sin(np.arange(640) / 40))
+        time.sleep(0.2)
+        made.look()
+        marks = [(0.25, 0.1, 0.0), (0.5, 0.1, 0.0), (0.5, -0.5, 0.0), (0.25, -0.5, 0.0), (0.4, -0.3, 0.0)]
+        with self.assertRaisesRegex(ValueError, "do not fit"):  # the table tells nothing about a mark that lies higher
+            made.learn("above", [(pixel(m), m) for m in [*marks, (0.3, -0.2, 0.05)]])
+        self.assertLess(made.learn("above", [(pixel(m), m) for m in marks]), 0.001)
+        self.assertTrue(np.allclose(made.spot("above", *pixel((0.4, -0.2, 0.0))), (0.4, -0.2, 0.0), atol=0.002))
+        self.assertIn("ask `where` again in the picture of that hand's own camera", made.words)
+
+    def test_a_look_never_shows_a_hand_that_was_still_on_its_way(self):
+        """`where` takes a picture and the arms' pose for the same moment. A camera needs time to hand over a picture."""
+        there = [0]
+
+        class Late:
+            def read(self):
+                shown = there[0]
+                time.sleep(0.09)
+                return np.full((48, 64, 3), shown, np.uint8), None, None
+
+            def close(self):
+                pass
+        with unittest.mock.patch.object(eyes, "_open", lambda source: Late()):
+            made = eyes.Eyes({"above": {"source": "0"}}, None, lambda: there[0])
+        self.addCleanup(made.close)
+        for place in range(10, 110, 10):
+            there[0] = place
+            made.look()
+            self.assertEqual(made.kept["above"][1][0, 0, 0], made.kept["above"][4])
+
     def test_one_that_sticks_grows_old_and_that_stops_the_arms(self):
         made = self.make({"above": {"source": "0"}, "side": {"source": "1"}})
         self.assertLess(time.monotonic() - made.alive()[0], 0.2)

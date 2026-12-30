@@ -10,7 +10,9 @@
     "start": "The arms are too close to each other to start.",
     "back": "The arms are too close to each other or to the edge of the cell to move by themselves."}},
   "refused-move": {"say": "The next movement was refused.", "needs": "site", "level": "soon", "look": true},
-  "camera-stuck": {"say": "A camera sent the same picture twice.", "known": "The camera “{camera}” sent the same picture twice.", "needs": "site", "level": "soon", "look": true, "do": "Look whether it is stuck."},
+  "camera-stuck": {"say": "A camera sent the same picture twice.", "known": "The camera “{camera}” sent the same picture twice.", "needs": "site", "level": "soon", "look": true, "do": "Look whether it is stuck.", "also": {
+    "plug": "No new picture from the camera {cameras}. Look at its plug.",
+    "old": "The newest pictures are too old. Look at the plugs of the cameras."}},
   "arm-silent": {"say": "An arm or the guard did not answer.", "needs": "fullshift", "level": "now", "look": true, "also": {
     "arm": "An arm does not answer."}},
   "arm-fault": {"say": "An arm reports a problem.", "known": "The {arm} arm reports a problem.", "needs": "fullshift", "level": "now", "look": true, "also": {

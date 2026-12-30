@@ -46,7 +46,10 @@ class Eyes:
         self.newest, self.kept, self.lock, self.running, self.open = {}, {}, threading.Lock(), True, {}
         try:
             for name, one in cameras.items():
-                self.open[name] = _open(one["source"])
+                try:
+                    self.open[name] = _open(one["source"])
+                except Exception as problem:  # whatever its library raises
+                    raise ValueError(f'The camera "{name}" ({one["source"]}) does not open: {problem}') from None
                 threading.Thread(target=self._watch, args=(name, self.open[name]), name=name, daemon=True).start()
             until = time.monotonic() + 12
             while len(self.newest) < len(cameras):
@@ -75,6 +78,10 @@ class Eyes:
         flat = [name for name in self.views if self._flat(name)]
         if flat:
             lines.append(f"In {_and(flat)} `where` gives the place on the table behind that pixel. A tall thing stands a little nearer to the camera than that.")
+        still = [name for name in self.views if self.tells(name) and not self.cameras[name].get("on")]
+        if still and any(one.get("on") and self.tells(name) for name, one in self.cameras.items()):
+            lines.append(f"A place from {_and(still)} can be a few centimetres off. Before a hand closes on a thing, bring it over the thing, look, "
+                         "and ask `where` again in the picture of that hand's own camera.")
         blind = [name for name in self.views if not self.tells(name)]
         if blind:
             lines.append(f"`where` does not work in {_and(blind)}: these only show how things look.")
@@ -88,9 +95,14 @@ class Eyes:
         return min(shot[0] for shot in shots.values()), {view: _jpeg(shots[view][1]) for view in self.views}
 
     def look(self):
+        rested = time.monotonic() + 0.1  # a picture is older than the moment it came in, and must not show a hand on its way
+        while time.monotonic() < rested + 1:
+            with self.lock:
+                shots = dict(self.newest)
+            if min(shot[0] for shot in shots.values()) >= rested:
+                break
+            time.sleep(0.01)
         pose = self.read()  # the arms rest while an agent looks
-        with self.lock:
-            shots = dict(self.newest)
         self.kept = {view: (*shots[view], pose) for view in self.views}
         return {view: _jpeg(shots[view][1]) for view in self.views}
 
@@ -168,6 +180,9 @@ class Eyes:
             if any(point is None for point, _ in pairs):
                 raise ValueError("This camera cannot tell the distance of one of these points. Take duller ones.")
             matrix, worst = measure(pairs)
+            if worst > 0.015 and len(marks) > 4 and all(abs(place[2] - self.table) < 0.01 for _, place in marks):
+                # Too far away for its distances: a D405 is made for 7 to 50 cm. Then the table tells more than they do.
+                matrix, worst = flat([(at, place[:2]) for at, place in marks])
         else:
             matrix, worst = flat([(at, place[:2]) for at, place in marks])
         if worst > 0.015:

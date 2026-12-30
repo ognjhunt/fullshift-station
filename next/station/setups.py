@@ -25,7 +25,9 @@ TWO_YAMS = {
 }
 SETUPS = {
     "two-yams": dict(TWO_YAMS, title="Two I2RT YAM arms on a table", tried="simulated"),
-    "abc-box": dict(TWO_YAMS, title="I2RT ABC Box", tried="simulated", cameras={"above": {"source": "realsense"}, **HANDS}),
+    # Its post stands behind the arms and is a metre high. These sizes are guessed from the maker's pictures, so the page asks for a ruler.
+    "abc-box": dict(TWO_YAMS, title="I2RT ABC Box", tried="simulated", cameras={"above": {"source": "realsense"}, **HANDS},
+                    blocks=[["camera post", [-0.24, -0.17], [-0.335, -0.275], [0.0, 1.0]], ["housing", [-0.17, 0.04], [-0.5, -0.11], [0.0, 0.12]]]),
     "yam-box": dict(TWO_YAMS, title="I2RT YAM Box", tried="simulated", arm="yambox", blocks=[[b[0], *map(list, b[1:])] for b in YAMBOX.blocks]),
     "one-yam": dict(TWO_YAMS, title="One I2RT YAM arm on a table", tried="simulated", arms=1, ports=["can0"],
                     cameras={"above": {"source": "/dev/video0"}, "wrist": HANDS["wrist"]}),
@@ -94,14 +96,21 @@ class Nobody:
 
 # ---------------------------------------------------------------- the drivers
 
+def open_arm(cell, k):
+    """One real arm: 0 is the left one."""
+    try:
+        return (DRIVERS.get(cell["driver"]) or plug(cell["driver"]))(cell["ports"][k], cell)
+    except ValueError as problem:
+        raise ValueError(f"The {('left', 'right')[k]} arm: {problem}") from None
+
+
 def open_arms(cell, gap):
     """The real arms of a setup, left first. A driver is a function that gives objects as `station.pair` describes them,
     with close() too. Raises ValueError, with nothing left open, when what is plugged in is not this setup."""
-    driver = DRIVERS.get(cell["driver"]) or plug(cell["driver"])
     arms = []
     try:
-        for port in cell["ports"]:
-            arms.append(driver(port, cell))
+        for k in range(len(cell["ports"])):
+            arms.append(open_arm(cell, k))
         wrong = next((why for why in (getattr(arm, "wrong", lambda cell: None)(cell) for arm in arms) if why), None)
         if wrong:
             raise ValueError(f"This is not the setup {cell['title']}: {wrong}")
@@ -116,9 +125,18 @@ def _yam(port, cell):
     from i2rt.robots.get_robot import get_yam_robot
     from i2rt.robots.utils import GripperType
 
-    from .yam import Yam
+    from .yam import Yam, ask
 
-    return Yam(get_yam_robot(channel=port, gripper_type=GripperType(cell["gripper"])))
+    ask(port)
+    arm = Yam(get_yam_robot(channel=port, gripper_type=GripperType(cell["gripper"])))
+    lost, pinched = arm.gone(), arm.pinched()
+    if lost or pinched:
+        arm.close()
+    if lost:  # the maker's software gives an arm all the same when its power went meanwhile
+        raise RuntimeError(f"The arm at {port} stopped answering while its hand measured itself.")
+    if pinched:
+        raise ValueError("its hand did not close and open all the way. Take out what it holds or what is in its way.")
+    return arm
 
 
 DRIVERS = {"yam": _yam}

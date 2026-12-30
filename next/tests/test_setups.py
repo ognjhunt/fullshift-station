@@ -3,6 +3,7 @@
 import json
 import sys
 import tempfile
+from importlib.util import find_spec
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -22,6 +23,7 @@ class Setups(unittest.TestCase):
         self.assertEqual(cell["cameras"]["wrist"]["on"], "left")
         self.assertEqual(list(setups.unmeasured(cell)), ["right_foot", "blocks"])
         self.assertEqual(list(setups.unmeasured(setups.full({"setup": "one-yam"}))), ["room"])
+        self.assertEqual(list(setups.unmeasured(setups.full({"setup": "abc-box"}))), ["right_foot", "room", "blocks"])  # it has a post too
         self.assertEqual(setups.SETUPS["yam-box"]["cameras"]["above"]["source"], "/dev/video0")  # the list itself stays as it is
 
     def test_every_setup_is_whole(self):
@@ -76,6 +78,24 @@ class Setups(unittest.TestCase):
             self.assertEqual(cell["cameras"]["wrist2"]["source"], "realsense:222")
             with self.assertRaisesRegex(ValueError, "which camera is which.*realsense:111, realsense:222, realsense:333"):
                 setups.find_cameras(setups.full({"setup": "abc-box"}))
+
+    @unittest.skipUnless(find_spec("numpy"), "The cameras need NumPy")
+    def test_what_does_not_start_is_said_in_one_line(self):
+        from station import eyes, robot
+
+        with tempfile.TemporaryDirectory() as folder:
+            write_json(Path(folder) / "cell.json", {"setup": "abc-box", "cameras": {n: {"source": f"realsense:{n}"} for n in ("above", "wrist", "wrist2")}})
+            with patch.object(robot, "gap_of"), patch("station.yam.Reach"), patch.object(robot, "Line") as guard, \
+                    patch.object(setups, "open_arms", side_effect=RuntimeError("motor 1 is silent")) as arms, \
+                    patch.object(eyes, "_open", side_effect=RuntimeError("No device connected")):
+                with self.assertRaisesRegex(SystemExit, "did not start. motor 1 is silent"):
+                    robot.real(folder)
+                arms.side_effect = None
+                with self.assertRaisesRegex(SystemExit, 'did not start. The camera "above" .realsense:above. does not open: No device connected'):
+                    robot.real(folder)
+                guard.side_effect = OSError(2, "could not open port")
+                with self.assertRaisesRegex(SystemExit, "did not start. The guard's plug does not open"):
+                    robot.real(folder)
 
     def test_the_office_says_which_setup_a_robot_is(self):
         from station import fullshift

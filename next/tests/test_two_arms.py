@@ -142,6 +142,16 @@ class Driver(unittest.TestCase):
         self.pair.report()
         self.assertTrue(self.pair.start("job", "two", 1.8))
 
+    def test_only_a_wrist_may_hang_lower_when_it_is_folded(self):
+        for joint, far, wrist, folded in ((3, 0.33, 0.1, True), (3, 0.33, 0, False), (2, 0.29, 0.1, False), (3, 0.37, 0.1, False)):
+            arms = [yam(), yam()]
+            arms[1].q[joint] = arms[1].goal[joint] = HOME[joint] + far
+            if folded:
+                self.assertNotEqual(self.make(arms, wrist=wrist).settings, self.pair.settings)  # another rule is another approval
+                continue
+            with self.assertRaisesRegex(ValueError, "start pose"):
+                self.make(arms, wrist=wrist)
+
     def test_an_arm_on_its_stop_may_read_a_hair_outside_its_range(self):
         for far, starts in ((-2.01, True), (-2.05, False)):
             arms = [yam(), yam()]
@@ -287,7 +297,7 @@ class Driver(unittest.TestCase):
         self.pair.cameras = lambda: (self.now, dict(self.pair.seen, side=picture()))
         with self.assertRaises(Held):
             self.pair.observe("job-1")
-        self.assertIn("same picture", self.pair.fault)
+        self.assertEqual(self.pair.fault, "No new picture from the camera above. Look at its plug.")
 
     def test_a_hold_is_measured_once(self):
         self.begin(path({1: 1.6}))
@@ -359,6 +369,7 @@ class Driver(unittest.TestCase):
                 self.begin()
                 sequence, age, hz, rows = arguments
                 self.assertIs(self.pair.submit("job-1", sequence, self.now - age, hz, rows), False)
+                self.assertEqual("pictures are too old" in self.pair.fault, age > 0.6)
                 self.assertTrue(self.pair.fault)
 
     def test_refuses_a_way_past_the_other_arm_even_when_it_starts_and_ends_well(self):
@@ -458,6 +469,10 @@ class Prediction(unittest.TestCase):
         self.assertEqual([round(row[0], 2) for row in rows], [0.15, 0.3, 0.3])
 
 
+class Slow(Exception):
+    """The computer that runs the test paused, and the arms were rightly held. That says nothing about the job."""
+
+
 class Station(test_dream_control.Rented):
     """A pair on the paired Station of the other tests, with its own reader, driver and approval."""
 
@@ -489,6 +504,16 @@ class Station(test_dream_control.Rented):
         return open_model.OpenRun.describe(self.runner, **self.options)
 
     def test_a_whole_job_with_two_arms(self):
+        for again in (True, True, False):
+            try:
+                return self.whole_job()
+            except Slow:
+                if not again:
+                    raise
+                self.doCleanups()
+                self.setUp()
+
+    def whole_job(self):
         profile = self.prepare_pair()
         self.assertEqual(profile["intelligence"]["arms"], 2)
         self.assertEqual(profile["intelligence"]["receiver"], "model.example")
@@ -527,11 +552,19 @@ class Station(test_dream_control.Rented):
         self.policy["key"] = self.engine.key
         engine.receive(self.s, {"id": "local"}, {"execution": self.policy})
         self.token = self.do("production.start", tab="main", confirm=True)["token"]
-        until = time.monotonic() + 15
+        until, longest = time.monotonic() + 15, 0
         while not self.engine.count and not run.closed and time.monotonic() < until:
+            began = time.monotonic()
             self.pulse()
             turn()
             time.sleep(0.04)
+            longest = max(longest, time.monotonic() - began)
+        waited = time.monotonic() - run.stamp if run.pending else 0
+        # A control program that stands still for 0.9 seconds is stopped, and an answer to pictures older than
+        # `max_age` is not used. Both hold the arms, and rightly.
+        if run.closed and (longest > 0.8 or waited > run.age):
+            self.assertIn("permit", self.pair.fault)
+            raise Slow(f"This computer stood still for {longest:.1f} seconds, or an answer took {waited:.1f}. The arms were held.")
         self.assertEqual((self.engine.count, run.closed, self.pair.fault), (1, False, None))
         self.assertEqual([len(s.state) for s in asked], [14] * len(asked))
         self.assertGreaterEqual(len(asked), 2)
