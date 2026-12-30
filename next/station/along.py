@@ -15,7 +15,8 @@ How good one look is, with gemini-decision-2 (30 December 2026):
 
 - A hand at the arm: 30 of 30 real ones and 35 of 36 drawn ones. No false stop in five minutes of films of eight real arms, also not with
   somebody sitting beside the arm or with faces in a newspaper on the table. A brown soft toy in the gripper was taken for a hand until the
-  question said that it is none. Behind a guard 22 of 23 drawn hands.
+  question said that it is none. Behind a guard 23 of 24 drawn hands. But whatever an arm hides stays unseen: in a whole simulated job with
+  one camera above, a hand behind the arm was there for nine seconds without a stop.
 - A covered camera: 12 of 12 drawn ones. A moved one: 12 of 22, with OpenCV. Where the desk is plain it often cannot tell.
 - A thing that fell from a tower 10 of 16, one that slipped out of the hand behind a guard 19 of 24, but one that was pushed by 4 to 8 cm
   only 2 of 16. A false one in 0 of 168 looks at a desk, and in 2 of 40 behind a guard, where two arms hide much.
