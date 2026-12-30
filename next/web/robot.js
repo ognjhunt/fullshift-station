@@ -18,6 +18,7 @@ async function call(path, body, kind = "application/json") {
   const signal = ["state", "hidden", "stop"].includes(path) ? AbortSignal.timeout(3000) : undefined;      // a program that hangs must not look like one that works
   const reply = await fetch(path, body === undefined ? { signal } : { signal, method: "POST", headers: { "Content-Type": kind }, body: kind === "application/json" ? JSON.stringify(body) : body });
   const answer = await reply.json().catch(() => null);      // an answer that broke off half way is none
+  if (["state", "hidden"].includes(path) && (reply.status === 404 || answer && !answer.phase)) { location.reload(); return new Promise(() => {}); }      // no robot is open any more: the app shows another page here
   if (!reply.ok || !answer) throw Object.assign(new Error(answer ? answer.trouble || "That did not work." : "The robot's program does not answer. Look at its window."), { told: true });
   if (n < newest && state) return state;
   newest = n;
@@ -249,7 +250,7 @@ const tries = () => state.tries.length > 0 && h("details", {}, h("summary", {}, 
 
 const views = { above: "Above", side: "Side", wrist: "Left hand", wrist2: "Right hand" };
 let picture = null;
-const usual = () => [chosen, "side", state.views[0]].find(one => state.views.includes(one));
+const usual = () => [chosen, "side", "above", state.views[0]].find(one => state.views.includes(one));
 function drawPicture() {
   const late = state.late || [], rests = state.phase === "ready" && !simple.moving(state);
   view = [state.desk?.view, rests && late[0], usual()].find(one => state.views.includes(one));      // first the camera that the words speak of, or that somebody has to plug in
@@ -313,6 +314,7 @@ async function awake(on) {
 
 /** Nobody hears a Stop any more. Where an arm may be moving, only cutting its power helps. */
 function silent() {
+  if ($("main").hidden) return;      // it was closed, and the page says so
   const moves = !!state && (simple.moving(state) || owed), about = state?.desk?.words?.cut;
   document.body.classList.toggle("alarm", moves); $("main").classList.remove("moves"); shown = { ...shown, now: "", links: "", off: "" };
   put($("links")); put($("off"));

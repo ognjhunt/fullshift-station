@@ -504,7 +504,7 @@ class App:
         return dict(on="robot" if self.robot else "setup" if self.getting else "home", choices=[dict(name=one.name, title=one.title, words=one.words, drawn=one.drawn) for one in self.kinds.values() if self._offered(one)],
                     own=any(one.there for one in self.kinds.values()), number=self.number(),
                     chosen=self.wanted and getattr(self.kinds.get(self.wanted), "title", None), site=self.wanted == "fullshift", place=self.saved("place") if self.joined else None,
-                    steps=self.steps, moves=self.moves, ask=self.ask, trouble=self.trouble, told=self.told, leaving=self.leaving, silent=self.joined and fullshift.silent, office=office(), move=self.old(),
+                    steps=self.steps, moves=self.moves, ask=self.ask, trouble=self.trouble, told=self.told, leaving=self.leaving and self.safe(), silent=self.joined and fullshift.silent, office=office(), move=self.old(),
                     visit=self.join.visit(self.page.server.server_port, 0) if self.join and home and not self.window else None, join=self.join.look() if self.join and home else None)
 
     def post(self, path, body):

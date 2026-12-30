@@ -301,7 +301,11 @@ class FrontPage(unittest.TestCase):
         self.robot.now["desk"]["view"] = "above"
         tab.wait_for_timeout(1200)
         self.assertEqual(self.seen(tab), {"above"})
-        self.robot.now["desk"]["view"] = None
+        self.robot.now["desk"]["view"], views = None, self.robot.now["views"]
+        self.robot.now["views"] = ["wrist", "above"]  # the usual two
+        tab.wait_for_timeout(1200)
+        self.assertEqual(self.seen(tab), {"above"})
+        self.robot.now["views"] = views
         tab.wait_for_timeout(1200)
         tab.locator("#details > summary").click()
         self.button(tab, "On the arm").click()  # one that a person took stays

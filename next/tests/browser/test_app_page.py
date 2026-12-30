@@ -123,7 +123,7 @@ class AppPage(AppCase):
 
     def test_a_robot_shows_its_own_page_until_it_is_ready(self):
         ready = threading.Event()
-        own = SimpleNamespace(get={"": ("text/html", b'<head></head><main id="main"><ol id="steps"><li>Plug me in.</ol></main>')}.get)
+        own = SimpleNamespace(get={"": ("text/html", b'<head></head><main id="main"><ol id="steps"><li>Plug me in.</ol></main>'), "state": ("application/json", b"{}")}.get, post=lambda path, body: {})
 
         def make(app_, folder):
             app_.getting = own
@@ -143,6 +143,10 @@ class AppPage(AppCase):
         tab.get_by_text("Plug me in.").wait_for()
         ready.set()
         self.on_its_page()
+        ready.clear()
+        tab.route("**/app", lambda route: route.abort())  # the robot's page notices it too, and never says that the program is gone
+        self.app.again = True  # its plug was pulled out
+        tab.get_by_text("Plug me in.").wait_for()
 
     def test_the_page_says_that_the_hands_move_for_as_long_as_they_do(self):
         connected, tab = threading.Event(), self.show()
@@ -179,6 +183,19 @@ class AppPage(AppCase):
         self.shot("closed")
         tab.wait_for_timeout(2500)
         self.assertEqual(wrong, [])
+
+    def test_when_the_computer_shuts_down_the_page_keeps_its_stop_until_the_arm_is_back(self):
+        tab, self.there = self.show(), True
+        self.app.page.robot, self.robot.now["phase"], self.robot.fine = self.robot, "running", False
+        tab.get_by_role("button", name="Stop").wait_for()
+        self.app.leave()
+        tab.wait_for_timeout(3000)
+        self.assertEqual((tab.get_by_role("button", name="Stop").is_visible(), tab.get_by_text("Fullshift is closed").count()), (True, 0))
+        self.robot.fine = True
+        tab.get_by_role("heading", name="Fullshift is closed.").wait_for()
+        self.app.page.server.shutdown()
+        tab.wait_for_timeout(2500)  # nobody answers any more, and that is no alarm now
+        self.assertNotIn("alarm", tab.locator("body").get_attribute("class") or "")
 
     def test_a_slow_computer_loads_the_other_page_once(self):
         """The page asks more often than a slow computer can load the next one. Each answer had begun that anew."""
