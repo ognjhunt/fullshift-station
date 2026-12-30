@@ -34,7 +34,7 @@ class InApp(virtual_box.Program):
                 return True
             if now and now["ask"]:
                 assert not now["ask"].get("field"), now["ask"]  # a robot that has its AI is not asked for a key
-                self.asked = now["ask"] if now["ask"].get("checks") else self.asked  # else "Look again", on a busy computer
+                self.asked = now["ask"] if now["ask"].get("title") else self.asked  # else "Look again", on a busy computer
                 self.call("app/answer", id=now["ask"]["id"], value=True)
             time.sleep(0.2)
         return False
