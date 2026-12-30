@@ -1124,7 +1124,7 @@ def _take(port):
     which ends with its program."""
     try:
         mark = socket.socket(socket.AF_UNIX)
-    except OSError as problem:
+    except (AttributeError, OSError) as problem:
         raise ValueError("This computer cannot reserve the controller. Check its permissions before connecting.") from problem
     try:
         mark.bind(TAKEN + hashlib.sha256(port.encode()).hexdigest()[:32])  # some names of ports are too long for it

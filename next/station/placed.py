@@ -39,13 +39,12 @@ def look(robot, kept, pictures, accept=False):
 
     `kept` is that of the first day, {view: [stood, height, slope ahead, slope to the left]}, and `pictures` is the folder with its pictures.
     With `accept` a person has said that it is right as it is now, so that this is the first day."""
-    import numpy as np
-
-    from . import health  # which needs this file too
-
     eyes, found, slow = robot.eyes, [], []
     if not hasattr(eyes, "newest"):  # the practice robot draws its pictures and cannot lose a camera
         return found, kept
+    import numpy as np
+    from . import health  # which needs this file too
+
     before, came, until = dict(eyes.newest), {}, time.monotonic() + 1
     while len(came) < len(eyes.views) and time.monotonic() < until:  # one new picture of each
         for view, shot in dict(eyes.newest).items():
@@ -184,13 +183,12 @@ def odd(eyes, reach, gap):
     """In the middle of a try, in words: a camera that stands still and sees nothing or was turned since Start, and the cameras on hands that
     see through the table, by where their arm says that they are. A thing on the table is nearer than the table and never further away, so
     whatever lies there does not count."""
-    from .eyes import ON
-
-    import numpy as np
-
     odd = []
     if not hasattr(eyes, "newest"):
         return odd
+    from .eyes import ON
+    import numpy as np
+
     for view in eyes.views:
         _, picture, depth, lens, pose = eyes.kept[view]
         side, name = eyes.cameras[view].get("on"), f"The camera {EYES.get(view, view)}"

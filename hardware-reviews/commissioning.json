@@ -63,10 +63,13 @@
       "strategy": "extend",
       "capability": "Surveyed board fitting and bounded clearance checks",
       "paths": [
-        "next/station/metrology.py"
+        "next/station/metrology.py",
+        "next/station/placed.py"
       ],
       "tests": [
-        "next/tests/test_metrology.py"
+        "next/tests/test_metrology.py",
+        "next/tests/test_placed.py",
+        "next/tests/test_rules.py"
       ],
       "upstream": "https://docs.opencv.org/4.x/d5/d1f/calib3d_solvePnP.html",
       "revision": "OpenCV 4.14.0.94 and NumPy 2.2.6",

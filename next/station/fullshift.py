@@ -57,7 +57,12 @@ def ask(method, path, key, body=None, timeout=90, *, batch=None):
         connect = http.client.HTTPSConnection if target.scheme == "https" else http.client.HTTPConnection
         client = connect(target.hostname, target.port, timeout=timeout)
     try:
-        client.request(method, target.path + path, None if body is None else json.dumps(body), {"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+        headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
+        # Older Offices reject unknown JSON fields. Advertise support without
+        # causing a rejected stop report or a second check-in.
+        if method == "POST" and path == "/robot":
+            headers["X-Fullshift-Protocol"] = "2"
+        client.request(method, target.path + path, None if body is None else json.dumps(body), headers)
         reply = client.getresponse()
         status, data = reply.status, reply.read()
         silent = False

@@ -42,6 +42,20 @@ class Assignment(unittest.TestCase):
         self.header(1)
         self.receive(self.doc(1))
 
+    def test_check_in_announces_managed_jobs_without_changing_legacy_body(self):
+        with patch.object(fullshift, "ADDRESS", "https://unused.invalid"), patch.object(
+            fullshift.http.client, "HTTPSConnection"
+        ) as connect:
+            client = connect.return_value
+            client.getresponse.return_value.status = 200
+            client.getresponse.return_value.read.return_value = b'{"ai":null}'
+            for path in ("/robot", "/robot/pictures"):
+                fullshift.ask("POST", path, "test", {"phase": "ready"})
+                _, _, wire, headers = client.request.call_args.args
+                self.assertEqual(json.loads(wire), {"phase": "ready"})
+                self.assertEqual(headers.get("X-Fullshift-Protocol"), "2" if path == "/robot" else None)
+            self.assertEqual(client.request.call_count, 2)
+
     def header(self, n, held=False):
         approved.heard(self.r.home, dict(id=ONE, version=n, protocol=2, sequence=n, held=held))
 

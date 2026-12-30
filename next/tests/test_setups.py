@@ -197,6 +197,9 @@ class Setups(unittest.TestCase):
     def test_no_controller_without_port_lock(self):
         with patch.object(robot.socket, "socket", side_effect=PermissionError), self.assertRaisesRegex(ValueError, "permissions"):
             robot._take("test-port")
+        # Windows Python may omit AF_UNIX altogether. No unlocked fallback.
+        with patch.object(robot, "socket", object()), self.assertRaisesRegex(ValueError, "cannot reserve"):
+            robot._take("test-port")
 
     @unittest.skipUnless(find_spec("numpy"), "The cameras need NumPy")
     def test_what_does_not_start_is_said_in_one_line(self):

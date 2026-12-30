@@ -697,9 +697,7 @@ def ask_office(folder, phase, tries, more=None, batch=None, events=None):
         known["batch"] = batch
     try:
         ask = lambda *parts: fullshift.ask("POST", "/robot", there["key"], {key: one for part in parts for key, one in (part or {}).items()}, timeout=8)
-        status, reply = ask(known, more, events, {"protocol": 2})
-        if status == 400:
-            status, reply = ask(known, more, events)
+        status, reply = ask(known, more, events)
         if status in (400, 409) and events:
             status, reply = ask(known, more)
             deaf = status == 200

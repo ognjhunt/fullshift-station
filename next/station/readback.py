@@ -4,6 +4,8 @@ Identity/serial and installed tool are independently checked by the installer.
 A sample cannot certify geometry or authorize a motion.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 import math
 

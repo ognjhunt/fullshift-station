@@ -414,7 +414,9 @@ class Meanwhile(unittest.TestCase):
     """What a person presses while the check is still busy with something. Pretend arms, and the real loop that moves them."""
 
     def setUp(self):
-        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)  # a try that has just ended may still write its last file
+        # A just-ended try may still write its last file. Python 3.9 lacks this option.
+        options = {"ignore_cleanup_errors": True} if sys.version_info >= (3, 10) else {}
+        folder = tempfile.TemporaryDirectory(**options)
         self.addCleanup(folder.cleanup)
         self.arms, self.shut, self.online = (Arm(), Arm()), True, threading.Event()
         away = patch.object(health.Health, "_outside", lambda _: self.online.wait(20) and [("The internet is gone", "Look at the network box")])
