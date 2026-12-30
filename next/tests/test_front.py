@@ -223,6 +223,19 @@ class OnePress(unittest.TestCase):
         job = self.desk.job.read()
         self.assertEqual((job["right"], job["lessons"], job["photos"]), (SAID["right"], ["Grip lower."], ["right-1.jpg"]))
 
+    def test_after_another_job_came_as_a_file_nobody_tries_the_last_one_again(self):
+        self.answers(test_desk.DONE)
+        self.front.start(DO, clear=True)
+        self.assertEqual(self.over()["how"], "done")
+        self.desk.start = lambda: (_ for _ in ()).throw(Trouble("The motors are still warm."))
+        with self.assertRaisesRegex(Trouble, "still warm"):
+            self.front.start()
+        self.assertEqual(self.over()["how"], "done")  # nothing has started, so the page stays as it was
+        other = desk.JobFile(self.home / "elsewhere")
+        other.write(title="Pen", do="Put the pen into the cup.", right="It stands in the cup.")
+        self.desk.job.unpack(other.pack())
+        self.assertIsNone(self.over())
+
     def test_a_better_sentence_keeps_the_lessons_and_changes_what_followed_from_it(self):
         self.answers()
         self.front.words(DO)

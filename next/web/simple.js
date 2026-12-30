@@ -66,14 +66,18 @@ function ready(at, kit) {
   const words = h("textarea.big", { id: "job-words", rows: 3, maxlength: 4000, "aria-labelledby": "ask-job", placeholder: "Put the red cube on the blue one", spellcheck: "true" });
   words.value = typed ?? (fresh ? "" : at.job.do);
   words.addEventListener("input", () => { typed = words.value; beat(state); });
-  words.addEventListener("change", async () => {      // the AI may read it before Start is pressed, so that what it takes for right stands here in time
-    if (!words.value.trim() || words.value.trim() === state.job.do) return;
+  let soon = 0;
+  const read = async () => {      // the AI may read it before Start is pressed, so that what it takes for right stands here in time
+    if (!words.isConnected || !words.value.trim() || words.value.trim() === state.job.do) return;
     try { await kit.act("words", { do: words.value, other: fresh }); } catch (error) { if (words.isConnected) trouble(words, error.message); }
-  });
+  };
+  words.addEventListener("change", () => { soon = setTimeout(read, 250); });      // not when it was left for a press on Start, which brings the words itself
   return [title, words, box,
     careful("Start", async () => {
       if (!words.value.trim()) { words.focus(); throw told("Say first what it should do."); }
-      await kit.act("start", { do: words.value, other: fresh, clear: seen() });
+      const clear = seen();
+      clearTimeout(soon);
+      await kit.act("start", { do: words.value, other: fresh, clear });
       typed = null; fresh = looked = false;
     }),
     why(at), h("div.right-when", { id: "right-when" }), at.approved && approved(at, kit), at.desk && desk.unlearned(at, kit),
@@ -158,7 +162,7 @@ function over(at, kit) {
 
 /** Many rounds from one press, and how they ended. */
 function batch(at, kit) {
-  const { state: how, say: words, right, wrong, unsure, on } = at.batch, [box, seen] = look(at), go = again => async () => { seen(); await kit.act("batch", { on: again }); looked = false; };
+  const { state: how, say: words, right, wrong, unsure, on } = at.batch, [box, seen] = look(at), go = again => async () => { await kit.act("batch", { on: again, clear: seen() }); looked = false; };
   return [headline(how !== "over" ? "It stopped." : right ? "All done." : "Nothing to do."), h("p.lead", {}, words),
     right + wrong + unsure > 0 && h("p.lead", {}, h("strong", {}, `${right} right`), wrong > 0 && `, ${wrong} not right`, unsure > 0 && `, ${unsure} not sure`), box,
     h("div.two-ways", {}, on ? careful("Go on", go(true)) : careful("Start again", go(false)), else_(kit)), why(at)];

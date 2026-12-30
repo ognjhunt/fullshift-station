@@ -28,7 +28,7 @@ class Front:
         self.robot, self.home, self.now = robot, robot.home, False  # `now`: somebody pressed Start, and the AI still reads the sentence
         self.trouble = self.reader = self.looked = None
         self.desk = hasattr(robot, "ais")  # somebody's own arm, with their own account at an AI
-        self.before = self._last()  # what was tried before this program started is not news
+        self.tried = ("", "")  # what the last press was for, and the newest try before it: only what came after that is news
 
     # ------------------------------------------------------------ the sentence
 
@@ -53,7 +53,7 @@ class Front:
                     job = None
                 else:  # what the AI had filled in belonged to the other sentence. What a person wrote stays until the AI has read both
                     self.robot.job.write(do=do, **{key: "" for key, text in self._wrote().items() if text == job[key]})
-                self.before, self.trouble = self._last(), None
+                self.trouble = None
             self._read(job)
 
     def _read(self, before):
@@ -122,9 +122,10 @@ class Front:
 
     def _go(self, stopped):
         """Without the lock: arms that have to be connected again take some seconds, and the page and its Stop go on meanwhile."""
+        tried = self.robot.job.read()["do"], max((f.name for f in (self.home / "tries").glob("*-*-*")), default="")
         try:
             self.robot.start()
-            self.looked = time.monotonic()
+            self.looked, self.tried = time.monotonic(), tried
             if stopped.is_set():  # in the very moment in which it started
                 self.robot.stop()
         finally:
@@ -174,7 +175,7 @@ class Front:
         if robot.phase not in ("ready", "held", "hands") and self.looked is not None:
             self.looked = time.monotonic()
         over = None
-        if row and row["id"] > self.before and robot.phase == "ready" and not self.now and not row.get("batch"):
+        if row and self.tried[0] == job["do"] and row["id"] > self.tried[1] and robot.phase == "ready" and not self.now and not row.get("batch"):
             over = plain.over(row, self.desk, any(event.get("kind") == "second" and event.get("agrees") is False for event in robot.events))
         wrote, why = self._wrote(), None  # None: what the robot itself says. An empty text: nothing
         if row and robot.phase == "held" and robot.trouble and robot.trouble == row.get("note"):
@@ -182,9 +183,6 @@ class Front:
         line = plain.line(robot.events) if robot.phase == "running" else "Reading what you wrote" if self.reader and self.reader.is_alive() else "Getting ready"
         return dict(clear=self.clear(), reading=self.now, line=line, over=over,
                     trouble=self.trouble, why=why, filled=bool(wrote.get("right")) and wrote["right"] == job["right"], usd=self._known().get("usd") if self.desk else None)
-
-    def _last(self):
-        return max((f.name for f in (self.home / "tries").glob("*-*-*")), default="")
 
     def _known(self):
         try:
