@@ -116,6 +116,18 @@ class Looks(unittest.TestCase):
         self.look(person=0.99)
         self.assertEqual([what for what, _ in self.told], ["hold"])
 
+    def test_a_hand_that_helps_when_asked_stops_nothing_once_it_is_away_again(self):
+        self.hands.asked = "Can you put the red cube back?"
+        self.look(3, person=0.99)
+        self.hands.asked = None
+        self.look()
+        self.assertEqual(self.told, [])
+        self.hands.asked = "And now?"
+        self.look(3, person=0.99)
+        self.hands.asked = None
+        self.look(person=0.99)
+        self.assertEqual([what for what, _ in self.told], ["hold"])
+
     # ------------------------------------------------------------ the cameras
 
     def test_a_covered_camera_halts_everything_until_it_is_clear(self):

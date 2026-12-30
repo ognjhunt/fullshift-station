@@ -156,7 +156,8 @@ class Along(Watcher):
         self._write(now, new, pictures)
         if self._over.is_set():
             return
-        if self.said.get("person") == 2 and not self.hands.result:  # with a result the arm rests already, and somebody may take the things away
+        # With a result the arm rests already, and somebody may take the things away. With a question open nothing moves, and it may be about help.
+        if self.said.get("person") == self.last.get("person") == 2 and not self.hands.result and not self.hands.asked:
             return self._stop(HAND, "person", self.hold)
         self._cameras(now)
         if any(report["what"] == "fell" and report["sure"] for report in new):
