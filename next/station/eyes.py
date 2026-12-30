@@ -57,13 +57,14 @@ class Eyes:
                 try:
                     self.open[name] = opens and opens(one["source"]) or _open(one["source"])
                 except Exception as problem:  # whatever its library raises
-                    raise ValueError(f'The camera "{name}" ({one["source"]}) does not open: {problem}') from None
+                    print(f"{name} ({one['source']}): {problem}", flush=True)
+                    raise ValueError(f"{_which(name)} does not open. Look at its cable.") from None
                 self.watchers[name] = threading.Thread(target=self._watch, args=(name, self.open[name]), name=name, daemon=True)
                 self.watchers[name].start()
             until = time.monotonic() + 12
             while len(self.newest) < len(cameras):
                 if time.monotonic() > until:
-                    raise ValueError(f"No picture from: {', '.join(v for v in self.views if v not in self.newest)}.")
+                    raise ValueError(f"{_which(next(v for v in self.views if v not in self.newest))} sends no picture. Look at its cable.")
                 time.sleep(0.05)
         except BaseException:
             self.close()
@@ -313,9 +314,10 @@ def plug(name):
         raise ValueError(f"{name} cannot be loaded ({problem}).") from None
 
 
-def find(most=8):
+def find(most=8, but=lambda source: False):
     """The USB cameras of this computer that give a picture, as sources. On Linux each is named by the plug that it is in, so
-    it keeps its name. Elsewhere it only has a number, which can change when something is plugged in."""
+    it keeps its name. Elsewhere it only has a number, which can change when something is plugged in. One for which `but` says
+    yes is not opened."""
     if sys.platform.startswith("linux"):
         there, seen = [], set()
         for path in sorted(glob.glob("/dev/v4l/by-path/*-index0")) or sorted(glob.glob("/dev/video*")):
@@ -326,6 +328,8 @@ def find(most=8):
         there = [str(n) for n in range(most)]
     good = []
     for source in there:
+        if but(source):
+            continue
         try:
             camera = Video(source)
         except ValueError:
@@ -465,6 +469,13 @@ def _enough(np, points, least=4):
         raise ValueError(f"Use at least {least} points.")
     if np.linalg.svd(points - points.mean(axis=0), compute_uv=False)[1] < 0.05:
         raise ValueError("These points are nearly in one line. Take some further apart.")
+
+
+def _which(name):
+    """A camera as a person knows it."""
+    from .knowing import name as words
+
+    return f"The camera {words(name)}" if name in KNOWN or not name[-1].isdigit() else "One of the cameras"
 
 
 def _and(names):

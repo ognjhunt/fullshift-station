@@ -10,27 +10,31 @@ under "setup": "own", and belongs in this list once it works.
 "tried" says on what a setup has worked so far. Nothing here has moved a real arm yet.
 """
 
+import contextlib
 import copy
+import os
 
 from .arms import ARMS, YAM, YAMBOX
-from .eyes import plug
+from .eyes import find, plug
 
+ANY = "realsense", "usb"  # as a source: some camera of this kind that is plugged in. Which one it is, the program finds out
 HANDS = {"wrist": {"source": "realsense", "on": "left"}, "wrist2": {"source": "realsense", "on": "right"}}
 TWO_YAMS = {
     "driver": "yam", "arm": "yam", "arms": 2, "ports": ["can0", "can1"], "gripper": "linear_4310",
     "right_foot": list(YAM.right), "right_turn": 0, "gap": 0.05, "room": [list(side) for side in YAM.room], "blocks": [],
-    "cameras": {"above": {"source": "/dev/video0"}, **HANDS}, "guard": "/dev/ttyUSB0",
+    "cameras": {"above": {"source": "usb"}, **HANDS}, "guard": "/dev/ttyUSB0",
     # Whether a second wire tells the stop button from the guard, "tried" once somebody has folded the arms by hand here, and whom to call.
     "stop": False, "hands": None, "emergency": None,
 }
 SETUPS = {
     "two-yams": dict(TWO_YAMS, title="Two I2RT YAM arms on a table", tried="simulated"),
-    # Its post stands behind the arms and is a metre high. These sizes are guessed from the maker's pictures, so the page asks for a ruler.
+    # Its post stands behind the arms and is a metre high. These sizes are guessed from the maker's pictures, and no page asks for them:
+    # somebody from Fullshift has to measure one real box before its arms move.
     "abc-box": dict(TWO_YAMS, title="I2RT ABC Box", tried="simulated", cameras={"above": {"source": "realsense"}, **HANDS},
                     blocks=[["camera post", [-0.24, -0.17], [-0.335, -0.275], [0.0, 1.0]], ["housing", [-0.17, 0.04], [-0.5, -0.11], [0.0, 0.12]]]),
     "yam-box": dict(TWO_YAMS, title="I2RT YAM Box", tried="simulated", arm="yambox", blocks=[[b[0], *map(list, b[1:])] for b in YAMBOX.blocks]),
     "one-yam": dict(TWO_YAMS, title="One I2RT YAM arm on a table", tried="simulated", arms=1, ports=["can0"],
-                    cameras={"above": {"source": "/dev/video0"}, "wrist": HANDS["wrist"]}),
+                    cameras={"above": {"source": "usb"}, "wrist": HANDS["wrist"]}),
     "own": dict(TWO_YAMS, title="A setup of its own", tried="nothing"),
 }
 MEASURE = {  # what somebody has to hold a ruler to before the first movement, because it differs from site to site.
@@ -107,13 +111,15 @@ def open_arm(cell, k):
         raise ValueError(f"The {('left', 'right')[k]} arm: {problem}") from None
 
 
-def open_arms(cell, gap):
+def open_arms(cell, gap, beside=contextlib.nullcontext):
     """The real arms of a setup, left first. A driver is a function that gives objects as `station.pair` describes them,
-    with close() too. Raises ValueError, with nothing left open, when what is plugged in is not this setup."""
+    with close() too. Raises ValueError, with nothing left open, when what is plugged in is not this setup. `beside(k)` is
+    a context for the time in which arm k is opened and its hand closes and opens."""
     arms = []
     try:
         for k in range(len(cell["ports"])):
-            arms.append(open_arm(cell, k))
+            with beside(k):
+                arms.append(open_arm(cell, k))
         wrong = next((why for why in (getattr(arm, "wrong", lambda cell: None)(cell) for arm in arms) if why), None)
         if wrong:
             raise ValueError(f"This is not the setup {cell['title']}: {wrong}")
@@ -146,20 +152,35 @@ DRIVERS = {"yam": _yam}
 
 
 def find_cameras(cell):
-    """Give the RealSense cameras of a setup that names no serial numbers the ones that are plugged in.
+    """The cameras to open, as `station.eyes` takes them, and the places of the setup of which nobody knows yet which camera
+    is there: those that name none, and those whose camera is not plugged in any more while a new one is. The new cameras are
+    called unsorted1, unsorted2 and so on until that is known (`station.whichcam`). Raises ValueError when one is missing."""
+    from . import whichcam
+    from .knowing import name
 
-    Only when there is no doubt which is which: one camera for one place. Else the message lists what is there.
-    """
-    open_ones = [name for name, one in cell["cameras"].items() if one["source"] == "realsense"]
-    if not open_ones:
-        return
-    import pyrealsense2 as rs
+    cameras = cell["cameras"]
+    there, sources = [], [str(one["source"]) for one in cameras.values()]
+    if any(source.startswith("realsense") for source in sources):
+        try:
+            import pyrealsense2 as rs
 
-    taken = {str(one["source"]) for one in cell["cameras"].values()}
-    there = [f"realsense:{d.get_info(rs.camera_info.serial_number)}" for d in rs.context().query_devices()]
-    free = [one for one in there if one not in taken]
-    if len(open_ones) == len(free) == 1:
-        cell["cameras"][open_ones[0]]["source"] = free[0]
-        return
-    raise ValueError(f"Say in cell.json which camera is which. Without a serial number: {', '.join(open_ones)}. "
-                     f"Plugged in: {', '.join(free) or 'none'}.")
+            there = [f"realsense:{d.get_info(rs.camera_info.serial_number)}" for d in rs.context().query_devices()]
+        except ImportError:
+            if "realsense" in sources:
+                raise
+            there = sources
+    lost = [place for place, source in zip(cameras, sources) if source.startswith("realsense:") and source not in there
+            or source.startswith("/dev/") and not os.path.exists(source)]
+    places = [place for place, source in zip(cameras, sources) if source in ANY or place in lost]
+    if not places:
+        return cameras, []
+    free = [one for one in there if one not in sources]
+    if len(free) < len(places):
+        taken = set(map(os.path.realpath, sources))
+        free += find(but=lambda path: os.path.realpath(path) in taken or whichcam.OWN.search(whichcam.name(path)) or "realsense" in whichcam.name(path).lower())
+    if len(free) < len(places):
+        if len(lost) == len(places) == 1:
+            raise ValueError(f"I do not see the camera {name(lost[0])} any more. Look at its cable.")
+        raise ValueError(f"This robot has {len(cameras)} cameras, and I see {len(cameras) - len(places) + len(free)}. Look at the cable of each camera.")
+    return {**{place: one for place, one in cameras.items() if place not in places},
+            **{f"unsorted{n}": {"source": source} for n, source in enumerate(free, 1)}}, places

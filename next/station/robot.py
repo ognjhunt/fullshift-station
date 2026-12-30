@@ -53,6 +53,7 @@ class Robot:
     bell, hide = Nobody(), staticmethod(lambda thing: thing)  # `station.desk` keeps these
     batch, knowing = batch.Never(), SimpleNamespace(now=None, last=None, failed=False)  # and what a robot has that makes none of its own
     along, noting = None, threading.Lock()  # who watches along during a try
+    places = ()  # where a camera is of which nobody knows yet which one it is
     join = None  # how this computer gets connected to Fullshift. An arm on somebody's own desk has nothing of it
 
     def __init__(self, folder, arms, eyes, apart, reach, interlock, *, right, brain=None, cell=None, table=0.0, practice=None):
@@ -140,8 +141,12 @@ class Robot:
                 return stopped.set()  # the arms are on hold, so there is nothing left to think about
 
     def awake(self):
-        """Once somebody presses Start: take arms back that had lost their power, and forget a hold in the start pose, as from a guard
-        that was opened right after a try."""
+        """Once somebody presses Start, and nothing is missing any more: take arms back that had lost their power, and forget a hold
+        in the start pose, as from a guard that was opened right after a try."""
+        if self.places:
+            raise Trouble("Say first where each camera is.")
+        if self.cell and setups.unmeasured(self.cell):
+            raise Trouble("First check the sizes of this robot with a ruler.")
         if self.phase == "ready" and (self._gone() or self.pair and self.pair.fault):
             pressed = time.monotonic()
             self.ready()
@@ -158,8 +163,6 @@ class Robot:
                 raise Trouble(self.trouble or "The arms are not ready.")
             if not job["do"]:
                 raise Trouble("Write down first what it should do.")
-            if self.cell and setups.unmeasured(self.cell):
-                raise Trouble("First check the sizes of this robot with a ruler.")
             brain = self.fixed or brains.current(self.home)
             if not brain:
                 raise Trouble("Fullshift has not connected an AI to this robot yet.")
@@ -366,6 +369,37 @@ class Robot:
 
     # ------------------------------------------------------------ setting it up
 
+    def cameras(self, found):
+        """A person has looked at the pictures and said where each camera is: {place: name of its picture}."""
+        with self.lock:
+            if self.phase not in ("ready", "hands") or not self.places:
+                raise Trouble("This cannot be changed now.")
+            if not isinstance(found, dict) or set(found) != set(self.places) or len({*map(str, found.values())} & {*self._unsorted()}) != len(found):
+                raise Trouble("Say for each place which picture comes from there. No two pictures have the same place.")
+            self.sort(found)
+
+    def _unsorted(self):
+        return [view for view in self.eyes.views if view not in self.cell["cameras"]]
+
+    def sort(self, found):
+        """From now on these cameras have their places, also after the next start. What is left when only one place is, is there."""
+        with self.lock:
+            left, rest = [one for one in self.places if one not in found], [view for view in self._unsorted() if view not in found.values()]
+            if len(left) == len(rest) == 1:
+                found, left = {**found, left.pop(): rest.pop()}, []
+            if not found:
+                return
+            for place, view in found.items():  # what was measured was the camera before it
+                self.cell["cameras"][place] = {**{key: value for key, value in self.cell["cameras"][place].items() if key in ("on", "words")},
+                                               "source": self.eyes.cameras[view]["source"]}
+            now = {place: found.get(place, place) for place in self.cell["cameras"] if place not in left}
+            if self.pair:
+                self.pair.close()  # it asks these cameras for their pictures all the time
+            self.eyes.only({**self.cell["cameras"], **self.eyes.cameras}, {**now, **({view: view for view in rest} if left else {})})
+            self.places = left
+            self._keep({"cameras": {place: dict(self.cell["cameras"][place], measured=None, lens=None, inside=None) for place in found}})
+            self.ready()
+
     def size(self, key, value):
         """Somebody measured this at the robot. From now on it counts, and every check and plan uses it."""
         with self.lock:
@@ -520,7 +554,9 @@ class Robot:
     def _setup(self):
         if not self.cell:
             return None
-        return dict(title=self.cell["title"], measure={key: dict(words=words, value=self.cell[key]) for key, words in setups.unmeasured(self.cell).items()},
+        measure = {"cameras": dict(views=self._unsorted(), places={place: knowing.name(place) for place in self.places})} if self.places else {}
+        measure.update({key: dict(words=words, value=self.cell[key]) for key, words in setups.unmeasured(self.cell).items()})
+        return dict(title=self.cell["title"], measure=measure,
                     cameras=self.eyes.unmeasured() if self.knowing.failed else [], uncut=self.bell.past.uncut(), tellers=[view for view in self.eyes.views if self.eyes.cameras[view].get("on") and self.eyes.tells(view)])
 
     def listen(self):
@@ -801,6 +837,7 @@ def real(folder):
     """The robot that stands here. Which setup it is comes from `cell.json`, or else from Fullshift's Office."""
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         os.environ.setdefault("MUJOCO_GL", "egl")  # to draw its own hands (`station.selfsee`) on a computer without a screen
+    from . import whichcam
     from .eyes import Eyes
     from .yam import Reach
 
@@ -811,27 +848,32 @@ def real(folder):
             raise SystemExit(f'Which setup is this? Write {path} with {{"setup": "..."}}: ' + "; ".join(
                 f"{name} ({one['title']})" for name, one in setups.SETUPS.items()))
         write_json(path, {"setup": brains.told(folder)})
-    arms = ()
+    arms, eyes = [], None
     try:
         cell = setups.full(read_json(path))
         if brains.told(folder) not in (None, cell["setup"], "own"):
             raise ValueError(f"cell.json says {cell['title']}, but Fullshift's Office says that this site has another setup. Call Fullshift.")
-        setups.find_cameras(cell)
+        cameras, places = setups.find_cameras(cell)
         gap = gap_of(cell)
         try:
             reach, guard = Reach(gap), setups.plug(cell["guard"])() if ":" in cell["guard"] else Line(cell["guard"], cell["stop"] is True)
         except OSError as problem:
             raise ValueError(f"The guard's plug does not open: {problem}") from None
-        arms = list(setups.open_arms(cell, gap))  # the cameras and the page keep using this list when an arm is connected anew
-        eyes = Eyes(cell["cameras"], reach, lambda: arms[0].read() + arms[1].read(), gap.room[2][0])
-        return Robot(folder, arms, eyes, gap, reach, guard, right=gap.right, cell=cell, table=gap.room[2][0])
-    except (ValueError, ImportError, RuntimeError, AssertionError) as problem:  # the last two are the arms' own software
-        for arm in arms:
-            arm.close()
-        raise SystemExit(f"The robot's program did not start. {problem}") from None
-    except BaseException:
-        for arm in arms:
-            arm.close()
+        # The cameras come first: no hand moves for nothing when one is missing, and a new one on a hand shows then where it is.
+        eyes = Eyes(cameras, reach, lambda: arms[0].read() + arms[1].read(), gap.room[2][0])
+        hands = whichcam.Hands(eyes)
+        arms += setups.open_arms(cell, gap, *([hands.during] if places else []))  # the cameras and the page keep using this list when an arm is connected anew
+        robot = Robot(folder, arms, eyes, gap, reach, guard, right=gap.right, cell=cell, table=gap.room[2][0])
+        if places:
+            on = {place: ("left", "right").index(cell["cameras"][place]["on"]) for place in places if cell["cameras"][place].get("on")}
+            robot.places = places
+            robot.sort({place: view for place, view in hands.tell(on).items() if view in cameras and view not in cell["cameras"]})
+        return robot
+    except BaseException as problem:
+        for thing in filter(None, [*arms, eyes]):
+            thing.close()
+        if isinstance(problem, (ValueError, ImportError, RuntimeError, AssertionError)):  # the last two are the arms' own software
+            raise SystemExit(f"The robot's program did not start. {problem}") from None
         raise
 
 
