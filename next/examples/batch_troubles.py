@@ -254,6 +254,14 @@ class Bench:
     def run(self, hands, prompt, stopped, seconds):
         if self._due("next"):
             self._happen()
+        try:
+            return self._work(hands, prompt, stopped, seconds)
+        finally:
+            self.ended = self.cell.lies()  # how the round itself left the table
+            if self._due("after"):
+                self._happen()
+
+    def _work(self, hands, prompt, stopped, seconds):
         if not self.lie:
             ask = getattr(self.brain, "_ask", None)
             if ask and not hasattr(self, "asked"):
@@ -337,11 +345,9 @@ class Bench:
             if now and self._due("during") and any(place == "table" and self.cell.where(name)[2] > 0.09 for name, place in self.cell.lies().items()):
                 self._happen()  # while the hand carries something
             if now and robot.now is None:
-                lies = self.cell.lies()
+                lies = self.ended
                 more = [name for name in lies if lies[name] == "tray" and then[name] != "tray"]
                 lost = [name for name in lies if lies[name] in ("floor", "far") and then[name] == "table"]
-                if self._due("after"):
-                    self._happen()
                 self.rounds.append(dict(id=now["id"], then=then, really=len(more) == 1 and not lost, more=more, lost=lost, end=robot.last["ended"], done=robot.last["done"],
                                         left=robot.last.get("left"), seconds=robot.last["seconds"], tokens=robot.last.get("tokens"), why=robot.last.get("why")))
                 print(f"   round {len(self.rounds)}: {more or 'nothing'} in the tray, {lost or 'nothing'} lost. It says done={robot.last['done']} left={robot.last.get('left')}: {robot.last['note'][:90]}", flush=True)
