@@ -250,6 +250,9 @@ function draw(all) {
 // Without a guard the keyboard is one more way to stop.
 addEventListener("keydown", event => { if (event.key === "Escape" && ["running", "back", "showing"].includes(state?.phase) && state.desk) { event.preventDefault(); halt().catch(error => say(error.message)); } });
 
+// A covered page may be silent for longer than a closed one. So it says when it goes, also when it is only loaded again.
+addEventListener("pagehide", () => navigator.sendBeacon("state"));
+
 let lost = 0;
 async function beat() {
   // A page that is covered by another window goes on asking, only seldom. One that is closed never asks again.

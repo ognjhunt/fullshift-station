@@ -15,7 +15,8 @@ The arm is a small object of its own module. Places are in metres from the middl
     show            the places for `Desk.show`, each a list of steps as an AI gives them. The hand stays there at the last one
     read()          where it says that it is, by the same six names. OSError when it does not answer
     plan(steps)     [(number of the step, what `go` needs)]. A ValueError says which step cannot be done and why. Moves nothing
-    go(goal, slow, stop)   goes there and waits. Gives how that ended, "there", "near" or "stopped", and a remark or "".
+    go(goal, slow, stop)   goes there and waits. Gives how that ended, "there", "near", "blocked" or "stopped", and a remark or "".
+                    After "blocked" nothing more of the same call is done
                     ValueError when it was refused, and `Held` when nobody knows any more what the arm does
     holds()         whether something keeps its fingers apart
     take()          begin a try from where it is, so that nothing is left over from the last one
@@ -46,6 +47,8 @@ from .robot import SECONDS, SHOWN, Page, Robot
 GONE, AWAY = 12, 90  # seconds without the page before a try is stopped: closed, or covered by another window (it then reports seldom)
 SLEPT = 5  # seconds that the clock on the wall may jump: more means that the computer slept in the middle of a try
 LATE = 2.0  # seconds without a new picture before nothing moves any more
+BLINK = 4.0  # seconds that the arm then stands and waits for one, before the AI hears of it
+DARK = 20.0  # seconds without one from the same camera before the try ends: that camera does not come back by itself
 TAIL = 1.0  # seconds that the film goes on after the last movement
 SAME = 5  # of 100 that the hand opens: this near to the width of what it holds is no order to let go
 DOUBTS = 2  # how often an AI may say "done" against the second look
@@ -129,6 +132,9 @@ class DeskEyes(Eyes):
     def __init__(self, cameras, table=0.0, opens=None):
         super().__init__(cameras, None, lambda: None, table, opens)
 
+    def look(self, wait=None):
+        return super().look(wait or BLINK)
+
     @property
     def side(self):
         """To which side y grows. An arm's papers may say it wrongly, but a camera that knows the desk from above sees it."""
@@ -154,22 +160,31 @@ class DeskEyes(Eyes):
 class DeskHands(agent.Hands):
     """The tools of one job for an arm on a desk."""
 
-    def __init__(self, arm, eyes, attempt, job, stop, *, note=lambda **event: None, judge=None, person=True):
+    def __init__(self, arm, eyes, attempt, job, stop, *, note=lambda **event: None, judge=None, person=True, awake=lambda: True):
         self.arm, self.eyes, self.attempt, self.job, self.stop = arm, eyes, attempt, job, stop
-        self.note, self.judge, self.person = note, judge, person
+        self.note, self.judge, self.person, self.awake = note, judge, person, awake
         self.lock, self.said, self.reply = threading.Lock(), queue.Queue(), queue.Queue()
-        self.result, self.asked, self.closed, self.last = None, None, False, time.monotonic()
+        self.result, self.asked, self.closed, self.last, self.lost = None, None, False, time.monotonic(), None
         self.tools, self.way, self.seen, self.doubts = tools(arm, eyes, bool(job.photos())), None, {}, 0
         self.pair = SimpleNamespace(commanded=lambda attempt: self._able())  # what `_ask` looks at while it waits
 
     def _able(self):
-        """Nothing moves after a stop or a fault, or without fresh pictures."""
-        if self.stop.is_set():
+        """Nothing moves after a stop or a fault, without fresh pictures, or when the computer has just woken up."""
+        if self.stop.is_set() or not self.awake():
             raise Held("This try was stopped.")
         if self.arm.fault:
             self.stop.set()  # there is nothing left to think about
             raise Held(self.arm.fault)
-        late = self.eyes.late(LATE)
+        until, late = time.monotonic() + BLINK, self.eyes.late(LATE)
+        while late and time.monotonic() < until:  # a camera that stalls for a moment is nothing that an AI could do better
+            if self.stop.wait(0.1):
+                raise Held("This try was stopped.")
+            late = self.eyes.late(LATE)
+        dark = self.eyes.late(DARK)
+        if dark:  # or an AI asks again and again for ten minutes, and nobody hears why nothing happens
+            self.lost = f"There is no picture any more from {_and(dark)}. Look at that camera and its cable, then start this program again."
+            self.stop.set()
+            raise Held(self.lost)
         if late:
             raise ValueError(f"Nothing moved: there is no new picture from {_and(late)}. Look again in a moment.")
 
@@ -203,8 +218,14 @@ class DeskHands(agent.Hands):
             done += 1
             if ended == "stopped":
                 raise Held("This try was stopped.")
+            if ended == "blocked":
+                notes.append(f"It ended at step {n}. {remark}")
+                break
             if remark:
                 notes.append(f"Step {n}: {remark}")
+        grips = [step["open"] for step in steps if "open" in step]
+        if grips and grips[-1] < 90 and not self.arm.holds():
+            notes.append("You hold nothing. See in the pictures where the thing is now, and grip it again before you go on.")
         return notes + self._look()
 
     def _gripped(self, steps):
@@ -227,6 +248,12 @@ class DeskHands(agent.Hands):
         text = "hand: x {x:.3f}, y {y:.3f}, z {z:.3f}, down {down:.0f}, turn {turn:.0f}, open {open:.0f}".format(**at)
         return text + (": it holds something" if self.arm.holds() else ": it holds nothing" if at["open"] < 90 else "")
 
+    def _look(self):
+        answer = super()._look()
+        if self.eyes.old:
+            answer[0] += f"\nThere is no new picture from {_and(self.eyes.old)}: what you see of it is from before. Look again."
+        return answer
+
     def _finish(self, done, note):
         if type(done) is not bool or not isinstance(note, str):
             raise ValueError("Say with true or false whether it is done, and add a note.")
@@ -239,6 +266,9 @@ class DeskHands(agent.Hands):
         self.result = {"done": done, "note": " ".join(note.split())[: agent.TEXT]}
         if done:
             answer = self._look()
+            if self.eyes.old:  # nobody can judge the work by what was before it
+                self.result = None
+                raise ValueError(answer[0] + " Then finish again.")
             seen = self.judge(self.seen) if self.judge else dict(agrees=None, say="Nobody looked a second time.")
             self.note(kind="second", **seen)
             if seen["agrees"] is False and self.doubts < DOUBTS:
@@ -256,6 +286,14 @@ class DeskHands(agent.Hands):
         return ["Done. The arm is back in its rest pose."]
 
 
+def reason(why):
+    """Why an AI did not work, for the person at the arm: here that is who pays for it and holds its key."""
+    low = why.lower()
+    if " 402" in why or "credits are depleted" in low or "insufficient" in low and "quota" in low:
+        return "The account of this AI has no money left. Add some with its maker (for Gemini: aistudio.google.com/billing), then start again."
+    return "The AI could not be reached or did not work."
+
+
 def work(hands, brain, stopped, seconds):
     """One whole job by one AI, and how it ended. Unless the AI finished, the arm stays where it is: a person looks first."""
     words = hands.job.path.read_text(encoding="utf-8") if hands.job.path.is_file() else ""
@@ -271,11 +309,11 @@ def work(hands, brain, stopped, seconds):
     with hands.lock:  # until a last move has come to rest
         if hands.result:
             return dict(found, **hands.result, ended="finished")
-    why = {"stopped": "It was stopped.", "out of time": "It took too long.", "failed": "The AI could not be reached or did not work."
+    why = {"stopped": "It was stopped.", "out of time": "It took too long.", "failed": reason(found.get("why", ""))
            }.get(found["ended"], "The AI ended without saying that it was done.")
     if found["ended"] == "failed" and found.get("why"):  # a key at its limit and a lost line look the same without this
         why += " It says: " + found["why"][:200]
-    return dict(found, done=False, note=hands.arm.fault or why)
+    return dict(found, done=False, note=hands.arm.fault or hands.lost or why)
 
 
 class Desk(Robot):
@@ -361,15 +399,13 @@ class Desk(Robot):
     def _go(self, phase, act):
         """One piece of work of the arm in its own thread, which ends when the page is gone."""
         self.phase, self.stopped, self.seen = phase, threading.Event(), time.monotonic()
-        stopped, over = self.stopped, threading.Event()
+        stopped, over, self.woken = self.stopped, threading.Event(), time.time()
 
         def watch():
-            last = time.time()
             while not over.wait(0.5):
-                slept, last = time.time() - last > SLEPT, time.time()
-                if slept and not stopped.is_set():  # its own clock stands still meanwhile, and the AI's answer would move the arm on waking up
-                    self.trouble = "The computer slept, or was too busy to watch the arm. So the arm was stopped. Keep it awake and its lid open."
+                if not self._awake():
                     stopped.set()
+                self.woken = time.time()
                 if time.monotonic() - self.seen > (AWAY if self.away else GONE) and not stopped.is_set():
                     self.trouble = "The page was closed, and with it the Stop button. So the arm was stopped. Open it again."
                     stopped.set()
@@ -391,6 +427,16 @@ class Desk(Robot):
                     self.ready()
         threading.Thread(target=watch, daemon=True).start()
         threading.Thread(target=go, name=phase, daemon=True).start()
+
+    def _awake(self):
+        """Whether the computer slept a moment ago. Its own clock stands still meanwhile, and the answer of an AI would move the arm on
+        waking up. So this is looked at right before each movement too, and not only twice a second."""
+        if time.time() - self.woken <= SLEPT:
+            return True
+        if not self.stopped.is_set():
+            self.trouble = "The computer slept, or was too busy to watch the arm. So the arm was stopped. Keep it awake and its lid open."
+            self.stopped.set()
+        return False
 
     def start(self):
         """One try. A person has cleared the desk, laid the things ready and taken the hands away."""
@@ -414,7 +460,7 @@ class Desk(Robot):
 
     def _work(self, name, brain, job, stopped):
         folder, begun = self.home / "tries" / name, time.monotonic()
-        before = self.eyes.look()
+        before = self._pictures()
         self._keep_all(folder, "before", before)
         self.arm.take()
         with contextlib.suppress(OSError, ImportError, TypeError):
@@ -425,13 +471,13 @@ class Desk(Robot):
             found = self._second(job, before, after)
             looks.append(found)
             return {key: found[key] for key in ("agrees", "say", "chances") if key in found}
-        self.hands = DeskHands(self.arm, self.eyes, name, self.job, stopped, note=self._note, judge=judge if self.second else None)
+        self.hands = DeskHands(self.arm, self.eyes, name, self.job, stopped, note=self._note, judge=judge if self.second else None, awake=self._awake)
         try:
             result = work(self.hands, brain, stopped, SECONDS)
         finally:
             seconds = round(time.monotonic() - begun)
             with contextlib.suppress(Exception):
-                self._keep_all(folder, "after", self.eyes.look())
+                self._keep_all(folder, "after", self.eyes.look(1.0))
             time.sleep(TAIL)
             filmed = bool(self.film and self.film.close())
             self.film = None
@@ -445,6 +491,13 @@ class Desk(Robot):
             print(f"This try could not be saved ({type(problem).__name__}).", flush=True)
         self._tidy()
         return None if result["ended"] == "finished" else result["note"]
+
+    def _pictures(self):
+        """What all cameras see now. An old picture would teach the desk wrongly, or show the second look another try."""
+        pictures = self.eyes.look()
+        if self.eyes.old:
+            raise ValueError(f"There is no new picture from {_and(self.eyes.old)}. Look at that camera and its cable, then start again.")
+        return pictures
 
     def _second(self, job, before, after):
         """Whether another AI, which only decides, sees in the pictures that the job is done."""
@@ -528,9 +581,12 @@ class Desk(Robot):
         self.arm.take()
         for steps in self.arm.show:
             for _, goal in self.arm.plan(steps):
-                if stopped.is_set() or self.arm.go(goal, False, stopped)[0] == "stopped":
+                ended = "stopped" if stopped.is_set() else self.arm.go(goal, False, stopped)[0]
+                if ended == "stopped":
                     return "It was stopped."
-            pictures, at = self.eyes.look(), self.arm.read()
+                if ended == "blocked":  # going on would push it over the desk, and teach the cameras a wrong height
+                    return "Something is in the way of the hand. Clear the desk, bring the arm back and start this again."
+            pictures, at = self._pictures(), self.arm.read()
             shots.append(((at["x"], at["y"], at["z"]), pictures))
         if not self.arm.rest(stopped):
             return "The arm did not get back to its rest pose."

@@ -208,6 +208,19 @@ class RobotPage(unittest.TestCase):
         tab.wait_for_timeout(4500)
         self.assertEqual(asked[-1:] and [one for one in asked if one in ("state", "hidden")][-1], "state")
 
+    def test_a_covered_page_that_is_closed_says_so(self):
+        tab = self.show()
+        tab.evaluate("Object.defineProperty(document, 'hidden', { get: () => true, configurable: true })")
+        until = time.monotonic() + 8
+        while not getattr(self.robot, "away", False) and time.monotonic() < until:
+            tab.wait_for_timeout(100)
+        self.assertTrue(self.robot.away)
+        tab.goto("about:blank")
+        until = time.monotonic() + 8
+        while self.robot.away and time.monotonic() < until:
+            tab.wait_for_timeout(100)
+        self.assertFalse(self.robot.away)
+
     def until(self, test, seconds=6):
         end = time.monotonic() + seconds
         while not test():

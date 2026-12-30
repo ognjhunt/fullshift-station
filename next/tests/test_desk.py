@@ -137,6 +137,10 @@ class OnTheDesk(unittest.TestCase):
         self.answers = []
         self.desk = self.open()
 
+    def camera(self, view):
+        """The camera behind this picture. It keeps the name that it was opened by."""
+        return next(self.desk.eyes.open[first] for first, name in self.desk.eyes.called.items() if name == view)
+
     def open(self, cameras=("a", "b", "c")):
         made = desk.Desk(self.home, self.arm, [{"source": one} for one in cameras], [ENTRY, OTHER],
                          dict(name="Second", kind="gemini", url="https://an.ai/v1", model="d", key="very-secret"), Camera)
@@ -209,6 +213,22 @@ class OnTheDesk(unittest.TestCase):
         self.assertIn("I think.", kept)
         self.assertNotIn("very-secret", kept + json.dumps(self.desk.state()))
         self.assertEqual(self.desk.state()["tries"][-1]["usd"], row["usd"])
+
+    def test_a_hand_that_stands_on_something_does_not_go_on(self):
+        go = self.arm.go
+        self.arm.go = lambda goal, slow, stop: go(goal, slow, stop) if goal.get("z") != .03 else ("blocked", "It stands on the thing.")
+        self.go(("move", {"steps": [{"z": .1}, {"z": .03}, {"open": 20}, {"z": .2}]}), None)
+        self.assertEqual(self.arm.went, ["take", {"z": .1}])
+        self.assertIn("It ended at step 2. It stands on the thing.", json.dumps(self.mind.told))
+
+    def test_a_hand_that_closed_on_nothing_is_told_so_before_it_carries_nothing_about(self):
+        self.go(("move", {"steps": [{"open": 100}, {"z": .1}]}), ("move", {"steps": [{"open": 20}, {"z": .2}]}), None)
+        first, then = (json.dumps(talk[0]) for talk in self.mind.told[1:3])
+        self.assertNotIn("You hold nothing", first)
+        self.assertIn("You hold nothing", then)
+        self.arm.thing = 60
+        self.go(("move", {"steps": [{"open": 100}, {"open": 20}, {"z": .2}]}), None)
+        self.assertNotIn("You hold nothing", json.dumps(self.mind.told))
 
     def test_the_prompt_says_what_is_true_here(self):
         self.go(DONE)
@@ -336,14 +356,73 @@ class OnTheDesk(unittest.TestCase):
 
     def test_without_fresh_pictures_nothing_moves(self):
         def dark():
-            side = next(first for first, name in self.desk.eyes.called.items() if name == "side")
-            self.desk.eyes.open[side].going = False
+            self.camera("side").going = False
             time.sleep(.4)
             return "move", {"steps": [{"z": .3}]}
-        with patch.object(desk, "LATE", .3), patch.object(eyes.Eyes, "look", lambda self: {view: self.peek(view) for view in self.views}):
+        with patch.object(desk, "LATE", .3), patch.object(desk, "BLINK", .5), patch.object(desk.DeskEyes, "look", lambda self, wait=1: {view: self.peek(view) for view in self.views}):
             self.go(dark, None)
         self.assertEqual(self.arm.went, ["take"])
         self.assertIn('no new picture from \\"side\\"', json.dumps(self.mind.told))
+
+    def test_a_camera_that_stalls_for_a_moment_is_waited_for(self):
+        def blink():
+            camera = self.camera("side")
+            camera.going = False
+            time.sleep(.4)
+            threading.Timer(.4, setattr, (camera, "going", True)).start()
+            return "move", {"steps": [{"z": .3}]}
+        with patch.object(desk, "LATE", .3):
+            self.go(blink, None)
+        self.assertEqual(self.arm.went, ["take", {"z": .3}])
+        self.assertNotIn("no new picture", json.dumps(self.mind.told))
+
+    def test_a_camera_that_does_not_come_back_ends_the_try_and_is_named(self):
+        def dark():
+            self.camera("side").going = False
+            time.sleep(.5)
+            return DONE
+        with patch.object(desk, "LATE", .2), patch.object(desk, "BLINK", .2), patch.object(desk, "DARK", 1.5):
+            begun = time.monotonic()
+            row = self.go(dark, *[lambda: (time.sleep(.2), DONE)[1]] * 200)
+        self.assertLess(time.monotonic() - begun, 30)
+        self.assertEqual((row["ended"], row["done"], self.arm.went), ("stopped", False, ["take"]))
+        self.assertIn('no picture any more from "side"', row["note"])
+        self.assertIn('no picture any more from "side"', self.desk.state()["why"])
+
+    def test_an_old_picture_never_passes_for_a_new_one(self):
+        """In the simulator a side camera that lagged showed the end of the last try as the start of this one."""
+        self.desk.cameras({"above": "camera1", "side": "camera2"})
+        side = self.camera("side")
+        with patch.object(desk, "BLINK", .3):
+            side.going = False
+            self.assertIsNone(self.go(DONE))
+            self.assertIn('no new picture from "side"', self.desk.state()["why"])
+            self.assertEqual((self.desk.phase, self.arm.went), ("ready", []))
+            side.going = True
+            time.sleep(.2)
+
+            def dark():
+                side.going = False
+                return DONE
+
+            def light():
+                side.going = True
+                time.sleep(.2)
+                return DONE
+            row = self.go(dark, light)
+        self.assertIn('There is no new picture from \\"side\\"', json.dumps(self.mind.told))
+        self.assertTrue(row["done"])
+        self.assertEqual(sum(event["kind"] == "second" for event in self.desk.events), 1)
+
+    def test_stop_does_not_wait_for_a_camera(self):
+        def dark():
+            self.camera("side").going = False
+            time.sleep(.4)
+            threading.Timer(.3, self.desk.stop).start()
+            return "move", {"steps": [{"z": .3}]}
+        with patch.object(desk, "LATE", .3), patch.object(desk, "BLINK", 60), patch.object(desk.DeskEyes, "look", lambda self, wait=1: {view: self.peek(view) for view in self.views}):
+            row = self.go(dark, None)  # gives up itself after 15 seconds
+        self.assertEqual((row["ended"], self.arm.went), ("stopped", ["take"]))
 
     def test_a_closed_page_stops_it(self):
         self.arm.pace = 30
@@ -360,6 +439,17 @@ class OnTheDesk(unittest.TestCase):
             row = self.go(("move", {"steps": [{"z": .3}]}), DONE)
         self.assertEqual(row["ended"], "finished")
 
+    def test_an_empty_account_is_said_in_plain_words(self):
+        def empty():
+            raise ValueError('The AI\'s computer answered 402: { "error": { "message": "Your prepayment credits are depleted." } }')
+
+        def gone():
+            raise OSError("no route")
+        row = self.go(empty)
+        self.assertEqual((row["done"], row["ended"]), (False, "failed"))
+        self.assertIn("has no money left", self.desk.state()["why"])
+        self.assertEqual(self.go(gone)["note"], "The AI could not be reached or did not work. It says: no route")  # and that only once
+
     def test_a_computer_that_slept_does_not_go_on_by_itself(self):
         self.arm.pace, slept, real = 30, [0], time.time
         with patch.object(desk.time, "time", lambda: real() + slept[0]):
@@ -370,6 +460,14 @@ class OnTheDesk(unittest.TestCase):
             slept[0] = 600
             row = self.wait()
         self.assertEqual(row["ended"], "stopped")
+        self.assertIn("The computer slept", self.desk.state()["why"])
+
+    def test_the_answer_of_an_ai_does_not_move_the_arm_on_waking_up(self):
+        def wakes():
+            self.desk.woken = time.time() - 600  # and the one that looks twice a second has not looked yet
+            return "move", {"steps": [{"z": .3}]}
+        row = self.go(wakes)
+        self.assertEqual((row["ended"], self.arm.went), ("stopped", ["take"]))
         self.assertIn("The computer slept", self.desk.state()["why"])
 
     @unittest.skipIf(sys.platform == "win32", "A window of Mac and Linux")
@@ -475,6 +573,15 @@ desk.serve(arm, browser=False)
         self.desk.show(True)
         self.wait()
         self.assertEqual(self.desk.state()["desk"]["blind"], ["above", "side"])
+
+    def test_a_desk_that_was_not_cleared_ends_the_showing(self):
+        go = self.arm.go
+        self.arm.go = lambda goal, slow, stop: ("blocked", "It stands on a cup.") if len(self.arm.went) == 3 else go(goal, slow, stop)
+        self.desk.cameras({"above": "camera1", "side": "camera2"})
+        self.desk.show(True)
+        self.wait()
+        self.assertEqual((self.desk.phase, len(self.arm.went), self.desk.shots), ("held", 3, []))
+        self.assertIn("Something is in the way", self.desk.state()["why"])
 
     # ------------------------------------------------------------ the page
 
