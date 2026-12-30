@@ -598,7 +598,7 @@ class Desk(Robot):
         if watched and watched.ended and result["ended"] == "stopped":
             result["note"] = watched.ended
         row = dict(self.now, seconds=seconds, fault=self.arm.fault, usd=usd, film=filmed, watch=watched and watched.summary(), **result)
-        if result["ended"] != "finished" and self.eyes.late(LATE) and not (stopped.is_set() and not self.cause):
+        if result["ended"] != "finished" and (self.hands.lost or self.eyes.late(LATE) and not (stopped.is_set() and not self.cause)):
             self.cause = "camera"
         row.update(plain.gave_up(row, self.events), cause=self.cause)
         try:

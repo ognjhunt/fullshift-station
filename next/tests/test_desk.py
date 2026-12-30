@@ -446,6 +446,7 @@ class OnTheDesk(unittest.TestCase):
         self.assertEqual((row["ended"], row["done"], self.arm.went), ("stopped", False, ["take"]))
         self.assertIn('no picture any more from "side"', row["note"])
         self.assertIn('no picture any more from "side"', self.desk.state()["why"])
+        self.assertEqual(row["cause"], "camera")  # and not that somebody has stopped it
 
     def test_an_old_picture_never_passes_for_a_new_one(self):
         """In the simulator a side camera that lagged showed the end of the last try as the start of this one."""
