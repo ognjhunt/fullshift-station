@@ -14,7 +14,6 @@ slower, and never untrue. `seconds` are those of the simulation, with the time t
 """
 
 import argparse
-import functools
 import json
 import math
 import os
@@ -54,6 +53,22 @@ class Clock:
         return getattr(time, name)
 
 
+class Steady(pair.Pair):
+    """Its loop runs exactly every hundredth of a simulated second, as on a computer that has nothing else to do."""
+
+    def __init__(self, *arms, **more):
+        super().__init__(*arms, **more, clock=arms[0].cell.clock.monotonic)
+
+    def run(self):
+        self.arms[0].cell.beats.append(self.beat)
+        return self
+
+    def close(self):
+        beats = self.arms[0].cell.beats
+        beats[:] = [beat for beat in beats if beat != self.beat]
+        super().close()
+
+
 class Warm(Arm):
     """One that can get warm, and cools down by two degrees a second, where a real one takes minutes."""
 
@@ -67,7 +82,7 @@ class Table(Cell):
     def __init__(self, gap, things, **more):
         super().__init__(gap, dict(things, **{"spare block": dict(kind="block", colour="red", at=AWAY[:2])}), **more)
         self.arms, self.warm, self.light, self.pushed = (Warm(self, 0), Warm(self, 1)), (35, 0), 1.0, None
-        self.clock = Clock(self)
+        self.clock, self.beats = Clock(self), []
         self.put("spare block", AWAY)
         eye = self.model.camera("above")
         self.stood = eye.pos.copy(), eye.quat.copy()
@@ -126,6 +141,21 @@ class Table(Cell):
         frame = body.xmat.reshape(3, 3)
         seen = eye.xmat.reshape(3, 3).T @ (np.array(place) - eye.xpos)
         return tuple(float(v) for v in body.xpos + frame @ self.stood[0] + frame @ flat.reshape(3, 3) @ seen)
+
+    def run(self):
+        def loop():
+            done = time.monotonic()
+            while not self._stop.is_set():
+                behind = min(time.monotonic() - done, 0.1)
+                done = time.monotonic()
+                for _ in range(max(round(behind * 100), 1)):
+                    self.step(0.01)
+                    for beat in list(self.beats):
+                        beat()
+                time.sleep(max(0.01 - (time.monotonic() - done), 0.001))
+        self._thread = threading.Thread(target=loop, name="practice", daemon=True)
+        self._thread.start()
+        return self
 
     def alive(self):
         now = self.clock.monotonic()
@@ -192,10 +222,12 @@ class Bench:
         gap = Gap(gap=0.04, right=arm.right, room=arm.room, blocks=arm.blocks, arm=arm)
         things = robot.many(random.Random(given.seed), arm.work, given.things)
         self.cell, self.home, self.brain, self.url = Table(gap, things, seed=given.seed), Path(given.folder), None, None
+        if not given.checker and not given.url:  # nobody looks at the pictures, so plain ones will do
+            self.cell.model.vis.quality.offsamples, self.cell.model.light_castshadow[:] = 0, 0
         self.lie, self.flip, self.film, self.stops, self.rounds, self.happened, self.over = False, 0, [], [], [], None, threading.Event()
         self.home.mkdir(parents=True, exist_ok=True)
         self.clock = agent.time = batch.time = robot.time = self.cell.clock
-        robot.Pair = functools.partial(pair.Pair, clock=self.clock.monotonic)
+        robot.Pair = Steady
         self.robot = robot.Robot(self.home, self.cell.run().arms, self.cell, gap, Reach(gap), lambda: self.cell.shut, right=arm.right, practice=self.cell)
         self.robot.job.write(title="Tidy the table", **robot.BATCH)
         self.cell.again = lambda: things
