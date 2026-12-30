@@ -177,17 +177,13 @@ class Robot:
 
     def _watch(self, ai, job, folder, hold, end, **more):
         """Somebody watches along from now on, if Fullshift has chosen an AI for it. The robot works just the same without."""
+        self.along = None
         try:
             if ai:
                 self.along = self.hands.along = along.Along(ai, job, self.eyes, self.hands, folder, hold=hold, end=end, note=self._note, **more).start()
         except Exception as problem:  # no job depends on this
             print(f"Nobody can watch along ({type(problem).__name__}).", flush=True)
         return self.along
-
-    def _unwatch(self):
-        if self.along:
-            self.along.close()
-        self.along = None
 
     def _watcher(self):
         """The AI that watches along, or None."""
@@ -215,7 +211,8 @@ class Robot:
         except Exception as problem:  # the arms must not be left to themselves, whatever went wrong here
             self.pair.stop(name)
             result = dict(done=False, note="Something went wrong in this program.", ended="failed", why=f"{type(problem).__name__}: {problem}"[:300])
-        self._unwatch()
+        if watched:
+            watched.close()
         with self.lock:
             if not self.pair.fault and not self.pair.finished:  # still out there, and nobody is left to bring them back
                 self.pair.stop(name)

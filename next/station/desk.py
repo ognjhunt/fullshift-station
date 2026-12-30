@@ -451,7 +451,8 @@ class Desk(Robot):
         try:
             result = work(self.hands, brain, stopped, SECONDS)
         finally:
-            self._unwatch()
+            if watched:
+                watched.close()
             seconds = round(time.monotonic() - begun)
             with contextlib.suppress(Exception):
                 self._keep_all(folder, "after", self.eyes.look())

@@ -13,7 +13,7 @@ from tests.pretend_decide import KEY, Pretend
 from tests.test_along import COVERED, FELL, WELL
 from tests.test_watcher import hand
 
-FAR = [{"left": {"x": 0.35, "y": -0.1, "z": 0.2, "down": 90}}]
+FAR = arms.PICK[:1]
 COVERED = {**COVERED, "worst": {"wrist2": 0.9, "above": 0.1}}
 
 
@@ -71,7 +71,7 @@ class BehindTheGuard(unittest.TestCase):
 
         def act(call, stopped):
             threading.Timer(0.8, lambda: self.maker.says.update(COVERED)).start()
-            said.append(call("move", steps=FAR + arms.PICK, slow=True))
+            said.append(call("move", steps=arms.PICK, slow=True))
             said.append(call("move", steps=FAR))
             self.wait(stopped.is_set)
             said.append(call("move", steps=FAR))

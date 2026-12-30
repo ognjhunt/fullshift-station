@@ -179,8 +179,10 @@ class Looks(unittest.TestCase):
         self.look(2, **moved)
         self.assertEqual(self.along.why, "The camera from above was moved.")
         self.later(along.PATIENCE + 1)
+        self.eyes.gone = ["side"]
         self.look(**moved)
-        self.assertIn("Put it back as it was", self.told[0][1])
+        self.assertEqual((len(self.told), self.along.line), (1, self.told[0][1]))
+        self.assertIn("The camera from above was moved, so the robot stopped. Put it back as it was", self.told[0][1])  # the first reason counts
 
     @unittest.skipUnless(find_spec("cv2"), "Needs OpenCV")
     def test_opencv_sees_a_camera_that_was_pushed_and_one_that_stands(self):

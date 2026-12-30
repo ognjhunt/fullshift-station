@@ -218,12 +218,12 @@ class Along(Watcher):
             return
         if not self.why:
             name = called(view, self.eyes.views) if view else "A camera"
-            self.since, self.why = now, f"{name} {bad}."
+            self.since, self.why, self.what = now, f"{name} {bad}.", what
             self._tell("camera", f"{self.why[0].lower()}{self.why[1:-1]}. Nothing moves until it is clear.", show=False)
             self._keep(what, self.why)
         if now - self.since >= self.patience:
-            self._stop(self.why[:-1] + (", so the robot stopped. Put it back as it was or let the robot look at the place anew, then start again." if what == "camera" else
-                                        ", so the robot stopped. See that all cameras have a clear view, then start again."), what, self.end)
+            self._stop(self.why[:-1] + (", so the robot stopped. Put it back as it was or let the robot look at the place anew, then start again." if self.what == "camera" else
+                                        ", so the robot stopped. See that all cameras have a clear view, then start again."), self.what, self.end)
 
     def _things(self, new):
         """Whether one of the things of the job fell or was pushed away. Each is told of once, until it is in order again."""
