@@ -517,6 +517,7 @@ def serve(browser=False):
     app = App()
     threading.Thread(target=app.page.server.serve_forever, daemon=True).start()
     write_json(data() / ".here.json", {"url": app.page.url, "pid": os.getpid()}, private=True)
+    print(f"The page: {app.page.url}", flush=True)  # for a window of its own around it, such as the one that the Mac gets
     for name in ("SIGINT", "SIGHUP", "SIGTERM"):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), app.leave)
