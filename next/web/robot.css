@@ -1,9 +1,7 @@
-/* The robot's own page: the job on the left, the robot on the right. Everything else comes from app.css. */
+/* What lies under Details on the robot's page: the job on the left, the robot on the right. The front is simple.css. */
 #job, #work { min-width: 0; }
 #job .field textarea { field-sizing: content; }
-#job h1, #now h1 { font-size: clamp(2rem, 3.4vw, 3rem); }
-#now:empty, #feed:empty, #tries:empty { display: none; }
-.live { width: 100%; } .live img { aspect-ratio: 4 / 3; object-fit: contain; background: #22241f; width: 100%; }
+#more:empty, #feed:empty, #tries:empty { display: none; }
 .kinds { display: grid; gap: 18px; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
 .kinds .small { margin: 0; }
 .prints { display: flex; flex-wrap: wrap; gap: 8px; } .prints .print { position: relative; width: 112px; }
@@ -12,8 +10,6 @@
 .lessons li > span { overflow-wrap: anywhere; }
 #feed p { padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; } #feed .doing { color: var(--muted); font-size: .9375rem; }
 #feed .person { font-weight: 600; }
-.asks { border-left: .25rem solid var(--focus); background: var(--paper); padding: .8em 1em; width: 100%; }
-#now form { display: flex; gap: 10px; width: 100%; } #now form .field { flex: 1; }
-#now form .button { align-self: flex-end; }
+.simple form { display: flex; gap: 10px; width: 100%; } .simple form .field { flex: 1; }
+.simple form .button { align-self: flex-end; }
 .aim img { aspect-ratio: auto; cursor: crosshair; width: 100%; } dialog .line .field { width: 9em; }
-@media (max-width: 900px) { #work { order: -1; } }

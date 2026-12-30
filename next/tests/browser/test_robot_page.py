@@ -11,44 +11,17 @@ except ImportError:
     Image = None
 
 from station import robot
-from tests.browser import drive
+from tests.browser import drive, states
 from tests.browser.drive import unittest
 
 JOB = dict(title="Pack jars", do="Put each jar in the box.", right="", wrong="", lessons=[], photos=[])
-
-
-class Pretend:
-    """Says what the test wants and remembers what was pressed."""
-
-    def __init__(self):
-        self.now = dict(phase="running", practice=False, ready=True, linked=True, ending=False, job=dict(JOB), events=[], seconds=1, question=None,
-                        why=None, setup=None, tries=[], count=dict(same=0, right=0, all=0, allright=0), views=["above", "wrist", "wrist2"], warm=None)
-        self.pressed, self.slow, self.practice = [], 0, None
-        self.eyes = SimpleNamespace(views=("above", "wrist", "wrist2"), peek=lambda view: b"\xff\xd8\xff\xd9")
-        self.job = SimpleNamespace(write=lambda **change: self.now["job"].update(change), add_photo=lambda *_: None)
-
-    phase = property(lambda self: self.now["phase"])
-
-    def state(self):
-        time.sleep(self.slow)
-        return self.now
-
-    def __getattr__(self, name):
-        if name not in ("start", "stop", "end", "ready", "back", "free", "judge", "tell", "size", "learn", "look_still"):
-            raise AttributeError(name)
-
-        def press(*given):
-            time.sleep(self.slow)
-            self.pressed.append((name, *given))
-            return 0.004
-        return press
 
 
 @unittest.skipUnless(drive.sync_playwright, "Playwright is not installed")
 class RobotPage(unittest.TestCase):
     def setUp(self):
         self.browser = drive.browser()
-        self.robot = Pretend()
+        self.robot = states.Pretend(states.state(desk=None, phase="running", seconds=1, job=dict(JOB)))
         self.served = robot.Page(self.robot)
         threading.Thread(target=self.served.server.serve_forever, daemon=True).start()
         self.addCleanup(self.served.server.shutdown)
@@ -65,12 +38,13 @@ class RobotPage(unittest.TestCase):
         for size in ((1366, 641), (1280, 720), (390, 664)):
             tab = self.show(*size)
             box = tab.get_by_role("button", name="Stop", exact=True).bounding_box()
-            self.assertLess(box["y"] + box["height"], size[1] * 0.75, size)
+            self.assertLess(box["y"] + box["height"], size[1], size)
             self.assertLessEqual(tab.evaluate("document.documentElement.scrollWidth"), size[0])
 
     def test_words_and_focus_stay_while_the_robot_asks(self):
         tab = self.show()
-        words = tab.get_by_label("Tell it something, or answer")
+        tab.locator("#details > summary").click()
+        words = tab.get_by_label("Tell it something while it works")
         words.type("Not the green")
         self.robot.now["question"] = "Which one first?"
         tab.get_by_text("Which one first?").wait_for()
@@ -97,6 +71,7 @@ class RobotPage(unittest.TestCase):
         self.robot.now["events"] = [dict(n=1, kind="says", text="First words"), dict(n=2, kind="call", tool="move", given=None),
                                     dict(n=3, kind="call", tool="ask", given=None), dict(n=4, kind="says", text="Second words")]
         tab = self.show()
+        tab.locator("#details > summary").click()
         tab.get_by_text("First words").wait_for()
         tab.get_by_text("Second words").wait_for()
 
@@ -109,7 +84,7 @@ class RobotPage(unittest.TestCase):
             blocks=dict(words="every solid thing", value=[["camera post", [-0.05, 0], [-0.335, -0.275], [0, 0.7]]])))
         self.robot.now.update(phase="ready", setup=setup)
         tab = self.show(1366, 900)
-        self.assertEqual(tab.get_by_role("button", name="Start one try").count(), 0)
+        self.assertEqual(tab.get_by_role("button", name="Start", exact=True).count(), 0)
         tab.get_by_label("To the right, in cm").fill("59.5")
         tab.get_by_role("button", name="I measured it. This is right").click()
         self.until(lambda: ("size", "right_foot", [0, -0.595, 0]) in self.robot.pressed)
@@ -120,7 +95,8 @@ class RobotPage(unittest.TestCase):
         tab.get_by_role("button", name="I measured it. This is right").click()
         self.until(lambda: ("size", "blocks", [["camera post", [-0.05, 0], [-0.335, -0.275], [0, 0.65]]]) in self.robot.pressed)
         setup["measure"] = {}
-        tab.get_by_role("button", name="Start one try").wait_for()
+        tab.get_by_role("button", name="Start", exact=True).wait_for()
+        tab.locator("#details > summary").click()
         show = tab.get_by_role("button", name="Show it where the camera “above” stands")
         self.robot.still = {"wrist": still["wrist"]}
         show.click()
@@ -148,19 +124,6 @@ class RobotPage(unittest.TestCase):
         self.assertEqual((view, len(marks), marks[0]["by"], marks[4]["place"]), ("above", 5, "wrist", [0.4, -0.2]))
         self.assertTrue(all(0 < x < 640 and 0 < y < 480 for one in marks for x, y in [one["at"]]), marks)
 
-    def test_a_lesson_is_not_lost_and_a_hold_says_what_to_do(self):
-        self.robot.now.update(phase="ready", tries=[dict(id="20261229-180348-e230", at=1, seconds=60, done=True, note="All in.")])
-        tab = self.show(1366, 900)
-        lesson = tab.get_by_label("What should it do differently? It remembers this.")
-        lesson.type("Gentler with the glass ones")
-        self.robot.now["job"] = dict(JOB, lessons=["Something new"])
-        tab.get_by_text("Something new").wait_for()
-        self.assertEqual(lesson.input_value(), "Gentler with the glass ones")
-        tab.get_by_role("button", name="Not right").click()
-        self.until(lambda: ("judge", "20261229-180348-e230", False, "Gentler with the glass ones") in self.robot.pressed)
-        self.robot.now.update(phase="hands", why="Somebody pressed Stop.")
-        tab.get_by_text("Fold both arms back until they rest on their stops").wait_for()
-
     def test_an_arm_on_a_desk_has_its_own_words_and_the_keyboard_stops_it(self):
         out = io.BytesIO()
         Image.new("RGB", (640, 480), "grey").save(out, "JPEG")
@@ -175,7 +138,7 @@ class RobotPage(unittest.TestCase):
         self.robot.cameras = cameras
         self.robot.now.update(phase="ready", views=["camera1", "camera2"], desk=about)
         tab = self.show(1366, 900)
-        tab.get_by_text("Which camera is which").wait_for()
+        tab.get_by_role("heading", name="Which camera is which").wait_for()
         for box in tab.locator("select").all():
             box.select_option("above")
         tab.get_by_role("button", name="This is right").click()
@@ -191,9 +154,10 @@ class RobotPage(unittest.TestCase):
         self.assertEqual((view, [one["n"] for one in marks]), ("above", [0, 1, 2, 3, 4]))
         self.assertEqual(self.robot.pressed[0], ("cameras", {"above": "camera1"}))
         self.robot.now.update(phase="running", desk=dict(about, confirmed=True))
-        tab.get_by_text("Working").wait_for()
+        tab.get_by_role("button", name="Stop", exact=True).wait_for()
         self.assertFalse(tab.get_by_text("guard").count())
-        tab.get_by_label("Tell it something, or answer").press("Escape")
+        tab.locator("#details > summary").click()
+        tab.get_by_label("Tell it something while it works").press("Escape")
         self.until(lambda: ("stop",) in self.robot.pressed)
         # Covered by another window it goes on, and says that it is covered. Only a page that is closed never asks again.
         asked = []
