@@ -419,7 +419,9 @@ class Told(unittest.TestCase):
             self.robot.start()
             self.until(lambda: brains.current(self.home))
         self.robot.arms[1].heat = lambda: 1 / 0  # an arm that no longer answers
-        self.assertEqual((self.robot.bell.more()["resting"], "heat" in self.robot.bell.more()), (self.robot.pair.resting(), False))
+        said = self.robot.bell.more()
+        self.assertEqual((said["resting"], said["heat"]), (self.robot.pair.resting(), 30.0))  # of the other one
+        self.assertEqual(self.robot.state()["warm"], 30.0)
 
     def test_goodbye_is_said_and_never_takes_long(self):
         self.out()

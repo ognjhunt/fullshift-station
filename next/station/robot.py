@@ -239,7 +239,11 @@ class Robot:
                     hands.lock.release()
 
     def _heat(self):
-        return max((h for h in (arm.heat() for arm in self.arms) if h is not None), default=0)
+        hottest = 0
+        for arm in self.arms:
+            with contextlib.suppress(Exception):  # one that does not answer must not hide the other one, or end `_rest`
+                hottest = max(hottest, arm.heat() or 0)
+        return hottest
 
     def stop(self):
         """Hold both arms where they are, at once."""
