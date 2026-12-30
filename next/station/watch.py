@@ -77,7 +77,8 @@ QUESTIONS = {
             "at the robot or the things": "A hand, fingers, a glove or a sleeve is near a robot arm or near the things it works with, or between them.",
             "away from them": "A hand or an arm rests at the edge of the table or of the picture, away from the robot arm and the things.",
             "in the background": "Somebody stands or sits behind the table, or is only in a printed picture.",
-            "nowhere": "There are only robot arms with their grippers, things and shadows."}),
+            "nowhere": "There are only robot arms with their grippers, shadows and things. A thing that the robot holds or moves is no hand, also when it is "
+                       "soft, blurred or has the colour of skin."}),
     "fell": Question(
         "Is one of the things of the job in a place where it should not be?",
         "It lies on the floor, on its side, or in a new place on the table outside of its goal.",
