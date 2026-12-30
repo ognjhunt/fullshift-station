@@ -553,10 +553,10 @@ def ask_office(folder, phase, tries):
               for t in tries if type(t.get("right")) is bool and not t.get("practice")][-50:]
     try:
         status, reply = fullshift.ask("POST", "/robot", there["key"], {"using": row.get("name"), "phase": phase, "tries": judged}, timeout=8)
+        if status != 200 or "ai" not in reply:  # an Office that has lost its records is no reason to stop a robot
+            return False
         if reply.get("connected") is False:  # another computer took its place, or Fullshift cut it off
             forget(folder)
-            return False
-        if status != 200 or "ai" not in reply:
             return False
         keep(folder, reply["ai"])
         tell(folder, reply.get("setup"))

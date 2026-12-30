@@ -187,12 +187,13 @@ class Joining(Bench):
         it.press("start")
         it.ask()
         brains.keep(self.folder, dict(name="Testbrain", kind="chat", url="https://ai.example.test/v1", model="m", key="secret"))
-        for answer in ({"ai": None, "connected": False}, (401, {"connected": False})):
-            fullshift.keep(join.SimpleNamespace(home=self.folder), "k" * 43, YES)
-            office.answers = [answer]
-            self.assertFalse(brains.ask_office(self.folder, "ready", []))
-            self.assertIsNone(it.linked())
-            self.assertIsNone(brains.current(self.folder))
+        office.answers = [(401, {"connected": False})]
+        self.assertFalse(brains.ask_office(self.folder, "ready", []))
+        self.assertTrue(it.linked() and brains.current(self.folder), "an Office that lost its records stops no robot")
+        office.answers = [{"ai": None, "connected": False}]
+        self.assertFalse(brains.ask_office(self.folder, "ready", []))
+        self.assertIsNone(it.linked())
+        self.assertIsNone(brains.current(self.folder))
 
     # ------------------------------------------------------------ the program whose stations are folders
 
