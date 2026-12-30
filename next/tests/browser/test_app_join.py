@@ -74,6 +74,17 @@ class Connecting(AppCase):
         tab.get_by_text("blue lamp").wait_for()
         self.assertFalse(brains.linked(folder) or autostart.on())
 
+    def test_whoever_has_the_office_gets_its_button_first(self):
+        app.write_json(app.data() / "app.json", {"office": "https://office.example.test"})
+        tab = self.show()
+        go = tab.get_by_role("main").get_by_role("link", name="Open the Office")
+        go.wait_for()
+        self.assertEqual(go.get_attribute("href"), "https://office.example.test")
+        self.assertEqual(tab.get_by_text("blue lamp").count(), 0)
+        self.shot("join-office")
+        tab.get_by_role("button", name="Connect this computer to the robot of a site").click()
+        tab.get_by_text("blue lamp").wait_for()
+
     def test_a_private_link_in_this_browser_connects_it_unseen(self):
         tab = self.show(link=RECEIPT)
         end = time.monotonic() + 8

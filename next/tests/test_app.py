@@ -570,6 +570,53 @@ class Autostart(Case):
                     autostart.menu()
                 self.assertIn(f'Exec="{place}"\n', (self.home / "share/applications/io.fullshift.station.desktop").read_text())
 
+    def test_a_linux_download_moves_to_a_place_where_nobody_tidies_up(self):
+        def unpacked(version, at):
+            folder = self.home / "Downloads" / version / "Fullshift Station"
+            (folder / "_internal").mkdir(parents=True)
+            (folder / "_internal/lib").write_text(version)
+            (folder / "Fullshift Station").write_text("#!/bin/sh")
+            (folder / "Fullshift Station").chmod(0o755)
+            os.utime(folder / "Fullshift Station", (at, at))
+            return str(folder / "Fullshift Station")
+        first, second = unpacked("1", 1000), unpacked("2", 2000)
+        place = app.data() / "program"
+        lib = lambda: (place / "_internal/lib").read_text()
+        with mock.patch.object(sys, "frozen", True, create=True), mock.patch.object(sys, "platform", "linux"), mock.patch.object(app.subprocess, "Popen") as started, \
+                mock.patch.object(app, "launch") as shown, mock.patch.object(autostart, "menu"):
+            with mock.patch.object(sys, "executable", first):
+                app.main([])
+            self.assertEqual(started.call_args.args[0], [str(place / "Fullshift Station")])
+            self.assertTrue(os.access(place / "Fullshift Station", os.X_OK))
+            shown.assert_not_called()
+            with mock.patch.object(sys, "executable", str(place / "Fullshift Station")):  # what the first one started
+                app.main([])
+            shown.assert_called_once()
+            self.assertEqual(started.call_count, 1)
+            with mock.patch.object(sys, "executable", second):
+                with mock.patch.object(autostart.shutil, "copytree", side_effect=OSError("the disk is full")):
+                    app.main([])  # it runs from where it is
+                self.assertEqual((shown.call_count, lib()), (2, "1"))
+                with mock.patch.object(app, "running", lambda: "http://127.0.0.1:1/x/"):
+                    app.main([])  # nothing is taken away under a program that runs
+                self.assertEqual((shown.call_count, lib()), (3, "1"))
+                app.main([])
+                self.assertEqual((started.call_count, lib()), (2, "2"))
+        self.assertEqual(sorted(one.name for one in app.data().iterdir() if one.name.startswith("program")), ["program"])
+
+    @unittest.skipUnless(sys.platform == "linux", "The other systems have a window of their own for it")
+    def test_a_linux_app_says_on_the_screen_why_it_did_not_open(self):
+        import desktop
+
+        tools = self.home / "bin"
+        tools.mkdir()
+        (tools / "zenity").write_text(f'#!/bin/sh\necho "$@" > {self.home}/said\n')
+        (tools / "zenity").chmod(0o755)
+        with mock.patch.dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}"), mock.patch.object(sys, "frozen", True, create=True):
+            desktop.tell("This computer's disk is full.", app.note)
+        self.assertIn("--text=This computer's disk is full.", (self.home / "said").read_text())
+        self.assertIn("This computer's disk is full.", (app.data() / "app.log").read_text())
+
     def test_a_mac_download_that_was_not_put_away_yet_is_refused(self):
         with self.assertRaisesRegex(Trouble, "Applications"):
             autostart.turn(True, "darwin", ["/private/var/folders/x/AppTranslocation/1/d/Fullshift Station.app/Contents/MacOS/Fullshift"])

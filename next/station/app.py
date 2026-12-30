@@ -676,11 +676,21 @@ def main(words):
         return serve("--open" in words)
     try:
         if getattr(sys, "frozen", False) and sys.platform == "linux":
+            if not running():  # never under the feet of a program that runs from there
+                with contextlib.suppress(Trouble, OSError):  # a full disk, for example: then it runs from where it is
+                    there = autostart.settle(data() / "program")
+                    if there:
+                        return subprocess.Popen([str(there)], start_new_session=True, env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"})
             with contextlib.suppress(Trouble, OSError):
                 autostart.menu()
         launch()
     except Trouble as trouble:
         import desktop
 
-        desktop.tell(str(trouble))
+        desktop.tell(str(trouble), note)
         sys.exit(1)
+
+
+def note(text):
+    with contextlib.suppress(OSError), (data() / "app.log").open("a", encoding="utf-8") as file:
+        file.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")

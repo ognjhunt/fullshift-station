@@ -3,14 +3,14 @@ import { h, put, headline, button, quiet, field, rows, mark } from "./ui.js";
 import { act, heard } from "./foot.js";
 
 const now = document.getElementById("now"), more = document.getElementById("more");
-let state = null, shown = "", list = false, later = false, read = "";
+let state = null, shown = "", list = false, later = false, site = false, read = "";
 const added = {};      // `joining` and `move`, where these parts are built in
 
 heard.push(async answer => {
   if (answer.visit) return location.replace(answer.visit);      // is a private link open in this browser? Then nobody has to press anything
   state = answer;
   for (const name of ["join", "move"]) if (state[name] && !added[name]) Object.assign(added, { [name]: true }, await import(`./${name}.js`));
-  const key = JSON.stringify([state.chosen, state.place, state.own, state.choices, state.steps, state.moves, state.ask, state.trouble, state.told, state.join, state.move, list, later, read]);
+  const key = JSON.stringify([state.chosen, state.place, state.own, state.choices, state.steps, state.moves, state.ask, state.trouble, state.told, state.join, state.move, state.office, list, later, site, read]);
   if (key === shown || now.querySelector("button:active")) return;
   shown = key; draw();
 });
@@ -23,6 +23,11 @@ function draw() {
   if (state.chosen) { put(now, getting()); put(more, steps()); }
   else if (list || news && news !== read) { put(now, which(news)); put(more); }
   else if (state.move && !later) { put(now, added.move(state.move, { act }), quiet("Later", go(() => { later = true; }))); put(more); }
+  else if (state.office && !site && state.join?.where === undefined) {      // the computer of whoever has the Office. Nobody there has a private link to scan something with
+    put(now, headline("Your Office is on the website."), h("a.button", { href: state.office, target: "_blank", rel: "noopener" }, "Open the Office"),
+      state.own && h("p.small", {}, "An arm of your own? Switch it on and plug in its cable. It opens here by itself."),
+      state.join && !state.join.off && quiet("Connect this computer to the robot of a site", go(() => { site = true; })), other()); put(more);
+  }
   else if (state.join && !state.join.off) {
     const { words, side } = added.joining(state.join, what => act("join", { do: what }));
     put(now, words, state.own && h("p.small", {}, "An arm of your own? Switch it on and plug in its cable. It opens here by itself."), other()); put(more, side);
