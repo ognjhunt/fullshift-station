@@ -27,6 +27,7 @@ import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 from types import SimpleNamespace
 
 from . import agent, along, approved, batch, brains, check, decide, front, join, knowing, names, plain, setups
@@ -621,6 +622,11 @@ FONT = "/fonts/schibsted-grotesk-latin-wght-normal.woff2"
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+
+    def server_bind(self):
+        """Python asks the network for this computer's name here, which can take half a minute on a Mac. Nobody needs it."""
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def handle_error(self, request, client_address):
         """A page that was closed in the middle of an answer is no news for the program's window."""

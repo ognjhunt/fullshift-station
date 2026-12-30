@@ -137,6 +137,10 @@ class OnTheDesk(unittest.TestCase):
         self.answers = []
         self.desk = self.open()
 
+    def test_opening_the_page_asks_no_network_for_the_name_of_this_computer(self):
+        with patch("socket.getfqdn", side_effect=AssertionError("That can take half a minute on a Mac")):
+            Page(self.desk).server.server_close()
+
     def test_the_first_press_of_all_needs_no_words_where_the_arm_looks_around_first(self):
         made, went = self.desk, []
         page = Page(made)
