@@ -194,6 +194,11 @@ class Batches(unittest.TestCase):
         self.assertEnds(self.run_it("right", "not done", "right"), "all done", "rw" + "r" * 7)
         self.assertEnds(self.run_it("slow", "hot"), "twice", "ww")
 
+    def test_a_round_counts_only_once_it_has_been_looked_at(self):
+        seen = []
+        self.assertEnds(self.run_it(things=2, sees=lambda *_: seen.append(self.robot.batch.count())), "all done", "rr")
+        self.assertEqual([(one["right"], one["unsure"]) for one in seen], [(0, 0), (0, 0), (1, 0)])
+
     def test_nothing_is_left_after_a_person_pressed_go_on(self):
         self.run_it("right", "rim", things=2)
         self.robot.batch.answer(True)
