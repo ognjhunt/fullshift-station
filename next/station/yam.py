@@ -452,5 +452,5 @@ class Reach:
             while k < len(corners) - 1 and way[k + 1] < at:
                 k += 1
             part = min(max((at - way[k]) / (way[k + 1] - way[k]), 0), 1)
-            rows.append([a + (b - a) * part for a, b in zip(points[k], points[k + 1])])
+            rows.append([a + (b - a) * part if part < 1 else b for a, b in zip(points[k], points[k + 1])])  # rounded, the last one can lie beyond a joint's stop
         return rows

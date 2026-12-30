@@ -1,6 +1,7 @@
 """Two arms, from the prediction to the last setpoint. Pretend arms, no model, no network, nothing moves."""
 
 import itertools
+import random
 import time
 from unittest.mock import MagicMock, patch
 
@@ -442,6 +443,18 @@ class Driver(unittest.TestCase):
         self.assertEqual(manufacturer.state(arm), "responding")
         arm.goal = [-0.03] * 6 + [1]
         self.assertEqual(manufacturer.state(arm), "limits")
+
+
+    def test_a_planned_way_ends_exactly_where_it_should(self):
+        """A rounding error beyond the last corner is outside a joint's range when that corner is its stop, and then both arms hold."""
+        from station.yam import Reach
+
+        chance = random.Random(1)
+        for _ in range(3000):
+            start, low = chance.uniform(0, 0.01), chance.choice((0.0, -8.88178419700125e-16, -chance.random()))
+            rows = Reach.timed([start], [[low]], 0.4, 30, 0.08)
+            self.assertEqual(rows[-1], [low])
+            self.assertGreaterEqual(min(row[0] for row in rows), low)
 
 
 class Prediction(unittest.TestCase):
