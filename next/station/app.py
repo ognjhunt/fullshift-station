@@ -126,10 +126,13 @@ def _fullshift(app, folder):
 def _real(app, folder):
     def connect():
         app.person(title="Look at the robot.", yes="Yes, connect the arms", words="Do the arms lie folded, are the hands empty, is the guard shut and nobody near? Then connect them. Each hand closes and opens once.")
+        app.moves = True  # no other step of this program moves anything
         try:
             return robot.real(folder), "They answer."
         except SystemExit as problem:  # the words of `station.robot` for its own window
             raise Trouble(str(problem)) from None
+        finally:
+            app.moves = False
     return app.step("The arms", connect)
 
 
@@ -194,7 +197,7 @@ class App:
         if self.join and fullshift.GIVEN:
             self.join.on = True
         self.trouble = self.told = self.lock = self.awake = None
-        self.leaving = self.other = self.cut = False
+        self.leaving = self.other = self.cut = self.moves = False
         self.seen = time.monotonic()
         self.page = Front(self)
 
@@ -374,7 +377,7 @@ class App:
         self.seen, move, home = time.monotonic(), also("move"), not self.wanted and not self.robot
         return dict(on="robot" if self.robot else "home", choices=[dict(name=one.name, title=one.title, words=one.words, drawn=one.drawn, plugs=bool(one.there)) for one in self.kinds.values() if one.name != "fullshift" or self.joined],
                     chosen=self.wanted and getattr(self.kinds.get(self.wanted), "title", None), site=self.wanted == "fullshift", place=self.saved("place") if self.joined else None,
-                    steps=self.steps, ask=self.ask, trouble=self.trouble, told=self.told, leaving=self.leaving, silent=self.joined and fullshift.silent, office=office(), move=move and move.state(), moved=self.saved("moved"),
+                    steps=self.steps, moves=self.moves, ask=self.ask, trouble=self.trouble, told=self.told, leaving=self.leaving, silent=self.joined and fullshift.silent, office=office(), move=move and move.state(), moved=self.saved("moved"),
                     visit=self.join.visit(self.page.server.server_port, 0) if self.join and home else None, join=self.join.look() if self.join and home else None)
 
     def post(self, path, body):

@@ -10,7 +10,7 @@ heard.push(async answer => {
   if (answer.visit) return location.replace(answer.visit);      // is a private link open in this browser? Then nobody has to press anything
   state = answer;
   for (const name of ["join", "move"]) if (state[name] && !added[name]) Object.assign(added, { [name]: true }, await import(`./${name}.js`));
-  const key = JSON.stringify([state.chosen, state.place, state.choices, state.steps, state.ask, state.trouble, state.told, state.join, state.move, state.moved, list, later, read]);
+  const key = JSON.stringify([state.chosen, state.place, state.choices, state.steps, state.moves, state.ask, state.trouble, state.told, state.join, state.move, state.moved, list, later, read]);
   if (key === shown || now.querySelector("button:active")) return;
   shown = key; draw();
 });
@@ -42,6 +42,7 @@ function which(news) {
 /** A robot is chosen, and its page opens as soon as everything is there. */
 function getting() {
   const wants = state.ask, missing = state.steps.find(one => one.how === "missing");
+  if (state.moves) return [headline("The hands close and open now."), h("p.lead", {}, "Keep away until this page changes. To stop them, press the red button on the guard.")];
   if (!wants) return [headline("Getting ready."), h("p.lead", {}, "Nothing moves.")];
   if (missing) return [headline("Something is missing."), h("p.lead.as-said", {}, missing.words), button(wants.yes, () => say(true)),
     wants.without && quiet(wants.without, () => say("without"))];
