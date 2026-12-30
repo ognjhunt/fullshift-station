@@ -92,7 +92,7 @@ class Along(Watcher):
         self.why = self.ended = self.ago = None  # why nothing may move now, why the watcher ended the try, and how it looked when the job last moved on
         self.news, self.shown, self.saw = {}, {}, []  # for the AI at work until it hears them, for the person, and all of them
         self.frozen, self.same, self.moved, self.unsure, self.silent, self.forth = None, {}, {}, {}, 0, 0
-        self.at, self.missed, self.colours, self.astray, self.pictures = {}, [], None, {}, {}
+        self.at, self.held, self.missed, self.colours, self.astray, self.pictures = {}, (), [], None, {}, {}
 
     # ------------------------------------------------------------ looking
 
@@ -257,7 +257,12 @@ class Along(Watcher):
             self.mark = now
 
     def gripped(self, steps, held):
-        """The AI at work has moved: `steps` as it gave them, and which hands hold something now. Hears of a grip that fails again and again."""
+        """The AI at work has moved: `steps` as it gave them, and which hands hold something now, as the fingers feel it. It hears of a thing
+        that slipped out on the way, and of a grip that fails again and again."""
+        opened = {side for step in steps for side, one in (step.items() if set(step) <= {"left", "right"} else [("", step)]) if "open" in one}
+        for side in set(self.held) - set(held) - opened:
+            self._tell("slip", f"the {side + ' ' if side else ''}hand held something and lost it on the way.")
+        self.held = held
         for step in steps:
             for side, one in step.items() if set(step) <= {"left", "right"} else [("", step)]:
                 at = self.at.setdefault(side, {})
@@ -292,7 +297,7 @@ class Along(Watcher):
         self.saw.append(dict(what=what, say=say, at=round(time.monotonic() - self.began, 1)))
         self.note(kind="watch", what=what, say=say)
         with contextlib.suppress(OSError):  # a full disk is no reason to stop looking
-            for view, picture in self.pictures.items() if what not in ("grip", "onward") else ():
+            for view, picture in self.pictures.items() if what not in ("grip", "slip", "onward") else ():
                 (self.folder / f"look{self.looks:03d}-{view.replace(' ', '-')}.jpg").write_bytes(picture)
 
     @property

@@ -289,6 +289,13 @@ class Looks(unittest.TestCase):
         self.along.gripped([{"left": {"open": 90}}, {"left": {"open": 0}}], [])
         self.assertIn("x 0.20, y 0.00", self.along.heard())
 
+    def test_a_thing_that_slips_out_on_the_way(self):
+        for steps, held, said in (([{"open": 20}, {"z": 0.2}], [""], None), ([{"x": 0.3}], [""], None), ([{"x": 0.3, "y": 0.1}], [], "The watcher saw: the hand held something and lost it on the way."),
+                                  ([{"z": 0.02}, {"open": 20}], [""], None), ([{"z": 0.02}, {"open": 100}], [], None),
+                                  ([{"left": {"open": 0}, "right": {"open": 0}}], ["left", "right"], None), ([{"right": {"open": 90}}], [], "The watcher saw: the left hand held something and lost it on the way.")):
+            self.along.gripped(steps, held)
+            self.assertEqual(self.along.heard(), said, steps)
+
     # ------------------------------------------------------------ no answer, and what is kept
 
     def test_no_answer_is_no_stop_and_not_well_either(self):
