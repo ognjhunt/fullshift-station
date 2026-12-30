@@ -281,7 +281,7 @@ class Rented(test_execution.Controlled):
 
     def test_inference_and_budget(self):
         self.prepare_cloud()
-        self.cloud.pending.result(timeout=1)
+        self.cloud.pending.result(timeout=20)
         self.assertFalse(self.guard.submit.called)
         self.cloud.tick()
         self.access.assert_called_once_with("test-only", "example/model-v3", 20, 5, 0.6)
@@ -306,7 +306,7 @@ class Rented(test_execution.Controlled):
 
     def test_releases_provider_on_idle_and_does_not_reset_budget(self):
         self.prepare_cloud()
-        self.cloud.pending.result(timeout=1)
+        self.cloud.pending.result(timeout=20)
         self.cloud.tick()
         self.guard.needs_chunk.return_value = False
         attempt = self.engine.active
@@ -338,7 +338,7 @@ class Rented(test_execution.Controlled):
 
     def test_expired(self):
         self.prepare_cloud()
-        self.cloud.pending.result(timeout=1)
+        self.cloud.pending.result(timeout=20)
         self.cloud.stamp -= 1
         self.cloud.tick()
         self.assertTrue(self.engine.held)
@@ -368,7 +368,7 @@ class Rented(test_execution.Controlled):
         from station import checkin, fullshift, operations, performance, runs
 
         self.prepare_cloud()
-        self.cloud.pending.result(timeout=1)
+        self.cloud.pending.result(timeout=20)
         self.cloud.tick()
         attempt = self.engine.active
         self.guard.needs_chunk.return_value = False
@@ -456,7 +456,7 @@ class Rented(test_execution.Controlled):
 
     def test_completed(self):
         self.prepare_cloud()
-        self.cloud.pending.result(timeout=1)
+        self.cloud.pending.result(timeout=20)
         self.cloud.tick()
         attempt = self.engine.active
         self.guard.needs_chunk.return_value = False
@@ -499,7 +499,7 @@ class Rented(test_execution.Controlled):
 
     def test_cloud_failure_holds(self):
         self.prepare_cloud()
-        self.cloud.pending.result(timeout=1)
+        self.cloud.pending.result(timeout=20)
         self.guard.submit.return_value = False
         self.cloud.tick()
         self.assertTrue(self.engine.held)

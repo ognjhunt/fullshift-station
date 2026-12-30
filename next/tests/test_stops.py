@@ -7,6 +7,7 @@ import shutil
 import tempfile
 import threading
 import time
+from importlib.util import find_spec
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -566,6 +567,7 @@ class Told(unittest.TestCase):
         with self.assertRaisesRegex(Trouble, "Fold both arms by hand"):
             self.robot.back(True)
 
+    @unittest.skipUnless(find_spec("i2rt"), "Another size needs the maker's model of the arm")
     def test_a_stop_is_not_over_while_the_arms_are_loose_whatever_somebody_changes(self):
         self.out()
         self.robot.stop()

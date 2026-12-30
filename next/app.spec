@@ -10,7 +10,7 @@ import sys
 from contextlib import nullcontext
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules, copy_metadata
 
 NAME = "Fullshift Station"
 here = Path(SPECPATH)
@@ -26,7 +26,9 @@ files = [(str(here / "web"), "web"), (str(here / "assets"), "assets"), (str(here
          *collect_data_files("i2rt", includes=[f"robot_models/{part}/**" for part in ("station", "arm/yam", "gripper")]),
          *(file for part in parts for file in copy_metadata(part))]
 names = ["desktop", *collect_submodules("station"), *(sorted(one.stem for one in own.glob("*.py")) if own else [])]
-made = Analysis([str(here / "app.py")], pathex=paths, datas=files, hiddenimports=names, excludes=["tkinter", "setuptools", "pip", "matplotlib", "scipy"])
+# MuJoCo draws through this library on Windows, and finds it only by its folder.
+drawing = collect_dynamic_libs("glfw") if sys.platform == "win32" else []
+made = Analysis([str(here / "app.py")], pathex=paths, binaries=drawing, datas=files, hiddenimports=names, excludes=["tkinter", "setuptools", "pip", "matplotlib", "scipy"])
 picture = {"darwin": "Fullshift.icns", "win32": "Fullshift.ico"}.get(sys.platform)
 picture = picture and str(here / "assets" / picture)
 program = EXE(PYZ(made.pure), made.scripts, exclude_binaries=True, name=NAME, console=False, upx=False, icon=picture)

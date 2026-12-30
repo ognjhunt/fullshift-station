@@ -415,6 +415,14 @@ class Program(Case):
         urllib.request.build_opener(urllib.request.ProxyHandler({})).open(urllib.request.Request(url + "app/quit", b"{}"), timeout=5).close()
         self.until(lambda: not app.running(), 20)
 
+        def gone():  # Windows keeps the lock of a program until it has really ended, and it takes its time after its last answer
+            try:
+                (app.data() / ".app.lock").unlink(missing_ok=True)
+                return True
+            except OSError:
+                return False
+        self.until(gone, 20)
+
 
 class Google(ThreadingHTTPServer):
     """Knows one key."""
@@ -570,6 +578,7 @@ class Autostart(Case):
                     autostart.menu()
                 self.assertIn(f'Exec="{place}"\n', (self.home / "share/applications/io.fullshift.station.desktop").read_text())
 
+    @unittest.skipIf(os.name == "nt", "Only a Linux app moves, and its lock is one of Linux")
     def test_a_linux_download_moves_to_a_place_where_nobody_tidies_up(self):
         def unpacked(version, at):
             folder = self.home / "Downloads" / version / "Fullshift Station"

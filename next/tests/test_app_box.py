@@ -12,10 +12,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.test_virtual_box import Reaching  # comes first, because it skips this file as well where the SDK is missing
 from examples import virtual_box
 from station import app
 from station.files import write_json
-from tests.test_virtual_box import Reaching  # skips this file as well where the SDK is missing
 
 
 class InApp(virtual_box.Program):

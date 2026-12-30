@@ -254,7 +254,7 @@ class Batches(unittest.TestCase):
         row = self.run_it(when={2: lambda: setattr(self.world, "warm", 90)})
         self.assertEnds(row, "all done", "r" * 8)
         self.assertEqual([event["what"] for event in row["events"]], ["rests", "over"])
-        with patch.object(batch, "REST", 0):
+        with patch.object(batch, "REST", -1):
             self.assertEnds(self.run_it(warm=90), "hot", "")
 
     def test_a_camera_that_sticks_or_falls_silent(self):
