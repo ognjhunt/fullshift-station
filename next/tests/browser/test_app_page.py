@@ -10,7 +10,7 @@ from unittest import mock
 
 from station import app
 from station.files import Trouble
-from tests.browser import drive
+from tests.browser import drive, states
 from tests.browser.drive import unittest
 from tests.browser.test_robot_page import Pretend
 
@@ -218,6 +218,21 @@ class AppPage(AppCase):
         self.on_its_page()
         self.more("Close Fullshift").wait_for()
         self.assertEqual(len(asked), 1)
+
+    def test_how_to_switch_the_arm_off_stays_when_its_plug_is_out(self):
+        """The first of the steps is to pull it out, and then no robot is open any more. The arm still has power, and falls without a hand."""
+        arm = states.Pretend(states.STATES["1-the-job-is-there"])
+        arm.safe, arm.stopped, arm.quit = lambda: True, threading.Event(), lambda: None
+        self.app.page.robot = arm
+        tab = self.show()
+        tab.get_by_role("button", name="Before you switch me off").click()
+        tab.get_by_role("heading", name="Switch me off like this.").wait_for()
+        self.app.page.robot = None
+        tab.wait_for_timeout(5000)
+        self.assertTrue(tab.get_by_text("Hold my arm with one hand").is_visible())
+        self.assertGreater(tab.evaluate("document.querySelector('#picture img').naturalWidth"), 0)
+        tab.get_by_role("button", name="Back").click()
+        tab.get_by_role("heading", name="Plug in the robot.").wait_for()
 
     def test_a_covered_page_is_nobody_who_looks_once_the_arm_rests(self):
         self.app.page.robot = self.robot

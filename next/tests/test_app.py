@@ -1,5 +1,6 @@
 """The app: one program, which page it opens to, and that ending it never lets an arm fall."""
 
+import importlib.util
 import json
 import os
 import signal
@@ -81,6 +82,16 @@ class Case(unittest.TestCase):
         return read_json(app.data() / "app.json")
 
 
+@unittest.skipUnless(importlib.util.find_spec("certifi"), "certifi comes with the packed app")
+class Trusts(unittest.TestCase):
+    def test_a_computer_whose_python_knows_no_authority_can_still_ask_an_ai(self):
+        """As the packed app on a Mac without Homebrew. What asks the AIs is made before the app says whom to trust."""
+        code = ("import ssl; from station import app, brains; app.certificates(); "
+                "print(*[(way._context or ssl.create_default_context()).cert_store_stats()['x509_ca'] for way in brains.OPENER.handlers if hasattr(way, '_context')])")
+        said = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env={**os.environ, "SSL_CERT_FILE": os.devnull, "SSL_CERT_DIR": os.devnull}, capture_output=True, text=True, timeout=60)
+        self.assertGreater(int(said.stdout or 0), 50, said.stderr)
+
+
 class Opens(Case):
     def test_an_empty_computer_asks_which_robot_and_remembers_the_answer(self):
         self.run_app()
@@ -95,6 +106,25 @@ class Opens(Case):
         self.robot = Robot()
         self.run_app()  # as after a power cut
         self.until(lambda: self.app.state()["on"] == "robot")
+
+    def test_a_drawn_robot_does_not_come_back_in_the_place_of_a_real_one(self):
+        """Their pages look the same, and somebody would wait for a real arm that nobody moves."""
+        cable, folder = [], self.home / "arm"
+        kinds = {"real": app.Kind("real", "The arm", "", None, folder=folder, there=lambda: cable), "drawn": app.Kind("drawn", "Drawn", "", None, drawn=True)}
+
+        def opens(last):
+            write_json(app.data() / "app.json", {"open": last})
+            with mock.patch.object(app, "kinds", lambda: kinds):
+                made = app.App()
+            made.page.server.server_close()
+            return made.wanted
+        self.assertEqual((opens(None), opens("drawn")), (None, "drawn"))
+        cable.append(1)
+        self.assertEqual((opens("drawn"), opens("real")), (None, "real"))  # none: whatever is plugged in opens by itself
+        cable.clear()
+        folder.mkdir()
+        (folder / "cell.json").touch()  # it was used here before, so its page shows what to plug in
+        self.assertEqual((opens(None), opens("drawn")), ("real", "drawn"))
 
     def test_what_is_missing_comes_first_and_is_looked_at_again(self):
         there = []
@@ -167,6 +197,7 @@ class Opens(Case):
         self.app.post("choose", {"name": "one"})
         self.until(lambda: self.app.state()["trouble"])
         self.assertIn("has this robot open", self.app.state()["trouble"])
+        self.assertEqual([one["name"] for one in self.app.state()["choices"]], ["one"])  # the words say "press Open"
         self.assertEqual(self.robot.heard, 0)
 
     def test_a_computer_that_was_just_connected_opens_its_robot_and_from_now_on_by_itself(self):
