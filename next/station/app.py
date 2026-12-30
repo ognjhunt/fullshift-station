@@ -126,10 +126,13 @@ def _fullshift(app, folder):
 def _real(app, folder):
     def connect():
         app.person(title="Look at the robot.", yes="Yes, connect the arms", words="Do the arms lie folded, are the hands empty, is the guard shut and nobody near? Then connect them. Each hand closes and opens once.")
+        app.moves = True  # no other step of this program moves anything
         try:
             return robot.real(folder), "They answer."
         except SystemExit as problem:  # the words of `station.robot` for its own window
             raise Trouble(str(problem)) from None
+        finally:
+            app.moves = False
     return app.step("The arms", connect)
 
 
@@ -172,6 +175,15 @@ def office():
     return there if isinstance(there, str) and there.startswith("https://") else None
 
 
+def called(value, number):
+    """The same words, with the number wherever somebody is told to call Fullshift. Nothing else on a page knows it."""
+    if isinstance(value, str):
+        return value.replace("all Fullshift", f"all Fullshift ({number})")
+    if isinstance(value, dict):
+        return {key: one if key in ("job", "approved", "events", "tries") else called(one, number) for key, one in value.items()}  # a person's or an AI's own words
+    return [called(one, number) for one in value] if isinstance(value, list) else value
+
+
 def also(name):
     """`station.join` connects a computer to Fullshift, `station.move` takes an old Office to the website. None where that is not built in."""
     return importlib.import_module(f"{__package__}.{name}") if importlib.util.find_spec(f"{__package__}.{name}") else None
@@ -191,10 +203,11 @@ class App:
         if there:
             there.resume(self.site)
         self.join = there and getattr(there, "of_app", there.of_robot)(self.site)  # how this computer gets connected to Fullshift
-        if self.join and fullshift.GIVEN:
-            self.join.on = True
+        if self.join:
+            self.join.number = self.number
+            self.join.on = self.join.on or bool(fullshift.GIVEN)
         self.trouble = self.told = self.lock = self.awake = None
-        self.leaving = self.other = self.cut = False
+        self.leaving = self.other = self.cut = self.moves = False
         self.seen = time.monotonic()
         self.page = Front(self)
 
@@ -247,6 +260,11 @@ class App:
                 self.wanted = None
             self.other = False
             joined, self.joined, self.cut = self.joined, brains.linked(self.site), False
+            if joined and not self.joined and self._watched():  # nothing of this robot is open any more when the next one comes
+                api.running.server.shutdown()
+            if self.robot and self.wanted == "fullshift" and not self.joined and self.safe():
+                self._close()
+                self.wanted = None
             if self.joined and not joined:  # its page says from now on where this computer belongs
                 if getattr(self.join, "where", None) is not None:
                     self._remember(place=self.join.where)
@@ -370,11 +388,25 @@ class App:
 
     # ------------------------------------------------------------ for the page
 
+    def number(self):
+        """The number of Fullshift: as the Office said it last, or as it was built in."""
+        return brains.people(self.site).get("fullshift") or (read_json(ROOT / "office.json") or {}).get("phone")
+
+    def old(self):
+        """The Office of the earlier app on this computer, until somebody says that it is on the website now."""
+        there = None if self.saved("moved") or not also("move") else also("move").state()
+        return there and dict(there, opened=bool(self.saved("opened")))
+
+    def _offered(self, one):
+        """What the page lets somebody choose. At a site only its own robot, and an arm that somebody closed while its cable is in."""
+        return self.joined if one.name == "fullshift" else not fullshift.GIVEN or one.name in self.aside
+
     def state(self):
-        self.seen, move, home = time.monotonic(), also("move"), not self.wanted and not self.robot
-        return dict(on="robot" if self.robot else "home", choices=[dict(name=one.name, title=one.title, words=one.words, drawn=one.drawn, plugs=bool(one.there)) for one in self.kinds.values() if one.name != "fullshift" or self.joined],
+        self.seen, home = time.monotonic(), not self.wanted and not self.robot
+        return dict(on="robot" if self.robot else "home", choices=[dict(name=one.name, title=one.title, words=one.words, drawn=one.drawn) for one in self.kinds.values() if self._offered(one)],
+                    own=any(one.there for one in self.kinds.values()), number=self.number(),
                     chosen=self.wanted and getattr(self.kinds.get(self.wanted), "title", None), site=self.wanted == "fullshift", place=self.saved("place") if self.joined else None,
-                    steps=self.steps, ask=self.ask, trouble=self.trouble, told=self.told, leaving=self.leaving, silent=self.joined and fullshift.silent, office=office(), move=move and move.state(), moved=self.saved("moved"),
+                    steps=self.steps, moves=self.moves, ask=self.ask, trouble=self.trouble, told=self.told, leaving=self.leaving, silent=self.joined and fullshift.silent, office=office(), move=self.old(),
                     visit=self.join.visit(self.page.server.server_port, 0) if self.join and home else None, join=self.join.look() if self.join and home else None)
 
     def post(self, path, body):
@@ -434,8 +466,26 @@ class Front(Page):
         super().__init__(None, port)
 
     def get(self, path, data_):
+        return self._say(self._get, path, data_)
+
+    def post(self, path, data_):
+        return self._say(self._post, path, data_)
+
+    def _say(self, act, path, data_):
+        """An answer, with the number wherever it says to call Fullshift."""
+        try:
+            kind, found = act(path, data_)
+        except Trouble as problem:
+            raise Trouble(called(str(problem), self.app.number()) if self.app.number() else str(problem)) from None
+        if kind == "application/json" and b"all Fullshift" in found and self.app.number():
+            found = json.dumps(called(json.loads(found), self.app.number())).encode()
+        return kind, found
+
+    def _get(self, path, data_):
         if path == "app":
             return "application/json", json.dumps(self.app.state()).encode()
+        if path == "way-in":  # for the icon, see `show`
+            return "application/json", json.dumps({"open": self.way_in()}).encode()
         if path in self.MINE:
             return self.MINE[path], (WEB / path).read_bytes()
         if path == "" and not self.robot:
@@ -449,7 +499,7 @@ class Front(Page):
             found = json.dumps(dict(json.loads(found), app=True, place=self.app.saved("place") if self.app.joined else None)).encode()
         return kind, found
 
-    def post(self, path, data_):
+    def _post(self, path, data_):
         first, _, rest = path.partition("/")
         there = self.app if first == "app" else also("move") if first == "move" else None
         if there or path == "join" and self.app.join and not self.robot:
@@ -458,8 +508,9 @@ class Front(Page):
                 raise Trouble("Expected one JSON object.")
             if there:
                 answer = there.post(rest, body)
-                if path == "move/open":
-                    self.app._remember(moved=True)  # the first page does not ask again
+                if first == "move" and rest in ("open", "done"):  # only a person can say that everything is there. Until then the way back stays
+                    self.app._remember(**{"opened" if rest == "open" else "moved": True})
+                    answer["move"] = self.app.old()
                 return "application/json", json.dumps(answer).encode()
             self.app.join.press(body.get("do"))
             return "application/json", json.dumps(self.app.state()).encode()
@@ -482,6 +533,15 @@ def running():
         return None
 
 
+def show(there):
+    """The page of the program that runs, in the browser. Its lasting address stays out of the browser's command line, see `Page.way_in`."""
+    try:
+        with brains.HERE.open(there + "way-in", timeout=5) as answer:
+            return server.show(json.loads(answer.read(1000))["open"])
+    except (OSError, ValueError, KeyError):
+        raise Trouble("Fullshift does not answer. Open it once more.") from None
+
+
 def launch():
     """The icon. On a Mac an app that still runs is only brought to the front by a second click, so the one that was clicked ends."""
     there = running()
@@ -499,7 +559,7 @@ def launch():
         full = shutil.disk_usage(str(Path.home())).free < server.ROOM
         raise Trouble("Fullshift did not start, because this computer's disk is full. Make some room, then open it again." if full
                       else f"Fullshift did not start. This file may say why: {data() / 'app.log'}")
-    if not server.show(there):
+    if not show(there):
         raise Trouble("Fullshift runs, but this computer has no browser to show its page.")
 
 
@@ -510,7 +570,7 @@ def serve(browser=False):
         only = hold(data() / ".app.lock", 2)
     except Trouble:
         there = running()
-        return browser and there and webbrowser.open(there)
+        return browser and there and show(there)
     if autostart.on():  # the app may lie somewhere else since then
         with contextlib.suppress(Trouble, OSError):
             autostart.turn(True)
@@ -522,7 +582,7 @@ def serve(browser=False):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), app.leave)
     if browser:
-        webbrowser.open(app.page.url)
+        webbrowser.open(app.page.way_in())
     try:
         app.run()
         time.sleep(1.5)  # the page hears that it was the last answer
@@ -616,11 +676,21 @@ def main(words):
         return serve("--open" in words)
     try:
         if getattr(sys, "frozen", False) and sys.platform == "linux":
+            if not running():  # never under the feet of a program that runs from there
+                with contextlib.suppress(Trouble, OSError):  # a full disk, for example: then it runs from where it is
+                    there = autostart.settle(data() / "program")
+                    if there:
+                        return subprocess.Popen([str(there)], start_new_session=True, env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"})
             with contextlib.suppress(Trouble, OSError):
                 autostart.menu()
         launch()
     except Trouble as trouble:
         import desktop
 
-        desktop.tell(str(trouble))
+        desktop.tell(str(trouble), note)
         sys.exit(1)
+
+
+def note(text):
+    with contextlib.suppress(OSError), (data() / "app.log").open("a", encoding="utf-8") as file:
+        file.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")

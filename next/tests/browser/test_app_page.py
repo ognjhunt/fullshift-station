@@ -70,7 +70,7 @@ class AppCase(unittest.TestCase):
         self.addCleanup(self.tab.close)
         self.tab.set_default_timeout(30000)  # a busy computer
         if go:
-            self.tab.goto(self.app.page.url)
+            self.tab.goto(self.app.page.way_in())  # as the browser is started
         return self.tab
 
     def on_its_page(self):
@@ -95,6 +95,9 @@ class AppPage(AppCase):
             with self.subTest(width=width):
                 self.there, tab = False, self.show(width, height)
                 tab.get_by_role("heading", name="Plug in the robot.").wait_for()
+                self.assertEqual(tab.url, self.app.page.url)
+                tab.reload()  # the address that worked once is gone, the page stays
+                tab.get_by_role("heading", name="Plug in the robot.").wait_for()
                 self.shot(f"plug-{width}")
                 tab.get_by_role("button", name="Something else").click()
                 self.shot(f"which-{width}")
@@ -116,6 +119,24 @@ class AppPage(AppCase):
                 self.shot(f"robot-{width}")
                 self.more("Another robot").click()
                 tab.get_by_role("heading", name="Plug in the robot.").wait_for()
+
+    def test_the_page_says_that_the_hands_move_for_as_long_as_they_do(self):
+        connected, tab = threading.Event(), self.show()
+        self.addCleanup(connected.set)
+        self.app.kinds["one"] = app.Kind("one", "Two arms", "", app._real)
+        with mock.patch.object(app.robot, "real", lambda folder: connected.wait(30) and self.robot):
+            self.app.post("choose", {"name": "one"})
+            go = tab.get_by_role("button", name="Yes, connect the arms")
+            go.wait_for()
+            self.assertFalse(self.app.moves)
+            go.click()
+            tab.get_by_role("heading", name="The hands close and open now.").wait_for()
+            tab.get_by_text("press the red button on the guard").wait_for()
+            self.assertEqual(tab.get_by_text("Nothing moves").count(), 0)
+            self.shot("hands")
+            connected.set()
+            self.on_its_page()
+        self.assertFalse(self.app.moves)
 
     def test_an_arm_out_there_keeps_the_program_and_says_why(self):
         tab, wrong, self.there = self.show(), [], True

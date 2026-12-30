@@ -20,6 +20,7 @@ from .files import Trouble, read_json
 
 LINKS = ("access", "managed_access")  # what opens private links and robots' connections
 made, counted = None, (None, None)
+waits = (0, 0)  # until when it holds, and how many finished jobs the old Station has not sent yet
 
 
 def _records():
@@ -41,8 +42,21 @@ def _count(path):
         jobs = [one for one in (json.loads(row[0]) for row in db.execute("SELECT data FROM cases")) if not one.get("demo")]
         cases = json.loads(db.execute("SELECT data FROM managed").fetchone()[0])["jobs"] if _has(db, "managed") else []
         own = [one for one in jobs if not one.get("managedCase")]
+        tries = [one for job in jobs if job.get("benchRuns") for one in job["attempts"] if not any(one.get(k) for k in ("mark", "issue", "excluded", "expired"))]
         return dict(jobs=len(own) + len(cases), customers=len({one["site"].strip().lower() for one in own}) + len(cases),
-                    photos=db.execute("SELECT count(*) FROM proof").fetchone()[0])
+                    photos=db.execute("SELECT count(*) FROM proof").fetchone()[0], unjudged=len(tries))
+
+
+def _unsent():
+    """Finished jobs whose photos lie only in the folders of the old Station. The file does not hold them, and after the move nobody takes them."""
+    global waits
+    if waits[0] < time.monotonic():
+        n = 0
+        for path in _records().parent.glob("stations/*/data/*/runs/*/run.json"):
+            one = read_json(path)
+            n += isinstance(one, dict) and one.get("kind") == "work" and one.get("state") == "finished" and not (one.get("kept") or one.get("refused") or one.get("v2_expired"))
+        waits = time.monotonic() + 20, n
+    return waits[1]
 
 
 def state():
@@ -57,10 +71,10 @@ def state():
     except FileNotFoundError:
         return None
     except (sqlite3.Error, OSError, ValueError, KeyError, TypeError, AttributeError):
-        counted = key, dict(jobs=0, customers=0, photos=0, broken=True)
+        counted = key, dict(jobs=0, customers=0, photos=0, unjudged=0, broken=True)
     if not counted[1]["jobs"] and not counted[1].get("broken"):
         return None
-    return dict(counted[1], made=made and made.name, size=made and made.is_file() and made.stat().st_size)
+    return dict(counted[1], unsent=_unsent(), made=made and made.name, size=made and made.is_file() and made.stat().st_size)
 
 
 def _make():
@@ -120,8 +134,9 @@ def _open():
 
 
 def post(path, body):
-    """`make` or `open`, as `web/move.js` presses them."""
-    if path not in ("make", "open"):
+    """`make`, `open` or `done`, as `web/move.js` presses them. `station.app` remembers the last two."""
+    if path not in ("make", "open", "done"):
         raise FileNotFoundError
-    (_make if path == "make" else _open)()
+    if path != "done":
+        (_make if path == "make" else _open)()
     return {"move": state()}

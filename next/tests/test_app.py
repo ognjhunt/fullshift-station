@@ -213,6 +213,24 @@ class Opens(Case):
             self.until(lambda: not self.app.wanted and not self.app.joined)
         self.assertIsNone(self.app.robot)
 
+    def test_a_robot_that_was_cut_off_is_closed_with_its_records_as_soon_as_its_arm_is_home(self):
+        folder = app.data() / "robots/fullshift"
+        folder.mkdir(parents=True)
+        write_json(folder / ".fullshift.json", {"key": "a.b"})
+        self.run_app()
+        self.until(lambda: self.app.robot)
+        self.robot.fine = False
+        ended = threading.Event()
+        watch = mock.Mock(done=ended, server=mock.Mock(shutdown=ended.set))
+        with mock.patch.object(app.api, "running", watch):
+            write_json(folder / ".fullshift.json", {})
+            self.until(ended.is_set)
+            time.sleep(0.5)
+            self.assertTrue(self.app.robot)  # its arm is still out there
+            self.robot.fine = True
+            self.until(lambda: not self.app.robot and not self.app.wanted)
+        let_go(hold(folder / ".robot.lock", 0))
+
     def test_a_sites_robot_waits_for_fullshift_by_itself_and_then_for_a_person(self):
         folder, answers = self.home / "robot", []
         folder.mkdir()
@@ -329,6 +347,43 @@ class Program(Case):
             self.assertEqual(first.wait(20), 0)
             self.assertIsNone(app.running())
             self.assertEqual((app.data() / ".here.json").exists(), False)
+
+    @unittest.skipIf(os.name == "nt", "The pretend browser is a shell script")
+    def test_the_browsers_command_line_opens_the_page_once_and_never_again(self):
+        """Every account on this computer can read the command line of a browser."""
+        told, browser = self.home / "told", self.home / "browser"
+        browser.write_text(f'#!/bin/sh\necho "$@" >> {told}\n')
+        browser.chmod(0o755)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with mock.patch.dict(os.environ, BROWSER=f"{browser} %s"):
+            said = lambda: told.read_text().split() if told.exists() else []
+            program = subprocess.Popen([sys.executable, str(ROOT / "app.py"), "--serve", "--open"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.addCleanup(program.wait)
+            self.addCleanup(program.kill)
+            self.until(said, 30)
+            url = app.running()
+            for words in ((), ("--serve", "--open")):  # a second click on the icon, and a second start after signing in
+                before = len(said())
+                subprocess.run([sys.executable, str(ROOT / "app.py"), *words], timeout=40, check=True)
+                self.until(lambda: len(said()) > before)
+        self.assertEqual(len(set(said())), 3)
+        for way in said():
+            self.assertNotIn(url.split("/")[3], way)
+            with opener.open(way, timeout=5) as answer:
+                self.assertEqual(answer.geturl(), url)
+            with self.assertRaises(urllib.error.HTTPError) as again:
+                opener.open(way, timeout=5)
+            self.assertEqual(again.exception.code, 403)
+            self.assertNotIn(url.split("/")[3], again.exception.read().decode())
+
+    def test_a_way_in_that_nobody_used_ends_by_itself(self):
+        page = app.robot.Page(None)
+        threading.Thread(target=page.server.serve_forever, daemon=True).start()
+        self.addCleanup(page.server.server_close)
+        self.addCleanup(page.server.shutdown)
+        way, now = page.way_in(), time.monotonic()
+        with mock.patch.object(app.robot.time, "monotonic", lambda: now + 301), self.assertRaises(urllib.error.HTTPError):
+            urllib.request.build_opener(urllib.request.ProxyHandler({})).open(way, timeout=5)
 
     def test_the_older_program_that_watches_runs_inside_and_is_not_closed_while_somebody_watches(self):
         program = self.start("--serve")
@@ -447,6 +502,37 @@ class Office(Case):
         self.assertNotIn("secret", json.dumps(self.app.state()))
 
 
+class Site(Case):
+    """The app that Fullshift gives to a site."""
+
+    def setUp(self):
+        super().setUp()
+        change = mock.patch.object(app.fullshift, "GIVEN", "https://office.example/api/fleet")
+        change.start()
+        self.addCleanup(change.stop)
+
+    def test_its_page_has_no_list_of_robots_and_only_an_arm_that_somebody_closed(self):
+        with mock.patch.object(app.fullshift, "ask", side_effect=app.fullshift.Away("no")):
+            self.run_app()
+            self.app.kinds["two"] = app.Kind("two", "Two", "", lambda app_, folder: self.robot, there=lambda: True)
+            self.until(lambda: self.app.robot)
+            self.assertEqual(self.app.state()["choices"], [])
+            self.app.post("other", {})
+            self.until(lambda: not self.app.robot)
+            self.assertEqual([one["name"] for one in self.app.state()["choices"]], ["two"])
+
+    def test_every_page_that_says_call_says_the_number(self):
+        with mock.patch.object(app.fullshift, "ask", side_effect=app.fullshift.Away("no")):
+            self.run_app()
+            write_json(self.app.site / ".people.json", {"fullshift": "512 555 0199"})
+            self.app.page.robot = self.robot
+            self.robot.state = lambda: {"why": "Please call Fullshift.", "job": {"do": "Call Fullshift when the box is full."}, "steps": [{"words": "If that does not help, call Fullshift."}]}
+            _, found = self.app.page.get("state", b"")
+        said = json.loads(found)
+        self.assertEqual((said["why"], said["steps"][0]["words"]), ("Please call Fullshift (512 555 0199).", "If that does not help, call Fullshift (512 555 0199)."))
+        self.assertEqual(said["job"]["do"], "Call Fullshift when the box is full.")  # what a person typed is not changed
+
+
 class Mac(Case):
     def test_a_new_build_asks_for_the_cameras_again_and_the_same_one_does_not(self):
         program, asked = self.home / "Fullshift Station", []
@@ -483,6 +569,53 @@ class Autostart(Case):
                 with mock.patch.object(autostart, "command", lambda: [place, "--serve", "--open"]):
                     autostart.menu()
                 self.assertIn(f'Exec="{place}"\n', (self.home / "share/applications/io.fullshift.station.desktop").read_text())
+
+    def test_a_linux_download_moves_to_a_place_where_nobody_tidies_up(self):
+        def unpacked(version, at):
+            folder = self.home / "Downloads" / version / "Fullshift Station"
+            (folder / "_internal").mkdir(parents=True)
+            (folder / "_internal/lib").write_text(version)
+            (folder / "Fullshift Station").write_text("#!/bin/sh")
+            (folder / "Fullshift Station").chmod(0o755)
+            os.utime(folder / "Fullshift Station", (at, at))
+            return str(folder / "Fullshift Station")
+        first, second = unpacked("1", 1000), unpacked("2", 2000)
+        place = app.data() / "program"
+        lib = lambda: (place / "_internal/lib").read_text()
+        with mock.patch.object(sys, "frozen", True, create=True), mock.patch.object(sys, "platform", "linux"), mock.patch.object(app.subprocess, "Popen") as started, \
+                mock.patch.object(app, "launch") as shown, mock.patch.object(autostart, "menu"):
+            with mock.patch.object(sys, "executable", first):
+                app.main([])
+            self.assertEqual(started.call_args.args[0], [str(place / "Fullshift Station")])
+            self.assertTrue(os.access(place / "Fullshift Station", os.X_OK))
+            shown.assert_not_called()
+            with mock.patch.object(sys, "executable", str(place / "Fullshift Station")):  # what the first one started
+                app.main([])
+            shown.assert_called_once()
+            self.assertEqual(started.call_count, 1)
+            with mock.patch.object(sys, "executable", second):
+                with mock.patch.object(autostart.shutil, "copytree", side_effect=OSError("the disk is full")):
+                    app.main([])  # it runs from where it is
+                self.assertEqual((shown.call_count, lib()), (2, "1"))
+                with mock.patch.object(app, "running", lambda: "http://127.0.0.1:1/x/"):
+                    app.main([])  # nothing is taken away under a program that runs
+                self.assertEqual((shown.call_count, lib()), (3, "1"))
+                app.main([])
+                self.assertEqual((started.call_count, lib()), (2, "2"))
+        self.assertEqual(sorted(one.name for one in app.data().iterdir() if one.name.startswith("program")), ["program"])
+
+    @unittest.skipUnless(sys.platform == "linux", "The other systems have a window of their own for it")
+    def test_a_linux_app_says_on_the_screen_why_it_did_not_open(self):
+        import desktop
+
+        tools = self.home / "bin"
+        tools.mkdir()
+        (tools / "zenity").write_text(f'#!/bin/sh\necho "$@" > {self.home}/said\n')
+        (tools / "zenity").chmod(0o755)
+        with mock.patch.dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}"), mock.patch.object(sys, "frozen", True, create=True):
+            desktop.tell("This computer's disk is full.", app.note)
+        self.assertIn("--text=This computer's disk is full.", (self.home / "said").read_text())
+        self.assertIn("This computer's disk is full.", (app.data() / "app.log").read_text())
 
     def test_a_mac_download_that_was_not_put_away_yet_is_refused(self):
         with self.assertRaisesRegex(Trouble, "Applications"):

@@ -5,6 +5,7 @@ is open and nothing is left to send.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,9 +29,9 @@ def after(words, name):
     return words[words.index(name) + 1] if name in words and words.index(name) + 1 < len(words) else None
 
 
-def tell(text):
-    """Say why nothing opened. The packaged app has no terminal to say it in."""
-    server.log(text)
+def tell(text, log=None):
+    """Say why nothing opened. The packaged app has no terminal to say it in. `log` keeps it, when that is not the older program's own."""
+    (log or server.log)(text)
     if not getattr(sys, "frozen", False):
         return print(text, file=sys.stderr)
     try:
@@ -40,6 +41,10 @@ def tell(text):
         elif sys.platform == "darwin":
             subprocess.run(["/usr/bin/osascript", "-e", "on run words", "-e", 'display dialog (item 1 of words) with title "Fullshift Station" '
                             'buttons {"OK"} default button 1', "-e", "end run", text], capture_output=True)
+        else:                                              # which of them there is depends on the desktop
+            ways = (["zenity", "--info", "--no-markup", "--width=420", "--title=Fullshift Station", "--text=" + text],
+                    ["kdialog", "--title", "Fullshift Station", "--msgbox", text], ["notify-send", "Fullshift Station", text])
+            subprocess.run(next(words for words in ways if shutil.which(words[0])), capture_output=True)
     except Exception:                                      # no window either: the log has it
         pass
 

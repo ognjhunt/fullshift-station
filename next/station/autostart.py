@@ -6,11 +6,12 @@ returns and sign in by itself. Those are settings of the computer, and README.md
 
 import os
 import plistlib
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-from .files import Trouble, write_bytes
+from .files import Trouble, hold, let_go, write_bytes
 
 NAME = "io.fullshift.station"
 WINDOWS = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -63,6 +64,33 @@ def turn(wanted, platform=sys.platform, words=None):
                                               AssociatedBundleIdentifiers=[NAME], ExitTimeOut=60)))
     else:
         write_bytes(path, entry(words).encode())
+
+
+def settle(folder):
+    """A Linux app that was only unpacked lies in Downloads, where somebody tidies it away. So it is copied into `folder` once, and again
+    when a newer one is opened. Gives the program that lies there, or None when that is the one that runs."""
+    here, there = Path(sys.executable).resolve(), folder / Path(sys.executable).name
+    if here == there.resolve():
+        return None
+    mark = lambda path: path.is_file() and (path.stat().st_size, int(path.stat().st_mtime))
+    fresh, old = folder.with_name(folder.name + ".new"), folder.with_name(folder.name + ".old")
+    folder.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    only = hold(folder.with_name("." + folder.name + ".lock"), 120)  # copying takes some seconds, and somebody clicks again meanwhile
+    try:
+        if mark(here) != mark(there):
+            shutil.rmtree(fresh, ignore_errors=True)
+            shutil.copytree(here.parent, fresh, symlinks=True)
+            shutil.rmtree(old, ignore_errors=True)
+            if folder.exists():
+                folder.rename(old)
+            fresh.rename(folder)
+            shutil.rmtree(old, ignore_errors=True)
+    finally:
+        shutil.rmtree(fresh, ignore_errors=True)
+        if old.exists() and not folder.exists():
+            old.rename(folder)
+        let_go(only)
+    return there
 
 
 def menu():

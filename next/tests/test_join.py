@@ -10,8 +10,9 @@ from http.client import HTTPConnection
 from unittest.mock import patch
 
 from .bench import Bench, fullshift, server
-from station import brains, join, robot
-from station.files import Trouble, read_json, write_json
+from station import api, brains, join, place, robot
+from station.facts import Station
+from station.files import Trouble, hold, let_go, read_json, write_json
 
 JOB, ID = "FS-123456ABCDEF", "a" * 64
 OFFICE = "https://office.example.test/api/fleet"
@@ -195,6 +196,89 @@ class Joining(Bench):
         self.assertIsNone(it.linked())
         self.assertIsNone(brains.current(self.folder))
 
+    def test_the_next_robot_finds_nothing_of_the_one_before(self):
+        it = join.of_app(self.folder)
+        write_json(self.folder / "cell.json", {"setup": "two-yams"})  # written before it was connected for the first time
+        self.office(YES)
+        it.press("start")
+        it.ask()
+        self.assertTrue((self.folder / "cell.json").is_file())
+        secret = {"job/job.md": "ALDER: pack Zelorin", "job/right-1.jpg": "photo", "tries/20261230-010101-abcd/try.json": "{}", "runs/one/before-1.jpg": "photo", ".people.json": "{}"}
+        for name, text in secret.items():
+            (self.folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.folder / name).write_text(text)
+        brains.forget(self.folder)
+        self.office(YES)
+        it.ask()  # the same robot again, after a wrong press
+        self.assertEqual((self.folder / "job/job.md").read_text(), "ALDER: pack Zelorin")
+
+        brains.forget(self.folder)
+        it.press("start")
+        self.office(dict(YES, id="b" * 64, job="FS-BBBBBBBBBBBB", where="Birch Foods", title="Fold boxes"))
+        only = hold(self.folder / ".robot.lock", 0)
+        with patch.object(api, "running", None):
+            it.ask()
+            self.assertIn("still open", it.why)
+        let_go(only)
+        it.ask()  # the program that watches is still open
+        self.assertIn("still open", it.why)
+        self.assertIsNone(it.linked())
+        api.running = None
+        it.ask()
+        self.assertIsNone(it.why)
+        self.assertEqual(it.linked()["job"], "FS-BBBBBBBBBBBB")
+        station = Station(self.folder)
+        self.assertEqual((station.facts["name"], station.job()["title"], fullshift.unsent(station)), ("FS-BBBBBBBBBBBB", "Fold boxes", []))
+        text = b"".join(one.read_bytes() for one in self.folder.rglob("*") if one.is_file())
+        for word in (b"ALDER", b"Pack jars", b"photo", JOB.encode()):
+            self.assertNotIn(word, text)
+        for name in (*secret, "cell.json"):
+            self.assertFalse((self.folder / name).exists(), name)
+        (kept,) = (self.folder.parent / "before").iterdir()
+        self.assertRegex(kept.name, r"^\d{4}-\d\d-\d\d \d{6} " + JOB + "$")
+        self.assertEqual({name: (kept / name).read_text() for name in secret}, secret)
+        if sys.platform != "win32":
+            self.assertEqual([stat.S_IMODE(one.stat().st_mode) for one in (kept, kept.parent)], [0o700] * 2)
+        self.assertNotIn(str(kept), json.dumps(place.known()))
+
+    def test_a_power_cut_in_the_middle_of_putting_away_leaves_nothing_behind(self):
+        it = join.of_app(self.folder)
+        self.office(YES)
+        it.press("start")
+        it.ask()
+        (self.folder / "job").mkdir()
+        (self.folder / "zz").write_text("ALDER")
+        brains.forget(self.folder)
+        self.office(dict(YES, job="FS-BBBBBBBBBBBB"))
+        rename = join.Path.rename
+
+        def cut(one, there):
+            if one.name == "zz":
+                raise OSError("the power is gone")
+            return rename(one, there)
+        it.press("start")
+        api.running = None
+        with patch.object(join.Path, "rename", cut):
+            it.ask()
+        self.assertIsNone(it.linked())
+        self.assertEqual(join.whose(self.folder), JOB)
+        time.sleep(1)  # the folder is named by the second
+        it.ask()
+        self.assertTrue(it.linked())
+        self.assertFalse((self.folder / "zz").exists())
+
+    def test_the_robots_own_program_takes_no_other_robot_into_its_folder(self):
+        it = join.of_robot(self.folder)
+        self.office(YES)
+        it.press("start")
+        it.ask()
+        brains.forget(self.folder)
+        self.office(dict(YES, job="FS-BBBBBBBBBBBB"))
+        it.press("start")
+        it.ask()
+        self.assertIn("new folder", it.why)
+        self.assertIsNone(it.linked())
+
     # ------------------------------------------------------------ the program whose stations are folders
 
     def test_the_station_gets_the_job_that_the_office_knows(self):
@@ -252,6 +336,10 @@ class Joining(Bench):
         text = answer.read().decode()
         self.assertEqual(answer.status, 200)
         self.assertNotIn(page.word, text + str(answer.headers))
+        here.join.quietly = time.monotonic()  # its own window is at Fullshift now, and another account on this computer is quicker
+        line.request("GET", "/joined/none")
+        answer = line.getresponse()
+        self.assertNotIn(page.word, answer.read().decode() + str(answer.headers))
         self.assertEqual(here.join.receipt, RECEIPT)
         line.request("GET", "/state")
         self.assertEqual(line.getresponse().status, 403)

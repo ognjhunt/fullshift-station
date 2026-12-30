@@ -37,7 +37,7 @@ class Moving(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name)
-        for one in (patch.object(Path, "home", lambda: self.home), patch.multiple(move, made=None, counted=(None, None))):
+        for one in (patch.object(Path, "home", lambda: self.home), patch.multiple(move, made=None, counted=(None, None), waits=(0, 0))):
             one.start()
             self.addCleanup(one.stop)
 
@@ -63,6 +63,17 @@ class Moving(unittest.TestCase):
         with closing(sqlite3.connect(file)) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM cases").fetchone()[0], 3)
             self.assertEqual(db.execute("SELECT length(bytes) FROM proof").fetchone()[0], 45000)
+
+    def test_what_was_never_sent_or_judged_is_counted_and_not_touched(self):
+        path = office(self.home, [dict(id="FS-1", site="Cedar", benchRuns={"since": 1}, attempts=[dict(number=1), dict(number=2, mark={"answer": "finished"}), dict(number=3, issue="dark")])])
+        done = dict(kind="work", state="finished")
+        for name, one in dict(a=done, b=dict(done, kept=True), c=dict(done, refused="no"), d=dict(done, state="running"), e=dict(done, kind="practice"), f=done).items():
+            folder = path.parent / "stations/FS-1/data/Fs-1/runs" / name
+            folder.mkdir(parents=True)
+            (folder / "run.json").write_text(json.dumps(one))
+        files = {one: one.stat().st_mtime_ns for one in path.parent.rglob("*")}
+        self.assertEqual({k: move.state()[k] for k in ("unsent", "unjudged")}, dict(unsent=2, unjudged=1))
+        self.assertEqual(files, {one: one.stat().st_mtime_ns for one in path.parent.rglob("*")})
 
     def test_a_damaged_office_is_said_and_leaves_no_half_file(self):
         path = office(self.home, [dict(id="FS-1", site="Cedar")])

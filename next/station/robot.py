@@ -567,6 +567,9 @@ FILES = {"": ("robot.html", "text/html; charset=utf-8"), "robot.js": ("robot.js"
          "bell.js": ("bell.js", "text/javascript"), "inside.js": ("inside.js", "text/javascript"),
          "simple.css": ("simple.css", "text/css"), "app.css": ("app.css", "text/css"), "robot.css": ("robot.css", "text/css"),
          "mark.svg": ("mark.svg", "image/svg+xml")}
+# A window that went to Fullshift's page by itself comes back by itself. Only this one window kept where it was (`web/home.js`): this
+# program tells nobody, because any account on this computer can ask it.
+BACK = b'const page = sessionStorage.getItem("page"); if (page) location.replace(page);'
 FONT = "/fonts/schibsted-grotesk-latin-wght-normal.woff2"
 
 
@@ -585,7 +588,7 @@ class Page:
     join = property(lambda self: getattr(self.robot, "join", None))  # who hears that the browser comes back from Fullshift's page
 
     def __init__(self, robot, port=0):
-        self.robot, self.word = robot, secrets.token_urlsafe(24)
+        self.robot, self.word, self.once = robot, secrets.token_urlsafe(24), {}
         page = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -605,10 +608,17 @@ class Page:
                 if here and self.command == "GET" and self.path == FONT:  # the style sheet asks for it by this address
                     return self._send(200, "font/woff2", (WEB.parent / "assets" / FONT[7:]).read_bytes())
                 if here and self.command == "GET" and start == "joined" and page.join:  # from Fullshift's page, which does not know the word
-                    back = join.BACK
-                    if page.join.receive(rest):  # it went there by itself, so it comes back by itself
-                        back = f'<!doctype html><meta http-equiv="refresh" content="0;url={page.url}">'.encode()
-                    return self._send(200, "text/html; charset=utf-8", back)
+                    page.join.receive(rest)
+                    return self._send(200, "text/html; charset=utf-8", join.BACK + b'<script src="/back.js"></script>')
+                if here and self.command == "GET" and self.path == "/back.js":
+                    return self._send(200, "text/javascript", BACK)
+                if here and self.command == "GET" and start == "open":
+                    if page.once.pop(rest, 0) < time.monotonic():
+                        return self._send(403, "text/plain", b"This address worked once. Open Fullshift Station again.")
+                    self.send_response(303)
+                    for name, value in {"Location": page.url, "Content-Length": "0", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}.items():
+                        self.send_header(name, value)
+                    return self.end_headers()
                 if not here or not own or not secrets.compare_digest(start.encode(), page.word.encode()):
                     return self._send(403, "text/plain", b"Open the address that Station printed.")
                 if not size.isdigit() or int(size) > UPLOAD:
@@ -647,6 +657,15 @@ class Page:
 
         self.server = Server(("127.0.0.1", port), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_port}/{self.word}/"
+
+    def way_in(self):
+        """An address for the browser that works once and within five minutes, and leads to the page. A browser is started with its address
+        in the command line, which every account on this computer can read. So the lasting one never stands there."""
+        word, now = secrets.token_urlsafe(24), time.monotonic()
+        for old in [one for one, until in list(self.once.items()) if until < now]:
+            self.once.pop(old, None)
+        self.once[word] = now + 300
+        return f"http://127.0.0.1:{self.server.server_port}/open/{word}"
 
     def get(self, path, _):
         robot = self.robot
@@ -922,7 +941,7 @@ def main(words=None):
     if not robot.practice:
         print("The arms fall when this program ends, unless they lie in their start pose.", flush=True)
     if not given.no_browser:
-        webbrowser.open(page.url)
+        webbrowser.open(page.way_in())
     for name in ("SIGHUP", "SIGTERM"):  # a closed window, a computer that shuts down
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), signal.default_int_handler)
