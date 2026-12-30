@@ -8,6 +8,7 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 try:
@@ -15,7 +16,8 @@ try:
 except unittest.SkipTest:
     raise unittest.SkipTest("Needs numpy and pillow") from None
 
-from station import brains, desk, fill, front, plain
+from station import agent, brains, desk, fill, front, plain, robot
+from station.arms import YAM
 from station.files import Trouble
 from station.robot import Page
 
@@ -339,6 +341,94 @@ class OnePress(unittest.TestCase):
         (self.home / "cell.json").unlink(missing_ok=True)
         made = self.cameras(("cameras", {"camera1": "above"}), found=("0",), names={"0": "Integrated Webcam"})  # there is no other
         self.assertEqual((made.confirmed, self.mind.told), (False, []))
+
+
+class Pair:
+    """Two arms on hold or not, and nothing that moves."""
+
+    def __init__(self, *_, **__):
+        self.fault = self.reason = self.attempt = self.finished = None
+
+    run = lambda self: self
+    protected = resting = lambda self: True
+    report = close = lambda self: None
+    done = lambda self, attempt: True
+    renew = lambda self, attempt, lease: not self.fault
+
+    def start(self, kind, name, lease):
+        self.attempt = name
+        return True
+
+    def stop(self, attempt):
+        self.fault = self.fault or self.reason or "The arms hold."
+
+    def again(self, confirmed):
+        self.fault = self.reason = None
+        self.attempt = "back"
+        return "back" if confirmed else None
+
+
+class BehindAGuard(unittest.TestCase):
+    """The same press on a robot of a site: two arms, a guard, and the AI that Fullshift chose."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.mind, self.began = test_desk.Mind(("sheet", SAID)), threading.Event()
+        reach = SimpleNamespace(arm=YAM, range=[[(-1, 1)] * 6] * 2, one=False)
+        eyes = SimpleNamespace(views=("above",), alive=lambda: (0, {}), look=lambda: {"above": b""}, words="", close=lambda: None)
+        for one in (patch.object(robot, "Pair", Pair), patch.object(agent, "work", self.work), patch.object(agent, "Hands", lambda *_, **__: SimpleNamespace(
+                asked=None, closed=True, home=lambda slow: None, tell=lambda words: None))):
+            one.start()
+            self.addCleanup(one.stop)
+        self.robot = robot.Robot(folder.name, [SimpleNamespace(heat=lambda: 30)] * 2, eyes, None, reach, lambda: True, right=(0, 0, 0), brain=self.mind)
+        self.addCleanup(self.robot.quit)
+
+    def work(self, hands, brain, *, stopped, **_):
+        self.robot._note(kind="call", tool="move", given={"say": "Going over the red cube", "steps": [{}]})
+        self.began.set()
+        stopped.wait(10)
+        return dict(done=False, note="It was stopped.", ended="stopped", tokens=[0, 0])
+
+    def until(self, phase):
+        end = time.monotonic() + 10
+        while self.robot.phase != phase or self.robot.now:
+            self.assertLess(time.monotonic(), end, self.robot.phase)
+            time.sleep(.01)
+
+    def test_start_stop_and_back(self):
+        with self.assertRaisesRegex(Trouble, "Look first"):
+            self.robot.front.start(DO)
+        self.robot.front.start(DO, clear=True)
+        self.assertTrue(self.began.wait(10))
+        state = self.robot.state()
+        self.assertEqual((state["simple"]["line"], state["job"]["right"], state["simple"]["usd"]), ("Going over the red cube", SAID["right"], None))
+        self.robot.stop()
+        self.until("held")
+        self.assertIsNone(self.robot.state()["simple"]["over"])
+        self.robot.back(True)
+        self.until("ready")
+        self.assertEqual(self.robot.state()["simple"]["over"]["how"], "stopped")
+        self.assertTrue(self.robot.state()["simple"]["clear"])
+
+    def test_the_page_and_its_stop_go_on_while_arms_are_connected_again(self):
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        self.robot.job.write(do=DO, right=SAID["right"])
+        began, start = self.began, self.robot.start
+        self.robot.start = lambda: (gate.wait(10), start())  # as when a guard has cut the power, and each hand opens and closes once
+        threading.Thread(target=self.robot.front.start, kwargs=dict(clear=True), daemon=True).start()
+        end = time.monotonic() + 5
+        while not self.robot.front.now and time.monotonic() < end:
+            time.sleep(.01)
+        begun = time.monotonic()
+        state = self.robot.state()["simple"]
+        self.assertEqual((state["reading"], state["line"]), (True, "Getting ready"))
+        self.robot.stop()
+        self.assertLess(time.monotonic() - begun, 2)
+        gate.set()
+        self.assertTrue(began.wait(10))
+        self.until("held")  # the Stop that came before it had started still counts
 
 
 if __name__ == "__main__":
