@@ -1,8 +1,8 @@
 # The Fullshift app, for the kind of computer that this runs on:
 #   python -m pip install --no-deps -r needs.txt
 #   python -m PyInstaller --noconfirm app.spec
-# FULLSHIFT_OWN names a folder with more robots (`own_robots.py`, what it imports, and a `needs.txt` of its own), for Fullshift's own
-# build. `office.json` beside this file holds the address of Fullshift's Office, for the computers of a site.
+# FULLSHIFT_OWN names a folder with more robots (`own_robots.py`, what it imports, a `needs.txt` of its own, and other files that lie
+# beside it in the app too), for Fullshift's own build. `office.json` beside this file holds the address of Fullshift's Office, for the computers of a site.
 #
 # It is a folder and not one file: one file would unpack 400 MB at every start, and leave them there after every power cut.
 import os
@@ -22,7 +22,8 @@ from mac_bundle import runtime_libraries
 needs = [place / "needs.txt" for place in (here, own) if place and (place / "needs.txt").is_file()]
 parts = [line.split("==")[0] for one in needs for line in one.read_text().splitlines() if "==" in line and (";" not in line or f'"{sys.platform}"' in line)]
 
-files = [(str(here / "web"), "web"), (str(here / "assets"), "assets"), (str(here / "station" / "*.json"), "station"), *([(str(here / "office.json"), ".")] if (here / "office.json").is_file() else []),
+beside = [path for path in own.rglob("*") if path.is_file() and path.suffix != ".py" and path.name != "needs.txt"] if own else []
+files = [*((str(path), str(path.parent.relative_to(own))) for path in beside), (str(here / "web"), "web"), (str(here / "assets"), "assets"), (str(here / "station" / "*.json"), "station"), *([(str(here / "office.json"), ".")] if (here / "office.json").is_file() else []),
          *collect_data_files("i2rt", includes=[f"robot_models/{part}/**" for part in ("station", "arm/yam", "gripper")]),
          *(file for part in parts for file in copy_metadata(part))]
 names = ["desktop", *collect_submodules("station"), *(sorted(one.stem for one in own.glob("*.py")) if own else [])]

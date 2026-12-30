@@ -99,6 +99,8 @@ What it does, and what it never does:
 - **The page's own address is never in a command line**, which every account on a computer can read. The browser gets one that works once and within five minutes.
 - **On Linux it copies itself** out of Downloads into `~/.local/share/fullshift/program` when it is opened, and the menu and the start after a power cut point there. On Windows it still runs from where it was unpacked.
 
+**With a window of its own around it** (`--app`), as Fullshift's own Mac app has it, no browser opens, and the program lives as long as the window. Every line on its input but `here` is a Stop, and so are four seconds without a word while an arm moves. What the two say to each other stands at `Window` in `station/app.py`.
+
 From source: `python app.py`. To build it, on the same kind of computer as it is for:
 
 ```bash
@@ -109,7 +111,7 @@ python -m PyInstaller --noconfirm app.spec
 
 **Run workflow** on the workflow `next` builds it for all three and puts the files into a new release, where Fullshift's website takes them from. It needs the variable `FULLSHIFT_OFFICE`, the address of that website.
 
-`FULLSHIFT_OWN` names a folder with robots of your own: a file `own_robots.py` with a list `ROBOTS` of `station.app.Kind`, and `check()` for the build. A `needs.txt` there names what they need besides. Films need `imageio-ffmpeg`, whose program is under the GPL, so it is not in the public app. `app.log` and the messages of a packed app are in the folder above.
+`FULLSHIFT_OWN` names a folder with robots of your own: a file `own_robots.py` with a list `ROBOTS` of `station.app.Kind`, and `check()` for the build. A `needs.txt` there names what they need besides, and every other file there lies beside them in the app too. Films need `imageio-ffmpeg`, whose program is under the GPL, so it is not in the public app. `app.log` and the messages of a packed app are in the folder above.
 
 ## Start only the program that watches
 
