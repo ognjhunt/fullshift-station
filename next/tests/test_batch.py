@@ -84,7 +84,7 @@ class Decisions(unittest.TestCase):
             for value in (True, None):
                 bad = dict(good, **{sign: value})
                 self.assertEqual(batch.decide(turn, [bad])[0], "look")
-                self.assertEqual(batch.decide(turn, [bad, dict(bad, over=False, wrong=False)]), ("end", "right", sign))
+                self.assertEqual(batch.decide(turn, [bad, dict(bad, over=False, wrong=False)]), ("end", "unsure" if sign == "fell" else "right", sign))
                 self.assertEqual(batch.decide(turn, [bad, dict(good, over=False, wrong=False)]), ("go on", "right", None))
 
     def test_twice_running_and_three_of_the_last_ten(self):

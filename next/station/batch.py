@@ -81,6 +81,7 @@ def decide(turn, looks, before=(), limit=None, enough=False):
         return "end", went, "person"
     for sign in check.SIGNS:
         if look.get(sign, False) is not False:
+            went = "unsure" if sign == "fell" and went == "right" else went  # it did its own thing right, and lost another one
             return ("end", went, sign) if last else ("look", went, None)
 
     if not turn:  # whoever pressed Start says that there is something to do, and the AI that works sees whether it is so
