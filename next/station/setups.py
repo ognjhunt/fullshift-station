@@ -43,7 +43,7 @@ def full(cell):
     """The whole description of a robot from its short one, or a ValueError that says what is wrong."""
     if not isinstance(cell, dict) or cell.get("setup") not in SETUPS:
         raise ValueError(f'Say which setup this is: "setup" is one of {", ".join(SETUPS)}.')
-    known = copy.deepcopy(SETUPS[cell["setup"]])
+    known = {**copy.deepcopy(SETUPS[cell["setup"]]), "known": None}  # the last is the robot's own (`station.knowing`)
     odd = set(cell) - set(known) - {"setup", "measured"}
     if odd:
         raise ValueError(f"cell.json has something unknown: {', '.join(sorted(odd))}. It can have: {', '.join(known)}.")
@@ -62,7 +62,10 @@ def full(cell):
 
 
 def unmeasured(cell):
-    """What nobody has confirmed with a ruler at this robot yet, in words."""
+    """What nobody has confirmed with a ruler at this robot yet, in words. Only for a setup that Station does not know: of the
+    others the list says how much room they need and where their posts stand, and the robot measures the rest itself."""
+    if cell["setup"] != "own":
+        return {}
     wanted = [key for key in MEASURE if not (key == "right_foot" and cell["arms"] == 1) and not (key == "blocks" and not cell["blocks"])]
     return {key: MEASURE[key] for key in wanted if key not in cell["measured"]}
 

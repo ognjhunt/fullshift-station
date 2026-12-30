@@ -68,6 +68,32 @@ class RobotPage(unittest.TestCase):
             self.assertLess(box["y"] + box["height"], size[1] * 0.75, size)
             self.assertLessEqual(tab.evaluate("document.documentElement.scrollWidth"), size[0])
 
+    def test_a_new_place_needs_nothing_but_start(self):
+        """The page says that the robot looks around first, how far it is, and in one sentence what a person can do if it cannot."""
+        setup = dict(title="I2RT ABC Box", cameras=[], tellers=[], measure={})
+        self.robot.now.update(phase="ready", setup=setup, unseen=True, known=None, knowing=None)
+        tab = self.show()
+        tab.get_by_text("When you press Start it first looks at its own hands").wait_for()
+        self.assertEqual(tab.get_by_text("Show it where").count() + tab.get_by_text("Measure").count(), 0)
+        tab.get_by_role("button", name="Start one try").click()
+        self.robot.now.update(phase="knowing", knowing=dict(step=6, steps=21))
+        tab.get_by_role("heading", name="Getting to know this place.").wait_for()
+        tab.get_by_text("Place 7 of 21.").wait_for()
+        for size in ((1366, 641), (390, 664)):
+            tab.set_viewport_size(dict(width=size[0], height=size[1]))
+            box = tab.get_by_role("button", name="Stop", exact=True).bounding_box()
+            self.assertLess(box["y"] + box["height"], size[1] * 0.85, size)
+            self.assertLessEqual(tab.evaluate("document.documentElement.scrollWidth"), size[0])
+        tab.get_by_role("button", name="End this and go back").click()
+        tab.get_by_role("button", name="Stop", exact=True).click()
+        why = "Something covers the camera above. Uncover it. Then press Start again."
+        self.robot.now.update(phase="ready", knowing=None, why=why, setup=dict(setup, cameras=["above"]))
+        tab.get_by_text(why).wait_for()
+        tab.get_by_role("button", name="Show it where the camera “above” stands").wait_for()
+        self.robot.now.update(why=None, unseen=False, known="The robot knows this place now.", setup=setup)
+        tab.get_by_text("The robot knows this place now.").wait_for()
+        self.assertEqual([one[0] for one in self.robot.pressed], ["start", "end", "stop"])
+
     def test_words_and_focus_stay_while_the_robot_asks(self):
         tab = self.show()
         words = tab.get_by_label("Tell it something, or answer")

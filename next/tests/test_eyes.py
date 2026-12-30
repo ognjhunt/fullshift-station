@@ -2,6 +2,7 @@
 
 import sys
 import time
+from importlib.util import find_spec
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -77,6 +78,41 @@ class AnyCamera(unittest.TestCase):
             made.learn("hall", [((x, 100), (x / 1000, 0.0, 0.0)) for x in (100, 200, 300, 400, 500)])
         with self.assertRaisesRegex(ValueError, "stands still"):
             made.learn("wrist", [])
+
+    def test_what_the_robot_found_out_counts(self):
+        """`station.knowing` gives each camera its place, in the cell or on its hand, and a still one its lens too."""
+        still, sits = np.c_[TURN, PLACE].tolist(), np.c_[np.eye(3), [0.01, 0, 0]].tolist()
+        made = self.make({"hall": {"source": "0", "measured": still, "lens": [600.0, 320.0, 240.0, 0.0]},
+                          "wrist": {"source": "realsense:1", "on": "left", "measured": sits}}, far=("wrist",))
+        made.look()
+        self.assertTrue(np.allclose(made.spot("hall", *pixel((0.4, -0.2, 0.0))), (0.4, -0.2, 0.0), atol=1e-6))
+        self.assertIsNone(made.spot("hall", 700, 1))
+        self.assertTrue(np.allclose(made.spot("wrist", 320, 240), PLACE + TURN @ [0.01, 0, -PLACE[2] / TURN[2, 2]], atol=0.004))
+        self.assertTrue(np.allclose(made.stands("wrist")[0], PLACE + TURN[:, 0] * 0.01))
+        self.assertEqual((made.rough("hall"), made.rough("wrist"), made.unmeasured()), (True, False, []))
+        self.assertIn("can be a few centimetres off", made.words)
+        alone = self.make({"hall": {"source": "0", "measured": still, "lens": [600.0, 320.0, 240.0, 0.0]}})
+        self.assertIn("small steps", alone.words)
+        with self.assertRaisesRegex(ValueError, "Nobody knows yet"):
+            self.make({"hall": {"source": "0"}}).stands("hall")
+
+    @unittest.skipUnless(find_spec("cv2"), "Needs OpenCV")
+    def test_a_camera_that_somebody_moved_is_noticed(self):
+        marks = np.kron(np.random.default_rng(4).integers(30, 220, (60, 80, 3)), np.ones((8, 8, 1))).astype(np.uint8)
+        still = dict(measured=np.c_[TURN, PLACE].tolist(), lens=[600.0, 320.0, 240.0, 0.0])
+        made, shown = self.make({"hall": {"source": "0", **still}, "wrist": {"source": "realsense:1", "on": "left"}}), [marks]
+        self.open["hall"].read = lambda: (time.sleep(0.02), (np.clip(shown[0] + np.random.normal(0, 2, marks.shape), 0, 255).astype(np.uint8), None, None))[1]
+        time.sleep(0.2)
+        self.assertEqual(set(made.remember()), {"hall"})
+        thing = marks.copy()
+        thing[100:200, 300:420] = 90
+        for now, moved in ((marks, False), (thing, False), (marks // 2, False), (marks // 100, False), (np.roll(marks, 24, axis=1), True), (marks[::-1], True)):
+            shown[0] = now
+            for _ in range(2):  # the next picture may have been begun before
+                before = made.newest["hall"][0]
+                while made.newest["hall"][0] == before:
+                    time.sleep(0.01)
+            self.assertEqual(bool(made.moved()), moved)
 
     def test_a_camera_that_measures_distance_tells_places_by_itself(self):
         made = self.make({"wrist": {"source": "realsense:1", "on": "left"}, "above": {"source": "realsense:2"}}, far=("wrist", "above"))

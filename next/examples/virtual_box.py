@@ -568,8 +568,9 @@ class Program:
 
         self.box, self.folder = box, Path(folder)
         if not (self.folder / "cell.json").exists():
-            (self.folder / "cell.json").write_text(json.dumps(
-                {"setup": "abc-box", "cameras": {view: {"source": "realsense:" + serial} for view, serial in SERIALS.items()}}))
+            cameras = {view: {"source": "realsense:" + serial} for view, serial in SERIALS.items()}
+            known = {} if box.draw else {"known": {"by": "person", "cameras": {view: one["source"] for view, one in cameras.items()}}}
+            (self.folder / "cell.json").write_text(json.dumps({"setup": "abc-box", "cameras": cameras, **known}))  # grey pictures show nothing
         if ai:
             brains.keep(folder, dict(name="pretend", kind="chat", url=ai.url, model="script"))
         if not JobFile(self.folder / "job").path.exists():
@@ -596,13 +597,13 @@ class Program:
         return False
 
     def measure(self):
-        """What somebody does at the page the first time: the sizes by ruler, and seven marks on the table for the camera above.
+        """What somebody can still do at the page if the robot cannot measure itself: the sizes by ruler, and seven marks on
+        the table for the camera above.
 
         They click a pixel beside each mark, and their ruler is two millimetres off. Returns how far off the page finds the
         worst mark, in millimetres, or the trouble."""
         for key, value in (("right_foot", [0, -0.61, 0]), ("room", ROOM), ("blocks", BLOCKS)):
-            if key in self.call()["setup"]["measure"]:
-                self.call("size", key=key, value=value)
+            self.call("size", key=key, value=value)
         chance = self.box.random
         for _ in range(6):  # "Take them again", as often as a patient person would
             self.call("still")
@@ -654,8 +655,6 @@ def main(words):
     try:
         if not program.open():
             raise SystemExit(program.window())
-        if program.call()["setup"]["measure"]:
-            program.measure()
         print(f"The page of the pretend box: {program.url}", flush=True)
         for line in sys.stdin:
             try:

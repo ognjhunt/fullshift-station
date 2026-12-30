@@ -24,7 +24,7 @@ function part(id, key, make) {
 // ---------------------------------------------------------------- the job
 
 function job() {
-  const { job } = state, busy = ["running", "back"].includes(state.phase);
+  const { job } = state, busy = ["running", "back", "knowing"].includes(state.phase);
   const edit = (key, label, hint, tag = "textarea") => {
     const el = field(label, { placeholder: hint, disabled: busy, maxlength: { title: 90, do: 4000 }[key] || 600 }, tag);
     el.input.value = job[key];
@@ -51,7 +51,7 @@ function job() {
         await act("job.zip", file, "application/zip"); say("This robot has the job now. Its cameras and limits stay its own."); })),
     h("p.small", {}, "The file holds the words, photos and lessons. Give it to the next robot, and it starts with what this one learned.")];
 }
-const jobKey = () => JSON.stringify([state.job, ["running", "back"].includes(state.phase)]);
+const jobKey = () => JSON.stringify([state.job, ["running", "back", "knowing"].includes(state.phase)]);
 
 function pick(label, accept, use) {
   const input = h("input", { type: "file", accept, hidden: true }), press = quiet(label, () => input.click());
@@ -72,7 +72,13 @@ async function jpeg(file) {
 function now() {
   const { phase, why } = state, last = state.tries[state.tries.length - 1];
   const open = last && !("right" in last) && phase === "ready" ? last : null;
-  if (phase === "running" && state.ending) return [headline("Going back."), h("p.lead", {}, "This try is over. The arms go back to their start pose."), stop()];
+  if (phase === "knowing" && !state.ending) return [headline("Getting to know this place."),
+    h("p.lead", {}, "The robot holds its hands up in the air and looks at them with all its cameras. That tells it where everything is."),
+    h("div.stack.tight.steps", {}, h("progress", { max: state.knowing.steps, value: state.knowing.step, "aria-label": "How far it is" }),
+      h("span.small", {}, state.knowing.step < state.knowing.steps ? `Place ${state.knowing.step + 1} of ${state.knowing.steps}. ` : "Working it out. ", "Then it starts with the job by itself.")),
+    h("div.line", {}, stop(), quiet("End this and go back", () => act("end"))),
+    h("p.small", {}, "It takes about two minutes, and there is nothing for you to do. In danger use the red button on the guard, never Stop.")];
+  if ((phase === "running" || phase === "knowing") && state.ending) return [headline("Going back."), h("p.lead", {}, "The arms go back to their start pose."), stop()];
   if (phase === "running") return [headline("Working."),
     h("div.line", {}, stop(), quiet("End this try and go back", () => act("end"))),
     h("div.asks", { id: "asks", role: "status", hidden: true }, h("strong", {}, "It asks: "), h("span")),
@@ -95,6 +101,8 @@ function now() {
     all > same && h("p.small", {}, `${allright} of ${all} right in all.`),
     same >= 10 && right === same && h("p.good", {}, "Ten in a row and more. That is a good start, not yet a proof."),
     why && h("p.bad", {}, why),
+    !why && state.known && h("p.good", {}, state.known),
+    !why && state.unseen && h("p.small", {}, "The robot does not know this place yet. When you press Start it first looks at its own hands for about two minutes. You need not do anything for that."),
     button("Start one try", () => act("start"), { disabled: !state.ready }),
     h("p.small", {}, state.practice ? "This is a practice robot. Its table, arms and weights are simulated." : "Start only when the guard is shut, the things lie ready and nobody is near."),
     ...(state.setup?.cameras || []).map(name => quiet(`Show it where the camera “${name}” stands`, () => stand(name))),
@@ -230,7 +238,7 @@ function draw(all) {
   drawPicture();
   if (shown.job !== jobKey() && !$("job").contains(document.activeElement?.closest?.("textarea, input"))) { shown.job = jobKey(); put($("job"), job()); }
   const last = state.tries[state.tries.length - 1], open = state.phase === "ready" && last && !("right" in last) && last.id;
-  part("now", open || [state.phase, state.why, state.ending, state.count, state.tries.length, doorShut, state.ready, state.linked, state.setup], now);
+  part("now", open || [state.phase, state.why, state.ending, state.count, state.tries.length, doorShut, state.ready, state.linked, state.setup, state.knowing, state.known, state.unseen], now);
   const asks = $("asks");      // only this line changes, so that nobody loses the words they are typing
   if (asks) { asks.hidden = !state.question; asks.lastChild.textContent = state.question || ""; }
   part("feed", state.phase === "ready" && !state.events.length ? 0 : state.events.length + (state.events[0]?.n || 0), feed);

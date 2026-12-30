@@ -3,6 +3,7 @@
 Needs the maker's SDK, and a way to draw for the whole job (`MUJOCO_GL=egl`). Every test starts the program anew.
 """
 
+import json
 import signal
 import tempfile
 import time
@@ -39,7 +40,7 @@ def can_draw():
 
 
 class Box(unittest.TestCase):
-    def begin(self, ai, draw=False):
+    def begin(self, ai, draw=False, clicked=True):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.box, self.ai = virtual_box.Box(virtual_box.THINGS, draw=draw), ai()
@@ -48,9 +49,9 @@ class Box(unittest.TestCase):
         self.robot = virtual_box.Program(self.box, folder.name, self.ai)
         self.addCleanup(self.robot.end)
         self.assertTrue(self.robot.open(), self.robot.window())
-        if draw:
+        if draw and clicked:
             self.assertLess(self.robot.measure(), 15)
-        else:
+        elif not draw:
             self.robot.measure()  # a camera that sees only grey cannot be measured. The sizes are what counts
         return self.robot
 
@@ -90,6 +91,27 @@ class Box(unittest.TestCase):
         x, y, _ = virtual_box.THINGS["red block"]["at"] + (0,)
         self.assertLess(max(abs(self.ai.guess[0] - x), abs(self.ai.guess[1] - y)), 0.05)
         self.assertLess(max(abs(self.ai.found[0] - x), abs(self.ai.found[1] - y)), 0.012)
+
+    @unittest.skipUnless(can_draw(), "Nothing to draw with here. Set MUJOCO_GL=egl")
+    def test_a_new_box_gets_to_know_itself_and_does_the_job(self):
+        """Nobody clicks, measures or shows it anything. One press of Start."""
+        for _ in range(2):
+            robot = self.begin(virtual_box.Ai, draw=True, clicked=False)
+            self.assertEqual(robot.call("start")["phase"], "knowing")
+            until = time.monotonic() + 400
+            while time.monotonic() < until and not (now := robot.call())["tries"] and now["phase"] != "held" and not now["why"]:
+                time.sleep(0.5)
+            if now["tries"] or "too old" not in str(now["why"]):
+                break
+            robot.end()
+        self.assertTrue(now["tries"], now["why"])
+        self.assertTrue(now["tries"][-1]["done"], now["tries"][-1])
+        self.assertEqual(self.box.cell.judge(), {"red block": True})
+        x, y = virtual_box.THINGS["red block"]["at"]
+        self.assertLess(max(abs(self.ai.guess[0] - x), abs(self.ai.guess[1] - y)), 0.03)
+        self.assertLess(max(abs(self.ai.found[0] - x), abs(self.ai.found[1] - y)), 0.012)
+        cell = json.loads((robot.folder / "cell.json").read_text())
+        self.assertLess(abs(cell["room"][2][0] - virtual_box.ROOM[2][0]), 0.004)  # it was told 3 cm higher
 
     def test_shutting_an_opened_guard_is_enough_to_go_on(self):
         """An opened guard cuts the motors' power. So the arms fall, and the maker's software gives both of them up."""

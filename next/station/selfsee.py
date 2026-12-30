@@ -19,6 +19,7 @@ import math
 import cv2
 import numpy as np
 
+ALIKE = 0.45  # how much what changed has to look like the fingers, from 0 to 1
 BEND = 0.08  # how much the lens of an ordinary camera bends its picture
 LENSES = [330 * 1.1**n for n in range(14)]  # focal lengths to try for a camera that does not tell its own, in a picture 480 high
 
@@ -143,8 +144,11 @@ def moved(before, after):
     """Where something changed between two pictures: 2 where its colour did, and 1 where it only became darker or brighter. That
     can be a shadow, or grey fingers."""
     a, b = (cv2.GaussianBlur(picture, (0, 0), 1).astype(np.float32) + 20 for picture in (before, after))
-    a *= np.median((b / a)[::8, ::8], axis=(0, 1))  # a camera that sets its own brightness, or a lamp that flickers
+    # A cloud, a lamp that flickers or a camera that sets its own brightness changes everything around as well.
     share = np.log(a / b)
+    around = cv2.medianBlur(np.clip(128 + 80 * cv2.resize(share, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA), 0, 255).astype(np.uint8), 31)
+    share -= (cv2.resize(around, share.shape[1::-1], interpolation=cv2.INTER_LINEAR).astype(np.float32) - 128) / 80
+    a = b * np.exp(share)
     small = np.ones((3, 3), np.uint8)
     big = cv2.morphologyEx((np.abs(a - b).max(axis=2) > 28).astype(np.uint8), cv2.MORPH_OPEN, small)
     return big + cv2.morphologyEx(big * (np.ptp(share, axis=2) > 0.13), cv2.MORPH_OPEN, small)
@@ -164,6 +168,23 @@ def clusters(seen):
         _, group, stats, _ = cv2.connectedComponentsWithStats(cv2.dilate(mask.astype(np.uint8), np.ones((25, 25), np.uint8)))
         found += [middle(seen * (mask & (group == k))) for k in np.argsort(-stats[1:, cv2.CC_STAT_AREA])[:2] + 1]
     return [spot for spot in found if spot is not None]
+
+
+def slid(should, seen, reach):
+    """How far what changed lies beside where it should have, in pixels, or None if nothing up to `reach` away looks like it.
+    The whole shape is compared, so that a finger which nobody can make out does not pull the others along."""
+    y, x = np.nonzero(should)
+    if len(x) < 40:
+        return None
+    edge, (h, w) = 8, should.shape
+    low, high = np.maximum([x.min() - edge, y.min() - edge], 0), np.minimum([x.max() + edge + 1, y.max() + edge + 1], [w, h])
+    shape = cv2.GaussianBlur(should[low[1] : high[1], low[0] : high[0]].astype(np.float32), (0, 0), 1.5)
+    there = cv2.copyMakeBorder(np.float32([0, 0.6, 1])[seen], reach, reach, reach, reach, cv2.BORDER_CONSTANT, value=0)
+    there = cv2.GaussianBlur(there[low[1] : high[1] + 2 * reach, low[0] : high[0] + 2 * reach], (0, 0), 1.5)
+    if there.std() < 1e-3:
+        return None
+    _, alike, _, at = cv2.minMaxLoc(cv2.matchTemplate(there, shape, cv2.TM_CCOEFF_NORMED))
+    return np.subtract(at, reach) if alike > ALIKE else None
 
 
 def find(model, camera, arm, pairs, rounds=4):
@@ -188,13 +209,11 @@ def find(model, camera, arm, pairs, rounds=4):
     camera._stand(*best[1][1:])
     keep = np.zeros(0)
     for n in range(rounds):
-        wide = np.ones((2 * int((40 - 8 * n) * tall) + 1,) * 2, np.uint8)
         shift, keep = np.zeros((len(pairs), 2)), np.zeros(len(pairs), bool)
         for k, (a, b, seen) in enumerate(pairs):
-            should = model.changes(camera, arm, a, b).astype(np.uint8)
-            there = middle(seen * cv2.dilate(should, wide)) if should.sum() > 40 else None
-            if there is not None:
-                shift[k], keep[k] = there - middle(should), True
+            off = slid(model.changes(camera, arm, a, b), seen, int((44 - 10 * n) * tall))
+            if off is not None:
+                shift[k], keep[k] = off, True
         miss = np.linalg.norm(shift, axis=1)
         keep &= miss < max(3 * np.median(miss[keep]) if keep.any() else 0, 3 * tall)
         if keep.sum() < 6:
@@ -229,10 +248,10 @@ def proof(model, camera, arm, pairs):
     """For pairs that were not in the sum: how far the fingers are from where the camera now says, in metres."""
     found = []
     for a, b, seen in pairs:
-        should = model.changes(camera, arm, a, b).astype(np.uint8)
-        spot, there = middle(should), middle(seen * cv2.dilate(should, np.ones((81, 81), np.uint8)))
-        if spot is not None:
-            found.append(float(np.linalg.norm(there - spot)) * camera.far(model.middle(arm, a, b)) / camera.lens[0] if there is not None else math.inf)
+        should = model.changes(camera, arm, a, b)
+        if should.sum() > 40:  # else this camera does not see that place
+            off = slid(should, seen, 40)
+            found.append(math.inf if off is None else float(np.linalg.norm(off)) * camera.far(model.middle(arm, a, b)) / camera.lens[0])
     return found
 
 
