@@ -343,7 +343,14 @@ class OnTheDesk(unittest.TestCase):
             row = self.go(("move", {"steps": [{"z": .3}]}), wait=False)
             row = self.wait()
         self.assertEqual(row["ended"], "stopped")
-        self.assertIn("Keep the page in front", self.desk.state()["why"])
+        self.assertIn("The page was closed", self.desk.state()["why"])
+
+    def test_a_covered_page_does_not_stop_it(self):
+        self.arm.pace = 1
+        with patch.object(desk, "GONE", .3):
+            self.desk.away = True
+            row = self.go(("move", {"steps": [{"z": .3}]}), DONE)
+        self.assertEqual(row["ended"], "finished")
 
     def test_a_computer_that_slept_does_not_go_on_by_itself(self):
         self.arm.pace, slept, real = 30, [0], time.time
