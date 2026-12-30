@@ -30,7 +30,7 @@ from pathlib import Path
 from socketserver import TCPServer
 from types import SimpleNamespace
 
-from . import agent, along, approved, batch, brains, check, decide, front, join, knowing, names, plain, setups
+from . import agent, along, approved, batch, brains, check, decide, front, join, knowing, names, plain, rules, setups
 from .arms import ARMS, LAYOUTS, YAM, Missing
 from .bell import NAME, Bell, Nobody
 from .files import Trouble, add_line, hold, read_json, read_lines, write_json
@@ -45,7 +45,7 @@ COOL = 60  # degrees Celsius to be under before the next try
 UPLOAD = 30_000_000
 OFFICE = 20  # seconds between two check-ins
 SOON = 3  # and between two looks whether the customer has approved a job
-SHOWN = ("id", "at", "seconds", "done", "note", "right", "lesson", "truth", "batch", "went")  # of a try, to the site
+SHOWN = ("id", "at", "seconds", "done", "note", "right", "lesson", "truth", "batch", "went", "look", "but")  # of a try, to the site
 
 
 class Robot:
@@ -54,6 +54,7 @@ class Robot:
     bell, hide = Nobody(), staticmethod(lambda thing: thing)  # `station.desk` keeps these
     batch, knowing = batch.Never(), SimpleNamespace(now=None, last=None, failed=False)  # and what a robot has that makes none of its own
     along, noting = None, threading.Lock()  # who watches along during a try
+    desk = None  # the rules for when something goes wrong (`station.rules`). An arm on somebody's own desk has none
     places = ()  # where a camera is of which nobody knows yet which one it is
     join = None  # how this computer gets connected to Fullshift. An arm on somebody's own desk has nothing of it
 
@@ -64,16 +65,17 @@ class Robot:
         if not brain and not practice:
             self.join = join.of_robot(folder)
         self.job, self.lock = JobFile(self.home / "job"), threading.RLock()
+        self.now, self.desk = None, rules.Desk(self)
         self.limits = [tuple(map(float, x)) for side in reach.range for x in [*side, (0, 1.0001)]]
         self.sight = {}
-        self.pair = self.hands = self.now = self.last = self.trouble = self.price = self.still = None
+        self.pair = self.hands = self.last = self.trouble = self.price = self.still = None
         self.phase, self.stopped, self.through, self.over, self.events = "ready", *(threading.Event() for _ in range(3)), []
         self.front = front.Front(self)
         self.knowing = knowing.Knowing(self)
         self.batch = batch.Batch(self, COOL)
         self.ready()
         self.bell = Bell(self)
-        self.batch.tell = self.bell.batch
+        self.batch.tell, self.desk.news = self.bell.batch, self.bell.news  # what goes wrong is told at once
 
     # ------------------------------------------------------------ the arms
 
@@ -164,10 +166,11 @@ class Robot:
                 raise Trouble(self.trouble or "The arms are not ready.")
             if not job["do"]:
                 raise Trouble("Write down first what it should do.")
+            self.desk.check()
             brain = self.fixed or brains.current(self.home)
             if not brain:
                 raise Trouble("Fullshift has not connected an AI to this robot yet.")
-            if self.practice and isinstance(brain, brains.Movement):
+            if self.practice and isinstance(brain, (brains.Movement, brains.Boss)):
                 raise Trouble("This kind of AI has only learned from real pictures. Try it on real arms.")
             if self._heat() > COOL:
                 raise Trouble(f"The motors are still warm: {self._heat():.0f} degrees. Give them a few minutes.")
@@ -186,7 +189,8 @@ class Robot:
                     self.ready()  # nothing has moved, so this hold needs nobody's hands
                 raise Trouble(why)
             self.phase, self.events, self.sight, self.price = "running", [], {}, brains.price(self.home)
-            self.hide = names.hider((brain.name, getattr(brain, "model", "")), json.dumps(job, ensure_ascii=False))
+            own = [getattr(one, key, None) for one in (brain, getattr(brain, "chat", None)) for key in ("name", "model")]  # a robot model with a boss has two
+            self.hide = names.hider([name for name in own if isinstance(name, str)], json.dumps(job, ensure_ascii=False))
             self.now = dict(id=name, at=time.time(), words=self._words(), ai=brain.name, practice=bool(self.practice),
                             arms=self.reach.arm.name, cameras=list(self.eyes.views), **(turn or {}))
             threading.Thread(target=self._renew, args=(name,), daemon=True).start()
@@ -203,6 +207,7 @@ class Robot:
     def _words(self):
         """What this try was told, and with what. Another job, lesson, photo, arm or camera is another start of the count."""
         parts = [self.job.path.read_bytes()] + [self.job.photo(name).read_bytes() for name in self.job.photos()]
+        parts += [self.desk.house.path.read_bytes()] if self.desk and self.desk.house.path.is_file() else []
         if self.reach.arm is not YAM or self.eyes.words != LAYOUTS["wrists"]["words"]:
             parts.append(f"{self.reach.arm.name}: {self.eyes.words}".encode())
         return hashlib.sha256(b"\0".join(hashlib.sha256(part).digest() for part in parts)).hexdigest()[:12]
@@ -236,7 +241,8 @@ class Robot:
     def _try(self, name, brain, job, watcher):
         begun, result, watched, folder = time.monotonic(), None, None, self.home / "tries" / name
         try:
-            self.hands = agent.Hands(self.pair, self.reach, self.eyes, name, self.job, table=self.table, note=self._note, person=True)
+            self.hands = agent.Hands(self.pair, self.reach, self.eyes, name, self.job, table=self.table, note=self._note, person=True,
+                                     watch=self.desk.begin(name, brain))
             threading.Thread(target=self._rest, args=(self.hands,), daemon=True).start()
             watched = self._watch(watcher, job, folder, lambda why: self._seen(name), lambda why: self.end(), inside=True,
                                   **(dict(patience=0) if isinstance(brain, brains.Movement) else {}))
@@ -257,7 +263,8 @@ class Robot:
                 usd = round(usd + watched.usd, 5)
             if watched and watched.ended and result["ended"] == "stopped" and not self.pair.fault:
                 self.trouble = result["note"] = watched.ended
-            row = dict(self.now, seconds=seconds, fault=self.pair.fault, usd=usd, watch=watched and watched.summary(), **result)
+            row = dict(self.now, seconds=seconds, fault=self.pair.fault, usd=usd, watch=watched and watched.summary(), **result,
+                       **self.desk.over(name, result, None if self.batch.running else brain))  # in a batch the checker looks at every round already
             row.update(plain.gave_up(row, self.events))
             if self.practice:
                 row["truth"] = self.practice.judge()
@@ -505,6 +512,7 @@ class Robot:
         hands = self.hands
         if not hands or not str(words).strip():
             raise Trouble("Say something while it works.")
+        hands.watch.heard(words)  # only what a person said is an answer, and not what this program puts in between
         hands.tell(words)
         self._note(kind="person", text=" ".join(str(words).split())[:agent.TEXT])
 
@@ -527,7 +535,7 @@ class Robot:
     def _tidy(self):
         judged = [row["id"] for row in self.tries() if "right" in row][-batch.EARNED:]  # what a batch is allowed by must not go in a long one
         for folder in sorted(f for f in (self.home / "tries").glob("*") if NAME.fullmatch(f.name))[:-KEEP]:
-            if folder.name not in judged:
+            if folder.name not in judged and not (folder / rules.KEPT).exists():
                 shutil.rmtree(folder, ignore_errors=True)
 
     def state(self):
@@ -551,7 +559,8 @@ class Robot:
                 count=dict(same=len(same), right=sum(t["right"] for t in same), all=sum("right" in t for t in tries),
                            allright=sum(t.get("right") is True for t in tries)),
                 views=list(self.eyes.views), warm=self._heat() or None, watch=self._line(), simple=self.front.state(tries, job),
-                knowing=self.knowing.now, known=self.knowing.last, unseen=bool(self.cell) and self.cell.get("known", True) is None, batch=self.batch.state(tries), **self.bell.shown())
+                knowing=self.knowing.now, known=self.knowing.last, unseen=bool(self.cell) and self.cell.get("known", True) is None, batch=self.batch.state(tries), **self.bell.shown(),
+                **(self.desk.shown() if self.desk else {}))
 
     def _line(self):
         """The newest thing that the AI which watches along saw, in plain words, or that nobody does. Only while the robot works."""
@@ -573,6 +582,7 @@ class Robot:
     def listen(self):
         """Check in with Fullshift's Office from time to time. Nothing that comes back moves an arm."""
         self.bell.listen(OFFICE)
+        self.desk.listen(self.over)
 
         def job():
             """Apart from the check-in: a job comes with photos, and a stop must not wait for them."""
@@ -601,7 +611,7 @@ class Robot:
             self.pair.stop(self.pair.attempt, "ended")
         self.bell.bye()
         self.through.set()
-        for thing in (self.pair, self.eyes, *self.arms):
+        for thing in (self.pair, self.desk, self.eyes, *self.arms):
             if hasattr(thing, "close"):
                 thing.close()
 
@@ -609,7 +619,7 @@ class Robot:
 # ---------------------------------------------------------------- the page
 
 FILES = {"": ("robot.html", "text/html; charset=utf-8"), "robot.js": ("robot.js", "text/javascript"),
-         "join.js": ("join.js", "text/javascript"), "qrcode.js": ("qrcode.js", "text/javascript"),
+         "join.js": ("join.js", "text/javascript"), "qrcode.js": ("qrcode.js", "text/javascript"), "rules.js": ("rules.js", "text/javascript"),
          "ui.js": ("ui.js", "text/javascript"), "desk.js": ("desk.js", "text/javascript"), "simple.js": ("simple.js", "text/javascript"),
          "bell.js": ("bell.js", "text/javascript"), "inside.js": ("inside.js", "text/javascript"),
          "simple.css": ("simple.css", "text/css"), "app.css": ("app.css", "text/css"), "robot.css": ("robot.css", "text/css"),
@@ -732,6 +742,10 @@ class Page:
             return "image/svg+xml", (robot.pictures / drawn[1]).read_bytes()
         if path == "job.zip":
             return "application/zip", robot.job.pack()
+        if path == "log.zip" and robot.desk:
+            return "application/zip", robot.desk.pack()
+        if re.fullmatch(r"log/\d{5,9}-[A-Za-z0-9_-]+\.jpg", path) and robot.desk:
+            return "image/jpeg", robot.desk.picture(path[4:])
         kind, _, name = path.partition("/")
         if kind == "view" and name in robot.eyes.views:
             return "image/jpeg", robot.eyes.peek(name)
@@ -755,6 +769,7 @@ class Page:
         if path == "join":
             robot.join.press(json.loads(data).get("do"))
             return "application/json", json.dumps(robot.state()).encode()
+        seen = getattr(getattr(robot, "desk", None), "pressed", lambda: None)  # whoever goes on has read what the page said of the last try
         busy = robot.phase in ("running", "back", "knowing", "between") or robot.front.now
         if path in ("job", "job/approved", "photo/right", "photo/wrong", "photo/remove", "snap/right", "snap/wrong", "job.zip") and busy:
             raise Trouble("Wait until it has finished.")
@@ -762,6 +777,9 @@ class Page:
             job.add_photo(path[6:], data)
         elif path == "job.zip":
             job.unpack(data)
+        elif path.startswith(("rules/", "trouble/")) and robot.desk:
+            more = robot.desk.post(path, data)
+            return "application/json", json.dumps(dict(robot.state(), **more)).encode()
         else:
             body = json.loads(data or b"{}")
             if not isinstance(body, dict):
@@ -787,6 +805,7 @@ class Page:
             elif path == "inside":
                 robot.bell.past.cut(body.get("view"), body.get("corners"))
             elif path == "judge":
+                seen()
                 robot.judge(body.get("id"), body.get("right"), body.get("lesson"))
             elif path == "tell":
                 robot.tell(body.get("words", ""))
@@ -807,10 +826,12 @@ class Page:
             elif path in ("back", "free"):
                 getattr(robot, path)(body.get("confirmed"))
             elif path == "start":
+                seen()
                 robot.front.start(body.get("do"), body.get("clear") is True, body.get("differently") is True)
             elif path in ("stop", "end", "ready"):
                 getattr(robot, path)()
             elif path == "batch":
+                seen()
                 robot.front.start(None, body.get("clear") is True, False, body.get("on") is True)
             elif path == "batch/enough":
                 robot.batch.enough = True

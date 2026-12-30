@@ -97,6 +97,32 @@ def _steps(steps):
     return "Moving"
 
 
+# ---------------------------------------------------------------- what went wrong on the way (`station.rules`)
+
+WRONG = {"Dropped": "Something fell down.", "Missed": "My hand closed on nothing three times.", "Slow": "This took longer than usual.", "Broken": "Something is broken.",
+         "Spilled": "Something was spilled.", "Person": "Somebody was near my arms.", "Strange": "Something lies here that is not part of the job.",
+         "Doubt": "Something does not look right.", "Gave up": "I could not finish."}
+DOES = {"pick it up first": "I pick it up first.", "set it aside": "I set it aside first.", "leave it": "I leave it where it is.", "ask": "I ask you first.", "stop": "I stop now."}
+DID = {"picked up": "I picked it up again.", "set aside": "I set it aside.", "left": "I left it where it is.", "asked": "I did what you said.", "not so": "I looked again and saw nothing wrong."}
+CARE = {"Broken": "Use a brush and a dustpan, not your hands.", "Spilled": "I cannot say what it is, or whether it is harmful.", "Person": "", "Doubt": "Please look at it.", "Gave up": "Please look at it."}
+OWN = ("On hold", "Gave up")  # these the page tells in its own way
+
+
+def wrong(row):
+    """One row of `station.rules` in one or two short sentences: what it is, and what the robot does or did about it."""
+    title = WRONG.get(row["word"]) or row["word"].rstrip(".") + "."
+    if row["state"] == "settled":
+        return " ".join(filter(None, (title, DID.get(row["how"]))))
+    rule = row["rule"].lower()
+    return f"{title} {DOES['stop'] if row['state'] == 'person' else next((says for do, says in DOES.items() if rule.startswith(do)), 'I deal with that first.')}"
+
+
+def matters(row):
+    """The same for a person who has to look at it: {"id", "title", "words", "care", "tell"}. `tell` is who is told besides them."""
+    return dict(id=row["id"], title=WRONG.get(row["word"]) or row["word"].rstrip(".") + ".", words=row["words"], care=CARE.get(row["word"], "Please put it right."),
+                tell=[who for who in row["to"] if who != "here"], sent=row["sent"])
+
+
 # ---------------------------------------------------------------- how it ended
 
 def over(row, desk=False, events=(), cause=None):
@@ -109,8 +135,10 @@ def over(row, desk=False, events=(), cause=None):
     done, ended, note = row.get("done"), row.get("ended"), _short(_less(row.get("note")), NOTE)
     calls = [event for event in events if event.get("kind") == "call"]
     doubted = any(event.get("tool") == "finish" and (event.get("given") or {}).get("done") is True for event in calls)
-    title, words = "", note
-    if done is True:
+    title, words, look = "", note, row.get("look") or {}
+    if done is True and look.get("job") == "wrong":  # an AI that did not do the work has looked too (`station.rules`)
+        how, title, words = "unsure", "Is it done?", _more(note, "A second look says no, so please look.")
+    elif done is True:
         how, title = "done", "Done."
     elif row.get("said") or doubted and ended == "finished":
         how, title = "unsure", "Is it done?"

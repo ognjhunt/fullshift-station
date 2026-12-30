@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 from . import fullshift
 from .files import Trouble, read_json, slug, write_json
-from .jobfile import MOST, NAME, PHOTO, JobFile
+from .jobfile import LISTS, MOST, NAME, PHOTO, JobFile
 
 FILE = ".approved.json"  # which job the Office wants here, which one is here, and what the Office was told about it
 NEW = ".approved-new.json"  # the whole of the newest one
@@ -90,13 +90,14 @@ def _free(robot):
 
 def _use(robot):
     new, have = _new(robot), _have(robot)
-    lessons, before = robot.job.read()["lessons"], robot.home / ASIDE / new["id"]
+    lists = lambda job: {key: job.read()[key] for key in LISTS}  # the lessons, and the rules for when something goes wrong
+    kept, before = lists(robot.job), robot.home / ASIDE / new["id"]
     if not have or have["id"] != new["id"]:
         if have:
             _aside(robot, have["id"])
-        lessons = JobFile(before).read()["lessons"] if before.is_dir() else []
+        kept = lists(JobFile(before)) if before.is_dir() else dict.fromkeys(LISTS, [])
     words = {**dict.fromkeys(MOST, ""), **new["words"]}
-    robot.job.replace(dict(words, lessons=lessons), {name: base64.b64decode(data) for name, data in new["photos"].items()})
+    robot.job.replace({**words, **kept}, {name: base64.b64decode(data) for name, data in new["photos"].items()})
     _save(robot.home, have=dict({k: new[k] for k in ("id", "version", "by", "at")}, mark=_mark(robot.job)), kept=None)
 
 

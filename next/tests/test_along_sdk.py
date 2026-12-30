@@ -92,27 +92,33 @@ class BehindTheGuard(unittest.TestCase):
         self.until("ready")
         self.assertEqual((made.tries()[-1]["note"], made.state()["why"]), ("Again", None))  # the old sentence is gone
 
-    def test_what_fell_is_told_and_nothing_stops(self):
+    def test_what_fell_goes_by_the_rules_and_holds_no_arm(self):
         said, lines = [], []
 
         def act(call, stopped):
             self.wait(lambda: self.robot.along.colours)
             self.maker.says.update(FELL)
-            self.wait(lambda: self.robot.along.news)
-            lines.append(self.robot.state()["watch"])
+            self.wait(lambda: self.robot.hands.watch.troubles)
+            lines.append(self.robot.state()["simple"]["wrong"])
             said.append(call("move", steps=FAR))
+            said.append(call("settle", trouble=1, how="not so", note="The red block stands where it was"))
             for _ in range(3):
                 said.append(call("move", steps=[{"left": {"x": 0.35, "y": -0.2, "z": 0.12, "open": 90}}, {"left": {"open": 0}}]))
+                time.sleep(0.5)  # an AI thinks for longer than that, and the hand feels nothing between its fingers only once they stand still
+            said.append(call("look"))
             call("finish", done=False, note="Fine")
         made = self.make(act)
         made.start()
         self.until("ready")
-        self.assertIn("The watcher saw: the red block fell, slipped out of the hand or was pushed away.", said[0])
-        self.assertIn("left hand: x 0.35", said[0])
-        self.assertTrue(lines[0].startswith("The red block fell"))
-        self.assertIn("closed on nothing 3 times at about x 0.35, y -0.20", said[-1])
+        self.assertIn("TROUBLE 1: Dropped. The watcher saw: The red block fell, slipped out of the hand or was pushed away.", said[0])
+        self.assertNotIn("The watcher saw: the red", said[0])  # once is enough
+        self.assertIn("You were stopped on the way, because something went wrong.", said[0])  # it hears first, and then it moves
+        self.assertIn("is settled", said[1])
+        self.assertEqual(lines, ["Something fell down. I set it aside first."])
+        self.assertIn("closed on nothing, for the third time in a row", said[-1])  # the hands' own feeling, and no word of the watcher about it
         row = made.tries()[-1]
-        self.assertEqual((row["note"], row["fault"], [one["what"] for one in row["watch"]["saw"]]), ("Fine", None, ["fell", "grip"]))
+        self.assertEqual((row["note"], row["fault"], [one["what"] for one in row["watch"]["saw"]]), ("Fine", None, ["fell"]))
+        self.assertEqual([(one["word"], one["how"]) for one in row["troubles"]], [("Dropped", "not so"), ("Missed", None)])
         self.assertGreater(len(read_lines(made.home / "tries" / row["id"] / "looks.jsonl")), 2)
         self.assertIn("Another AI watches along", self.script.prompt)
 

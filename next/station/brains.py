@@ -15,6 +15,10 @@ of the job: no photos and no lessons.
     dream    Dream Labs' Dream-1. Its public terms (10.7, read on 29 December 2026) allow research and tests only,
              so it must not work at a customer before they have signed something else with us
 
+With a robot model the Office may send a second AI, its `boss`: a chat AI that reads the job and the rules, and gives the
+model one short task after the other (`Boss`). Without one a robot model works alone, and a person takes over when something
+goes wrong.
+
 No robot model has moved a real arm through this yet. Their formats are written after their own code and pages.
 """
 
@@ -34,7 +38,7 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from . import intelligence
-from .agent import HOT, TOOLS, WAYS
+from .agent import HOT, SHORT, TOOLS, WAYS
 from .files import Trouble, read_json, write_json
 from .pair import Held
 
@@ -43,6 +47,7 @@ PEOPLE = ".people.json"  # whom a site calls, as the Office says
 FILE = ".ai.json"  # only its owner can read it, and no page gives it out
 MOST = 20_000  # characters of one call
 SENTENCE = 300  # characters of the job that a movement model gets
+LONG, GONE = 45, 1.5  # seconds that one task under a boss may take, and how long it goes on after a hand has let go
 THINK = ("minimal", "low", "medium", "high")  # how long an AI thinks before it answers, where it can be told
 
 
@@ -275,25 +280,78 @@ class Movement:
     def __init__(self, client, name):
         self.client, self.name = client, name
 
+    def lacks(self, hands):
+        """What this robot has not got and such a model needs, or None."""
+        if not {"above", "wrist", "wrist2"} <= set(hands.eyes.views) or hands.reach.one:
+            return "A robot model needs two arms, a camera above and one on each hand."
+
     def run(self, hands, prompt, stopped, seconds):
-        """Movement after movement, until the model says that it is done or both arms rest in their start pose again."""
+        """The whole job, until the model says that it is done or both arms rest in their start pose again."""
         pair, attempt = hands.pair, hands.attempt
         until, found = time.monotonic() + seconds, {"ended": "ended", "tokens": [0, 0], "calls": 0}
-        if not {"above", "wrist", "wrist2"} <= set(hands.eyes.views) or hands.reach.one:
-            return dict(found, ended="failed", why="A robot model needs two arms, a camera above and one on each hand.")
-        words, looked, model, felt, warm = " ".join(hands.job.read()["do"].split())[:SENTENCE], 0.0, None, 0.0, 0
+        if self.lacks(hands):
+            return dict(found, ended="failed", why=self.lacks(hands))
         pair.by_word(attempt, False)
         try:
-            model = self.client(words)
-            while not pair.finished:
+            why = self._drive(hands, " ".join(hands.job.read()["do"].split())[:SENTENCE], stopped, until, lambda: pair.finished and "back", found)
+            if why == "hot":
+                return dict(found, ended="failed", why="A motor is too hot to go on.")
+            if why == "done":
+                pair.by_word(attempt)
+                while not pair.needs_chunk(attempt):
+                    time.sleep(0.01)
+                hands.home()
+                if not pair.done(attempt):
+                    raise ValueError("The arms are not back in their start pose.")
+                hands.result = {"done": True, "note": "The robot says that it is done."}
+            elif why == "back":
+                hands.result = {"done": None, "note": "The arms are back in their start pose."}
+            else:  # it hears no rules, and to it a person's words would be another job. So a person takes over
+                return dict(found, ended=why)
+        except Held:
+            return found
+        except Exception as problem:  # whatever its library raises
+            return dict(found, ended="failed", why=f"{type(problem).__name__}: {problem}"[:300])
+        return dict(found, ended="finished")
+
+    def piece(self, hands, words, stopped, until):
+        """One short task for the boss. Returns why it ended. The arms stay where they are then, and hold what they hold."""
+        pair, watch = hands.pair, hands.watch
+        before, begun, gave, back, out = watch.felt["let go"], None, None, None, False
+
+        def also():
+            nonlocal begun, gave, back, out
+            now, rests = time.monotonic(), pair.resting()
+            begun, out = begun or now, out or not rests
+            gave = gave or (now if watch.felt["let go"] > before else None)
+            back = (back or now) if out and rests else None
+            if hands.along and hands.along.why:  # the watcher knows that a camera cannot see, and nothing moves until it is clear
+                return "blind"
+            return ("let go" if gave and now - gave > GONE else "back" if back and now - back > pair.rest else
+                    "late" if now - begun > LONG else None)
+        return ENDS[self._drive(hands, words, stopped, until, also, {"calls": 0})]
+
+    def _drive(self, hands, words, stopped, until, also, found):
+        """Movement after movement, until something ends it. Returns what that was: one of ENDS."""
+        pair, attempt, watch = hands.pair, hands.attempt, getattr(hands, "watch", None)
+        looked, felt, warm, model = 0.0, 0.0, 0, self.client(words)
+        try:
+            while True:
+                why = also()
+                if why:
+                    return why
                 if stopped.is_set() or time.monotonic() > until:
-                    return dict(found, ended="stopped" if stopped.is_set() else "out of time")
+                    return "stopped" if stopped.is_set() else "out of time"
                 if time.monotonic() - felt > 1:
                     felt, warm = time.monotonic(), hands._heat()
                 if warm >= HOT:
-                    return dict(found, ended="failed", why="A motor is too hot to go on.")
-                while not hands.said.empty():
-                    words = hands.said.get()[:SENTENCE]
+                    return "hot"
+                if watch:
+                    watch.look()
+                if watch and watch.open():
+                    return "trouble"
+                if not hands.said.empty():
+                    return "stopped" if stopped.is_set() else "told"
                 free = pair.left(attempt) <= model.ahead / model.hz
                 if free and not model.ahead:
                     free = pair.needs_chunk(attempt)
@@ -308,29 +366,57 @@ class Movement:
                     continue
                 answer = model.predict(sample)
                 if answer is None:
-                    pair.by_word(attempt)
-                    while not pair.needs_chunk(attempt):
-                        time.sleep(0.01)
-                    hands.home()
-                    if not pair.done(attempt):
-                        raise ValueError("The arms are not back in their start pose.")
-                    hands.result = {"done": True, "note": "The robot says that it is done."}
-                    return dict(found, ended="finished")
+                    return "done"
                 rows = intelligence.paced(answer, pair.ends(attempt), pair.limits, pair.step, model.horizon)
                 if not pair.submit(attempt, hands.sequence, taken, model.hz, rows, follow=True):
                     raise Held(pair.fault)
                 hands.sequence += 1
                 hands.last = time.monotonic()
                 found["calls"] += 1
-        except Held:
-            return found
-        except Exception as problem:  # whatever its library raises
-            return dict(found, ended="failed", why=f"{type(problem).__name__}: {problem}"[:300])
         finally:
-            if model:
-                model.close()
-        hands.result = {"done": None, "note": "The arms are back in their start pose."}
-        return dict(found, ended="finished")
+            model.close()
+
+
+ENDS = {  # why a robot model stopped, as its boss hears it
+    "done": "The robot model says that it is done. Look whether that is true.", "let go": "It ended, because a hand has let go.",
+    "back": "It ended, because both arms are back in their start pose.", "late": f"It was stopped after {LONG} seconds.",
+    "trouble": "It was stopped, because something went wrong.", "blind": "It was stopped, because a camera cannot see.", "told": "It was stopped, because the person said something.",
+    "hot": "It was stopped, because a motor is too hot to go on. Call finish now.", "stopped": "It was stopped.", "out of time": "The time for this try is over."}
+TASK = dict(name="task", title="A short task", description="Give the robot model one short task, such as \"Put the red block in the white tray\". With empty hands "
+            "the arms first go back to their start pose. Then it moves them by itself until it says that it is done, a hand lets go, something goes wrong, the "
+            f"person says something or {LONG} seconds are over. The answer says why it ended and what the hands hold, with new pictures.",
+            inputSchema={"type": "object", "additionalProperties": False, "required": ["words"], "properties": {
+                "words": {"type": "string", "description": f"One sentence of up to {SHORT} characters"}}})
+
+
+class Boss:
+    """A chat AI above a robot model. It reads the job, its photos and the rules, looks and decides. The model only moves."""
+
+    about = """- A robot model does the ordinary work: `task` gives it one short sentence about one thing. It is quicker than you, but it hears nothing else. It \
+knows neither the job nor the rules nor what the person says, and it forgets everything afterwards. So say which thing by its look, and where it goes.
+- It also says that it is done when it is not. Look at the new pictures every time. If the same task fails twice, do it with `move`, or ask the person.
+- While something is open `task` is refused. Do with `move` what the rule asks for.
+"""
+
+    def __init__(self, chat, model):
+        self.chat, self.model, self.name, self._ask = chat, model, model.name, chat._ask  # one name: the Office compares AIs by it
+
+    def run(self, hands, prompt, stopped, seconds):
+        if self.model.lacks(hands):
+            return {"ended": "failed", "why": self.model.lacks(hands), "tokens": [0, 0], "calls": 0}
+        until, wrong = time.monotonic() + seconds, {}
+
+        def task(words):
+            try:
+                return self.model.piece(hands, words, stopped, until)
+            except Held:
+                raise
+            except Exception as problem:  # whatever its library raises
+                wrong["why"] = f"{type(problem).__name__}: {problem}"[:300]  # for Fullshift only
+                return "The robot model could not be reached or did not work."
+        hands.tools, hands.task = [*hands.tools, TASK], task
+        found = self.chat.run(hands, prompt, stopped, seconds)
+        return {**wrong, **found}
 
 
 class Act:
@@ -483,6 +569,16 @@ def keep(folder, entry):
         if read_json(Path(folder) / FILE) != {}:
             write_json(Path(folder) / FILE, {}, private=True)
         return
+    row = _entry(entry)
+    if entry.get("boss") is not None:
+        row["boss"] = _entry(entry["boss"])
+    _make(row)  # refuses what cannot work
+    if row != read_json(Path(folder) / FILE):
+        write_json(Path(folder) / FILE, row, private=True)
+
+
+def _entry(entry):
+    """One AI as the Office describes it, or Trouble."""
     if not isinstance(entry, dict) or not all(isinstance(entry.get(k), str) for k in ("name", "kind", "url", "model")):
         raise Trouble("This AI is not described completely.")
     price = entry.get("price") or {}
@@ -491,11 +587,8 @@ def keep(folder, entry):
         or isinstance(price.get("million"), list) and len(price["million"]) == 2 and all(map(_money, price["million"])))
     if not good or not _money(price.get("cached", 0)):
         raise Trouble("Write prices as plain numbers, in dollars.")
-    row = {**{k: entry[k] for k in ("name", "kind", "url", "model")}, "key": str(entry.get("key") or ""), "price": price,
-           **{k: entry[k] for k in ("think", "points") if entry.get(k)}}
-    _make(row)  # refuses what cannot work
-    if row != read_json(Path(folder) / FILE):
-        write_json(Path(folder) / FILE, row, private=True)
+    return {**{k: entry[k] for k in ("name", "kind", "url", "model")}, "key": str(entry.get("key") or ""), "price": price,
+            **{k: entry[k] for k in ("think", "points") if entry.get(k)}}
 
 
 def current(folder):
@@ -524,8 +617,9 @@ def forget(folder):
 
 
 def price(folder):
-    """What the AI in use costs, as it was told with it."""
-    return (read_json(Path(folder) / FILE) or {}).get("price") or {}
+    """What the AI in use costs, as it was told with it, and its boss."""
+    row = read_json(Path(folder) / FILE) or {}
+    return {**(row.get("price") or {}), **({"boss": row["boss"].get("price") or {}} if row.get("boss") else {})}
 
 
 def linked(folder):
@@ -536,7 +630,10 @@ def linked(folder):
 
 
 def cost(price, result, seconds):
-    """Dollars of one try by the prices that came with the AI that did it, or None."""
+    """Dollars of one try by the prices that came with the AI that did it, or None. With a boss, its words and the model's hours."""
+    if "boss" in price:
+        parts = cost(price["boss"], result, seconds), cost({k: v for k, v in price.items() if k != "boss"}, {}, seconds)
+        return None if None in parts else sum(parts)
     if "hour" in price:
         return price["hour"] * seconds / 3600
     if "million" in price and result.get("tokens"):
@@ -551,11 +648,12 @@ def people(folder):
     return {k: row[k] for k in ("emergency", "site", "fullshift") if isinstance(row.get(k), str)} if isinstance(row, dict) else {}
 
 
-def ask_office(folder, phase, tries, more=None, batch=None):
+def ask_office(folder, phase, tries, more=None, batch=None, events=None):
     """Tell Fullshift's Office how the tries went and hear which AI to use. Without an answer everything stays as it is.
 
-    `more` is what `station.bell` has to say. An Office that does not know such words yet refuses the whole call, so it
-    then gets the rest alone: a robot must never lose its AI over this. Returns the answer, with "old" for such an Office.
+    `more` is what `station.bell` has to say and `events` what `station.rules` has. An Office that does not know such words yet refuses
+    the whole call, so it then gets it without the newest ones: a robot must never lose its AI over this, nor the words of a stop over
+    those of a rule. Returns the answer, with "old" for an Office that does not know `more`, and "deaf" for one that does not know `events`.
     """
     from . import approved, check, fullshift
 
@@ -565,14 +663,18 @@ def ask_office(folder, phase, tries, more=None, batch=None):
     row = read_json(Path(folder) / FILE) or {}
     judged = [dict({k: t.get(k) for k in ("id", "at", "ai", "words", "seconds", "done", "right", "usd")})
               for t in tries if type(t.get("right")) is bool and not t.get("practice")][-50:]
-    known, old = {"using": row.get("name"), "phase": "running" if phase in ("between", "knowing") else phase, "tries": judged}, False
+    known, old, deaf = {"using": row.get("name"), "phase": "running" if phase in ("between", "knowing") else phase, "tries": judged}, False, False
     if batch and (Path(folder) / check.FILE).is_file():  # an Office that never sent a checker knows no batches either
         known["batch"] = batch
     try:
-        status, reply = fullshift.ask("POST", "/robot", there["key"], {**known, **(more or {})}, timeout=8)
+        ask = lambda *parts: fullshift.ask("POST", "/robot", there["key"], {key: one for part in parts for key, one in (part or {}).items()}, timeout=8)
+        status, reply = ask(known, more, events)
+        if status in (400, 409) and events:
+            status, reply = ask(known, more)
+            deaf = status == 200
         if status == 400 and more and phase != "closed":
-            status, reply = fullshift.ask("POST", "/robot", there["key"], known, timeout=8)
-            old = True
+            status, reply = ask(known)
+            old = deaf = True
         if status != 200 or "ai" not in reply:  # an Office that has lost its records is no reason to stop a robot
             return False
         if reply.get("connected") is False:  # another computer took its place, or Fullshift cut it off
@@ -589,7 +691,7 @@ def ask_office(folder, phase, tries, more=None, batch=None):
                 if numbers != people(folder):
                     write_json(Path(folder) / PEOPLE, numbers, private=True)
             approved.heard(folder, reply.get("job"))
-        return dict(reply, old=old)
+        return dict(reply, old=old, deaf=deaf and bool(events))
     except (fullshift.Away, Trouble):
         return False
 
@@ -599,6 +701,11 @@ def _money(value):
 
 
 def _make(row):
+    if row.get("boss"):
+        boss, model = _make(row["boss"]), _make({**row, "boss": None})
+        if not isinstance(boss, Chat) or not isinstance(model, Movement):
+            raise Trouble("Only a chat AI can be the boss, and only of a robot model.")
+        return Boss(boss, model)
     kind, name, url, model, key = (row[k] for k in ("kind", "name", "url", "model", "key"))
     try:
         if kind in ("chat", "gemini"):

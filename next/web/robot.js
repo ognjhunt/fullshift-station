@@ -3,6 +3,7 @@
 import * as desk from "./desk.js";
 import * as simple from "./simple.js";
 import { red } from "./bell.js";
+import { follow } from "./rules.js";
 import { inside } from "./inside.js";
 import { joining } from "./join.js";
 import { h, put, headline, button, quiet, field, rows, choices, mark, ask, say, clock, count, lasting, svg, trouble } from "./ui.js";
@@ -22,7 +23,7 @@ async function call(path, body, kind = "application/json") {
   newest = n;
   return answer;
 }
-const act = async (path, body = {}, kind) => { state = await call(path, body, kind); draw(!/^(job|photo|snap|tell|words|judge)/.test(path)); };
+const act = async (path, body = {}, kind) => { state = await call(path, body, kind); draw(!/^(job|photo|snap|tell|words|judge|rules)/.test(path)); };
 /** A Stop that the program has not heard is said again until it has. */
 let owed = false;
 async function halt() {
@@ -70,7 +71,7 @@ function job() {
       !busy && pick("Open a job file", ".zip", async file => {
         if (job.do && !await ask({ title: "Replace the job on this robot?", body: "Its words, photos and lessons are replaced. Save it as a file first if you want to keep it.", actions: [["Replace it", () => true]], close: "Not yet" })) return;
         await act("job.zip", file, "application/zip"); say("This robot has the job now. Its cameras and limits stay its own."); })),
-    h("p.small", {}, "The file holds the words, photos and lessons. Give it to the next robot, and it starts with what this one learned.")];
+    h("p.small", {}, `The file holds the words, photos${state.rules ? ", lessons and the rules for this job" : " and lessons"}. Give it to the next robot, and it starts with what this one learned.`)];
 }
 const jobKey = () => JSON.stringify([state.job, simple.moving(state)]);
 
@@ -81,8 +82,8 @@ function pick(label, accept, use) {
 }
 
 /** Any photo as a JPEG that is small enough, without where it was taken. */
-async function jpeg(file) {
-  const image = await createImageBitmap(file), size = Math.min(1, 1280 / Math.max(image.width, image.height));
+async function jpeg(file, most = 1280) {
+  const image = await createImageBitmap(file), size = Math.min(1, most / Math.max(image.width, image.height));
   const canvas = h("canvas", { width: Math.round(image.width * size), height: Math.round(image.height * size) });
   canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
   return new Promise(done => canvas.toBlob(done, "image/jpeg", .85));
@@ -226,9 +227,11 @@ const sure = (title, checks, yes) => ask({ title, body: done => {
 function feed() {
   const words = event => {
     if (event.kind === "says") return h("p", {}, event.text);
+    if (event.kind === "trouble") return h("p.person", {}, "Something went wrong: " + event.text);
     if (event.kind === "person") return h("p.person", {}, "You: " + event.text);
     if (event.kind === "call" && event.tool === "ask") return h("p", {}, "It asks: " + (event.given?.question || ""));
     if (event.kind === "call" && event.tool === "move") return h("p.doing", {}, `${event.given?.say || "Moves"} (${count(event.given?.steps?.length || 0, "step")})`);
+    if (event.kind === "call" && event.tool === "task") return h("p.doing", {}, "Begins: " + (event.given?.words || ""));
     if (event.kind === "call" && ["look", "where"].includes(event.tool)) return h("p.doing", {}, event.given?.say || "Looks");
     if (event.kind === "watch") return h("p", {}, "The watcher saw: " + event.say);
     if (event.kind === "second") return h("p", {}, "Second look: " + event.say);
@@ -239,7 +242,7 @@ function feed() {
 }
 
 const tries = () => state.tries.length > 0 && h("details", {}, h("summary", {}, `Tries so far (${state.tries.length})`), rows([...state.tries].reverse().map(one => [
-  h("span", {}, clock(one.at * 1000), h("span.small", {}, " · " + (one.lesson ? `You said: ${one.lesson}` : one.note || "")),
+  h("span", {}, clock(one.at * 1000), h("span.small", {}, " · " + (one.lesson ? `You said: ${one.lesson}` : [one.note, ...one.but || []].filter(Boolean).join(" "))),
     one.truth && h("span.small", {}, " · In the tray, by the simulation itself: " + (Object.entries(one.truth).filter(([, yes]) => yes).map(([name]) => name).join(", ") || "nothing")),
     state.desk && desk.sums(one), one.film && h("a", { href: `try/${one.id}/film.mp4`, target: "_blank", rel: "noopener" }, "Watch the film")),
   h("span.line", {}, lasting(one.seconds), mark({ true: "yes", false: "no", right: "yes", wrong: "no" }[one.right ?? one.went] || "ask"))])));
@@ -289,6 +292,7 @@ function draw(all) {
   part("more", [state.phase, state.ending, state.simple.reading, state.count, state.views, doorShut, state.setup, state.desk, state.byhand, state.fallen, state.known], more);
   part("feed", state.phase === "ready" && !state.events.length ? 0 : state.events.length + (state.events[0]?.n || 0), feed);
   part("tries", [state.tries.length, state.count], tries);
+  follow(state, { act, call, pick, jpeg });
 }
 
 const kit = { act, call, part, halt, stop, talk, sure, fold, setup, redo, take: answer => { state = answer; redo(); } };

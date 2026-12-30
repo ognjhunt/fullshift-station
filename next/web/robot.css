@@ -10,6 +10,7 @@
 .lessons li > span { overflow-wrap: anywhere; }
 #feed p { padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; } #feed .doing { color: var(--muted); font-size: .9375rem; }
 #feed .person { font-weight: 600; }
+.block { display: block; } #past:empty, .rules:empty { display: none; } .rules { width: 100%; }
 .simple form { display: flex; gap: 10px; width: 100%; } .simple form .field { flex: 1; }
 .simple form .button { align-self: flex-end; }
 .aim img { aspect-ratio: auto; cursor: crosshair; width: 100%; } dialog .line .field { width: 9em; }

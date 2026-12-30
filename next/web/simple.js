@@ -4,7 +4,8 @@
    No word about a job is fixed here: it comes with the job. Nor is a word about a switch, a plug or how far away people have to stay: it
    comes with the arm (`state.desk.words`), and where an arm says nothing the sentence is left out. Where other parts of Station are built
    in, their fields are shown here too: `knowing` (it measures itself), `batch`, `approved` (a job from the Office), `watch` (what an AI
-   that watches along sees), `join` and `desk.first`. Without them nothing of that is drawn. */
+   that watches along sees), `join`, `desk.first` and what went wrong by the rules of a site (`simple.wrong`, `news` and `waits`). Without them
+   nothing of that is drawn. */
 import * as desk from "./desk.js";
 import { held as called } from "./bell.js";
 import { h, headline as heading, button, quiet, field, lasting } from "./ui.js";
@@ -36,6 +37,7 @@ function face(state) {
   if (!state.ready || state.join || Object.keys(state.setup?.measure || {}).length || on && desk.busy(state)) return "setup";
   if (page === "off") return "off";
   if (on?.first === "empty") return "empty";
+  if (simple.waits) return "wrong";
   if (batch?.state === "asks") return "asks";
   if (page === "change") return "change";
   if (simple.hangs) return "main";
@@ -57,14 +59,14 @@ export const alarm = state => face(state) === "broken" && state.desk.broken === 
 
 /** The page is drawn anew only when this changes. What changes every second is put in by `beat`, so that nobody loses a word or a press. */
 export function key(state) {
-  const now = face(state), { simple, batch, desk: on, job } = state, why = [state.why, simple.trouble, simple.unmoved];
+  const now = face(state), { simple, batch, desk: on, job } = state, why = [state.why, simple.trouble, simple.unmoved, simple.news];
   return [now, ...{ main: [job, simple.clear, simple.hangs, why, state.approved, state.unseen, on?.first, rounds(state)], none: [simple.clear, why, state.approved], change: [simple.clear, why, job.do],
     over: [simple.over?.id, simple.over?.title, simple.over?.words, simple.over?.right, simple.clear, why, rounds(state)], broken: [on?.broken], held: [why, simple.held, simple.seen, on?.fault, state.bell, state.help, state.fallen], hands: [why],
-    setup: [state.setup, state.join, state.ready, state.linked, on && [on.confirmed, on.shots, on.blind]], opening: [on?.needs], batch: [batch, simple.clear, why], asks: [batch, simple.clear, why] }[now] || []];
+    setup: [state.setup, state.join, state.ready, state.linked, on && [on.confirmed, on.shots, on.blind]], opening: [on?.needs], batch: [batch, simple.clear, why], asks: [batch, simple.clear, why], wrong: [simple.waits] }[now] || []];
 }
 
 export function now(state, kit) {
-  return { works, held, hands, main, none, change, over, batch, asks, empty, off, broken, setup: () => kit.setup(), ready: () => [],
+  return { works, held, hands, main, none, change, over, batch, asks, wrong, empty, off, broken, setup: () => kit.setup(), ready: () => [],
     opening: ({ desk: on }) => on?.needs ? [headline("I need a camera above me, looking down."), lead("When I see one, I go on by myself. I do not move yet.")]
       : [headline("Getting ready."), lead("I look which camera is which. I do not move yet.")] }[face(state)](state, kit);
 }
@@ -115,7 +117,7 @@ function main(state, kit) {
   return [(simple.hangs || simple.unmoved) && h("p.job", {}, says(state)), headline(title),
     simple.unmoved && lead("I had not moved yet."),
     on?.first === "out" && lead(`${out ? `Put ${out[0].toLowerCase() + out.slice(1)}` : "Put the things"} inside the white line in the picture. I stay still until you press.`),
-    from && approved(from, kit),
+    from && approved(from, kit), news(state),
     press(state, ["Start", run(state, kit)]),
     state.unseen && h("p.small", {}, "First I look around, for about three minutes."), rounds(state)?.on && h("p.small", {}, "I go on by myself until nothing is left.")];
 }
@@ -155,7 +157,8 @@ function works(state, kit) {
 }
 
 /** What stands under the line for a while. */
-function along({ phase, knowing, batch, watch }, kit) {
+function along({ phase, knowing, batch, watch, simple }, kit) {
+  watch = simple.wrong || watch;
   if (phase === "knowing") return knowing && h("progress", { max: knowing.steps, value: knowing.step, "aria-label": "How far it is" });
   return [batch?.running && h("p", {}, h("strong", {}, `${batch.right} right`), batch.wrong > 0 && `, ${batch.wrong} not right`),
     batch?.running && !batch.ending && quiet("Stop after this one", () => kit.act("batch/enough")), watch && h("p", { role: "status" }, /^Nobody/.test(watch) ? h("span.small", {}, watch) : h("strong", {}, watch))];      // small when there is nothing to do about it
@@ -184,7 +187,7 @@ export function beat(state, kit) {
   if (doing.dataset.words !== now) { doing.dataset.words = now; doing.classList.toggle("long", now.length > LONG); doing.replaceChildren(now, ...end ? [] : [h("span.stop", {}, ".")]); }
   for (const [id, text] of [["left", more], ["hands", hands], ["job-now", job]]) { const one = $(id); if (one.textContent !== text) one.textContent = text; one.hidden = !text; }
   kit.part("question", [state.question, state.answers], () => state.question && answer(state, kit));
-  kit.part("along", [state.phase, state.knowing, state.batch, state.watch], () => along(state, kit));
+  kit.part("along", [state.phase, state.knowing, state.batch, state.watch, state.simple.wrong], () => along(state, kit));
 }
 
 /** The arm goes on with the answer, so this is a press like Start. */
@@ -203,7 +206,7 @@ function one(state, kit) {
   const judge = right => kit.act("judge", { id, right }), no = button("No", async () => { await judge(false); go(kit, "change")(); }, { kind: "plain big" });
   const next = async clear => { if (!right) await judge(true); await run(state, kit)(clear); };
   const out = state.job.out.replace(/[.!]$/, "");
-  return [headline(right ? "Done." : "Is it right?"), lead(what), more === false && lead(right && out ? `Put out ${out[0].toLowerCase() + out.slice(1)} for the next ones.` : "I see nothing more to do."),
+  return [headline(right ? "Done." : "Is it right?"), lead(what), more === false && lead(right && out ? `Put out ${out[0].toLowerCase() + out.slice(1)} for the next ones.` : "I see nothing more to do."), news(state),
     right ? press(state, [rest ? "Do the rest" : "Next one", next]) : more === false ? h("div.line", {}, button("Yes", async () => { await judge(true); kit.redo(); }, { kind: "big" }), no)
       : press(state, [rest ? "Yes, do the rest" : "Yes, next one", next], no),
     h("p.small", {}, rest ? "I go on by myself until nothing is left." : checked && `${count} of ${of} right in a row. After that I go on by myself.`)];
@@ -213,7 +216,7 @@ function over(state, kit) {
   if (piece(state)) return one(state, kit);
   const { how, title, words: what, id, right } = state.simple.over, out = state.job.out;
   const again = { done: "Start", unsure: "Start", not: "Go on", broke: "Start", stopped: "Start" }[how], next = own(state) && ["done", "unsure"].includes(how) && asked("What should I do next?", "Something new, or what was not right");
-  return [headline(title), lead(what),
+  return [headline(title), lead(what), news(state),
     how === "unsure" && (right === undefined ? h("div.line.was", {}, button("Yes", () => kit.act("judge", { id, right: true }), { kind: "plain less" }), button("No", () => kit.act("judge", { id, right: false }), { kind: "plain less" }))
       : h("p", { role: "status" }, right ? "You said yes. Thank you." : "You said no. Thank you.")),
     next || lead([how === "done" && out && `Put out ${out[0].toLowerCase() + out.slice(1).replace(/[.!]$/, "")} for the next one.`, "I stay still until you press."].filter(Boolean).join(" ")),
@@ -225,13 +228,25 @@ function batch(state, kit) {
   const { state: how, say: words, right, wrong, unsure, on } = state.batch;
   return [headline(how !== "over" ? "I stopped." : right ? "Done." : "There is nothing to do."), lead(words),
     right + wrong + unsure > 0 && h("p", {}, h("strong", {}, `${right} right`), wrong > 0 && `, ${wrong} not right`, unsure > 0 && `, ${unsure} not sure`),
-    how === "over" && lead(state.job.out ? `Put out ${state.job.out[0].toLowerCase() + state.job.out.slice(1).replace(/[.!]$/, "")} for the next ones.` : "Put the next things out."),
+    how === "over" && lead(state.job.out ? `Put out ${state.job.out[0].toLowerCase() + state.job.out.slice(1).replace(/[.!]$/, "")} for the next ones.` : "Put the next things out."), state.batch.why !== "trouble" && news(state),
     press(state, [on ? "Go on" : "Start", clear => kit.act("batch", { on: !!on, clear })])];
 }
 function asks(state, kit) {
   const say = right => kit.act("batch/answer", { right });
-  return [headline("Is this right?"), lead(`This is number ${state.batch.round}. I stay still until you answer.`),
+  return [headline("Is this right?"), lead(`This is number ${state.batch.round}. I stay still until you answer.`), news(state),
     press(state, ["Yes, go on", async clear => { await say(true); await kit.act("batch", { on: true, clear }); }], button("No", () => say(false), { kind: "plain big" }))];
+}
+
+/** What went wrong on the way and is dealt with. Nobody has to press for having read it: the next press says so. */
+const news = ({ simple }) => simple.news?.length > 0 && h("div.words", { id: "news", role: "status" }, simple.news.map(text => h("p", {}, text)));
+
+/** What somebody has to deal with before anything starts again. */
+const WHO = { manager: "the manager", fullshift: "Fullshift" };
+function wrong(state, kit) {
+  const { id, title, words: what, care, tell, sent } = state.simple.waits, them = tell.map(one => WHO[one]).join(" and ");
+  return [headline(title), what && what !== title && lead(what), care && lead(care), h("p", {}, "Keep to the safety rules of this place before you reach in. I stay still until you press."),
+    them && !state.practice && h("p.small", {}, sent ? `Fullshift has the message for ${them}.` : `No message has left me yet. If it cannot wait, call ${them} yourself.`),
+    h("div.press", {}, h("div.line", {}, button("It is put right", () => kit.act("trouble/done", { id }), { kind: "big" })))];
 }
 
 /** Before it looks around for the first time. */

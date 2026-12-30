@@ -96,6 +96,8 @@ class Bell:
         """A row of rounds ended before its time (`station.batch`). The arms rest and nothing holds, but somebody has to come."""
         if event["what"] in ("stopped", "asks") and event["why"] not in HERE:
             code, fault = ("ai-lost" if event["why"] in ("lost", "unchecked") else "waits"), self.robot.pair and self.robot.pair.cause
+            if event["why"] == "trouble" and self.robot.desk.calls(self.robot.batch.row["rounds"][-1]["id"]):  # nobody is called twice for one thing
+                fault = True
             with self.lock:
                 self.lost = event["say"] if code == "ai-lost" else self.lost
                 if not fault:
@@ -197,7 +199,7 @@ class Bell:
                     return None
 
     def _owes(self):
-        return bool(self._owed() or self.alarm and not self.alarm.get("told"))
+        return bool(self._owed() or self.alarm and not self.alarm.get("told") or self.robot.desk and self.robot.desk.unsent())
 
     def _open(self):
         with self.lock:
@@ -217,17 +219,23 @@ class Bell:
 
     def tell(self, phase=None):
         """One check-in. Whether the Office has now heard of everything."""
-        more = {}
+        more, events = {}, {}
         if self.old and time.monotonic() - self.old > LATER:
             self.old = False
         if not self.old:
             try:
                 more = self.more()
+                events = self.robot.desk.more() if self.robot.desk else {}  # what went wrong by the rules of the site (`station.rules`), after the stop: it never costs its words
             except Exception as problem:  # the robot hears which AI to use, whatever goes wrong here
                 print(f"What happened could not be told ({type(problem).__name__}).", flush=True)
-        reply = brains.ask_office(self.robot.home, phase or self.robot.phase, self.robot.tries(), more, self.robot.batch.report())
+        reply = brains.ask_office(self.robot.home, phase or self.robot.phase, self.robot.tries(), more, self.robot.batch.report(), events)
         if not reply:
             return False
+        if events or self.robot.desk and reply.get("seen"):  # somebody away from here has seen it, also when there is nothing new to tell of it
+            try:
+                self.robot.desk.heard(events, reply)
+            except Exception as problem:  # what the Office says to a stop counts all the same
+                print(f"What the Office says of the rules could not be kept ({type(problem).__name__}).", flush=True)
         if reply.get("old"):
             self.old = time.monotonic()
             print("This Office does not know yet what a robot can tell of a stop. It hears the rest.", flush=True)

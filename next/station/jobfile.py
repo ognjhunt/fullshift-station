@@ -10,13 +10,15 @@ import re
 import zipfile
 from pathlib import Path
 
+from . import rules
 from .files import Trouble, lock
 
 # An older Station adds a heading that it does not know to the part above it. "What to do" has room for that.
 PARTS = (("do", "What to do"), ("says", "In one sentence"), ("out", "Put out"), ("press", "Also before every press"), ("round", "One round"),
-         ("over", "Over when"), ("right", "Right when"), ("wrong", "Wrong when"), ("lessons", "Lessons"))
+         ("over", "Over when"), ("right", "Right when"), ("wrong", "Wrong when"), ("lessons", "Lessons"), ("trouble", rules.HEAD))
 MOST = {"title": 90, "do": 4000, "says": 120, "out": 200, "press": 120, "round": 600, "over": 600, "right": 600, "wrong": 600}
 LESSON, LESSONS = 300, 40
+LISTS = {"lessons": (LESSON, LESSONS), "trouble": (rules.RULE, rules.RULES)}  # characters in one line, and how many lines
 PHOTO, PHOTOS = 4_000_000, 6  # bytes in one, and how many of each kind
 NAME = re.compile(r"(right|wrong)-([1-6])\.jpg")
 
@@ -41,13 +43,19 @@ class JobFile:
             text = ""
         return dict(_parts(text), photos=self.photos())
 
+    def words(self):
+        """The job as the AI reads it, without its rules for trouble. It hears the one that counts when it counts."""
+        return rules.without(self.path.read_text(encoding="utf-8")) if self.path.is_file() else ""
+
     def write(self, **changes):
         """Change some of it. Nothing that is left out is lost."""
         with lock(self.home):
             job = self.read()
             for key, value in changes.items():
-                if key == "lessons":
-                    job[key] = [_line(one, LESSON) for one in value][:LESSONS]
+                if key == "trouble" and len(value) > rules.RULES:
+                    raise Trouble(f"{rules.RULES} rules are the most for one job.")  # none may get lost without a word
+                if key in LISTS:
+                    job[key] = [_line(one, LISTS[key][0]) for one in value][: LISTS[key][1]]
                 elif key in MOST:
                     value = str(value).replace("\r", "").strip()
                     if len(value) > MOST[key]:
@@ -59,7 +67,7 @@ class JobFile:
                                   "when it is right or wrong, and lessons.")
             body = "# " + (job["title"] or "New job") + "\n"
             for key, name in PARTS:
-                text = "\n".join("- " + one for one in job[key]) if key == "lessons" else job[key]
+                text = "\n".join("- " + one for one in job[key]) if key in LISTS else job[key]
                 body += f"\n## {name}\n\n{text}\n" if text else ""
             fresh = self.path.with_suffix(".md.new")
             fresh.write_text(body, encoding="utf-8")
@@ -156,5 +164,5 @@ def _parts(text):
             job.setdefault(part, "")
         elif part:
             job[part] += line + "\n"
-    found = [re.sub(r"^\s*[-*]\s+", "", line).strip() for line in job.pop("lessons", "").splitlines()]
-    return dict({key: value.strip() for key, value in job.items()}, lessons=[one for one in found if one])
+    lists = {key: [re.sub(r"^\s*[-*]\s+", "", line).strip() for line in job.pop(key, "").splitlines()] for key in LISTS}
+    return dict({key: value.strip() for key, value in job.items()}, **{key: [one for one in found if one] for key, found in lists.items()})

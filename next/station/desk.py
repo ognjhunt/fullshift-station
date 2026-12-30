@@ -173,6 +173,7 @@ class DeskHands(agent.Hands):
         self.lock, self.said, self.reply = threading.Lock(), queue.Queue(), queue.Queue()
         self.result, self.asked, self.answers, self.closed, self.last, self.lost = None, None, [], False, time.monotonic(), None
         self.tools, self.way, self.seen, self.doubts = tools(arm, eyes, bool(job.photos())), None, {}, 0
+        self.watch = agent.rules.Watch()  # without rules it does nothing
         self.pair = SimpleNamespace(commanded=lambda attempt: self._able())  # what `_ask` looks at while it waits
 
     def _able(self):
@@ -349,6 +350,7 @@ class Desk(Robot):
         found = whichcam.others(found) or found
         self.home, self.arm, self.found, self.ais, self.opens = Path(folder), arm, found, ais, opens
         self.arms, self.practice, self.fixed, self.table = [], None, None, 0.0
+        self.desk = None  # no `station.rules` here yet: its AI reads the rules as a part of the job, and nothing checks them
         self.reach = SimpleNamespace(arm=arm)  # its name is part of what a try was made with
         self.second, self.watcher = second and decide.make(second, wait=20), second and decide.make(second, wait=along.WAIT)
         self.job, self.lock = JobFile(self.home / "job"), threading.RLock()

@@ -4,6 +4,8 @@
     a camera is covered, dark, frozen or was moved          nothing moves until it is clear, and the AI at work hears why. If it stays,
                                                             the try ends with one sentence for the person
     something fell, was pushed away or stands wrong         no stop. The AI at work hears it with its next answer and decides what to do
+    the same, a strange thing on the table, or one that     the rule of the site for it counts, where a robot has rules (`station.rules`). An arm on a desk
+    is damaged, sure in two answers running                 has none, and there the last two are not asked at all
     nothing moves on, or a grip failed a third time         the AI at work hears that too
     not sure, or no answer                                  never "all is well" and never a stop. It is written down, and after a few in
                                                             a row a person reads one quiet line
@@ -63,6 +65,8 @@ CALLED = {"above": "from above", "side": "from the side", "wrist": "on the arm",
 
 HAND = "The AI that watches along saw a hand near the robot and stopped it. Do not count on that: it looks only every few seconds and can miss you."
 NOBODY = "Nobody is watching along. The robot works as before."
+SIGNS = {"strange": ("Strange", "Something lies on the table that was not there at the start."), "damaged": ("Doubt", "One of the things is out of shape or open.")}
+DANGER = 0.3  # from here on a damaged thing may be a broken one, which nobody but a person touches
 UNSURE = {"person": "Look yourself: the AI that watches along is not sure whether a hand is near the robot.",
           "view": "The AI that watches along is not sure whether the cameras see well.",
           "camera": "The AI that watches along is not sure whether a camera was moved."}
@@ -102,14 +106,15 @@ class Along(Watcher):
     def __init__(self, ai, job, eyes, hands, folder, *, hold, end, note=lambda **event: None, patience=None, inside=False):
         still = tuple(view for view in eyes.views if view not in ("wrist", "wrist2") and not (getattr(eyes, "cameras", None) or {}).get(view, {}).get("on"))
         words = " ".join(filter(None, (job["do"], job["right"] and "It is right when: " + job["right"], job["wrong"] and "It is wrong when: " + job["wrong"])))
-        super().__init__(ai, words, self._see, still=still)
+        self.rules = bool(getattr(getattr(hands, "watch", None), "eyes", ()))  # somebody takes care of what it sees (`station.rules`)
+        super().__init__(ai, words, self._see, still=still, lines={name: (QUESTIONS[name].doubt, ASTRAY[inside]) for name in SIGNS})
         self.every, self.inside = EVERY, inside
         self.eyes, self.hands, self.folder, self.hold, self.end, self.note, self.patience = eyes, hands, folder, hold, end, note, PATIENCE if patience is None else patience
         self.began = self.since = self.mark = time.monotonic()
         self.why = self.ended = self.ago = None  # why nothing may move now, why the watcher ended the try, and how it looked when the job last moved on
         self.news, self.shown, self.saw = {}, {}, []  # for the AI at work until it hears them, for the person, and all of them
         self.frozen, self.same, self.moved, self.unsure, self.silent, self.forth = None, {}, {}, {}, 0, 0
-        self.at, self.held, self.missed, self.colours, self.astray, self.pictures = {}, (), [], None, {}, {}
+        self.at, self.held, self.missed, self.colours, self.astray, self.pictures, self.usual = {}, (), [], None, {}, {}, {}
 
     # ------------------------------------------------------------ looking
 
@@ -152,6 +157,11 @@ class Along(Watcher):
                 asked.update({f"{colour}-now": {"ask": f'Where is the {colour} {_noun(colour, self.job) or "one"} now? Compare the newest pictures with those "{THEN}".', "one_of": PLACES} for colour in self.colours})
             if "fell" in doubt or any(self.astray.values()):
                 asked["where"] = {"ask": "One of the things of the job lies where it should not. Where is that?", "one_of": WHERE}
+            if self.rules:
+                asked.update({name: QUESTIONS[name].asked() for name in SIGNS})
+                if "damaged" in doubt:
+                    asked["danger"] = {"ask": "Could one of the things of the job hurt somebody who touches it?", "yes": "It is in pieces, has a sharp or splintered edge, or something runs out of it.",
+                                       "no": "It is only dented, bent, squeezed, or a box that stands open."}
         for sign, name, among in (("view", "worst", views), ("camera", "shifted", self.still)):
             if sign in doubt and len(among) > 1:
                 asked[name] = {"ask": "Which of the newest pictures is the least clear one?" if sign == "view" else "Which camera was moved or turned?",
@@ -202,6 +212,7 @@ class Along(Watcher):
         self._cameras(now)
         if not self.why and not self.last.get("person"):  # else too little of the things is to be seen
             self._things(new)
+            self._signs(new)
         self._onward(now, pictures)
 
     def _answer(self, name, least=0.5):
@@ -261,7 +272,18 @@ class Along(Watcher):
             self.astray.update({likely: 6} if likely else {})
         if lost:
             names, where = " and ".join(f"the {colour} {_noun(colour, self.job) or 'thing'}" if colour else "one of the things" for colour in lost), self._answer("where")
-            self._tell("fell", f"{names} fell, slipped out of the hand or was pushed away." + (f" Now it is {where}." if where and len(lost) == 1 else ""))
+            self._tell("fell", f"{names} fell, slipped out of the hand or was pushed away." + (f" Now it is {where}." if where and len(lost) == 1 else ""), word="Dropped")
+
+    def _signs(self, new):
+        """A strange thing or a damaged one, for the rules of the site. What looked so from the first look on is how it is here, such as an open box."""
+        answers = (self.found or {}).get("answers") or {}
+        for name in SIGNS:
+            if answers.get(name):
+                self.usual.setdefault(name, answers[name]["yes"] >= QUESTIONS[name].doubt)
+        for name in [report["what"] for report in new if report["sure"] and self.usual.get(report["what"]) is False]:
+            danger = name == "damaged" and (answers.get("danger") or {"yes": 1})["yes"] >= DANGER
+            word, words = ("Broken", "One of the things looks broken, sharp or torn open.") if danger else SIGNS[name]
+            self._tell(name, words[0].lower() + words[1:], word=word)
 
     def _onward(self, now, pictures):
         """Whether the job gets anywhere. A thing that was picked up counts, an arm that only moves does not."""
@@ -280,6 +302,9 @@ class Along(Watcher):
     def gripped(self, steps, held):
         """The AI at work has moved: `steps` as it gave them, and which hands hold something now, as the fingers feel it. It hears of a thing
         that slipped out on the way, and of a grip that fails again and again."""
+        if self.rules:
+            self.held = held  # the hands' own feeling tells the rules of both, in the same moment
+            return
         opened = {side for step in steps for side, one in (step.items() if set(step) <= {"left", "right"} else [("", step)]) if "open" in one}
         for side in set(self.held) - set(held) - opened:
             self._tell("slip", f"the {side + ' ' if side else ''}hand held something and lost it on the way.")
@@ -308,15 +333,19 @@ class Along(Watcher):
         news = " ".join(words[0].upper() + words[1:] for words in [self.news.pop(name) for name in list(self.news)])
         return f"The watcher saw: {news[0].lower()}{news[1:]}" if news else None
 
-    def _tell(self, what, words, show=True):
+    def _tell(self, what, words, show=True, word=None):
+        """`word` is what the rules of a site call it. Where one of them takes care of it, the AI at work and the person hear of it from there."""
+        if word and self.rules and self.hands.watch.saw(word, words[0].upper() + words[1:]):
+            return self._keep(what, words[0].upper() + words[1:], note=False)
         self.news[what] = words
         if show:
             self.shown[what] = time.monotonic(), words[0].upper() + words[1:]
             self._keep(what, self.shown[what][1])
 
-    def _keep(self, what, say):
+    def _keep(self, what, say, note=True):
         self.saw.append(dict(what=what, say=say, at=round(time.monotonic() - self.began, 1)))
-        self.note(kind="watch", what=what, say=say)
+        if note:
+            self.note(kind="watch", what=what, say=say)
         with contextlib.suppress(OSError):  # a full disk is no reason to stop looking
             for view, picture in self.pictures.items() if what not in ("grip", "slip", "onward") else ():
                 (self.folder / f"look{self.looks:03d}-{view.replace(' ', '-')}.jpg").write_bytes(picture)

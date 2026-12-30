@@ -420,6 +420,16 @@ Everything else lies under **Details**: the whole job, photos, the job file, les
 | `openpi` | Open robot models behind openpi's websocket, such as our own trained π0.5 |
 | `dream` | Dream-1, for our own tests only: its [API terms](https://platform.dreamlabs.ai/legal/api-terms) (10.7) do not allow paid work without another agreement |
 
+**A robot model can have a boss.** It is quick, but it understands one short sentence and knows no rules. So the Office may send a second AI with it, in the field `boss`: a `chat` AI, described like every other one. The boss has the whole job, the rules and all tools of a chat AI, and one more, `task`, which gives the robot model one short sentence such as "Put the red block in the white tray".
+
+- **A task ends** when the model says that it is done, 1.5 seconds after a hand has let go, when both arms are back in their start pose, when something goes wrong or a person says something, when a motor is too hot, or after 45 seconds. The arms stay where they are, and the boss gets the reason and new pictures. It is told never to believe "done" without looking.
+- **The model hears only that sentence.** The program gives it no rule and no word of a person. While something is open, `task` is refused and the boss does with `move` what the rule asks for.
+- With empty hands the arms go back to their start pose before each task, because such models have learned to begin there. With something in a hand they begin where they are. Whether a real model can do that has to be tried.
+- If the boss cannot be reached, the try ends and the arms go back, as with every AI. The model never works on alone.
+- A try costs the boss's words and the model's hours. It counts under the one name of the entry, so give a model with a boss a name of its own in the Office.
+
+Without the field a robot model works alone, as before. All of this ran with scripted bosses and pretend robot models only.
+
 **What an AI can do**: look, ask where a point of a picture is, move the hands in steps, ask the person, finish. It cannot send setpoints. Station plans each way, checks all of it for reach, speed, the other arm, the table and the walls, and refuses with a reason before anything moves. `station.pair` checks it once more and moves only while its permit is renewed.
 
 **When something is wrong both arms hold, as long as they have power.** The page says why, and which arm and joint it was. The first rule is always the same: **leave the door shut, because the arms can drop when it opens.** Somebody looks from outside and lets the arms go back by themselves, slowly and under the same checks. Folding them back by hand is only offered on a real robot once the installer has tried it there, or once every arm has lost its power and lies down already. Arms that stand stretched out get hot, so they also go back while an AI thinks for longer than 40 seconds, and a job ends at 75 °C.
@@ -438,11 +448,30 @@ Everything else lies under **Details**: the whole job, photos, the job file, les
 | --- | --- |
 | A person's hand or arm at the robot, sure in two answers running | The arms are held at once, just as by Stop. A person has to press to go on |
 | A camera is covered, dark, frozen or was moved | Nothing moves until it is clear. After 30 seconds the try ends with one sentence for the person |
-| Something fell, was pushed away or stands wrong | No stop. The AI at work hears it with its next answer: "The watcher saw: the red cube fell, slipped out of the hand or was pushed away. Now it is beside its goal." |
+| Something fell, was pushed away or stands wrong | No stop. The AI at work hears it with its next answer: "The watcher saw: the red cube fell, slipped out of the hand or was pushed away. Now it is beside its goal." Where a robot has rules for trouble (below), its rule counts |
+| Something strange lies on the table, or a thing is damaged, sure in two answers running | Asked only where a robot has rules, and then the rule counts. What looked so from the start is how it is there |
 | Nothing has moved on for 90 seconds, or a grip failed a third time at one place | The AI at work hears that too |
 | It is not sure, or there is no answer | Neither "all is well" nor a stop. After five looks in a row a person reads one line |
 
 It costs about 50 cents for an hour of work. Every look is in `looks.jsonl` beside the try. Fullshift's Office chooses this AI (`.checker.json` in the robot's folder, as `decide.make` takes it). Without one, or without the internet, the robot works as before and the page says "Nobody is watching along". **It is a help and protects nobody:** a hand is seen some seconds late, or not at all.
+
+**When something else goes wrong the rules of the site count** (`station/rules.py`, for robots behind a guard). One line is one rule: when, what to do, anything more, whom to tell.
+
+```text
+Dropped: pick it up first. A dented case goes to the red tray. Tell nobody.
+Dropped glass: leave it. Tell the manager.
+The box is full: ask.
+```
+
+- **Where they stand.** Every robot brings ten basics. `house.md` in its folder holds for all jobs there, and the part "If something goes wrong" of `job.md` for its own job. The most careful one counts, and none reaches the guard, the stops or the limits. Under **Details** a person says a rule in their own words or shows a photo of their sheet, reads what the robot will do, and says yes once.
+- **What to do** is one of six: go on, pick it up first, set it aside, leave it, ask, stop. The AI hears the rule at that moment. Until it is settled a hand takes nothing that the rule does not allow, and the job cannot end as done.
+- **Who notices it.** The hand feels a lost part and grips on nothing. The AI that watches along sees what fell, a strange thing on the table and a damaged one, where it is sure in two answers running. The AI at work reports the rest, so it can miss it. If the watcher was wrong the AI at work may say so, and that is written down.
+- **The page** says it in its own words: one line while the robot works, one sentence after it. Nobody presses for having read it. After a stop nothing starts until somebody has pressed **It is put right**. All of it is under Details as **What went wrong**, and in `log/log.jsonl`, where a line that somebody changed later is noticed.
+- **The program tells people, never the AI**: with the check-in in one more field, `events`, and after five minutes without a press the next one in the line. An Office that does not know the field gets the rest, as before. Where the arms stopped, or a batch ended and calls somebody of the site, the rule does not call the same person again.
+- **In a batch** a round with trouble is no good round. If something was set aside or left, the batch ends there, or the next round would take it.
+- A robot model hears no rules. With a boss it stops and the boss does what the rule says. Without one the arms go back and a person takes over.
+
+An arm on a desk has no such rules. `python -m examples.rules_kept` makes trouble in the simulated cell and says from the simulation whether the rule was kept. All of it ran with scripted AIs and simulated arms: **no real AI and no real arm has tried it.** The site stays responsible for its own safety.
 
 **This page protects nobody.** It may only be used with the closed guard, its stop button outside and a person watching. It gives no permission for paid or unattended work: that still needs the approved setup further down.
 
@@ -493,7 +522,7 @@ python -m pip install i2rt==1.4.11 pillow
 FULLSHIFT_AI_KEY=... python -m station.robot --practice --url https://address-of-an-ai/v1 --model its-name
 ```
 
-Two simulated arms, a table, three things and a tray, with the maker's own arm model and gains. For a batch add `--things 8 --checker gemini-decision-2`: eight things, one for each round. On a computer without a screen set `MUJOCO_GL=egl`. Grip, weight, light and heat are guesses there, so it shows whether an AI, the instructions and the checks work together, and never that a job works. Robot models have only learned from real pictures and are refused in practice.
+Two simulated arms, a table, three things and a tray, with the maker's own arm model and gains. For a batch add `--things 8 --checker gemini-decision-2`: eight things, one for each round. On a computer without a screen set `MUJOCO_GL=egl`. Grip, weight, light and heat are guesses there, so it shows whether an AI, the instructions and the checks work together, and never that a job works. Robot models have only learned from real pictures and are refused in practice, also with a boss.
 
 #### Set up a real one
 

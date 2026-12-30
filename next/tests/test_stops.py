@@ -50,7 +50,7 @@ class Words(unittest.TestCase):
             handed_on = ast.unparse(node) in ("self._blame(code, **facts)", "self._refuse(code, **facts)", "self._hold(**self.doubt)")
             if ast.unparse(node.func) in ("self._hold", "self._refuse", "self._blame") and not handed_on and "code or" not in ast.unparse(node):
                 known(node, 0, "pair")
-        for name in ("robot", "agent"):
+        for name in ("robot", "agent", "rules"):
             for node in calls(name):
                 if ast.unparse(node.func).endswith("pair.stop") and ast.unparse(node) != "self.pair.stop(attempt)":  # that one has been refused before
                     known(node, 1, name)
