@@ -1,0 +1,591 @@
+"""The Fullshift app: one icon, one program and one page on the computer beside a robot.
+
+    (nothing)        what the icon does: show the page, and start the program behind it when it does not run yet
+    --serve          the program itself, with --open also its page. So a computer starts it after a power cut
+    --check-build    whether everything was packed into the app
+
+It opens to one of three things by itself. A robot is set up here: its page (`station.robot`). Something needs a person, such as an arm
+that does not answer: that first. Nothing is set up yet: "Which robot is this?".
+
+The program owns the arm, the cameras and the page, so there is only one of it. STARTING IT, OPENING THE PAGE AND CONNECTING A
+ROBOT NEVER MOVE AN ARM: where a hand moves when its arm is connected, a person presses for that first. Closing the page ends
+nothing. The program ends when somebody presses "Close Fullshift", when nobody has looked for ten minutes, or when the computer
+shuts down, and each time only once no arm stands out where it would fall.
+
+Everything of the app lies in one folder, `~/.local/share/fullshift`: `app.json` says which robot opens, `robots/NAME` is one robot,
+`app.log` is for whoever looks after it. Fullshift's own build adds robots that this repository does not have: a module `own_robots`
+with a list ROBOTS of `Kind`.
+"""
+
+import contextlib
+import importlib.util
+import json
+import os
+import queue
+import secrets
+import shutil
+import signal
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import traceback
+import urllib.error
+import urllib.request
+import webbrowser
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import api, autostart, brains, robot, server, setups
+from .files import Trouble, hold, let_go, read_json, write_bytes, write_json
+from .robot import WEB, Page
+
+ROOT = WEB.parent
+QUIET = 10 * 60  # seconds without anybody at the page before a program that nobody asked to stay ends
+AGAIN = 20  # seconds between two looks at something that comes back by itself, such as the internet
+KEY = "google.key"
+GOOGLE = "https://generativelanguage.googleapis.com/v1beta"
+# Who thinks for a robot without Fullshift's Office. Dollars for a million tokens in and out, and for repeated text, by
+# ai.google.dev/gemini-api/docs/pricing on 29 December 2026.
+AI = dict(name="Gemini 4 Helium", kind="gemini", url=GOOGLE, model="gemini-helium", price={"million": [1.5, 7.5], "cached": 0.075}, think="low", points="yx1000")
+OUT = "An arm is still out there, and may fall when nobody holds it any more. End the try, or bring the arm back first."
+
+
+def data():
+    return Path(os.environ.get("FULLSHIFT_DATA") or Path.home() / ".local/share/fullshift")
+
+
+class Left(Exception):
+    """The person chose something else, or the program ends."""
+
+
+@dataclass
+class Kind:
+    """A robot to choose from. `make(app, folder)` gives it to its page (a `station.robot.Robot`), and asks with `app.step` and
+    `app.person` for what has to be there first. It runs in the main thread, because a Mac asks for its cameras only there.
+    When it gives words instead, something else was opened, and the page says them."""
+
+    name: str
+    title: str
+    words: str
+    make: object
+    drawn: bool = False  # nothing real is behind it
+    folder: Path = None  # where it keeps its things, when that is not `robots/NAME`
+
+
+# ---------------------------------------------------------------- the robots that can be chosen here
+
+def kinds():
+    """{name: Kind}, in the order in which the page shows them."""
+    found = []
+    if importlib.util.find_spec("own_robots"):
+        try:
+            found += importlib.import_module("own_robots").ROBOTS
+        except Exception:  # the page and every other robot go on without them, and the log says why
+            print(traceback.format_exc(), flush=True)
+    if sys.platform == "linux":  # the makers' software for these arms runs nowhere else
+        found += [Kind(name, one["title"], "Behind a closed guard. So far only tried with simulated arms.", _own) for name, one in setups.SETUPS.items() if name != "own"]
+    found.append(Kind("fullshift", "The robot of this site", "Fullshift looks after it.", _fullshift))
+    found.append(Kind("practice", "Two drawn arms", "On a drawn table, with a real AI that thinks for them.", _practice, drawn=True))
+    return {one.name: one for one in found}
+
+
+def _practice(app, folder):
+    ai(app, folder)
+    return app.step("The drawn arms", lambda: (robot.practice(folder), "They are ready."), (robot.Missing,))
+
+
+def _own(app, folder):
+    """A real robot of a setup that Station knows, without Fullshift's Office."""
+    if not (folder / "cell.json").is_file():
+        write_json(folder / "cell.json", {"setup": folder.name})
+    ai(app, folder)
+    return _real(app, folder)
+
+
+def _fullshift(app, folder):
+    """The robot of a site. The Office says which one it is, and which AI thinks for it."""
+    def ask():
+        answers = brains.ask_office(folder, "ready", [])
+        if not brains.linked(folder):
+            raise Trouble("Fullshift does not know this computer any more. Press “Another robot” below and connect it again.")
+        if not brains.told(folder) and not (folder / "cell.json").is_file():
+            raise Trouble("Fullshift has not chosen the setup of this robot yet. Please call Fullshift. I ask again by myself." if answers
+                          else "Fullshift does not answer. Is this computer on the internet? I ask again by myself.")
+        return None, "It knows this robot." if answers else "It does not answer now. The robot works as before, if its AI can be reached."
+    app.step("Fullshift", ask, again=AGAIN)
+    if (folder / "station.json").is_file():  # what it still has to send goes out meanwhile
+        with contextlib.suppress(Trouble):
+            app.watch()
+    return _real(app, folder)
+
+
+def _real(app, folder):
+    def connect():
+        app.person(title="Connect the arms.", yes="Connect the arms", checks=["The arms have power and lie folded in their start pose.", "The guard is shut and nobody is near.", "The hands hold nothing."],
+                   words="Each hand closes and opens once when its arm is connected. The arms themselves do not move.")
+        try:
+            return robot.real(folder), "They answer."
+        except SystemExit as problem:  # the words of `station.robot` for its own window
+            raise Trouble(str(problem)) from None
+    return app.step("The arms", connect)
+
+
+def ai(app, folder):
+    """The AI of a robot without an Office, and its key. The key is typed once, kept for this account only, and goes to its maker."""
+    kept = read_json(folder / brains.FILE) or {}
+    if kept.get("url") not in (None, AI["url"]):
+        return  # somebody chose another one for this robot
+
+    def look():
+        path = data() / KEY
+        key = path.read_text().strip() if path.is_file() else ""
+        if not key:
+            key = str(app.person(title="Your Gemini API key.", field="Paste the key", yes="Use this key",
+                                 words="It comes from aistudio.google.com/apikey, with billing switched on there. It stays on this computer, for your account only, and goes to Google and to nobody else.") or "").strip()
+        if not key or not key.isascii() or any(c.isspace() for c in key):
+            raise Trouble("That was no key. It is one long word.")
+        try:
+            brains._open(urllib.request.Request(f"{AI['url']}/models/{AI['model']}", headers={"x-goog-api-key": key}), 15).close()
+        except urllib.error.HTTPError as problem:
+            if problem.code in (400, 401, 403):
+                path.unlink(missing_ok=True)
+                raise Trouble("Google does not take this key. A new key can need a minute.") from None
+            raise Trouble(f"Google answered {problem.code}. Look again in a minute.") from None
+        except OSError:
+            if brains.current(folder):  # the page and Stop work without the internet
+                return None, "Google does not answer now. Is this computer on the internet?"
+            raise Trouble("Google does not answer. Is this computer on the internet?") from None
+        write_bytes(path, key.encode())
+        brains.keep(folder, dict(AI, key=key))
+        return None, f"{AI['name']} takes your key."
+    app.step("The AI", look)
+
+
+# ---------------------------------------------------------------- what else lies on this computer, and what other modules add
+
+def office():
+    """The address of the Office, for the few computers where somebody set it up. A site never sees it."""
+    there = (read_json(data() / "app.json") or {}).get("office") or (read_json(Path.home() / ".config/fullshift-v2/remote-office.json") or {}).get("origin")
+    return there if isinstance(there, str) and there.startswith("https://") else None
+
+
+def old():
+    """Where the Office of the earlier app keeps its things on this computer, or None. Nothing here opens, moves or deletes it."""
+    folder = Path.home() / ".local/share/fullshift-v2"
+    return str(folder) if any(folder.glob("*.sqlite")) else None
+
+
+def also(name):
+    """`station.join` connects a computer to Fullshift, `station.move` takes an old Office to the website. None where that is not built in."""
+    return importlib.import_module(f"{__package__}.{name}") if importlib.util.find_spec(f"{__package__}.{name}") else None
+
+
+# ---------------------------------------------------------------- the program
+
+class App:
+    """Which robot is open here, what is still missing, and when this program may end. `run` is the main thread."""
+
+    def __init__(self):
+        self.kinds, self.steps, self.asks, self.ask, self.answers = kinds(), [], 0, None, queue.Queue()
+        self.site = data() / "robots/fullshift"  # the robot of a site that works with Fullshift
+        self.wanted, self.joined, self.done = (read_json(data() / "app.json") or {}).get("open"), False, threading.Event()
+        there = also("join")
+        if there:
+            there.resume(self.site)
+        self.join = there and getattr(there, "of_app", there.of_robot)(self.site)  # how this computer gets connected to Fullshift
+        self.trouble = self.told = self.lock = self.awake = None
+        self.leaving = self.other = False
+        self.seen = time.monotonic()
+        self.page = Front(self)
+
+    robot = property(lambda self: self.page.robot)
+
+    # ------------------------------------------------------------ for whoever gets a robot ready
+
+    def step(self, name, look, missing=(), again=None, without=None):
+        """Do one thing, and show on the page how it went. `look` gives (what it found, words). When it raises a Trouble or one of
+        `missing`, the page shows its words and this waits for "Look again", or for `again` seconds. `without` is a second button that goes
+        on all the same, and then this gives None."""
+        row = dict(name=name, how="doing", words="")
+        self.steps.append(row)
+        while True:
+            try:
+                found, words = look()
+                row.update(how="there", words=words)
+                return found
+            except (Trouble, *missing) as problem:
+                row.update(how="missing", words=str(problem))
+            if self.person(again, yes="Look again", without=without) == "without":
+                return row.update(how="left out")
+            row.update(how="doing", words="")
+
+    def person(self, wait=None, **ask):
+        """Ask the person at the page and wait for the answer: `title`, `words`, `yes` for the button, `checks` to tick before it, `field`
+        for one secret word. None when nobody answered within `wait` seconds."""
+        self.asks += 1
+        self.answers, self.ask, until = queue.Queue(), dict(ask, id=self.asks), time.monotonic() + (wait or 1e9)
+        try:
+            while time.monotonic() < until:
+                if self.leaving or self.other or self._alone():
+                    raise Left
+                with contextlib.suppress(queue.Empty):
+                    return self.answers.get(timeout=0.2)
+        finally:
+            self.ask = None
+
+    # ------------------------------------------------------------ the main thread
+
+    def run(self):
+        if self.join:
+            threading.Thread(target=self.join.listen, args=(self.done,), name="join", daemon=True).start()
+        while not self._over():
+            if self.other and self.safe():
+                self._close()
+                self.wanted = None
+            self.other = False
+            joined, self.joined = self.joined, brains.linked(self.site) and not getattr(self.join, "where", None)
+            if self.joined and not joined and not self.wanted:  # it is connected, and a person has seen to which robot
+                self.wanted = "fullshift"
+            if self.wanted and not self.robot:
+                self._open(self.kinds.get(self.wanted))
+            time.sleep(0.2)
+        self.done.set()
+        self._close()
+
+    def _over(self):
+        """Whether to end now. Somebody asked for it, or nobody needs this any more, and nothing can fall."""
+        safe = self.safe()
+        self.leaving = self.leaving or safe and self._alone()
+        self._keep_awake(not safe)
+        if self.leaving and not safe:
+            self.robot.stopped.set()  # a try ends and the arms go home. What is on hold waits for a person, however long that takes
+        return self.leaving and safe
+
+    def _alone(self):
+        """Nobody has looked for a while, and this is not the computer of a robot that works for its site."""
+        return time.monotonic() - self.seen > QUIET and self.wanted != "fullshift" and not autostart.on() and not self._watched()
+
+    @staticmethod
+    def _watched():
+        """Whether the older program (`watch`) runs in here. It ends by itself once its page is closed and everything is sent."""
+        return bool(api.running and not api.running.done.is_set())
+
+    def safe(self):
+        return not self.robot or self.robot.safe()
+
+    def _open(self, kind):
+        self.steps, self.trouble, self.told = [], None, None
+        try:
+            if not kind:
+                raise Trouble("This version of Fullshift does not know the robot that was open here.")
+            folder = kind.folder or data() / "robots" / kind.name
+            folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+            try:
+                self.lock = hold(folder / ".robot.lock", 0)  # the same one as `station.robot`: two programs must never command the same arm
+            except Trouble:
+                raise Trouble("Another program on this computer has this robot open. Close that one first.") from None
+            made = kind.make(self, folder)
+            if isinstance(made, str):
+                self.told = made
+                self._remember(open=None)
+                raise Left
+            made.join = None  # one page asks to be connected, and that is the app's
+            made.listen()
+            made.join = self.join if kind.name == "fullshift" else None
+            self._remember(open=kind.name)
+            if kind.name == "fullshift" and "starts" not in (read_json(data() / "app.json") or {}):
+                self._remember(starts=True)
+                with contextlib.suppress(Trouble, OSError):
+                    autostart.turn(True)
+            self.page.robot = made
+            return
+        except Left:
+            pass
+        except (Trouble, ValueError, OSError) as problem:
+            self.trouble = str(problem)
+        except (Exception, SystemExit) as problem:
+            print(traceback.format_exc(), flush=True)
+            self.trouble = str(problem) if isinstance(problem, SystemExit) else f"Something went wrong in this program. More is in {data() / 'app.log'}"
+        self._close()
+        self.wanted = None
+
+    def _close(self):
+        """Let go of the robot. Only called when nothing can fall."""
+        made, self.page.robot, self.steps = self.robot, None, []
+        if made:
+            made.quit()
+        self.lock = let_go(self.lock)
+
+    def _remember(self, **change):
+        write_json(data() / "app.json", {**(read_json(data() / "app.json") or {}), **change}, private=True)
+
+    def _keep_awake(self, wanted):
+        """While an arm stands out there this computer does not go to sleep by itself, and a Linux one does not shut down either. The tool
+        that sees to it ends with this program, however that ends."""
+        me = str(os.getpid())
+        tools = {"darwin": ["/usr/bin/caffeinate", "-i", "-s", "-w", me],
+                 "linux": ["systemd-inhibit", "--what=shutdown:sleep:idle", "--who=Fullshift Station", "--why=A robot arm would fall", "tail", "--pid=" + me, "-f", "/dev/null"]}
+        if wanted and self.awake is None and sys.platform in tools:
+            self.awake = False
+            with contextlib.suppress(OSError):
+                self.awake = subprocess.Popen(tools[sys.platform], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif not wanted and self.awake is not None:
+            if self.awake:
+                self.awake.terminate()
+                self.awake.wait()
+            self.awake = None
+
+    def leave(self, *_):
+        """The computer shuts down, or somebody ended this program from outside. See `_over`."""
+        self.leaving = True
+
+    # ------------------------------------------------------------ for the page
+
+    def state(self):
+        self.seen, move, home = time.monotonic(), also("move"), not self.wanted and not self.robot
+        return dict(on="robot" if self.robot else "home", choices=[dict(name=one.name, title=one.title, words=one.words, drawn=one.drawn) for one in self.kinds.values() if one.name != "fullshift" or self.joined],
+                    chosen=self.wanted and getattr(self.kinds.get(self.wanted), "title", None), site=self.wanted == "fullshift", steps=self.steps, ask=self.ask, trouble=self.trouble, told=self.told,
+                    leaving=self.leaving, starts=autostart.on(), office=office(), old=old(), join=self.join.look() if self.join and home else None, move=move.state() if move and home else None)
+
+    def post(self, path, body):
+        if path == "answer":
+            if self.ask and body.get("id") == self.ask["id"]:
+                self.answers.put(body.get("value") or True)
+        elif path == "choose":
+            if self.wanted or self.robot or body.get("name") not in self.kinds:
+                raise Trouble("Another robot is open already.")
+            self._remember(open=body["name"])
+            self.wanted = body["name"]
+        elif path == "other":
+            if not self.safe():
+                raise Trouble(OUT)
+            self._remember(open=None)
+            self.other = True
+        elif path == "starts":
+            autostart.turn(body.get("on") is True)
+            self._remember(starts=body.get("on") is True)
+        elif path == "watch":
+            return {"open": self.watch()}
+        elif path == "quit":
+            if not self.safe():
+                raise Trouble(OUT)
+            if self._watched() and api.running.watched():
+                raise Trouble("Work is being watched in another window of Fullshift. End that and close its window first.")
+            self.leaving = True
+        else:
+            raise FileNotFoundError
+        return self.state()
+
+    def watch(self):
+        """The older program that watches work through cameras in the browser, with its photos, shifts and records. It runs in here."""
+        there, up = server.running(), threading.Event()
+        if not there:
+            given = dict(home=self.site if (self.site / "station.json").is_file() else None, ready=lambda *_: up.set())
+            threading.Thread(target=server.serve, kwargs=given, name="watch", daemon=True).start()
+            up.wait(20)
+            there = server.running()
+        if not there:
+            raise Trouble("The cameras' page did not start. Try once more.")
+        return server.address(there)
+
+
+class Front(Page):
+    """The robot's page once there is one, and before that the app's own. Everything of the app itself lies under `app`."""
+
+    MINE = {"home.css": "text/css", **dict.fromkeys(("home.js", "foot.js", "join.js", "qrcode.js", "move.js"), "text/javascript")}
+    join = property(lambda self: getattr(self.robot, "join", None) or self.app.join)  # who gets it when the browser comes back from Fullshift
+
+    def __init__(self, app, port=0):
+        self.app = app
+        super().__init__(None, port)
+
+    def get(self, path, data_):
+        if path == "app":
+            return "application/json", json.dumps(self.app.state()).encode()
+        if path in self.MINE:
+            return self.MINE[path], (WEB / path).read_bytes()
+        if path == "" and not self.robot:
+            return "text/html; charset=utf-8", (WEB / "home.html").read_bytes()
+        if not self.robot and path not in robot.FILES:
+            raise FileNotFoundError
+        kind, found = super().get(path, data_)
+        if path == "":
+            found = found.replace(b"</head>", b'<link rel="stylesheet" href="home.css">\n<script type="module" src="foot.js"></script>\n</head>')
+        elif path == "state":
+            found = json.dumps(dict(json.loads(found), app=True)).encode()
+        return kind, found
+
+    def post(self, path, data_):
+        first, _, rest = path.partition("/")
+        there = self.app if first == "app" else also("move") if first == "move" else None
+        if there or path == "join" and self.app.join and not self.robot:
+            body = json.loads(data_ or b"{}")
+            if not isinstance(body, dict):
+                raise Trouble("Expected one JSON object.")
+            if there:
+                return "application/json", json.dumps(there.post(rest, body)).encode()
+            self.app.join.press(body.get("do"))
+            return "application/json", json.dumps(self.app.state()).encode()
+        if not self.robot:
+            raise FileNotFoundError
+        return super().post(path, data_)
+
+
+# ---------------------------------------------------------------- starting
+
+def running():
+    """The address of the page when the program runs already, or None."""
+    url = (read_json(data() / ".here.json") or {}).get("url")
+    if not url:
+        return None
+    try:
+        with brains.HERE.open(url + "app", timeout=2) as answer:
+            return url if "choices" in json.loads(answer.read(1_000_000)) else None
+    except (OSError, ValueError):
+        return None
+
+
+def launch():
+    """The icon. On a Mac an app that still runs is only brought to the front by a second click, so the one that was clicked ends."""
+    there = running()
+    if not there:
+        words = autostart.command()[:-1]  # without --open: this one shows the page
+        how = {"creationflags": 0x00000008 | 0x00000200 | 0x08000000} if sys.platform == "win32" else {"start_new_session": True}
+        program = subprocess.Popen(words, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}, **how)
+        until = time.monotonic() + 120  # the first time a Mac looks through the whole app
+        while not there and program.poll() is None and time.monotonic() < until:
+            time.sleep(0.2)
+            there = running()
+        there = there or running()  # it also ends when another one was quicker
+    if not there:
+        full = shutil.disk_usage(str(Path.home())).free < server.ROOM
+        raise Trouble("Fullshift did not start, because this computer's disk is full. Make some room, then open it again." if full
+                      else f"Fullshift did not start. This file may say why: {data() / 'app.log'}")
+    if not server.show(there):
+        raise Trouble("Fullshift runs, but this computer has no browser to show its page.")
+
+
+def serve(browser=False):
+    """The program behind the page, until nobody needs it. Returns at once when it runs already."""
+    data().mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        only = hold(data() / ".app.lock", 2)
+    except Trouble:
+        there = running()
+        return browser and there and webbrowser.open(there)
+    if autostart.on():  # the app may lie somewhere else since then
+        with contextlib.suppress(Trouble, OSError):
+            autostart.turn(True)
+    app = App()
+    threading.Thread(target=app.page.server.serve_forever, daemon=True).start()
+    write_json(data() / ".here.json", {"url": app.page.url, "pid": os.getpid()}, private=True)
+    for name in ("SIGINT", "SIGHUP", "SIGTERM"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), app.leave)
+    if browser:
+        webbrowser.open(app.page.url)
+    try:
+        app.run()
+        time.sleep(1.5)  # the page hears that it was the last answer
+    finally:
+        (data() / ".here.json").unlink(missing_ok=True)
+        app.page.server.shutdown()
+        let_go(only)
+
+
+def ask_for_cameras_anew():
+    """Without the signature of a paid Apple account a Mac ties the leave to use the cameras to one exact build. It then refuses the next
+    build without a question, while its settings still show the app as allowed. So after a change it is told to forget, and asks again."""
+    build = f"{sys.executable} {os.stat(sys.executable).st_mtime:.0f}"
+    known = read_json(data() / "app.json") or {}
+    if known.get("build") != build:
+        write_json(data() / "app.json", {**known, "build": build}, private=True)
+        subprocess.run(["/usr/bin/tccutil", "reset", "Camera", autostart.NAME], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+
+
+def certificates():
+    """A packed Python on a Mac knows no authority of the internet by itself, and then no AI and no Office can be asked."""
+    if not ssl.create_default_context().cert_store_stats()["x509_ca"]:
+        with contextlib.suppress(ImportError):
+            import certifi
+
+            os.environ["SSL_CERT_FILE"] = certifi.where()
+
+
+def check():
+    """Used once after every build: whether the app starts, and whether everything that it needs was packed."""
+    import desktop
+
+    desktop.check()  # the older program, which comes with the app
+    import cv2
+    import mujoco
+    import PIL.Image
+    import serial
+
+    if sys.platform == "linux":  # what `station.setups` and `station.eyes` load only once a real arm or camera is there
+        import i2rt.motor_config_tool.dm_motor_registers
+        import i2rt.robots.get_robot
+        import pyrealsense2  # noqa: F401
+    assert ssl.create_default_context().cert_store_stats()["x509_ca"], "No authority of the internet is known. No AI could be asked."
+    with tempfile.TemporaryDirectory() as folder:
+        os.environ["FULLSHIFT_DATA"] = folder
+        app = App()
+        threading.Thread(target=app.page.server.serve_forever, daemon=True).start()
+        for name in ("", "home.js", "foot.js", "ui.js", "app.css", "app"):
+            with brains.HERE.open(app.page.url + name, timeout=20) as answer:
+                assert answer.read(), f"{name} is empty"
+        cell = robot.practice(Path(folder) / "practice")  # the arms' own model and physics
+        try:
+            draws = f"It draws the arms ({len(cell.eyes.look()['above'])} bytes)."
+        except ImportError:  # something was not packed
+            raise
+        except Exception as problem:  # a build machine without a graphics card, for example
+            draws = f"This computer cannot draw the arms: {problem}"
+        cell.quit()
+        app.page.server.shutdown()
+        if importlib.util.find_spec("own_robots"):
+            importlib.import_module("own_robots").check()
+    print(f"The app is complete: {', '.join(app.kinds)}. OpenCV {cv2.__version__}, MuJoCo {mujoco.__version__}, Pillow {PIL.__version__}, pyserial {serial.__version__}. {draws}")
+
+
+def main(words):
+    os.umask(0o077)  # keys, jobs and pictures are for this account only
+    if getattr(sys, "frozen", False) and sys.platform == "linux":  # the browser that opens the page needs its own libraries, not the app's
+        os.environ.pop("LD_LIBRARY_PATH", None)
+        if os.environ.get("LD_LIBRARY_PATH_ORIG"):
+            os.environ["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH_ORIG"]
+    if sys.platform == "linux":
+        os.environ.setdefault("MUJOCO_GL", "egl")  # the drawn arms need no window of their own
+    certificates()
+    if "--check-build" in words:
+        log = data() / "app.log"
+        try:
+            return check()
+        except Exception:  # a packed Windows app would stop at a window that nobody on a build machine closes
+            log.parent.mkdir(parents=True, exist_ok=True)
+            log.write_text(traceback.format_exc(), encoding="utf-8")
+            print(traceback.format_exc(), flush=True)
+            sys.exit(1)
+    if "--serve" in words:
+        data().mkdir(parents=True, exist_ok=True, mode=0o700)
+        if getattr(sys, "frozen", False):  # it has no window to print to
+            path = data() / "app.log"
+            if sys.platform == "darwin":
+                with contextlib.suppress(OSError, subprocess.SubprocessError):
+                    ask_for_cameras_anew()
+            sys.stdout = sys.stderr = path.open("w" if path.is_file() and path.stat().st_size > 2_000_000 else "a", encoding="utf-8", buffering=1)
+        return serve("--open" in words)
+    try:
+        if getattr(sys, "frozen", False) and sys.platform == "linux":
+            with contextlib.suppress(Trouble, OSError):
+                autostart.menu()
+        launch()
+    except Trouble as trouble:
+        import desktop
+
+        desktop.tell(str(trouble))
+        sys.exit(1)

@@ -1,0 +1,7 @@
+/* The app's own page and the line below every page. Everything else comes from app.css. */
+.foot { padding: 0 var(--edge) 28px; width: 100%; max-width: 1560px; margin: 0 auto; }
+.wide-list { width: 100%; max-width: 40em; }
+.name .small { display: block; }
+#now > .stack + .stack { margin-top: 14px; }
+.as-said { white-space: pre-line; } .path { overflow-wrap: anywhere; }
+@media (max-width: 900px) { #more:empty { display: none; } }

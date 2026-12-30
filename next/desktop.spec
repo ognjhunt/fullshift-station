@@ -1,4 +1,4 @@
-# The app people download. Build it with: python -m PyInstaller desktop.spec
+# Only the older program that watches work through cameras, for benchmarks/build.py. The app that people open is app.spec.
 import sys
 from pathlib import Path
 

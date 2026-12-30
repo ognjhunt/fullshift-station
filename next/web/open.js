@@ -2,6 +2,5 @@
 const it = document.querySelector("meta[name=station]");
 localStorage.setItem("station", it.content);
 localStorage.setItem("station files", it.dataset.files);
-// The private access token stays on this origin. Only a public challenge
-// travels to the HTTPS visit page and back in the technician's browser.
+// These words stay at this address. To Fullshift's page goes only what the picture on this computer's screen says too.
 location.replace(it.dataset.visit || "/");

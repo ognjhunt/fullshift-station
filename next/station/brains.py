@@ -506,6 +506,19 @@ def told(folder):
     return (read_json(Path(folder) / TOLD) or {}).get("setup")
 
 
+def tell(folder, setup):
+    if isinstance(setup, str):
+        write_json(Path(folder) / TOLD, {"setup": setup[:40]}, private=True)
+
+
+def forget(folder):
+    """This computer is no robot's any more: the AI goes first, then the connection."""
+    from . import fullshift
+
+    keep(folder, None)
+    write_json(fullshift._file(SimpleNamespace(home=Path(folder))), {}, private=True)
+
+
 def price(folder):
     """What the AI in use costs, as it was told with it."""
     return (read_json(Path(folder) / FILE) or {}).get("price") or {}
@@ -540,11 +553,13 @@ def ask_office(folder, phase, tries):
               for t in tries if type(t.get("right")) is bool and not t.get("practice")][-50:]
     try:
         status, reply = fullshift.ask("POST", "/robot", there["key"], {"using": row.get("name"), "phase": phase, "tries": judged}, timeout=8)
+        if reply.get("connected") is False:  # another computer took its place, or Fullshift cut it off
+            forget(folder)
+            return False
         if status != 200 or "ai" not in reply:
             return False
         keep(folder, reply["ai"])
-        if isinstance(reply.get("setup"), str):
-            write_json(Path(folder) / TOLD, {"setup": reply["setup"][:40]}, private=True)
+        tell(folder, reply.get("setup"))
         return True
     except (fullshift.Away, Trouble):
         return False

@@ -3,7 +3,7 @@
 import { h, headline, button, quiet, choices, say, clock, listed, count } from "./ui.js";
 
 export const names = { above: "From above", side: "From the side", wrist: "On the arm" };
-let roles = null, clicked = {}, later = false, choosing = false;
+let roles = null, clicked = {}, later = false, choosing = false, inApp = false;
 
 /** Whether the picture of now would only be in the way. */
 export const busy = ({ phase, desk }) => phase === "ready" && (!desk.confirmed || choosing || marking(desk));
@@ -12,6 +12,7 @@ const marking = desk => desk.shots > 0 && desk.blind.length > 0 && !later;
 /** The right side of the page for each moment. */
 export function now(state, kit) {
   const { phase, why, desk } = state, { act, stop, talk, sure } = kit;
+  inApp = !!state.app;      // the app has no window of its own beside this page
   if (state.ending) return [headline("Stopping."), h("p.lead", {}, "The arm holds where it is."), stop()];
   if (phase === "running") return [headline("Working."), stop(),
     h("div.asks", { id: "asks", role: "status", hidden: true }, h("strong", {}, "It asks: "), h("span")),
@@ -20,7 +21,7 @@ export function now(state, kit) {
   if (phase === "showing") return [headline("Showing the desk."), h("p.lead", {}, `The hand goes to ${desk.places} places, one after the other. Keep your hands away.`), stop(), switches()];
   if (phase === "opening") return [headline("One moment."), h("p.lead", {}, "The cameras are being opened.")];
   if (phase === "held" && desk.fault) return [headline("The arm is blocked."), h("p.lead", {}, desk.fault),
-    h("p", {}, "Nothing is sent to it any more. Close the program's window. Hold the arm, switch it off and pull out its USB cable. Look at it. Then start again: power first, wait for its screen, USB last.")];
+    h("p", {}, `Nothing is sent to it any more. ${state.app ? "Press “Close Fullshift” below" : "Close the program's window"}. Hold the arm, switch it off and pull out its USB cable. Look at it. Then start again: power first, wait for its screen, USB last.`)];
   if (phase === "held") return [headline("On hold."), h("p.lead", {}, why || "The arm stays where it is."),
     button("Bring the arm back", async () => { if (await sure("Look first", ["Nothing is in the way when the arm goes up and back.", "My hands are off the desk."], "Bring it back")) await act("back", { confirmed: true }); }), switches()];
   if (!desk.confirmed || choosing) return which(state, kit);
@@ -42,7 +43,7 @@ export function now(state, kit) {
     !desk.film && h("p.small", {}, "There will be no film: ffmpeg is missing. The pictures are kept.")];
 }
 
-const switches = () => h("p.small", {}, "Stop, the Esc key here, or ENTER in the program's window: the arm stays where it is. Its own power switch always works, and the arm then sinks down.");
+const switches = () => h("p.small", {}, (inApp ? "Stop, or the Esc key here: the arm" : "Stop, the Esc key here, or ENTER in the program's window: the arm") + " stays where it is. Its own power switch always works, and the arm then sinks down.");
 
 /** Which picture comes from where. Asked at every start, because a computer may count its cameras in another order. */
 function which(state, { act, redo }) {
