@@ -320,6 +320,14 @@ class Batches(unittest.TestCase):
         self.robot.batch.halt("stop")
         self.robot.until_over()
 
+    def test_a_robot_that_does_one_try_at_a_time_offers_none(self):
+        from station.robot import Robot  # such as the arm on a desk, which makes itself without all of this
+        never = Robot.batch
+        self.assertEqual((never.running, never.halt("stop"), never.state([]), never.report()), (False, None, None, None))
+        for press in (never.start, lambda: never.answer(True)):
+            with self.assertRaisesRegex(Trouble, "one try at a time"):
+                press()
+
     def test_a_full_disk_stops_no_batch_and_no_arm(self):
         with patch.object(batch, "write_json", side_effect=OSError("full")):
             self.assertEnds(self.run_it(), "all done", "r" * 8)
