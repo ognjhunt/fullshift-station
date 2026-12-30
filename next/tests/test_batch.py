@@ -257,6 +257,15 @@ class Batches(unittest.TestCase):
         with patch.object(batch, "REST", -1):
             self.assertEnds(self.run_it(warm=90), "hot", "")
 
+    def test_after_a_sleep_of_the_computer_only_a_press_goes_on(self):
+        ahead = batch.ahead
+        with patch.object(batch, "ahead", lambda: ahead() + (600 if self.robot.n >= 2 else 0)):  # the clock on the wall went on, the computer's own did not
+            row = self.run_it()
+            self.assertEnds(row, "slept")
+            self.assertLess(len(row["rounds"]), 3)
+            self.press(on=True)
+            self.assertEnds(self.robot.until_over(), "all done")
+
     def test_a_camera_that_sticks_or_falls_silent(self):
         row = None
         for alive in (lambda: (time.monotonic(), {"above": b"same", "wrist": b"%f" % time.monotonic()}), lambda: (time.monotonic() - 2, {"above": b"%f" % time.monotonic()})):

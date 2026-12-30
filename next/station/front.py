@@ -118,6 +118,8 @@ class Front:
             self.looked, self.tried = time.monotonic(), tried
             if stopped.is_set():  # in the very moment in which it started
                 self.robot.stop()
+        except (ValueError, OSError) as problem:
+            raise Trouble(plain.raw(problem)) from None
         finally:
             self.now = False
 

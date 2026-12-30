@@ -272,6 +272,69 @@ class FrontPage(unittest.TestCase):
             self.assertAlmostEqual(box["width"] / box["height"], 4 / 3, 2, (wide, high))
             self.assertEqual([round(box[key]) for key in box], [round(line[key]) for key in box], (wide, high))
 
+    def test_the_first_time_without_a_job(self):
+        tab = self.show("33-put-out-without-a-job")
+        tab.get_by_text("Put the things inside the white line in the picture. I stay still until you press.").wait_for()
+        self.assertEqual(tab.locator("#picture svg.draw").count(), 1)  # the camera from above, though there is one at the side
+        self.robot.now = {**states.STATES["33-put-out-without-a-job"], "desk": states.DESK}
+        tab.get_by_text("Put the things").wait_for(state="detached")
+        tab = self.show("34-stopped-while-looking-around")
+        tab.get_by_role("heading", name="My arm goes back.").wait_for()
+        self.assertNotIn("the job", tab.locator("#main").inner_text())
+        self.robot.now["job"]["do"] = "Put the jars into the tray."  # it is there already, but the next press looks around first
+        time.sleep(1.5)
+        self.assertNotIn("the job", tab.locator("#now").inner_text())
+
+    def seen(self, tab):
+        """Which cameras the page asks for in the next moments."""
+        found = []
+        hear = lambda request: "/view/" in request.url and found.append(request.url.rpartition("/")[2].partition("?")[0])
+        tab.on("request", hear)
+        tab.wait_for_timeout(2500)
+        tab.remove_listener("request", hear)
+        return set(found)
+
+    def test_it_shows_the_camera_that_the_words_speak_of_and_then_the_usual_one(self):
+        tab = self.show("1-the-job-is-there")
+        self.assertEqual(self.seen(tab), {"side"})
+        self.assertEqual(tab.locator("#picture img").get_attribute("decoding"), "sync")
+        self.robot.now["desk"]["view"] = "above"
+        tab.wait_for_timeout(1200)
+        self.assertEqual(self.seen(tab), {"above"})
+        self.robot.now["desk"]["view"] = None
+        tab.wait_for_timeout(1200)
+        tab.locator("#details > summary").click()
+        self.button(tab, "On the arm").click()  # one that a person took stays
+        self.assertEqual(self.seen(tab), {"wrist"})
+
+    def test_a_camera_that_is_out_shows_no_old_picture_and_nobody_is_sent_to_it_while_the_arm_is_out(self):
+        tab = self.show("35-a-camera-is-out")
+        tab.locator("#picture").get_by_text("Please plug this camera in again.").wait_for()
+        tab.locator("#picture").get_by_text("On the arm").wait_for()
+        self.assertEqual((tab.locator("#picture img").count(), self.seen(tab)), (0, set()))
+        self.robot.now["late"] = []
+        tab.locator("#picture img").wait_for(state="attached")
+        self.assertEqual(self.seen(tab), {"side"})
+        for name in ("36-a-camera-is-out-while-it-works", "5-stopped"):
+            tab = self.show(name, late=["side"])
+            tab.locator("#picture").get_by_text("There is no picture from this camera.").wait_for()
+            self.assertEqual((tab.get_by_text("plug this camera").count(), tab.locator("#picture .live img").count()), (0, 0))
+        self.assertEqual(self.wrong, [])
+
+    def test_in_fullshifts_own_window_nobody_has_to_keep_the_page_in_front(self):
+        for name in ("1-the-job-is-there", "42-guard-stopped"):
+            tab = self.show(name)
+            self.assertEqual(tab.get_by_text("Keep this page in front").count(), 1)
+            tab.add_init_script("window.fullshiftWindow = true")
+            tab.reload()
+            tab.locator("#now button").first.wait_for()
+            self.assertEqual(tab.get_by_text("Keep this page in front").count(), 0)
+
+    def test_a_full_disk_is_said_as_it_is(self):
+        tab = self.show("28-the-disk-is-full")
+        tab.get_by_role("heading", name="This computer's disk is full.").wait_for()
+        self.assertEqual((tab.get_by_text("motor").count(), self.button(tab, "Start").count()), (0, 0))
+
     def test_who_says_that_a_piece_is_right_goes_on_with_the_same_press(self):
         tab = self.show("45-first-piece")
         tab.get_by_text("1 of 3 right in a row. After that I go on by myself.").wait_for()

@@ -156,6 +156,35 @@ class AppPage(AppCase):
         tab.wait_for_timeout(2500)
         self.assertEqual(wrong, [])
 
+    def test_a_slow_computer_loads_the_other_page_once(self):
+        """The page asks more often than a slow computer can load the next one. Each answer had begun that anew."""
+        asked, get = [], self.app.page.get
+
+        def slow(path, data):
+            if path == "" and self.app.page.robot:
+                asked.append(time.monotonic())
+                time.sleep(3)
+            return get(path, data)
+        tab = self.show()
+        tab.get_by_role("heading", name="Plug in the robot.").wait_for()
+        self.app.page.get = slow
+        self.app.page.robot = self.robot
+        self.on_its_page()
+        self.more("Close Fullshift").wait_for()
+        self.assertEqual(len(asked), 1)
+
+    def test_a_covered_page_is_nobody_who_looks_once_the_arm_rests(self):
+        self.app.page.robot = self.robot
+        tab = self.show()
+        self.on_its_page()
+        tab.evaluate("Object.defineProperty(document, 'hidden', { get: () => true, configurable: true })")
+        looks = lambda: (tab.wait_for_timeout(5500), time.monotonic() - self.app.seen < 5)[1]
+        self.assertFalse(looks())
+        self.assertTrue(self.robot.away)  # the robot hears as before that its page is still there
+        self.robot.now["phase"] = "running"
+        tab.wait_for_timeout(4500)
+        self.assertTrue(looks())
+
     def test_without_internet_the_page_says_what_still_works(self):
         tab = self.show()
         tab.get_by_role("heading", name="Plug in the robot.").wait_for()
