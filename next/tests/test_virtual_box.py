@@ -82,7 +82,7 @@ class Box(unittest.TestCase):
             robot = self.begin(virtual_box.Ai, draw=True)
             self.assertEqual(robot.call("start", clear=True)["phase"], "running")
             last = robot.until("ready", "held")["tries"][-1]
-            if "pictures are too old" not in last["note"]:
+            if "pictures are too old" not in last["note"] and "No new picture" not in last["note"]:
                 break
             robot.end()
         self.assertTrue(last["done"], last)
