@@ -20,7 +20,7 @@
   .simple { grid-template-columns: minmax(0, 1fr); gap: 20px; padding-top: 14px; }
   .simple.moves { padding-bottom: 120px; } .simple:not(.front) #picture { order: -1; }
   .simple #doing { min-height: 0; } .simple .was .button { width: auto; }
-  .simple.moves #now > .button.stop { position: fixed; left: var(--edge); right: var(--edge); bottom: 16px; width: auto; z-index: 30; }
+  .simple.moves #now > .button.stop { position: fixed; left: var(--edge); right: var(--edge); bottom: 16px; width: auto; z-index: 30; box-shadow: 0 0 0 14px var(--ground); }
 }
 .simple.moves.open { padding-bottom: 120px; }
-.simple.moves.open #now > .button.stop { position: fixed; left: var(--edge); bottom: 16px; width: min(420px, calc(100vw - 2 * var(--edge))); z-index: 30; }
+.simple.moves.open #now > .button.stop { position: fixed; left: var(--edge); bottom: 16px; width: min(420px, calc(100vw - 2 * var(--edge))); z-index: 30; box-shadow: 0 0 0 14px var(--ground); }

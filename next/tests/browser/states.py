@@ -134,8 +134,9 @@ def main():
             tab.wait_for_timeout(500)
             if given.open:
                 tab.locator("#details > summary").click()
+                tab.evaluate("scrollTo(0, 420)")
                 tab.wait_for_timeout(300)
-            tab.screenshot(path=str(Path(given.draw) / f"drawing-{name}{'-details' if given.open else ''}{size}.png"), full_page=given.open)
+            tab.screenshot(path=str(Path(given.draw) / f"drawing-{name}{'-details' if given.open else ''}{size}.png"), full_page=given.open and STATES[name]["phase"] == "ready")
             tab.close()
         page.server.shutdown()
 
