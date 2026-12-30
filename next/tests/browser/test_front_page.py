@@ -292,6 +292,13 @@ class FrontPage(unittest.TestCase):
         self.button(tab, "Skip it").click()
         tab.get_by_role("heading", name="Which camera is which?").wait_for()
         self.button(tab, "Back").click()
+        self.robot.now["desk"]["guess"] = dict(wrist="above")  # it hung on the hand in this look around, so the name that its plug had on an earlier day is wrong
+        time.sleep(1.5)
+        self.button(tab, "Skip it").click()
+        self.assertEqual(tab.get_by_label("Where this camera is").evaluate_all("all => all.map(one => one.value)")[0], "wrist")
+        self.button(tab, "Back").click()
+        self.robot.now["desk"]["guess"] = dict(above="above")
+        time.sleep(1.5)
         self.button(tab, "Skip it").click()
         self.robot.cameras = self.robot._press("cameras")
         self.button(tab, "This is right").click()

@@ -32,7 +32,9 @@ export function more({ desk, simple }, kit) {
 /** Which picture comes from where. Asked only where the AI could not tell it (`station/whichcam.py`). */
 function which(state, { act, redo }) {
   const { desk, views } = state;
-  if (!roles) roles = Object.fromEntries(views.map(view => [view, view in names ? view : Object.keys(desk.guess || {}).find(role => desk.guess[role] === view) || ""]));
+  const guess = desk.guess || {}, seen = view => Object.keys(guess).find(role => guess[role] === view);
+  // The name is what a person said on an earlier day. After a look around that did not help, what was seen in it counts more: the plug may be another one today.
+  if (!roles) roles = Object.fromEntries(views.map(view => [view, desk.skip && seen(view) || (view in names && !(desk.skip && guess[view]) ? view : seen(view) || "")]));
   const words = { ...names, "": "Not used" };
   return [headline("Which camera is which?"),
     h("p.lead", {}, desk.guess && Object.keys(desk.guess).length ? "I am not sure. Look at each picture and put right what is wrong."
