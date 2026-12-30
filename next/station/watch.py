@@ -21,6 +21,9 @@ moments. The model's own choice of an action was right in 217 and went on in 82 
 - `fell`: things that a folded arm hid at the start seem to have come from nowhere, so only a very sure answer counts
 - whatever an arm hides, also a hand
 
+Since then the question about a person asks where the hand is, and the one about the camera compares every camera that stands still. What
+these two did in the same moments and with real pictures stands in `station.along`, which is what uses them.
+
 It only reports. What follows from a report while a robot works is up to `station.along`. Nobody is protected by either of them.
 """
 
