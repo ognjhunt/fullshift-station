@@ -17,7 +17,10 @@ export async function act(path, body = {}) {
 
 function take(state) {
   if (state.leaving) return over("Fullshift is closed.", "You can close this window. To go on, open Fullshift Station again from its icon.");
-  if (state.on !== here) { closed = true; return location.reload(); }      // once: a slow computer would begin anew with each answer that comes meanwhile
+  if (state.on !== here) {
+    if (document.body.classList.contains("stays")) return;      // `leave` in robot.js
+    closed = true; return location.reload();      // once: a slow computer would begin anew with each answer that comes meanwhile
+  }
   const own = state.site && state.on === "robot", key = JSON.stringify([state.chosen, state.site, state.place, state.number, state.office, state.move]);
   note.hidden = navigator.onLine && !state.silent;
   put(note, navigator.onLine ? "Fullshift does not answer. Look at this computer's internet. " : "This computer is not on the internet. ", "This page and Stop work, the AI does not. It goes on by itself.");
