@@ -459,7 +459,7 @@ def main():
     parser.add_argument("--trouble", choices=EXPECT)
     parser.add_argument("--at", type=int, default=2, help="in which round, or after it")
     parser.add_argument("--presses", type=int, default=3, help="how often somebody comes and presses go on")
-    parser.add_argument("--most", type=float, default=10, help="minutes")
+    parser.add_argument("--most", type=float, default=60, help="minutes")
     parser.add_argument("--die", type=int, help="the program is killed in this round")
     given = parser.parse_args()
     bench = Bench(given)
