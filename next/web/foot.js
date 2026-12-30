@@ -44,7 +44,9 @@ async function old(state) {
 
 function over(title, words) {
   closed = true; foot.remove(); note.remove(); document.querySelectorAll("dialog").forEach(box => box.close());
-  put(document.getElementById("main"), h("section.words", {}, headline(title), h("p.lead", {}, words)));
+  const main = document.getElementById("main");
+  main.hidden = true;      // the page of the robot goes on drawing itself in there
+  main.before(h("main.stage.even", {}, h("section.words", {}, headline(title), h("p.lead", {}, words))));
 }
 
 let lost = 0;

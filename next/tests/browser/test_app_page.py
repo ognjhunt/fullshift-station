@@ -118,7 +118,8 @@ class AppPage(AppCase):
                 tab.get_by_role("heading", name="Plug in the robot.").wait_for()
 
     def test_an_arm_out_there_keeps_the_program_and_says_why(self):
-        tab, self.there = self.show(), True
+        tab, wrong, self.there = self.show(), [], True
+        tab.on("pageerror", lambda problem: wrong.append(str(problem)))
         self.app.page.robot = self.robot
         self.on_its_page()
         close = self.more("Close Fullshift")
@@ -129,7 +130,10 @@ class AppPage(AppCase):
         self.robot.fine = True
         close.click()
         tab.get_by_role("heading", name="Fullshift is closed.").wait_for()
+        self.assertEqual(tab.get_by_role("heading").count(), 1)
         self.shot("closed")
+        tab.wait_for_timeout(2500)
+        self.assertEqual(wrong, [])
 
     def test_without_internet_the_page_says_what_still_works(self):
         tab = self.show()
