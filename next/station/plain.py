@@ -214,4 +214,6 @@ def _more(text, more):
 def failed(row, desk):
     """Why the AI did not answer: one of `THEN`. Whose account it is decides what somebody can do."""
     code = re.search(r"answered (\d{3})", str(row.get("why")))
+    if desk and code and code[1] == "400" and "api key" in row["why"].lower():  # so Google says it
+        return "key"
     return {"401": "key", "403": "key", "402": "money", "429": "money"}.get(code and code[1], "internet") if desk else "internet"

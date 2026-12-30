@@ -503,9 +503,13 @@ class OnTheDesk(unittest.TestCase):
 
         def gone():
             raise OSError("no route")
+        def no_key():
+            raise ValueError("The AI's computer answered 400: API key not valid. Please pass a valid API key.")
+        self.go(no_key)
+        self.assertEqual(self.desk.state()["why"], "Close Fullshift and open it again. Then I ask for a new key.")
         row = self.go(empty)
         self.assertEqual((row["done"], row["ended"]), (False, "failed"))
-        self.assertIn("has no money left", self.desk.state()["why"])
+        self.assertTrue(self.desk.state()["why"].endswith("then start again."))  # and not what the AI's computer said
         self.assertEqual(self.go(gone)["note"], "The AI could not be reached or did not work. It says: no route")  # and that only once
 
     def test_a_computer_that_slept_does_not_go_on_by_itself(self):

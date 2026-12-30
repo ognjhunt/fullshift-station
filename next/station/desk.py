@@ -313,6 +313,8 @@ def reason(why):
     low = why.lower()
     if " 402" in why or "credits are depleted" in low or "insufficient" in low and "quota" in low:
         return "The account of this AI has no money left. Add some with its maker (for Gemini: aistudio.google.com/billing), then start again."
+    if plain.failed({"why": why}, True) == "key":
+        return "Close Fullshift and open it again. Then I ask for a new key."
     return "The AI could not be reached or did not work."
 
 
@@ -604,7 +606,7 @@ class Desk(Robot):
         except (OSError, ValueError) as problem:
             print(f"This try could not be saved ({type(problem).__name__}).", flush=True)
         self._tidy()
-        return None if result["ended"] == "finished" else result["note"]
+        return None if result["ended"] == "finished" else result["note"].partition(" It says: ")[0]  # what a computer said stands under Details, with the try
 
     def _pictures(self):
         """What all cameras see now. An old picture would teach the desk wrongly, or show the second look another try."""

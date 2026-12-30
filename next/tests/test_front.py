@@ -87,6 +87,8 @@ class Words(unittest.TestCase):
         self.assertEqual(plain.over(row, desk=True)["title"], "Put money on your AI account.")
         site = plain.over(row)
         self.assertEqual((site["title"], site["words"]), ("Please check the internet.", "If that does not help, call Fullshift."))
+        row["why"] = "The AI's computer answered 400: API key not valid. Please pass a valid API key."  # as Google says it
+        self.assertEqual(plain.over(row, desk=True)["title"], plain.KEY)
         self.assertNotRegex(json.dumps(site), "402|credit|account")
 
     def test_what_it_could_not_do_counts_as_not_right_and_nothing_else_does_by_itself(self):
