@@ -7,7 +7,7 @@ let state = null, shown = "", list = false, later = false, site = false, read = 
 const added = {};      // `joining` and `move`, where these parts are built in
 
 heard.push(async answer => {
-  if (answer.visit) return location.replace(answer.visit);      // is a private link open in this browser? Then nobody has to press anything
+  if (answer.visit) { sessionStorage.setItem("page", location.href); return location.replace(answer.visit); }      // is a private link open in this browser? Then nobody has to press anything
   state = answer;
   for (const name of ["join", "move"]) if (state[name] && !added[name]) Object.assign(added, { [name]: true }, await import(`./${name}.js`));
   const key = JSON.stringify([state.chosen, state.place, state.own, state.choices, state.steps, state.moves, state.ask, state.trouble, state.told, state.join, state.move, state.office, list, later, site, read]);

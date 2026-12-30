@@ -336,6 +336,10 @@ class Joining(Bench):
         text = answer.read().decode()
         self.assertEqual(answer.status, 200)
         self.assertNotIn(page.word, text + str(answer.headers))
+        here.join.quietly = time.monotonic()  # its own window is at Fullshift now, and another account on this computer is quicker
+        line.request("GET", "/joined/none")
+        answer = line.getresponse()
+        self.assertNotIn(page.word, answer.read().decode() + str(answer.headers))
         self.assertEqual(here.join.receipt, RECEIPT)
         line.request("GET", "/state")
         self.assertEqual(line.getresponse().status, 403)

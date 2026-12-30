@@ -78,8 +78,8 @@ class Join:
 
     def receive(self, receipt):
         """The browser on this computer comes back from Fullshift's page. Only Fullshift can tell whether this receipt is good.
-        Gives True after the way of `visit`, where the browser still has to be shown the page of this program."""
-        # Who comes back is shown the address of this page, which nobody else may know. So only right after it was sent there.
+        Gives True after the way of `visit`, where the browser still has to be shown the page of this program. Whoever asks for this may
+        be another account on this computer, so the answer never holds the address of the page."""
         quietly, self.quietly = self.quietly and time.monotonic() - self.quietly < LOOKED, False
         if re.fullmatch(r"[\w-]{43}", receipt, re.ASCII):
             self.receipt, self.note = receipt, None

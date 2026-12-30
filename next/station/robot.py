@@ -567,6 +567,9 @@ FILES = {"": ("robot.html", "text/html; charset=utf-8"), "robot.js": ("robot.js"
          "bell.js": ("bell.js", "text/javascript"), "inside.js": ("inside.js", "text/javascript"),
          "simple.css": ("simple.css", "text/css"), "app.css": ("app.css", "text/css"), "robot.css": ("robot.css", "text/css"),
          "mark.svg": ("mark.svg", "image/svg+xml")}
+# A window that went to Fullshift's page by itself comes back by itself. Only this one window kept where it was (`web/home.js`): this
+# program tells nobody, because any account on this computer can ask it.
+BACK = b'const page = sessionStorage.getItem("page"); if (page) location.replace(page);'
 FONT = "/fonts/schibsted-grotesk-latin-wght-normal.woff2"
 
 
@@ -605,10 +608,10 @@ class Page:
                 if here and self.command == "GET" and self.path == FONT:  # the style sheet asks for it by this address
                     return self._send(200, "font/woff2", (WEB.parent / "assets" / FONT[7:]).read_bytes())
                 if here and self.command == "GET" and start == "joined" and page.join:  # from Fullshift's page, which does not know the word
-                    back = join.BACK
-                    if page.join.receive(rest):  # it went there by itself, so it comes back by itself
-                        back = f'<!doctype html><meta http-equiv="refresh" content="0;url={page.url}">'.encode()
-                    return self._send(200, "text/html; charset=utf-8", back)
+                    page.join.receive(rest)
+                    return self._send(200, "text/html; charset=utf-8", join.BACK + b'<script src="/back.js"></script>')
+                if here and self.command == "GET" and self.path == "/back.js":
+                    return self._send(200, "text/javascript", BACK)
                 if here and self.command == "GET" and start == "open":
                     if page.once.pop(rest, 0) < time.monotonic():
                         return self._send(403, "text/plain", b"This address worked once. Open Fullshift Station again.")
