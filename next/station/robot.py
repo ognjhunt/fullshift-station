@@ -28,10 +28,10 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import agent, brains, setups
+from . import agent, brains, front, plain, setups
 from .arms import ARMS, LAYOUTS, YAM, Missing
 from .files import Trouble, add_line, hold, read_json, read_lines, write_json
-from .jobfile import JobFile
+from .jobfile import MOST, JobFile
 from .pair import LEASE, Held, Pair
 
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -54,6 +54,7 @@ class Robot:
         self.limits = [tuple(map(float, x)) for side in reach.range for x in [*side, (0, 1.0001)]]
         self.pair = self.hands = self.now = self.trouble = self.price = self.still = None
         self.phase, self.stopped, self.through, self.over, self.events = "ready", *(threading.Event() for _ in range(3)), []
+        self.front = front.Front(self)
         self.ready()
 
     # ------------------------------------------------------------ the arms
@@ -124,7 +125,7 @@ class Robot:
             pressed = time.monotonic()
             self.ready()
             if time.monotonic() - pressed > 20:  # the page has given up by then, and so has whoever pressed it
-                raise Trouble("The arms are connected again. Look at them, then press Start one try.")
+                raise Trouble("The arms are connected again. Look at them, then press Start again.")
         with self.lock:
             job = self.job.read()
             if self.phase != "ready" or not self.pair:
@@ -187,6 +188,7 @@ class Robot:
                 self.pair.stop(name)
             seconds = round(time.monotonic() - begun)
             row = dict(self.now, seconds=seconds, fault=self.pair.fault, usd=brains.cost(self.price, result, seconds), **result)
+            row.update(plain.gave_up(row, self.events))
             if self.practice:
                 row["truth"] = self.practice.judge()
             with contextlib.suppress(Exception):
@@ -363,15 +365,16 @@ class Robot:
         return [row for row in rows if isinstance(row, dict)]
 
     def judge(self, name, right, lesson=""):
-        """What a person says about a try. Only this counts, never what the AI says about itself."""
-        path = self.home / "tries" / str(name) / "try.json"
-        row = read_json(path) if NAME.fullmatch(str(name)) else None
-        if not isinstance(row, dict) or type(right) is not bool:
-            raise Trouble("That try is not here.")
-        lesson = " ".join(str(lesson or "").split())
-        if lesson:
-            self.job.learn(lesson)
-        write_json(path, dict(row, right=right, **({"lesson": lesson} if lesson else {})))
+        """What a person says about a try. Only this counts, and that an AI could not do it (`plain.gave_up`), never that it is done."""
+        with self.lock:  # a lesson and a yes can come at the same time, and neither may wipe out the other
+            path = self.home / "tries" / str(name) / "try.json"
+            row = read_json(path) if NAME.fullmatch(str(name)) else None
+            lesson = " ".join(str(lesson or "").split())
+            if not isinstance(row, dict) or type(right) is not bool and (right is not None or not lesson):  # a lesson counts also without yes or no
+                raise Trouble("That try is not here.")
+            if lesson:
+                self.job.learn(lesson)
+            write_json(path, dict(row, **({} if right is None else {"right": right}), **({"lesson": lesson} if lesson else {})))
 
     def _tidy(self):
         old = sorted(f for f in (self.home / "tries").glob("*") if NAME.fullmatch(f.name))[:-KEEP]
@@ -398,7 +401,7 @@ class Robot:
                 why=wrong or self.trouble or " ".join(filter(None, (self.pair and self.pair.fault, self._lost()))) or None, tries=[{k: v for k, v in t.items() if k in SHOWN} for t in tries[-20:]],
                 count=dict(same=len(same), right=sum(t["right"] for t in same), all=sum("right" in t for t in tries),
                            allright=sum(t.get("right") is True for t in tries)),
-                views=list(self.eyes.views), warm=self._heat() or None)
+                views=list(self.eyes.views), warm=self._heat() or None, simple=self.front.state(tries, job))
 
     def _setup(self):
         if not self.cell:
@@ -437,7 +440,8 @@ NAME = re.compile(r"\d{8}-\d{6}-[0-9a-f]{4}")
 # ---------------------------------------------------------------- the page
 
 FILES = {"": ("robot.html", "text/html; charset=utf-8"), "robot.js": ("robot.js", "text/javascript"),
-         "ui.js": ("ui.js", "text/javascript"), "desk.js": ("desk.js", "text/javascript"), "app.css": ("app.css", "text/css"), "robot.css": ("robot.css", "text/css"),
+         "ui.js": ("ui.js", "text/javascript"), "desk.js": ("desk.js", "text/javascript"), "simple.js": ("simple.js", "text/javascript"),
+         "simple.css": ("simple.css", "text/css"), "app.css": ("app.css", "text/css"), "robot.css": ("robot.css", "text/css"),
          "mark.svg": ("mark.svg", "image/svg+xml")}
 FONT = "/fonts/schibsted-grotesk-latin-wght-normal.woff2"
 
@@ -543,7 +547,7 @@ class Page:
 
     def post(self, path, data):
         robot, job = self.robot, self.robot.job
-        busy = robot.phase in ("running", "back")
+        busy = robot.phase in ("running", "back") or robot.front.now
         if path in ("job", "photo/right", "photo/wrong", "photo/remove", "snap/right", "snap/wrong", "job.zip") and busy:
             raise Trouble("Wait until this try is over.")
         if path.startswith("photo/") and path != "photo/remove":
@@ -555,7 +559,7 @@ class Page:
             if not isinstance(body, dict):
                 raise Trouble("Expected one JSON object.")
             if path == "job":
-                job.write(**{key: body[key] for key in ("title", "do", "right", "wrong", "lessons") if key in body})
+                job.write(**{key: body[key] for key in (*MOST, "lessons") if key in body})
             elif path == "photo/remove":
                 job.photo(str(body.get("name"))).unlink()
             elif path in ("snap/right", "snap/wrong"):
@@ -580,7 +584,11 @@ class Page:
                 robot.away = False
             elif path in ("back", "free"):
                 getattr(robot, path)(body.get("confirmed"))
-            elif path in ("start", "stop", "end", "ready"):
+            elif path == "words":
+                robot.front.words(body.get("do"), body.get("other") is True)
+            elif path == "start":
+                robot.front.start(body.get("do"), body.get("other") is True, body.get("clear") is True)
+            elif path in ("stop", "end", "ready"):
                 getattr(robot, path)()
             elif path == "door" and robot.practice:
                 robot.practice.shut = body.get("shut") is True

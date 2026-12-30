@@ -1,56 +1,38 @@
 /* What is different on the page of an arm on a desk: no guard, one arm, a person beside it, and cameras that learn the desk
    from the tip of the hand. `robot.js` draws everything else and gives what is needed here as `kit`. */
-import { h, headline, button, quiet, choices, say, clock, listed, count } from "./ui.js";
+import { h, headline, button, quiet, choices, say, clock, count } from "./ui.js";
 
 export const names = { above: "From above", side: "From the side", wrist: "On the arm" };
 let roles = null, clicked = {}, later = false, choosing = false;
 
-/** Whether the picture of now would only be in the way. */
+/** Whether a person still has to say something about the cameras. */
 export const busy = ({ phase, desk }) => phase === "ready" && (!desk.confirmed || choosing || marking(desk));
 const marking = desk => desk.shots > 0 && desk.blind.length > 0 && !later;
+export const setup = (state, kit) => !state.desk.confirmed || choosing ? which(state, kit) : clicks(state, kit);
 
-/** The right side of the page for each moment. */
-export function now(state, kit) {
-  const { phase, why, desk } = state, { act, stop, talk, sure } = kit;
-  if (state.ending) return [headline("Stopping."), h("p.lead", {}, "The arm holds where it is."), stop()];
-  if (phase === "running") return [headline("Working."), stop(),
-    h("div.asks", { id: "asks", role: "status", hidden: true }, h("strong", {}, "It asks: "), h("span")),
-    talk("Tell it something, or answer", "Say it"), switches()];
-  if (phase === "back") return [headline("Going back."), h("p.lead", {}, "The arm goes up and then to its rest pose. Keep your hands away."), stop(), switches()];
-  if (phase === "showing") return [headline("Showing the desk."), h("p.lead", {}, `The hand goes to ${desk.places} places, one after the other. Keep your hands away.`), stop(), switches()];
-  if (phase === "opening") return [headline("One moment."), h("p.lead", {}, "The cameras are being opened.")];
-  if (phase === "held" && desk.fault) return [headline("The arm is blocked."), h("p.lead", {}, desk.fault),
-    h("p", {}, "Nothing is sent to it any more. Close the program's window. Hold the arm, switch it off and pull out its USB cable. Look at it. Then start again: power first, wait for its screen, USB last.")];
-  if (phase === "held") return [headline("On hold."), h("p.lead", {}, why || "The arm stays where it is."),
-    button("Bring the arm back", async () => { if (await sure("Look first", ["Nothing is in the way when the arm goes up and back.", "My hands are off the desk."], "Bring it back")) await act("back", { confirmed: true }); }), switches()];
-  if (!desk.confirmed || choosing) return which(state, kit);
-  if (marking(desk)) return clicks(state, kit);
-  const { same, right } = state.count, told = Object.keys(desk.learned);
-  return [headline("Ready."),
-    same > 0 && h("p.lead", {}, `${right} of ${same} right with the job as it is now.`),
-    why && h("p.bad", {}, why),
-    button("Start one try", () => act("start"), { disabled: !state.ready }),
-    h("p.small", {}, "Press this only when the things lie ready, nothing else is on the desk, your hands are away and you can reach the arm's power switch. Each press is one try."),
-    h("div.stack.tight", {}, h("h2", {}, "Which AI"), choices(desk.ais.map(name => [name, name]), desk.ai, name => act("choose", { given: name }).then(() => say(`${name} thinks from the next try on.`)), "Which AI")),
-    h("div.stack.tight", {}, h("h2", {}, "Where things are"),
+/** Under Details, between two tries. */
+export function more({ desk, simple }, kit) {
+  const told = Object.keys(desk.learned);
+  return [h("div.stack.tight", {}, h("h3", {}, "Which AI"), choices(desk.ais.map(name => [name, name]), desk.ai, name => kit.act("choose", { given: name }).then(() => say(`${name} thinks from the next try on.`)), "Which AI")),
+    h("div.stack.tight", {}, h("h3", {}, "Where things are"),
       h("p.small", {}, told.length ? told.map(view => `“${names[view]}” knows the desk to ${desk.learned[view].worst} mm, learned ${clock(desk.learned[view].at * 1000)}.`).join(" ") + " Show it again when a camera was moved."
         : "The cameras do not know the desk yet, so the AI goes by sight in small steps. Show them once, it takes about two minutes."),
       quiet(told.length ? "Show the desk again" : "Show the cameras the desk", async () => {
-        if (await sure("Clear the desk", ["The desk is empty. The things for the job are away too.", "My hands are off the desk, and I can reach the power switch."], "Start")) { clicked = {}; later = false; await act("show", { given: true }); }
+        if (await kit.sure("Clear the desk", ["The desk is empty. The things for the job are away too.", "My hands are off the desk, and I can reach the power switch."], "Start")) { clicked = {}; later = false; await kit.act("show", { given: true }); }
       }),
       quiet("Say again which camera is which", () => { roles = null; choosing = true; kit.redo(); })),
-    !desk.film && h("p.small", {}, "There will be no film: ffmpeg is missing. The pictures are kept.")];
+    simple.usd > 0 && h("p.small", {}, `To fill in this job from its sentence cost $${simple.usd.toFixed(4)}.`),
+    !desk.film && h("p.small", {}, "There is no film of the tries: ffmpeg is missing. The pictures are kept.")];
 }
 
-const switches = () => h("p.small", {}, "Stop, the Esc key here, or ENTER in the program's window: the arm stays where it is. Its own power switch always works, and the arm then sinks down.");
-
-/** Which picture comes from where. Asked at every start, because a computer may count its cameras in another order. */
+/** Which picture comes from where. Asked only where the AI could not tell it (`station/whichcam.py`). */
 function which(state, { act, redo }) {
   const { desk, views } = state;
-  if (!roles) roles = Object.fromEntries(views.map(view => [view, view in names ? view : ""]));
+  if (!roles) roles = Object.fromEntries(views.map(view => [view, view in names ? view : Object.keys(desk.guess || {}).find(role => desk.guess[role] === view) || ""]));
   const words = { ...names, "": "Not used" };
   return [headline("Which camera is which?"),
-    h("p.lead", {}, "Look at each picture and say where that camera is. Choose “Not used” for the camera of the computer itself. Only what you choose here goes to the AI."),
+    h("p.lead", {}, desk.guess && Object.keys(desk.guess).length ? "I am not sure. Look at each picture and put right what is wrong."
+      : "Look at each picture and say where that camera is. Choose “Not used” for the camera of the computer itself. Only what you choose here goes to the AI."),
     h("div.kinds", {}, views.map(view => {
       const pick = h("select", { "aria-label": "Where this camera is", onchange: event => { roles[view] = event.target.value; } },
         ["above", "side", "wrist", ""].map(role => h("option", { value: role, selected: roles[view] === role }, words[role])));
@@ -86,16 +68,8 @@ function clicks(state, kit) {
     h("div.line", {}, quiet("I cannot see it here", () => next(null)), n > 0 && quiet("One back", () => { mine.pop(); kit.redo(); }), quiet("Later", () => { later = true; kit.redo(); }))];
 }
 
-/** What is known of one try, before a person says whether it was right. */
-export function told(one) {
-  const words = one.done ? "The AI says it is done, and a second look at the pictures agrees." : one.said && one.checked === false ? "The AI says it is done, but a second look does not agree."
-    : one.said ? "The AI says it is done. Nobody could look a second time." : one.checked ? "It gave up, but by the pictures it is done. Look yourself." : "It did not finish.";
-  return [h("p.lead", {}, h("strong", {}, words + " "), one.note), sums(one),
-    one.film && h("video", { src: `try/${one.id}/film.mp4`, controls: true, playsinline: true, preload: "metadata" })];
-}
-
-/** "Gemini Robotics-ER 2 · 74 s · $0.021 · $1.03 an hour" */
+/** "Gemini Robotics-ER 2 · 74 s · $0.021 · $1.03 an hour · a second look agrees" */
 export function sums(one) {
   const usd = typeof one.usd === "number" && [`$${one.usd.toFixed(3)}`, one.seconds > 0 && `$${(one.usd / one.seconds * 3600).toFixed(2)} an hour`];
-  return h("p.small", {}, [one.ai, one.seconds + " s", ...(usd || [])].filter(Boolean).join(" · "));
+  return h("p.small", {}, [one.ai, one.seconds + " s", ...(usd || []), one.said ? (one.checked ? "a second look agrees" : one.checked === false ? "a second look does not agree" : "nobody could look a second time") : one.checked && "by the pictures it is done"].filter(Boolean).join(" · "));
 }

@@ -8,18 +8,24 @@
 <link rel="icon" href="mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="robot.css">
+<link rel="stylesheet" href="simple.css">
 <script type="module" src="robot.js"></script>
 </head>
 <body>
 <header class="top"><span class="brand"><img src="mark.svg" alt="">Fullshift</span><span class="where" id="which">Robot</span></header>
-<main id="main" class="stage" tabindex="-1">
-  <section class="words" id="job" aria-label="The job"></section>
-  <section class="stack" id="work" aria-label="The robot">
-    <div class="words" id="now"></div>
-    <div id="picture"></div>
-    <div class="stack tight" id="feed" role="log" aria-label="What it does"></div>
-    <div id="tries"></div>
-  </section>
+<main id="main" class="simple" tabindex="-1">
+  <section class="words" id="now"></section>
+  <section id="picture"></section>
+  <details id="details"><summary>Details</summary>
+    <div class="stage even">
+      <section class="words" id="job" aria-label="The job"></section>
+      <section class="words" id="work" aria-label="The robot">
+        <div class="words" id="more"></div>
+        <div class="stack tight" id="feed" role="log" aria-label="What it does"></div>
+        <div id="tries"></div>
+      </section>
+    </div>
+  </details>
 </main>
 <div class="said" id="said" role="status" aria-live="polite"></div>
 </body>

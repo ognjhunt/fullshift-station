@@ -57,7 +57,7 @@ class Box(unittest.TestCase):
     def reach_out(self):
         """The program, with both hands out over the table and on the move."""
         for _ in range(2):  # a computer that is busy with other things may stop the arms by itself, once
-            self.assertEqual(self.begin(Reaching).call("start")["phase"], "running")
+            self.assertEqual(self.begin(Reaching).call("start", clear=True)["phase"], "running")
             until = time.monotonic() + 20
             while (min(self.high()) < 0.24 or self.box.hand(0)[0] < 0.35) and time.monotonic() < until:
                 time.sleep(0.05)
@@ -79,7 +79,7 @@ class Box(unittest.TestCase):
     def test_a_whole_job(self):
         for _ in range(2):  # on a busy computer the drawn pictures come too slowly, and that stops the arms
             robot = self.begin(virtual_box.Ai, draw=True)
-            self.assertEqual(robot.call("start")["phase"], "running")
+            self.assertEqual(robot.call("start", clear=True)["phase"], "running")
             last = robot.until("ready", "held")["tries"][-1]
             if "pictures are too old" not in last["note"]:
                 break
@@ -104,16 +104,16 @@ class Box(unittest.TestCase):
         self.assertIn("Shut the guard", self.robot.call("ready")["trouble"])
         self.box.door("shut")
         self.assertEqual(self.robot.call("ready")["phase"], "ready")
-        self.assertEqual(self.robot.call("start")["phase"], "running")
+        self.assertEqual(self.robot.call("start", clear=True)["phase"], "running")
         # Between two tries somebody opens it to lay the next things ready. The arms are folded, so nothing falls.
         self.robot.call("end")
         self.robot.until("ready")
         self.box.door("open")
         time.sleep(3)
         self.assertIn("have no power", self.robot.call()["why"])
-        self.assertIn("Shut the guard", self.robot.call("start")["trouble"])
+        self.assertIn("Shut the guard", self.robot.call("start", clear=True)["trouble"])
         self.box.door("shut")
-        self.assertEqual(self.robot.call("start")["phase"], "running")
+        self.assertEqual(self.robot.call("start", clear=True)["phase"], "running")
         self.assertIsNone(self.robot.call()["why"])
 
     def test_an_arm_whose_motor_fails_falls_alone(self):
@@ -132,7 +132,7 @@ class Box(unittest.TestCase):
         self.assertIn("The left arm does not answer", self.robot.call("ready")["trouble"])
         self.box.motors[0][2].silent = False
         self.assertEqual(self.robot.call("ready")["phase"], "ready")
-        self.assertEqual(self.robot.call("start")["phase"], "running")
+        self.assertEqual(self.robot.call("start", clear=True)["phase"], "running")
 
     def test_an_arm_is_only_taken_back_when_it_is_whole(self):
         """The maker's software waits without end for a motor that stays too hot, and takes a hand that holds something
@@ -144,15 +144,15 @@ class Box(unittest.TestCase):
         first.stays, first.code = True, 0xC
         time.sleep(1.5)
         begun = time.monotonic()
-        self.assertIn("motor 1 reports: motor over temperature", self.robot.call("start")["trouble"])
+        self.assertIn("motor 1 reports: motor over temperature", self.robot.call("start", clear=True)["trouble"])
         self.assertLess(time.monotonic() - begun, 5)
         first.stays = False
         self.box.between(0, 0.04)  # a block that the hand never let go of
-        self.assertIn("Take out what it holds", self.robot.call("start")["trouble"])
+        self.assertIn("Take out what it holds", self.robot.call("start", clear=True)["trouble"])
         self.box.between(0, 0)
         for motor in self.box.motors[0]:  # nobody knows whether a real one answers this
             motor.answers, motor.code = True, 0xD
-        self.assertEqual(self.robot.call("start")["phase"], "running")
+        self.assertEqual(self.robot.call("start", clear=True)["phase"], "running")
         # An AI that does not listen when a motor is too hot
         time.sleep(3)
         self.box.motors[1][2].hot = 80
@@ -177,7 +177,7 @@ class Box(unittest.TestCase):
         self.robot.until("ready")
         self.assertIsNone(self.robot.process.poll())
         time.sleep(2.5)  # a finished try makes way after two seconds
-        self.assertEqual(self.robot.call("start")["phase"], "running")
+        self.assertEqual(self.robot.call("start", clear=True)["phase"], "running")
         time.sleep(4)
         self.assertGreater(min(self.high()), 0.2)
         self.robot.end()

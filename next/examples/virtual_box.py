@@ -573,7 +573,7 @@ class Program:
         if ai:
             brains.keep(folder, dict(name="pretend", kind="chat", url=ai.url, model="script"))
         if not JobFile(self.folder / "job").path.exists():
-            JobFile(self.folder / "job").write(title="Tidy", do="Put the red block in the white tray.")
+            JobFile(self.folder / "job").write(title="Tidy", do="Put the red block in the white tray.", right="The red block lies in the tray.")
         self.log = open(self.folder / "window.txt", "a+b")
         self.process = subprocess.Popen(
             [sys.executable, "-u", "-m", "examples.virtual_box", "--inside", str(folder), "--no-browser"], stdout=self.log, stderr=self.log,

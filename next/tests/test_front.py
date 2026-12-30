@@ -1,0 +1,459 @@
+"""One sentence and one press: what the AI fills in, what a person has to have seen, and that a Stop is never overheard."""
+
+import json
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+try:
+    from tests import test_desk
+except unittest.SkipTest:
+    raise unittest.SkipTest("Needs numpy and pillow") from None
+
+from station import agent, brains, desk, fill, front, plain, robot
+from station.arms import YAM
+from station.files import Trouble
+from station.robot import Page
+
+SAID = dict(title="Red cube on the blue one", right="The red cube stands on the blue one.", wrong="The red cube lies beside the blue one.", round="", over="")
+DO = "Put the red cube on the blue one."
+
+
+def call(name, **given):
+    return dict(kind="call", tool=name, given=given)
+
+
+class Words(unittest.TestCase):
+    def test_the_line_is_what_the_ai_says_it_does(self):
+        for say, line in (("Going over the red cube.", "Going over the red cube"), ("I am going down to z 0.02 at the blue cube", "Going down at the blue cube"),
+                          ("moving to x 0.27, y 0.135, z 0.15 with the cube", "Moving with the cube"), ("Stacking cube 3 on cube 2", "Stacking cube 3 on cube 2"),
+                          ("Opening 3 boxes", "Opening 3 boxes")):
+            self.assertEqual(plain.line([call("move", say=say, steps=[{}])]), line)
+        self.assertLessEqual(len(plain.line([call("move", say="on and " * 40)])), plain.LINE)
+
+    def test_without_its_words_the_steps_tell(self):
+        for steps, line in (([{"x": .2, "open": 100}, {"z": .04}, {"open": 30}, {"z": .15}], "Picking something up"), ([{"z": .05}, {"open": 100}, {"z": .15}], "Putting something down"),
+                            ([{"left": {"z": .1}}, {"left": {"z": .05}}, {"left": {"open": 80}}, {"left": {"z": .2}}], "Putting something down"),
+                            ([{"open": 100}], "Opening the hand"), ([{"open": 0}], "Closing the hand"), ([{"x": .2}], "Moving"), (None, "Moving"), ([7], "Moving")):
+            self.assertEqual(plain.line([call("move", steps=steps)]), line, steps)
+        self.assertEqual([plain.line(events) for events in ([], [call("look")], [dict(kind="call", tool="look", given=None)], [call("move", say=7)], [call("look"), dict(kind="second")])],
+                         ["Working", "Looking", "Looking", "Moving", "Looking at the result"])
+
+    def test_how_it_ended_in_plain_words(self):
+        for row, how, words in (
+                (dict(done=True, note="I put the cube at (0.27, 0.13)."), "done", "I put the cube."),
+                (dict(done=False, ended="finished", note="It slipped twice."), "not", "It slipped twice."),
+                (dict(done=False, said=True, checked=False, note="It is in the tray"), "unsure", "It is in the tray. The pictures do not show it clearly, so please look yourself."),
+                (dict(done=False, said=True, checked=None, note=""), "unsure", "Nobody could check it, so please look yourself."),
+                (dict(done=None, ended="finished", note="The arms are back."), "unsure", "Please look yourself."),
+                (dict(done=False, ended="stopped", note="It was stopped."), "stopped", ""),
+                (dict(done=False, ended="stopped", note="A hand was in the way."), "stopped", "A hand was in the way."),
+                (dict(done=False, ended="out of time"), "not", "It took too long.")):
+            found = plain.over(dict(row, id="x"))
+            self.assertEqual((found["how"], found["words"]), (how, words))
+        self.assertEqual(plain.over(dict(done=False, ended="finished", note="It lies there."), events=[call("finish", done=True, note="")])["how"], "unsure")
+        found = plain.over(dict(done=False, ended="finished", checked=True, note="I lost it."))  # it gave up, and yet it may lie there
+        self.assertEqual((found["how"], found["words"]), ("unsure", "I lost it. By the pictures it looks done, so please look yourself."))
+
+    def test_what_it_could_not_do_counts_as_not_right_and_nothing_else_does_by_itself(self):
+        for row, wrong in ((dict(done=False, ended="finished"), True), (dict(done=False, ended="out of time"), True), (dict(done=False, ended="ended"), True),
+                           (dict(done=True, ended="finished"), False), (dict(done=False, ended="finished", said=True, checked=False), False),
+                           (dict(done=False, ended="finished", checked=True), False), (dict(done=False, ended="stopped"), False), (dict(done=None, ended="finished"), False),
+                           (dict(done=False, ended="failed"), False), (dict(done=False, ended="ended", fault="The guard was opened."), False),
+                           (dict(done=False, ended="finished", batch="b"), False)):
+            self.assertEqual(plain.gave_up(row), {"right": False} if wrong else {}, row)
+        self.assertEqual(plain.gave_up(dict(done=False, ended="finished"), [call("finish", done=True, note="")]), {})  # it still thinks so
+
+    def test_a_site_reads_no_code_and_the_owner_reads_what_to_do(self):
+        row = dict(done=False, ended="failed", why="The AI's computer answered 402: Your credit is used up.")
+        self.assertIn("your account is at its limit", plain.over(row, desk=True)["words"])
+        site = plain.over(row)["words"]
+        self.assertIn("call Fullshift", site)
+        self.assertNotRegex(site, "402|credit|account")
+
+
+class Sheet(unittest.TestCase):
+    def test_what_nobody_said_is_thrown_away(self):
+        found = fill.clean(dict(SAID, right="The red cube stands on the green one.", wrong="It stands 2 cm beside it."), DO)
+        self.assertEqual((found["right"], found["wrong"], found["title"]), ("", "", SAID["title"]))
+        self.assertEqual(fill.clean(dict(SAID, round="Put one cube there."), DO)["round"], "")  # without an end it is of no use
+        self.assertEqual(fill.clean(dict(right=["x"], wrong="n/a", title="x" * 99), DO), dict.fromkeys(fill.MOST, ""))
+        self.assertEqual(fill.clean([1], DO), dict.fromkeys(fill.MOST, ""))
+        both = fill.clean(dict(SAID, round="Put one jar in the box.", over="No jar is left on the table."), "Put all jars in the box.")
+        self.assertEqual((both["round"], both["over"]), ("Put one jar in the box.", "No jar is left on the table."))
+
+    def test_an_ai_that_answers_otherwise_fills_in_nothing(self):
+        def broken():
+            raise ValueError("The AI took too long.")
+        for answer in (None, ("other", {}), ("sheet", "no")):
+            self.assertEqual(fill.fill(test_desk.Mind(answer), DO)[0], dict.fromkeys(fill.MOST, ""))
+        with self.assertRaises(fill.NoSheet):
+            fill.fill(test_desk.Mind(broken), DO)
+
+
+class OnePress(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home, self.arm, self.held = Path(folder.name), test_desk.Arm(), None
+        for quick in (patch.object(desk, "TAIL", 0), patch.object(brains, "current", lambda home: self.mind)):
+            quick.start()
+            self.addCleanup(quick.stop)
+        self.mind = test_desk.Mind()
+        self.open()
+
+    def open(self):
+        made = self.desk = desk.Desk(self.home, self.arm, [{"source": one} for one in "ab"], [test_desk.ENTRY, test_desk.OTHER],
+                                     dict(name="Second", kind="gemini", url="https://an.ai/v1", model="d", key="very-secret"), test_desk.Camera)
+        made.second.decide = lambda *_, **__: test_desk.second()
+        made.cameras({"above": "camera1", "side": "camera2"} if "camera1" in made.eyes.views else {"above": "above", "side": "side"})
+        self.addCleanup(made.quit)
+        self.front = made.front
+        return made
+
+    def answers(self, *more, sheet=SAID):
+        self.mind.calls[:] = [("sheet", sheet), *more]
+
+    def until(self, what, seconds=15):
+        end = time.monotonic() + seconds
+        while not what():
+            self.assertLess(time.monotonic(), end, "It never happened.")
+            time.sleep(.01)
+
+    def over(self):
+        self.until(lambda: self.desk.phase != "running" and not self.desk.now and not self.front.now)
+        return self.desk.state()["simple"]["over"]
+
+    def test_the_whole_way_from_one_sentence(self):
+        self.answers(("look", {"say": "Looking for the red cube"}), ("move", {"say": "Going over the red cube", "steps": [{"x": .25}]}), test_desk.DONE)
+        with self.assertRaisesRegex(Trouble, "Say first"):
+            self.front.start("  ", clear=True)
+        with self.assertRaisesRegex(Trouble, "Look first"):
+            self.front.start(DO)
+        self.assertEqual((self.arm.went, self.mind.told), ([], []))
+        self.front.start(DO, clear=True)
+        self.assertEqual(self.over()["how"], "done")
+        self.assertEqual(self.arm.went, ["take", {"x": .25}, "rest"])
+        job, prompt = self.desk.job.read(), self.mind.told[1][0][0]["content"]
+        self.assertEqual({key: job[key] for key in SAID}, SAID)
+        self.assertIn(SAID["right"], prompt)
+        state = self.desk.state()
+        self.assertEqual((state["simple"]["clear"], state["simple"]["filled"]), (True, True))
+        self.assertNotIn("very-secret", json.dumps(state))
+        self.mind.calls[:] = [test_desk.DONE]
+        self.front.start()  # Try again: no tick, and the AI is not asked about the sentence any more
+        self.assertEqual(self.over()["how"], "done")
+        self.assertEqual((len(self.desk.tries()), sum(tools[0]["name"] == "sheet" for _, tools in self.mind.told)), (2, 1))
+
+    def test_one_round_is_written_down_only_for_a_robot_that_works_in_rounds(self):
+        many = dict(SAID, right="All jars are in the box.", wrong="", round="Put one jar in the box.", over="No jar is left on the table.")
+        for robot, round in ((self.desk, ""), (self.open(), many["round"])):
+            if round:
+                robot.batch = None
+            self.answers(sheet=many)
+            robot.front.words("Put all jars in the box." if round else "Put every single jar into the box.")
+            robot.front.reader.join(5)
+            job = robot.job.read()
+            self.assertEqual((job["right"], job["round"], bool(job["over"])), (many["right"], round, bool(round)))
+
+    def test_an_ai_that_could_not_do_it_is_counted_and_nobody_is_asked(self):
+        self.answers(("finish", {"done": False, "note": "The cube slipped."}))
+        self.desk.second.decide = lambda *_, **__: test_desk.second(.02)
+        self.front.start(DO, clear=True)
+        over = self.over()
+        self.assertEqual((over["how"], over["words"], over["right"]), ("not", "The cube slipped.", False))
+        self.assertEqual(self.desk.state()["count"]["all"], 1)
+        self.mind.calls[:] = [test_desk.DONE, ("finish", {"done": False, "note": "It lies there, but the check does not see it."})]
+        self.front.start()
+        over = self.over()  # it had said that it is done, so this is for a person to say
+        self.assertEqual((over["how"], over.get("right"), self.desk.state()["count"]["all"]), ("unsure", None, 1))
+
+    def test_a_silent_ai_does_not_keep_anybody_from_starting(self):
+        def broken():
+            raise urllib.error.URLError("no way out")
+        self.mind.calls[:] = [broken, test_desk.DONE]
+        self.front.start(DO, clear=True)
+        self.over()
+        self.assertEqual((self.desk.tries()[-1]["done"], self.desk.job.read()["do"], self.desk.job.read()["right"]), (True, DO, ""))
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        self.mind.calls[:] = [lambda: gate.wait(5) and None, test_desk.DONE]
+        with patch.object(fill, "WAIT", .3):  # and a slow one not for long
+            begun = time.monotonic()
+            self.front.start("Take all jars out of the box and wash them.")
+            self.until(lambda: self.desk.phase == "running")
+            self.assertLess(time.monotonic() - begun, 3)
+        gate.set()
+        self.over()
+
+    def test_stop_while_the_ai_reads_the_sentence(self):
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        self.mind.calls[:] = [lambda: gate.wait(5) and None, test_desk.DONE]
+        self.front.start(DO, clear=True)
+        self.assertTrue(self.desk.state()["simple"]["reading"])
+        with self.assertRaisesRegex(Trouble, "Wait"):
+            self.front.start(DO)
+        self.desk.stop()  # the same Stop as always: the page, the Esc key, or ENTER in the window
+        self.until(lambda: not self.front.now)
+        gate.set()
+        time.sleep(.3)
+        self.assertEqual((self.arm.went, self.desk.phase, self.desk.tries()), ([], "ready", []))
+
+    def test_who_left_the_page_does_not_start_anything(self):
+        gate = threading.Event()
+        self.mind.calls[:] = [lambda: gate.wait(5) and None, test_desk.DONE]
+        self.front.start(DO, clear=True)
+        self.desk.seen -= 60
+        gate.set()
+        self.until(lambda: not self.front.now)
+        self.assertEqual(self.arm.went, [])
+        self.assertIn("page was closed", self.desk.state()["simple"]["trouble"])
+
+    def test_a_person_looks_again_after_a_long_pause_and_after_a_new_start_of_the_program(self):
+        self.answers(test_desk.DONE)
+        self.front.start(DO, clear=True)
+        self.over()
+        self.front.looked -= front.IDLE + 1
+        self.desk.phase = "held"  # also when it was left on hold with the page open
+        self.desk.state()
+        self.desk.phase = "ready"
+        self.assertFalse(self.desk.state()["simple"]["clear"])
+        with self.assertRaisesRegex(Trouble, "Look first"):
+            self.front.start()
+        self.open()
+        state = self.desk.state()["simple"]
+        self.assertEqual((state["clear"], state["over"]), (False, None))  # nor does yesterday's try stand on the page
+        with self.assertRaisesRegex(Trouble, "Look first"):
+            self.front.start()
+
+    def test_another_job_does_not_inherit_and_the_earlier_one_comes_back(self):
+        self.answers()
+        self.front.words(DO)
+        self.front.reader.join(5)
+        self.desk.job.learn("Grip lower.")
+        self.desk.job.add_photo("right", b"\xff\xd8\xff\xe0 a photo")
+        other = dict(SAID, title="Pen in the cup", right="The pen stands in the cup.", wrong="")
+        self.answers(sheet=other)
+        self.front.words("Put the pen into the cup.")
+        self.front.reader.join(5)
+        job = self.desk.job.read()
+        self.assertEqual((job["right"], job["wrong"], job["lessons"], job["photos"]), (other["right"], "", [], []))
+        self.front.words("put the red cube on the blue one")
+        job = self.desk.job.read()
+        self.assertEqual((job["right"], job["lessons"], job["photos"]), (SAID["right"], ["Grip lower."], ["right-1.jpg"]))
+
+    def test_after_another_job_came_as_a_file_nobody_tries_the_last_one_again(self):
+        self.answers(test_desk.DONE)
+        self.front.start(DO, clear=True)
+        self.assertEqual(self.over()["how"], "done")
+        self.desk.start = lambda: (_ for _ in ()).throw(Trouble("The motors are still warm."))
+        with self.assertRaisesRegex(Trouble, "still warm"):
+            self.front.start()
+        self.assertEqual(self.over()["how"], "done")  # nothing has started, so the page stays as it was
+        other = desk.JobFile(self.home / "elsewhere")
+        other.write(title="Pen", do="Put the pen into the cup.", right="It stands in the cup.")
+        self.desk.job.unpack(other.pack())
+        self.assertIsNone(self.over())
+
+    def test_a_better_sentence_keeps_the_lessons_and_changes_what_followed_from_it(self):
+        self.answers()
+        self.front.words(DO)
+        self.front.reader.join(5)
+        self.desk.job.learn("Grip lower.")
+        self.desk.job.write(wrong="The tower falls over.")  # by a person
+        new = dict(SAID, right="The red cube stands on the green one.", wrong="The tower falls over.")
+        gate = threading.Event()
+        self.mind.calls[:] = [lambda: gate.wait(5) and None]
+        self.front.words("Put the red cube on the green one.")
+        job = self.desk.job.read()
+        self.assertEqual((job["right"], job["wrong"], job["lessons"]), ("", "The tower falls over.", ["Grip lower."]))
+        gate.set()
+        self.front.reader.join(5)
+        self.answers(sheet=new)
+        self.front.words("Put the red cube onto the green one.")
+        self.front.reader.join(5)
+        self.assertEqual(self.desk.job.read()["right"], new["right"])
+
+    def test_a_job_that_is_whole_is_not_filled_in_again(self):
+        self.desk.job.write(title="From the Office", do=DO, right="The red one stands on top.")
+        self.mind.calls[:] = [test_desk.DONE]
+        self.front.start(clear=True)
+        self.over()
+        self.assertEqual((len(self.mind.told), self.desk.job.read()["right"]), (1, "The red one stands on top."))
+        self.assertFalse(self.desk.state()["simple"]["filled"])
+
+    def test_the_page_starts_only_with_the_tick_and_takes_a_lesson_without_yes_or_no(self):
+        page = Page(self.desk)
+        threading.Thread(target=page.server.serve_forever, daemon=True).start()
+        self.addCleanup(page.server.server_close)
+        self.addCleanup(page.server.shutdown)
+
+        def post(path, **body):
+            with urllib.request.urlopen(urllib.request.Request(page.url + path, json.dumps(body).encode(), {"Content-Type": "application/json"}), timeout=10) as reply:
+                return json.loads(reply.read())
+        with self.assertRaises(urllib.error.HTTPError) as refused:
+            post("start", do=DO)
+        self.assertIn("Look first", refused.exception.read().decode())
+        self.answers(test_desk.DONE)
+        post("start", do=DO, clear=True)
+        over = self.over()
+        found = post("judge", id=over["id"], right=None, lesson="gone lower")
+        self.assertNotIn("right", found["simple"]["over"])
+        self.assertEqual(found["job"]["lessons"], ["gone lower"])
+        self.assertTrue(post("judge", id=over["id"], right=True)["simple"]["over"]["right"])
+        with self.assertRaises(urllib.error.HTTPError):
+            post("judge", id=over["id"], right=None)
+
+    def test_a_lesson_and_a_yes_at_the_same_time_are_both_kept(self):
+        self.answers(test_desk.DONE)
+        self.front.start(DO, clear=True)
+        name = self.over()["id"]
+        for n in range(12):  # whoever leaves the field by pressing Yes sends both at once
+            path = self.home / "tries" / name / "try.json"
+            path.write_text(json.dumps({key: one for key, one in json.loads(path.read_text()).items() if key not in ("right", "lesson")}))
+            both = [threading.Thread(target=self.desk.judge, args=given) for given in ((name, None, "gone lower"), (name, True, ""))]
+            [one.start() for one in both], [one.join(10) for one in both]
+            row = json.loads(path.read_text())
+            self.assertEqual((row.get("right"), row.get("lesson")), (True, "gone lower"), n)
+
+    # ------------------------------------------------------------ which camera is which
+
+    def cameras(self, *answers, found=("mac:1", "mac:2"), names=None):
+        """A desk that starts now, and what the AI says of its cameras."""
+        self.mind = test_desk.Mind(*answers)
+        with patch.object(time, "sleep", lambda s, real=time.sleep: real(min(s, .05))):
+            made = desk.Desk(self.home, self.arm, [dict(source=one, **({"name": names[one]} if names else {})) for one in found], [test_desk.ENTRY], None, test_desk.Camera)
+            self.addCleanup(made.quit)
+            self.until(lambda: not made.looking)
+        return made
+
+    def test_nobody_has_to_say_which_camera_is_which(self):
+        (self.home / "cell.json").unlink()
+        made = self.cameras(("cameras", {"camera1": "side", "camera2": "above"}))
+        self.assertTrue(made.confirmed)
+        self.assertEqual({role: one["source"] for role, one in made.eyes.cameras.items()}, {"side": "mac:1", "above": "mac:2"})
+        self.assertEqual(len(self.cameras().eyes.views), 2)
+        self.assertTrue(self.cameras().confirmed)  # no answer, but the same cameras by names that stay
+        self.assertTrue(self.cameras(("cameras", {"side": "side", "above": "above"})).confirmed)
+        doubt = self.cameras(("cameras", {"side": "above", "above": "side"}))  # somebody has moved them
+        self.assertFalse(doubt.confirmed)
+        self.assertEqual(doubt.state()["desk"]["guess"], {"above": "side", "side": "above"})
+        doubt.cameras({"above": "above", "side": "side"})  # a person says that it is wrong, once
+        for answer in (("cameras", {"side": "above", "above": "side"}), None, ("cameras", {"side": "above", "above": "side"})):
+            made = self.cameras(answer)
+            self.assertEqual((made.confirmed, made.eyes.cameras["above"]["source"]), (True, "mac:2"))
+
+    def test_an_ai_that_cannot_tell_leaves_it_to_a_person(self):
+        for answer in (None, ("cameras", {"camera1": "above", "camera2": "above"}), ("cameras", {"camera1": "none", "camera2": "arm"}), ("cameras", {"camera1": 7})):
+            (self.home / "cell.json").unlink(missing_ok=True)
+            self.assertFalse(self.cameras(answer).confirmed, answer)
+
+    def test_the_computers_own_camera_and_phones_are_never_opened_and_unknown_ones_go_to_no_ai(self):
+        (self.home / "cell.json").unlink()
+        made = self.cameras(("cameras", {"camera1": "above"}), found=("0", "1", "2"), names={"0": "FaceTime HD Camera", "1": "HD USB Camera", "2": "Anna's iPhone Camera"})
+        self.assertEqual([one["source"] for one in made.eyes.cameras.values()], ["1"])
+        (self.home / "cell.json").unlink()
+        made = self.cameras(("cameras", {"camera1": "above"}), found=("0", "1"))
+        self.assertEqual((made.confirmed, self.mind.told), (False, []))
+        (self.home / "cell.json").unlink(missing_ok=True)
+        made = self.cameras(("cameras", {"camera1": "above"}), found=("0",), names={"0": "Integrated Webcam"})  # there is no other
+        self.assertEqual((made.confirmed, self.mind.told), (False, []))
+
+
+class Pair:
+    """Two arms on hold or not, and nothing that moves."""
+
+    def __init__(self, *_, **__):
+        self.fault = self.reason = self.attempt = self.finished = None
+
+    run = lambda self: self
+    protected = resting = lambda self: True
+    report = close = lambda self: None
+    done = lambda self, attempt: True
+    renew = lambda self, attempt, lease: not self.fault
+
+    def start(self, kind, name, lease):
+        self.attempt = name
+        return True
+
+    def stop(self, attempt):
+        self.fault = self.fault or self.reason or "The arms hold."
+
+    def again(self, confirmed):
+        self.fault = self.reason = None
+        self.attempt = "back"
+        return "back" if confirmed else None
+
+
+class BehindAGuard(unittest.TestCase):
+    """The same press on a robot of a site: two arms, a guard, and the AI that Fullshift chose."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.mind, self.began = test_desk.Mind(("sheet", SAID)), threading.Event()
+        reach = SimpleNamespace(arm=YAM, range=[[(-1, 1)] * 6] * 2, one=False)
+        eyes = SimpleNamespace(views=("above",), alive=lambda: (0, {}), look=lambda: {"above": b""}, words="", close=lambda: None)
+        for one in (patch.object(robot, "Pair", Pair), patch.object(agent, "work", self.work), patch.object(agent, "Hands", lambda *_, **__: SimpleNamespace(
+                asked=None, closed=True, home=lambda slow: None, tell=lambda words: None))):
+            one.start()
+            self.addCleanup(one.stop)
+        self.robot = robot.Robot(folder.name, [SimpleNamespace(heat=lambda: 30)] * 2, eyes, None, reach, lambda: True, right=(0, 0, 0), brain=self.mind)
+        self.addCleanup(self.robot.quit)
+
+    def work(self, hands, brain, *, stopped, **_):
+        self.robot._note(kind="call", tool="move", given={"say": "Going over the red cube", "steps": [{}]})
+        self.began.set()
+        stopped.wait(10)
+        return dict(done=False, note="It was stopped.", ended="stopped", tokens=[0, 0])
+
+    def until(self, phase):
+        end = time.monotonic() + 10
+        while self.robot.phase != phase or self.robot.now:
+            self.assertLess(time.monotonic(), end, self.robot.phase)
+            time.sleep(.01)
+
+    def test_start_stop_and_back(self):
+        with self.assertRaisesRegex(Trouble, "Look first"):
+            self.robot.front.start(DO)
+        self.robot.front.start(DO, clear=True)
+        self.assertTrue(self.began.wait(10))
+        state = self.robot.state()
+        self.assertEqual((state["simple"]["line"], state["job"]["right"], state["simple"]["usd"]), ("Going over the red cube", SAID["right"], None))
+        self.robot.stop()
+        self.until("held")
+        self.assertIsNone(self.robot.state()["simple"]["over"])
+        self.robot.back(True)
+        self.until("ready")
+        self.assertEqual(self.robot.state()["simple"]["over"]["how"], "stopped")
+        self.assertTrue(self.robot.state()["simple"]["clear"])
+
+    def test_the_page_and_its_stop_go_on_while_arms_are_connected_again(self):
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        self.robot.job.write(do=DO, right=SAID["right"])
+        began, start = self.began, self.robot.start
+        self.robot.start = lambda: (gate.wait(10), start())  # as when a guard has cut the power, and each hand opens and closes once
+        threading.Thread(target=self.robot.front.start, kwargs=dict(clear=True), daemon=True).start()
+        end = time.monotonic() + 5
+        while not self.robot.front.now and time.monotonic() < end:
+            time.sleep(.01)
+        begun = time.monotonic()
+        state = self.robot.state()["simple"]
+        self.assertEqual((state["reading"], state["line"]), (True, "Getting ready"))
+        self.robot.stop()
+        self.assertLess(time.monotonic() - begun, 2)
+        gate.set()
+        self.assertTrue(began.wait(10))
+        self.until("held")  # the Stop that came before it had started still counts
+
+
+if __name__ == "__main__":
+    unittest.main()

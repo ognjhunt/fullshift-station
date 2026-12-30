@@ -14,6 +14,7 @@ import queue
 import threading
 import time
 
+from . import plain
 from .pair import GRIPPERS, Held
 
 RATE, PIECE = 30, 30  # setpoints a second, and how many of them the arms get at once: a person's word stops them after that
@@ -78,7 +79,7 @@ TOOLS = [
     dict(name="finish", title="Finish", description="The end. Both arms go back to their start pose. Let go of everything first.",
          inputSchema={"type": "object", "additionalProperties": False, "required": ["done", "note"], "properties": {
              "done": {"type": "boolean", "description": "true only if you have seen that the job is done right"},
-             "note": {"type": "string", "description": "One or two sentences: what you did, or why it did not work"}}}),
+             "note": {"type": "string", "description": "One or two plain sentences for the person at the robot, without places or numbers of these tools: what you did, or why it did not work"}}}),
 ]
 
 
@@ -93,6 +94,10 @@ def tools(views, one=False):
     schema["where"]["view"]["enum"] = list(views)
     if one:
         del schema["move"]["steps"]["items"]["properties"]["right"]
+    for tool in mine:  # for the one line on the page. It moves nothing, and a call without it is as good
+        if tool["name"] in ("look", "where", "move"):
+            tool["inputSchema"]["properties"] = {"say": plain.SAY, **tool["inputSchema"]["properties"]}
+            tool["inputSchema"]["required"] = ["say", *tool["inputSchema"].get("required", ())]
     return mine
 
 
@@ -150,7 +155,7 @@ class Hands:
                     raise ValueError("There is no such tool.")
                 if not isinstance(given, dict):
                     raise ValueError("What you gave this tool is not a JSON object.")
-                answer, wrong = getattr(self, "_" + name)(**given), False
+                answer, wrong = getattr(self, "_" + name)(**{key: one for key, one in given.items() if key != "say"}), False
             except Held as stop:
                 answer, wrong = [f"The arms are on hold: {stop} A person has to look at them. This job is over."], True
             except TypeError:

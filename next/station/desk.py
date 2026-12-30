@@ -37,7 +37,7 @@ import webbrowser
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import agent, brains, decide, film
+from . import agent, brains, decide, fill, film, front, plain, whichcam
 from .eyes import Eyes, _and
 from .files import Trouble, read_json, write_json
 from .jobfile import JobFile
@@ -319,11 +319,12 @@ def work(hands, brain, stopped, seconds):
 class Desk(Robot):
     """An arm on a desk, its cameras, the job and its tries, for the page of `station.robot`.
 
-    `found` lists the cameras of this computer: {"source", and "role" where that is known}. `ais` are the AIs to choose from,
+    `found` lists the cameras of this computer: {"source", and "name" and "role" where they are known}. `ais` are the AIs to choose from,
     as `brains.keep` takes them, and `second` is the one that only decides, as `decide.make` takes it.
     """
 
     def __init__(self, folder, arm, found, ais, second=None, opens=None):
+        found = whichcam.others(found) or found
         self.home, self.arm, self.found, self.ais, self.opens = Path(folder), arm, found, ais, opens
         self.arms, self.practice, self.fixed, self.table = [], None, None, 0.0
         self.reach = SimpleNamespace(arm=arm)  # its name is part of what a try was made with
@@ -333,7 +334,7 @@ class Desk(Robot):
         self.stopped, self.over, self.events = threading.Event(), threading.Event(), []
         self.confirmed, self.shots, self.seen, self.film, self.away = False, [], time.monotonic(), None, False
         self.cell = dict(read_json(self.home / "cell.json") or {}, title=arm.name, arms=1)
-        self.phase, self.trouble = "ready", None
+        self.phase, self.trouble, self.front = "ready", None, front.Front(self)
         known = {str(one.get("source")): role for role, one in (self.cell.get("cameras") or {}).items() if role in ROLES}
         names = {}
         for n, one in enumerate(found, 1):
@@ -343,8 +344,37 @@ class Desk(Robot):
         used = (read_json(self.home / brains.FILE) or {}).get("name")
         brains.keep(self.home, next((one for one in ais if one["name"] == used), ais[0]))  # also when only its key is new
         self.ready()
+        self.looking, self.said = bool(found) and all(map(whichcam.known, found)), None  # what the AI says of the cameras: {role: source}
+        if self.looking:
+            threading.Thread(target=self._which, name="cameras", daemon=True).start()
 
     # ------------------------------------------------------------ the cameras
+
+    def _which(self):
+        """Let the AI see which camera is which. A person is asked only when it cannot tell, or sees it otherwise than last time."""
+        at = {one["source"]: view for view, one in self.eyes.cameras.items()}
+        kept = {role: one["source"] for role, one in (self.cell.get("cameras") or {}).items() if one.get("source") in at}
+        try:
+            time.sleep(1)  # the first picture of a camera is often dark
+            brain = brains.current(self.home)
+            if not fill.can(brain):
+                raise fill.NoSheet("This AI only moves.")
+            self.said = said = {role: self.eyes.cameras[view]["source"] for role, view in whichcam.ask(brain, self.eyes.look(), self.over)[0].items()}
+            if not kept or said in (kept, self.cell.get("seen_as")):  # the last when a person has put right what the AI sees
+                self._take({role: at[source] for role, source in (kept or said).items()})
+        except (fill.NoSheet, Trouble, ValueError, OSError) as problem:
+            print(f"The AI did not say which camera is which ({problem}).", flush=True)
+            if kept and all(map(whichcam.steady, at)):  # the same cameras, by names that stay
+                with contextlib.suppress(Trouble):
+                    self._take({role: at[source] for role, source in kept.items()})
+        finally:
+            self.looking = False
+
+    def _take(self, roles):
+        """As soon as the arm rests. It may have to be brought back first."""
+        while self.phase != "ready" and not self.over.wait(0.2):
+            pass
+        self.cameras(roles)
 
     def _open(self, names):
         """Open these {name: source}. What was learned counts only for the same camera in the same place of the list."""
@@ -368,12 +398,12 @@ class Desk(Robot):
                 source = self.eyes.cameras[name]["source"]
                 cameras[role] = {**(kept.get(role) if (kept.get(role) or {}).get("source") == source else {}), "source": source}
             self.eyes.only(cameras, now)
-            self.cell["cameras"] = cameras
+            self.cell.update(cameras=cameras, seen_as=self.said or self.cell.get("seen_as"))
             self._save()
             self.confirmed = True
 
     def _save(self):
-        write_json(self.home / "cell.json", {key: self.cell[key] for key in ("cameras", "height") if key in self.cell})
+        write_json(self.home / "cell.json", {key: self.cell[key] for key in ("cameras", "height", "seen_as") if self.cell.get(key)})
 
     # ------------------------------------------------------------ the arm
 
@@ -485,6 +515,7 @@ class Desk(Robot):
         if usd is not None:
             usd = round(usd + sum(one.get("usd") or 0 for one in looks), 5)
         row = dict(self.now, seconds=seconds, fault=self.arm.fault, usd=usd, film=filmed, **result)
+        row.update(plain.gave_up(row, self.events))
         try:
             write_json(folder / "try.json", row, private=True)
         except (OSError, ValueError) as problem:
@@ -626,9 +657,9 @@ class Desk(Robot):
         found = super().state()
         tries = [{key: one[key] for key in (*SHOWN, "ai", "usd", "said", "checked", "film", "ended", "calls") if key in one} for one in self.tries()[-20:]]
         return dict(found, linked=True, tries=tries, desk=dict(
-            name=self.arm.name, confirmed=self.confirmed, roles=ROLES, ai=now, ais=[one["name"] for one in self.ais], second=self.second is not None, fault=self.arm.fault,
+            name=self.arm.name, confirmed=self.confirmed, looking=self.looking, roles=ROLES, ai=now, ais=[one["name"] for one in self.ais], second=self.second is not None, fault=self.arm.fault,
             shots=len(self.shots), places=len(self.arm.show), film=film.tool() is not None,
-            learned={view: dict(at=kept[view].get("learned", 0), worst=round(kept[view].get("worst", 0) * 1000))
+            guess={role: view for view, one in self.eyes.cameras.items() for role, source in (self.said or {}).items() if one["source"] == source}, learned={view: dict(at=kept[view].get("learned", 0), worst=round(kept[view].get("worst", 0) * 1000))
                      for view in self.eyes.views if self.eyes.tells(view) and view in kept},
             blind=[view for view in self.eyes.views if view in ("above", "side") and not self.eyes.tells(view)]))
 
