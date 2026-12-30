@@ -191,6 +191,57 @@ class Chat:
             raise ValueError("The AI's answer is not in the usual form.") from None
 
 
+class Responses(Chat):
+    """OpenAI tool turns with reasoning. Keep replay state in the current talk only."""
+
+    def __init__(self, url, model, key="", **more):
+        super().__init__(url, model, key, **more)
+        self.url = url.rstrip("/") + "/responses"
+
+    def _body(self, talk, tools):
+        items = []
+        for one in talk:
+            if one["role"] == "assistant" and one.get("parts"):
+                items.extend(one["parts"])
+            elif one["role"] == "tool":
+                items.append(dict(type="function_call_output", call_id=one["tool_call_id"], output=one["content"]))
+            else:
+                content = one["content"]
+                if isinstance(content, list):
+                    content = [
+                        dict(type="input_image", image_url=part["image_url"]["url"])
+                        if part["type"] == "image_url" else dict(type="input_text", text=part["text"])
+                        for part in content
+                    ]
+                items.append(dict(role=one["role"], content=content))
+        return dict(model=self.model, input=items, store=False, include=["reasoning.encrypted_content"],
+                    tools=[dict(type="function", name=t["name"], description=t["description"],
+                                parameters=t["inputSchema"], strict=False) for t in tools],
+                    **({"reasoning": {"effort": self.think}} if self.think else {}))
+
+    def _said(self, answer):
+        if answer.get("status") != "completed":
+            raise ValueError("OpenAI did not finish the response.")
+        calls, text, parts = [], [], []
+        for item in answer["output"]:
+            if item["type"] == "function_call":
+                if not item.get("call_id") or not isinstance(item["arguments"], str):
+                    raise ValueError("Incomplete OpenAI tool call.")
+                calls.append(dict(id=item["call_id"], type="function",
+                                  function=dict(name=item["name"], arguments=item["arguments"])))
+            elif item["type"] == "message":
+                text.extend(p["text"] for p in item["content"] if p["type"] == "output_text")
+            parts.append(item)
+            if len(calls) == 16:  # Chat.run answers at most sixteen calls per turn.
+                break
+        usage = answer["usage"]
+        inputs = usage.get("input_tokens_details") or {}
+        counts = (usage["input_tokens"], usage["output_tokens"], inputs.get("cached_tokens", 0))
+        if any(type(n) is not int or n < 0 for n in counts) or counts[2] > counts[0]:
+            raise ValueError("Invalid usage from OpenAI.")
+        return dict(content="".join(text), tool_calls=calls, parts=parts), counts
+
+
 class Gemini(Chat):
     """Google's models by Google's own `generateContent`, up to and with /v1beta, with everything that they gave sent back as it came:
     without the signatures of its thoughts Google refuses the next question."""
@@ -741,6 +792,8 @@ def _make(row):
         return Boss(boss, model)
     kind, name, url, model, key = (row[k] for k in ("kind", "name", "url", "model", "key"))
     try:
+        if kind == "chat" and url.rstrip("/") == "https://api.openai.com/v1" and model in ("gpt-6.3-astra", "gpt-6.2-sol"):
+            return Responses(url, model, key, name=name, think=row.get("think"), points=row.get("points"))
         if kind in ("chat", "gemini"):
             return (Chat if kind == "chat" else Gemini)(url, model, key, name=name, think=row.get("think"), points=row.get("points"))
         if kind == "act":

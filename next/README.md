@@ -434,6 +434,8 @@ Everything else lies under **Details**: the whole job, photos, the job file, les
 | `openpi` | Open robot models behind openpi's websocket, such as our own trained π0.5 |
 | `dream` | Dream-1, for our own tests only: its [API terms](https://platform.dreamlabs.ai/legal/api-terms) (10.7) do not allow paid work without another agreement |
 
+Astra (`gpt-6.3-astra`) and Sol (`gpt-6.2-sol`) use the existing `chat` settings with the base URL `https://api.openai.com/v1`. Station sends the tools and thinking setting through OpenAI Responses. It requests `store: false` and passes encrypted reasoning back only within the current conversation. It discards old pictures as new ones arrive.
+
 **A robot model can have a boss.** It is quick, but it understands one short sentence and knows no rules. So the Office may send a second AI with it, in the field `boss`: a `chat` AI, described like every other one. The boss has the whole job, the rules and all tools of a chat AI, and one more, `task`, which gives the robot model one short sentence such as "Put the red block in the white tray".
 
 - **A task ends** when the model says that it is done, 1.5 seconds after a hand has let go, when both arms are back in their start pose, when something goes wrong or a person says something, when a motor is too hot, or after 45 seconds. The arms stay where they are, and the boss gets the reason and new pictures. It is told never to believe "done" without looking.

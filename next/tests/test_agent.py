@@ -87,6 +87,48 @@ class Brain(unittest.TestCase):
         self.assertEqual([p["type"] for p in last[-1]["content"]], ["text", "image_url"])
         self.assertTrue(last[-1]["content"][1]["image_url"]["url"].startswith("data:image/jpeg;base64,/9"))
 
+    def test_responses_only_for_the_two_openai_controllers(self):
+        entry = dict(kind="chat", url="https://api.openai.com/v1/", name="Test", key="", think="low")
+        for model in ("gpt-6.3-astra", "gpt-6.2-sol"):
+            client = brains._make(dict(entry, model=model))
+            self.assertEqual(client.url, "https://api.openai.com/v1/responses")
+            self.assertEqual(client._body([], [])["reasoning"], {"effort": "low"})
+            other = brains._make(dict(entry, url=self.url, model=model))
+            self.assertEqual(other.url, self.url + "/chat/completions")
+        self.assertEqual(brains._make(dict(entry, model="other")).url, entry["url"] + "chat/completions")
+
+    def test_responses_images_tools_and_usage(self):
+        def reply(n, name, args):
+            return dict(status="completed", output=[
+                dict(type="reasoning", encrypted_content=f"opaque{n}", summary=[]),
+                dict(type="function_call", call_id=f"call{n}", name=name, arguments=json.dumps(args))],
+                usage=dict(input_tokens=100, output_tokens=20, input_tokens_details=dict(cached_tokens=60),
+                           output_tokens_details=dict(reasoning_tokens=5)))
+
+        client = brains.Responses(self.url, "gpt-6.3-astra", "secret", think="low")
+        self.answers = [reply(1, "look", {}), reply(2, "look", {}), reply(3, "finish", {"done": False, "note": "stop"})]
+        found = client.run(self.hands, "THE JOB", self.stopped, 20)
+        self.assertEqual(found, dict(ended="finished", tokens=[300, 60], calls=3, cached=180))
+        path, key, body = self.got[-1]
+        self.assertEqual((path, key, body["store"]), ("/v1/responses", "Bearer secret", False))
+        self.assertEqual(body["include"], ["reasoning.encrypted_content"])
+        self.assertEqual(body["tools"][1]["name"], "look")
+        self.assertIs(body["tools"][1]["strict"], False)
+        items = body["input"]
+        self.assertEqual(items[1]["encrypted_content"], "opaque1")
+        self.assertEqual(items[3], dict(type="function_call_output", call_id="call1", output="left hand: here\nabove:"))
+        self.assertEqual(items[4]["content"], "(older pictures)")
+        self.assertEqual([p["type"] for p in items[-1]["content"]], ["input_text", "input_image"])
+        self.assertNotIn("opaque", json.dumps(found))
+        self.assertEqual(client._body([dict(role="user", content="new")], [])["input"], [dict(role="user", content="new")])
+
+    def test_responses_never_runs_an_incomplete_tool_call(self):
+        self.answers = [dict(status="incomplete", output=[dict(type="function_call", name="move", arguments="{}")])]
+        client = brains.Responses(self.url, "gpt-6.2-sol")
+        self.assertEqual(client.run(self.hands, "THE JOB", self.stopped, 20)["ended"], "failed")
+        self.assertEqual(self.hands.asked, [])
+        self.assertNotIn("reasoning", self.got[0][2])
+
     def test_the_tools_name_the_cameras_of_this_robot(self):
         names = lambda: self.got[-1][2]["tools"][2]["function"]["parameters"]["properties"]["view"]["enum"]
         self.run_it(says(None, ("finish", {})))
