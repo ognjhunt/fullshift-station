@@ -204,6 +204,9 @@ class RobotPage(unittest.TestCase):
         right.click()
         tab.get_by_role("button", name="Start", exact=True).wait_for()
         self.assertEqual(self.robot.pressed, [("cameras", {"above": "unsorted1", "wrist": "unsorted2"})])
+        tab.locator("#details > summary").click()
+        tab.get_by_role("button", name="Say again which camera is which").click()
+        self.until(lambda: self.robot.pressed[-1] == ("cameras", None))
 
     def test_an_arm_on_a_desk_has_its_own_words_and_the_keyboard_stops_it(self):
         out = io.BytesIO()

@@ -162,7 +162,7 @@ class Setups(unittest.TestCase):
                 made.awake()  # no Start before that
             made.sort({"wrist": "unsorted3"})
             self.assertEqual((made.places, made.eyes.views), (["above", "wrist2"], ("wrist", "unsorted1", "unsorted2", "unsorted4")))
-            for wrong in (None, {}, {"above": "unsorted1"}, {"above": "unsorted1", "wrist2": "unsorted1"}, {"above": "wrist", "wrist2": "unsorted1"}, {"above": [], "wrist2": "unsorted1"}):
+            for wrong in ("above", {}, {"above": "unsorted1"}, {"above": "unsorted1", "wrist2": "unsorted1"}, {"above": "wrist", "wrist2": "unsorted1"}, {"above": [], "wrist2": "unsorted1"}):
                 with self.assertRaisesRegex(Trouble, "for each place", msg=wrong):
                     made.cameras(wrong)
             made.cameras({"wrist2": "unsorted1", "above": "unsorted4"})
@@ -171,6 +171,14 @@ class Setups(unittest.TestCase):
                                                                              "wrist2": {"source": "realsense:1", "on": "right"}})
             with self.assertRaisesRegex(Trouble, "cannot be changed"):
                 made.cameras({"above": "wrist"})
+            # Somebody said it wrong. What the robot had found out about its cameras does not count any more either.
+            made._keep({"known": {"cameras": {}}})
+            made.cameras(None)
+            self.assertEqual((made.places, made.eyes.views), (["above", "wrist", "wrist2"], ("unsorted1", "unsorted2", "unsorted3")))
+            made.cameras({"above": "unsorted1", "wrist": "unsorted3", "wrist2": "unsorted2"})
+            kept = read_json(made.home / "cell.json")
+            self.assertEqual(({name: one["source"] for name, one in kept["cameras"].items()}, kept["known"], made.eyes.cameras["wrist"]),
+                             ({"above": "realsense:4", "wrist": "realsense:1", "wrist2": "realsense:3"}, None, {"source": "realsense:1", "on": "left"}))
 
     @unittest.skipUnless(find_spec("numpy"), "The cameras need NumPy")
     def test_what_does_not_start_is_said_in_one_line(self):

@@ -110,6 +110,7 @@ function more() {
     ["running", "knowing"].includes(phase) && !state.ending && !state.desk && quiet("End this and go back", () => act("end")),
     phase === "held" && state.byhand && !state.fallen && quiet("Fold the arms by hand instead", fold),
     phase === "ready" && !simple.moving(state) && [simple.verdict(state, kit), state.desk && desk.more(state, kit), (state.setup?.cameras || []).map(name => quiet(`Show it where the camera “${name}” stands`, () => stand(name))),
+      state.setup && state.views.length > 1 && !state.setup.measure.cameras && quiet("Say again which camera is which", () => act("cameras", { given: null })),
       (state.setup?.uncut || []).map(name => quiet(`Choose what Fullshift may see of “${name}”`, () => inside(name, act)))],
     all > 0 && h("p", {}, same ? `${right} of ${same} right with the job as it is now.` : "Not tried yet since the job was changed.", all > same && ` ${allright} of ${all} right in all.`),
     state.known && h("p.small", {}, state.known),

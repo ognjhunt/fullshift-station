@@ -133,9 +133,12 @@ class Box(unittest.TestCase):
             self.assertIn("where each camera is", robot.call("start", clear=True)["trouble"])
             now = robot.call("cameras", given=dict(zip(("wrist2", "above", "wrist"), asked["views"])))
             self.assertEqual((now["views"], now["setup"]["measure"], now["phase"]), (["above", "wrist", "wrist2"], {}, "ready"))
+            robot.call("cameras", given=None)  # it was wrong
+            self.assertEqual(robot.call()["setup"]["measure"]["cameras"]["views"], asked["views"])
+            robot.call("cameras", given=dict(zip(("above", "wrist2", "wrist"), asked["views"])))
             robot.end()
             self.fold()
-        self.assertEqual((now["views"], json.loads(file.read_text())["cameras"]["wrist2"]), (["above", "wrist", "wrist2"], {"source": "realsense:130322270001", "on": "right"}))
+        self.assertEqual((now["views"], json.loads(file.read_text())["cameras"]["wrist2"]), (["above", "wrist", "wrist2"], {"source": "realsense:130322270003", "on": "right"}))
 
     def test_shutting_an_opened_guard_is_enough_to_go_on(self):
         """An opened guard cuts the motors' power. So the arms fall, and the maker's software gives both of them up."""

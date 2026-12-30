@@ -370,10 +370,16 @@ class Robot:
     # ------------------------------------------------------------ setting it up
 
     def cameras(self, found):
-        """A person has looked at the pictures and said where each camera is: {place: name of its picture}."""
+        """A person has looked at the pictures and said where each camera is: {place: name of its picture}. With None they want
+        to say it again, because it was wrong or somebody has changed it."""
         with self.lock:
-            if self.phase not in ("ready", "hands") or not self.places:
+            if self.phase not in ("ready", "hands") or not self.cell or bool(self.places) is (found is None):
                 raise Trouble("This cannot be changed now.")
+            if found is None:
+                self.places = [view for view, one in self.eyes.cameras.items() if str(one["source"]).startswith(("realsense:", "/dev/"))]
+                names = {view: f"unsorted{n}" if view in self.places else view for n, view in enumerate(self.eyes.views, 1)}
+                return self._rename({new: {"source": self.eyes.cameras[old]["source"]} if new != old else self.eyes.cameras[old] for old, new in names.items()},
+                                    {new: old for old, new in names.items()})
             if not isinstance(found, dict) or set(found) != set(self.places) or len({*map(str, found.values())} & {*self._unsorted()}) != len(found):
                 raise Trouble("Say for each place which picture comes from there. No two pictures have the same place.")
             self.sort(found)
@@ -393,12 +399,16 @@ class Robot:
                 self.cell["cameras"][place] = {**{key: value for key, value in self.cell["cameras"][place].items() if key in ("on", "words")},
                                                "source": self.eyes.cameras[view]["source"]}
             now = {place: found.get(place, place) for place in self.cell["cameras"] if place not in left}
-            if self.pair:
-                self.pair.close()  # it asks these cameras for their pictures all the time
-            self.eyes.only({**self.cell["cameras"], **self.eyes.cameras}, {**now, **({view: view for view in rest} if left else {})})
-            self.places = left
-            self._keep({"cameras": {place: dict(self.cell["cameras"][place], measured=None, lens=None, inside=None) for place in found}})
-            self.ready()
+            self.places, self.cell["known"] = left, None  # it looks around again before the next job
+            self._keep({"known": None, "cameras": {place: dict(self.cell["cameras"][place], measured=None, lens=None, inside=None) for place in found}})
+            self._rename({**self.cell["cameras"], **self.eyes.cameras, **{place: self.cell["cameras"][place] for place in found}},
+                         {**now, **({view: view for view in rest} if left else {})})
+
+    def _rename(self, cameras, now):
+        if self.pair:
+            self.pair.close()  # it asks these cameras for their pictures all the time
+        self.eyes.only(cameras, now)
+        self.ready()
 
     def size(self, key, value):
         """Somebody measured this at the robot. From now on it counts, and every check and plan uses it."""
@@ -865,7 +875,7 @@ def real(folder):
         arms += setups.open_arms(cell, gap, *([hands.during] if places else []))  # the cameras and the page keep using this list when an arm is connected anew
         robot = Robot(folder, arms, eyes, gap, reach, guard, right=gap.right, cell=cell, table=gap.room[2][0])
         if places:
-            on = {place: ("left", "right").index(cell["cameras"][place]["on"]) for place in places if cell["cameras"][place].get("on")}
+            on = {place: k for place in places for k, side in enumerate(("left", "right")[: cell["arms"]]) if cell["cameras"][place].get("on") == side}
             robot.places = places
             robot.sort({place: view for place, view in hands.tell(on).items() if view in cameras and view not in cell["cameras"]})
         return robot
