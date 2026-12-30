@@ -235,6 +235,7 @@ class Front:
         seconds = time.time() - robot.now["at"] if robot.now else 0
         works = robot.phase == "running"
         return dict(clear=self.clear(), reading=self.now, trouble=self.trouble, unmoved=self.unmoved, hangs=self.hangs(),
+                    seen=self._seen() if self.desk and robot.phase == "held" else None,
                     line=plain.line(robot.events, seconds) if works else "Reading what you wrote" if self.reads else "Getting ready",
                     left=plain.left(robot.events, seconds) if works else "", held=self._held() if robot.phase == "held" else None,
                     over=end if robot.phase == "ready" else None, usd=self._known().get("usd") if self.desk else None)
@@ -243,8 +244,13 @@ class Front:
         """Who stopped it: "person", or "program" for everything else."""
         robot = self.robot
         if self.desk:
-            return "person" if robot.stopped.is_set() and not robot.cause else "program"
+            return "person" if robot.stopped.is_set() and not robot.cause and not self._seen() else "program"
         return "person" if "pressed Stop" in str(robot.pair and robot.pair.fault) else "program"
+
+    def _seen(self):
+        """What the AI that watches along saw when it stopped the arm, as long as the arm is still where that was."""
+        along = self.robot.along
+        return along.ended if along and along.ended and self.robot.trouble == along.ended else None
 
     def _known(self):
         try:
