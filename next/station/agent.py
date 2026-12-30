@@ -201,7 +201,9 @@ class Hands:
             found.append(f"({point[0]:g}, {point[1]:g}): " + (
                 "outside the picture, or the camera cannot tell how far away it is" if place is None else
                 "x %.3f, y %.3f, z %.3f" % tuple(place)))
-        return ["\n".join(found)]
+        rough = getattr(self.eyes, "rough", lambda view: False)(view)
+        return ["\n".join(found + ["That is about right, to 2 or 3 cm. Before you grip, bring the hand 10 to 15 cm over it and ask `where` in the "
+                                   "picture of that hand's own camera."] * rough)]
 
     def _pixel(self, view, point):
         if self.way != "yx1000":

@@ -41,6 +41,7 @@ class RobotInside(unittest.TestCase):
             self.setup["uncut"] = ["above"]
             self.robot.still = {}
             tab = self.show(*size)
+            tab.locator("#details > summary").click()
             choose = tab.get_by_role("button", name="Choose what Fullshift may see of “above”")
             choose.click()
             tab.get_by_text("No picture came from “above”. Check the camera and try again.").wait_for()
@@ -75,7 +76,7 @@ class RobotInside(unittest.TestCase):
             for given, wanted in zip(corners, ((0.95, 0.9), (0.25, 0.2))):
                 self.assertAlmostEqual(given[0], wanted[0], delta=0.01)
                 self.assertAlmostEqual(given[1], wanted[1], delta=0.01)
-            tab.get_by_role("button", name="Start one try").wait_for()
+            tab.get_by_role("button", name="Start", exact=True).wait_for()
             choose.wait_for(state="hidden")
 
 

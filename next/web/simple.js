@@ -82,7 +82,7 @@ function ready(at, kit) {
       typed = null; fresh = looked = false;
     }),
     why(at), h("div.right-when", { id: "right-when" }), at.approved && approved(at, kit),
-    at.unseen && h("p.small", {}, "First it gets to know the place, for about two minutes. There is nothing for you to do.")];
+    at.unseen && h("p.small", {}, "First it gets to know the place, for about three minutes. There is nothing for you to do.")];
 }
 
 /** A job that the customer approved on Fullshift's page. Only where somebody wrote another one here a person has to choose. */
@@ -101,7 +101,7 @@ const works = ({ desk: on }, kit) => [h("h1", { id: "doing", "aria-live": "polit
 
 /** What stands under Stop for a while. */
 function along({ phase, knowing, batch, simple, job, watch }, kit) {
-  if (phase === "knowing") return [knowing && h("progress", { max: knowing.steps, value: knowing.step, "aria-label": "How far it is" }), h("p", {}, "This takes about two minutes. Then it starts by itself.")];
+  if (phase === "knowing") return [knowing && h("progress", { max: knowing.steps, value: knowing.step, "aria-label": "How far it is" }), h("p", {}, "This takes about three minutes. Then it starts by itself.")];
   if (batch?.running) return [h("p.lead", {}, h("strong", {}, `${batch.right} right`), batch.wrong > 0 && `, ${batch.wrong} not right`),
     !batch.ending && quiet("Stop after this one", () => kit.act("batch/enough"))];
   return phase === "running" && [simple.filled && h("p", {}, h("span.muted", {}, "Right when: "), job.right), watch && h("p.small", { role: "status" }, watch)];

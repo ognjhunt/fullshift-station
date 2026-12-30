@@ -6,16 +6,18 @@
     "odd":   {"source": "my_camera:open"}                     your own: a function that returns an object with read(),
                                                               which gives (RGB array, metres array or None, (fx, fy, cx, cy) or None)
 
-`words` may say how it stands, for an AI ("looks across the table from the left"). `measured` is written by the
-robot's page: where a camera that stands still is, found by clicking the same few points twice. So is `inside`: the
-part of its picture that Fullshift may see when the arms have stopped (`station.past`).
+`words` may say how it stands, for an AI ("looks across the table from the left"). `measured` and `lens` are written by
+the robot itself (`station.selfsee`): where a camera is, in the cell or on its hand, and how it bends the picture. Before
+that, a person can still show it by clicking the same few points twice. `inside` is the part of its picture that Fullshift
+may see when the arms have stopped (`station.past`).
 
 Every camera is good for looking. One can also say where a thing is when it is one of these:
 - on a hand and measures distance: where the arm is tells where the camera is
-- stands still and was measured. If it shows no distances, it gives the place on the table behind a pixel
+- measured. If it shows no distances, or stands still, it gives the place on the table behind a pixel
 Never tried with real cameras on real arms yet.
 """
 
+import base64
 import contextlib
 import glob
 import importlib
@@ -42,13 +44,13 @@ class Eyes:
         self.np, self.reach, self.read, self.table = np, reach, read, table
         if not isinstance(cameras, dict) or not cameras or not all(
             re.fullmatch(r"[a-z][a-z0-9]{0,15}", name) and isinstance(one, dict) and str(one.get("source") or "")
-            and set(one) <= {"source", "on", "words", "measured", "inside"} and one.get("on") in (None, "left", "right")
+            and set(one) <= {"source", "on", "words", "measured", "lens", "inside"} and one.get("on") in (None, "left", "right")
             and ("inside" not in one or part(one["inside"])) for name, one in cameras.items()):
             raise ValueError('List at least one camera by a short name, each with a "source".')
         if len({str(one["source"]) for one in cameras.values()}) != len(cameras):
             raise ValueError("Two cameras have the same source.")
         self.cameras, self.views = {name: dict(one) for name, one in cameras.items()}, tuple(cameras)
-        self.newest, self.kept, self.lock, self.running, self.open = {}, {}, threading.Lock(), True, {}
+        self.newest, self.kept, self.still, self.lock, self.running, self.open = {}, {}, {}, threading.Lock(), True, {}
         self.called, self.watchers = {name: name for name in cameras}, {}
         try:
             for name, one in cameras.items():
@@ -86,10 +88,13 @@ class Eyes:
         flat = [name for name in self.views if self._flat(name)]
         if flat:
             lines.append(f"In {_and(flat)} `where` gives the place on the table behind that pixel. A tall thing stands a little nearer to the camera than that.")
-        still = [name for name in self.views if self.tells(name) and not self.cameras[name].get("on")]
-        if still and any(one.get("on") and self.tells(name) for name, one in self.cameras.items()):
+        still = [name for name in self.views if self.rough(name)]
+        if still:
             lines.append(f"A place from {_and(still)} can be a few centimetres off. Before a hand closes on a thing, bring it over the thing, look, "
                          "and ask `where` again in the picture of that hand's own camera.")
+        elif flat and any("lens" in self.cameras[name] for name in flat):
+            lines.append("These places can be 2 or 3 centimetres off, and no camera on a hand can tell better. So go down beside a thing in small "
+                         "steps, and look after each one.")
         blind = [name for name in self.views if not self.tells(name)]
         if blind:
             lines.append(f"`where` does not work in {_and(blind)}: these only show how things look.")
@@ -139,13 +144,34 @@ class Eyes:
         return len(measured[0]) if measured else 0
 
     def _flat(self, view):
-        return not self.cameras[view].get("on") and self._shape(view) == 3
+        """Whether it gives the place on the table behind a pixel, and not the place of what it sees there."""
+        one = self.cameras[view]
+        return not one.get("on") and ("lens" in one or self._shape(view) == 3)
+
+    def _far(self, view):
+        """Whether it measures distances."""
+        with self.lock:
+            return self.newest[view][2] is not None
 
     def tells(self, view):
         """Whether `spot` works for this camera."""
-        with self.lock:
-            depth = self.newest[view][2] is not None
-        return depth and bool(self.cameras[view].get("on")) or self._flat(view) or depth and self._shape(view) == 4
+        return self._flat(view) or self._far(view) and (bool(self.cameras[view].get("on")) or self._shape(view) == 4)
+
+    def rough(self, view):
+        """Whether this one only finds things, and one on a hand says better where to grip."""
+        return not self.cameras[view].get("on") and self.tells(view) and any(one.get("on") and self.tells(name) for name, one in self.cameras.items())
+
+    def stands(self, view):
+        """Where a camera was at the newest look, as far as that is known: its place, and as columns its right, down and
+        ahead. One on a hand sits where the drawing says, until the robot has measured it."""
+        one, np = self.cameras[view], self.np
+        own = np.array(one["measured"], dtype=float) if self._shape(view) and len(one["measured"][0]) == 4 else None
+        if one.get("on"):
+            place, axes = self.reach.frame(self.kept[view][4], ON[one["on"]])
+            return (place, axes) if own is None else (place + axes @ own[:, 3], axes @ own[:, :3])
+        if own is None:
+            raise ValueError(f'Nobody knows yet where "{view}" stands.')
+        return own[:, 3], own[:, :3]
 
     def unmeasured(self):
         """The cameras that stand still and could say where things are, once somebody has clicked a few points."""
@@ -177,16 +203,19 @@ class Eyes:
             _, picture, *_ = self.kept[view]
             if not (0 <= x < picture.shape[1] and 0 <= y < picture.shape[0]):
                 return None
+            if "lens" in one:
+                from .selfsee import ray
+
+                place, axes = self.stands(view)
+                way = axes @ ray(one["lens"], x, y)
+                far = (self.table - place[2]) / way[2] if abs(way[2]) > 0.02 else -1
+                return (*(float(v) for v in (place + way * far)[:2]), self.table) if 0 < far < 10 else None
             a, b, c = np.array(one["measured"], dtype=float) @ np.array([x, y, 1.0])
             return (float(a / c), float(b / c), self.table) if c > 1e-9 else None
         point = self.seen(view, x, y)
         if point is None:
             return None
-        if one.get("on"):
-            place, axes = self.reach.frame(self.kept[view][4], ON[one["on"]])
-        else:
-            matrix = np.array(one["measured"], dtype=float)
-            place, axes = matrix[:, 3], matrix[:, :3]
+        place, axes = self.stands(view)
         return tuple(float(v) for v in place + axes @ point)
 
     def learn(self, view, marks):
@@ -209,6 +238,7 @@ class Eyes:
         if worst > 0.015:
             raise ValueError(f"These points do not fit together: one is {worst * 100:.1f} cm off. Take them again, one by one.")
         self.cameras[view]["measured"] = matrix
+        self.cameras[view].pop("lens", None)
         return worst
 
     def only(self, cameras, now):
@@ -219,6 +249,36 @@ class Eyes:
             self.newest = {name: self.newest[old] for name, old in now.items()}
             self.called = {here[old]: name for name, old in now.items()}  # who is not in it stops reading
             self.cameras, self.views, self.kept = {name: dict(cameras[name]) for name in now}, tuple(now), {}
+
+    # ------------------------------------------------------------ whether something was moved
+
+    def remember(self):
+        """The marks that every still camera sees now that can tell places, to notice later when something was moved."""
+        self.still = {view: marks for view in self.views if not self.cameras[view].get("on") and self.tells(view) for marks in [self._marks(view)] if marks}
+        return self.still
+
+    def _marks(self, view):
+        from .alignment import features
+
+        try:
+            return features(base64.b64encode(self.peek(view)).decode())
+        except ValueError:  # too dark, covered or an empty scene
+            return None
+
+    def moved(self):
+        """Which still camera was moved since the robot got to know the place, or what it looks at, in words. None if all is
+        well or if that cannot be told. It moves nothing and takes less than a second for each camera."""
+        for view, before in self.still.items():
+            from .alignment import compare
+
+            now = self._marks(view)
+            try:
+                same = not now or compare(before, now)["ok"]
+            except ValueError:  # hardly any mark is still there, though there are enough of them
+                same = False
+            if not same:
+                return f'The camera "{view}" was moved, or what it looks at.'
+        return None
 
     def close(self):
         self.running = False

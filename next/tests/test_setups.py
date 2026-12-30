@@ -21,10 +21,15 @@ class Setups(unittest.TestCase):
         self.assertEqual((cell["title"], cell["arm"], cell["room"][0]), ("I2RT YAM Box", "yambox", [-0.3, 0.6]))
         self.assertEqual({k: v["source"] for k, v in cell["cameras"].items()}, {"above": "/dev/video2", "wrist": "realsense", "hall": "rtsp://10.0.0.5/live"})
         self.assertEqual(cell["cameras"]["wrist"]["on"], "left")
-        self.assertEqual(list(setups.unmeasured(cell)), ["right_foot", "blocks"])
-        self.assertEqual(list(setups.unmeasured(setups.full({"setup": "one-yam"}))), ["room"])
-        self.assertEqual(list(setups.unmeasured(setups.full({"setup": "abc-box"}))), ["right_foot", "room", "blocks"])  # it has a post too
+        self.assertEqual((cell["measured"], cell["known"]), (["room"], None))
         self.assertEqual(setups.SETUPS["yam-box"]["cameras"]["above"]["source"], "/dev/video0")  # the list itself stays as it is
+
+    def test_a_ruler_is_only_for_a_setup_that_nobody_knows(self):
+        for name in set(setups.SETUPS) - {"own"}:
+            self.assertEqual(setups.unmeasured(setups.full({"setup": name})), {})
+        own = {"setup": "own", "blocks": [["post", [-0.1, 0], [-0.3, -0.2], [0, 1]]]}
+        self.assertEqual(list(setups.unmeasured(setups.full(own))), ["right_foot", "room", "blocks"])
+        self.assertEqual(list(setups.unmeasured(setups.full({**own, "measured": ["room"], "arms": 1, "ports": ["can0"]}))), ["blocks"])
 
     def test_every_setup_is_whole(self):
         for name in setups.SETUPS:

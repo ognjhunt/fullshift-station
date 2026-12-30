@@ -35,7 +35,7 @@ function part(id, key, make) {
 // ---------------------------------------------------------------- the job
 
 function job() {
-  const { job } = state, busy = ["running", "back"].includes(state.phase);
+  const { job } = state, busy = simple.moving(state);
   const edit = (key, label, hint, tag = "textarea") => {
     const el = field(label, { placeholder: hint, disabled: busy, maxlength: { title: 90, do: 4000 }[key] || 600 }, tag);
     el.input.value = job[key];
@@ -62,26 +62,7 @@ function job() {
         await act("job.zip", file, "application/zip"); say("This robot has the job now. Its cameras and limits stay its own."); })),
     h("p.small", {}, "The file holds the words, photos and lessons. Give it to the next robot, and it starts with what this one learned.")];
 }
-const jobKey = () => JSON.stringify([state.job, state.approved, state.count.same === 0, ["running", "back"].includes(state.phase)]);
-
-/** Who said yes to this job. If somebody changed it here, or wrote another one, both are shown and a person chooses. */
-function approved(busy) {
-  const one = state.approved, day = at => new Date(at).toLocaleDateString([], { day: "numeric", month: "long", year: "numeric" });
-  if (!one) return null;
-  const parts = { do: "What it should do", round: "One round", over: "It is over when", right: "It is right when", wrong: "It is wrong when" };
-  const take = use => async () => { await act("job/approved", { use }); say(use ? "The robot has the approved job now." : "The robot keeps the job that is here."); };
-  const { new: next } = one;
-  if (next && one.changed && !next.kept) return h("div.choice.stack", {}, h("h2", {}, `New job, approved by ${next.by} on ${day(next.at)}`),
-    h("p", {}, "The job on this robot was written or changed here. Which one should it do?"),
-    h("details", { open: true }, h("summary", {}, `The approved job: ${next.words.title}`),
-      Object.entries(parts).map(([key, name]) => next.words[key] && h("div", {}, h("h3", {}, name), h("p.words-of", {}, next.words[key]))),
-      h("p.small", {}, `${next.photos === 1 ? "One photo comes" : `${next.photos || "No"} photos come`} with it. The job that is here now is kept in this robot's folder "jobs".`)),
-    !busy && h("div.line", {}, button("Use the approved job", take(true)), button("Keep the job that is here", take(false), { kind: "plain" })));
-  if (next) return h("p.small", {}, one.changed ? `${next.by} approved another job on ${day(next.at)}. This robot does the one that is written here. ` : `New job, approved by ${next.by} on ${day(next.at)}. The robot takes it after this one. `,
-    one.changed && !busy && quiet("Use the approved job", take(true)));
-  if (one.changed) return h("p.small", {}, `Changed here since ${one.by} approved it on ${day(one.at)}.`);
-  return h("p.good", {}, `${state.count.same ? "Job" : "New job,"} approved by ${one.by} on ${day(one.at)}.`);
-}
+const jobKey = () => JSON.stringify([state.job, simple.moving(state)]);
 
 function pick(label, accept, use) {
   const input = h("input", { type: "file", accept, hidden: true }), press = quiet(label, () => input.click());
@@ -114,11 +95,13 @@ function more() {
   const { phase } = state, { same, right, all, allright } = state.count, seen = state.desk ? desk.names : views;
   return [h("h2", {}, "The robot"),
     state.views.length > 1 && choices(Object.entries(seen).filter(([key]) => state.views.includes(key)), view, key => { view = key; fresh(); }, "Camera"),
-    phase === "running" && !state.ending && [talk("Tell it something while it works", "Say it"), !state.desk && quiet("End this try and go back", () => act("end"))],
+    phase === "running" && !state.ending && talk("Tell it something while it works", "Say it"),
+    ["running", "knowing"].includes(phase) && !state.ending && !state.desk && quiet("End this and go back", () => act("end")),
     phase === "held" && state.byhand && !state.fallen && quiet("Fold the arms by hand instead", fold),
     phase === "ready" && !simple.moving(state) && [state.desk?.confirmed && desk.more(state, kit), (state.setup?.cameras || []).map(name => quiet(`Show it where the camera “${name}” stands`, () => stand(name))),
       (state.setup?.uncut || []).map(name => quiet(`Choose what Fullshift may see of “${name}”`, () => inside(name, act)))],
     all > 0 && h("p", {}, same ? `${right} of ${same} right with the job as it is now.` : "Not tried yet since the job was changed.", all > same && ` ${allright} of ${all} right in all.`),
+    state.known && h("p.small", {}, state.known),
     state.practice && [h("p.small", {}, "This is a practice robot. Its table, arms and weights are simulated."), door()]];
 }
 
@@ -249,7 +232,7 @@ function draw(all) {
   part("now", simple.key(state), () => simple.now(state, kit));
   simple.beat(state, kit);
   if (shown.job !== jobKey() && !$("job").contains(document.activeElement?.closest?.("textarea, input"))) { shown.job = jobKey(); put($("job"), job()); }
-  part("more", [state.phase, state.ending, state.simple.reading, state.count, state.views, doorShut, state.setup, state.desk, state.byhand, state.fallen], more);
+  part("more", [state.phase, state.ending, state.simple.reading, state.count, state.views, doorShut, state.setup, state.desk, state.byhand, state.fallen, state.known], more);
   part("feed", state.phase === "ready" && !state.events.length ? 0 : state.events.length + (state.events[0]?.n || 0), feed);
   part("tries", [state.tries.length, state.count], tries);
 }

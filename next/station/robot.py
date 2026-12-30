@@ -28,7 +28,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import agent, approved, brains, front, names, plain, setups
+from . import agent, approved, brains, front, knowing, names, plain, setups
 from .arms import ARMS, LAYOUTS, YAM, Missing
 from .bell import NAME, Bell, Nobody
 from .files import Trouble, add_line, hold, read_json, read_lines, write_json
@@ -59,6 +59,7 @@ class Robot:
         self.pair = self.hands = self.now = self.trouble = self.price = self.still = None
         self.phase, self.stopped, self.through, self.over, self.events = "ready", *(threading.Event() for _ in range(3)), []
         self.front = front.Front(self)
+        self.knowing = knowing.Knowing(self)
         self.ready()
         self.bell = Bell(self)
 
@@ -151,6 +152,9 @@ class Robot:
                 raise Trouble("This kind of AI has only learned from real pictures. Try it on real arms.")
             if self._heat() > COOL:
                 raise Trouble(f"The motors are still warm: {self._heat():.0f} degrees. Give them a few minutes.")
+            self.trouble = None
+            if self.phase == "ready" and self.knowing.wanted():  # it looks around first, and then this starts by itself
+                return self.knowing.begin(self.start)
             if self.practice:
                 self.practice.reset()
                 time.sleep(0.1)
@@ -254,13 +258,13 @@ class Robot:
         """Hold both arms where they are, at once."""
         with self.lock:
             self.stopped.set()
-            if self.now or self.phase == "back":
+            if self.now or self.phase in ("back", "knowing"):
                 self.pair.stop(self.pair.attempt, "stopped")
-                self.phase = "held" if not self.now else self.phase
+                self.phase = self.phase if self.now or self.knowing.now else "held"
 
     def end(self):
         """End this try without a hold: the arms go back to their start pose."""
-        if not self.now:
+        if not self.now and self.phase != "knowing":
             raise Trouble("No try is running.")
         self.stopped.set()
         if self.hands:
@@ -308,20 +312,40 @@ class Robot:
 
     def size(self, key, value):
         """Somebody measured this at the robot. From now on it counts, and every check and plan uses it."""
-        from .yam import Gap, Reach
-
         with self.lock:
             if self.phase not in ("ready", "hands") or not self.cell or key not in setups.MEASURE:
                 raise Trouble("This cannot be changed now.")
-            cell = {**self.cell, key: value, "measured": sorted({*self.cell["measured"], key})}
-            try:
-                gap = gap_of(cell)
-            except (TypeError, ValueError) as problem:
-                raise Trouble(str(problem) if isinstance(problem, ValueError) else "Write numbers, in metres.") from None
-            self.apart, self.reach, self.cell = gap, Reach(gap), cell
-            self.right, self.table, self.eyes.reach, self.eyes.table = gap.right, gap.room[2][0], self.reach, gap.room[2][0]
-            self._keep({key: value, "measured": cell["measured"]})
+            self._fit({key: value, "measured": sorted({*self.cell["measured"], key})})
             self.ready()  # decides itself whether the arms are: they may be loose, or without power
+
+    def _fit(self, change):
+        """Other sizes of this robot, for everything that counts with them."""
+        from .yam import Reach
+
+        cell = {**self.cell, **change}
+        try:
+            gap = gap_of(cell)
+        except (TypeError, ValueError) as problem:
+            raise Trouble(str(problem) if isinstance(problem, ValueError) else "Write numbers, in metres.") from None
+        self.apart, self.reach, self.cell = gap, Reach(gap), cell
+        self.right, self.table, self.eyes.reach, self.eyes.table = gap.right, gap.room[2][0], self.reach, gap.room[2][0]
+        self._keep(change)
+
+    def measure_again(self):
+        """For a batch, when something was moved. None when the robot knows the place again, or one sentence for the person."""
+        return self.knowing.again()
+
+    def take(self, found):
+        """What the robot found out about itself and its cameras (`station.knowing`)."""
+        change = {key: found[key] for key in ("known", "right_foot", "right_turn") if key in found}
+        room = self.cell["room"]
+        if found["level"] is not None:
+            change["room"] = [*room[:2], [found["level"], room[2][1]]]
+        self._fit(change)
+        for view, one in found["cameras"].items():
+            kept = {**self.eyes.cameras[view], **one}
+            self.eyes.cameras[view] = {key: value for key, value in kept.items() if value is not None}
+        self._keep({"cameras": found["cameras"]})
 
     def learn(self, view, marks):
         """Where a camera stands, from points that somebody clicked in it and either in a hand's camera or typed in."""
@@ -338,14 +362,19 @@ class Robot:
                     place = (float(one["place"][0]), float(one["place"][1]), self.table)
                 pairs.append((tuple(map(float, one["at"])), place))
             worst = self.eyes.learn(view, pairs)
-            self._keep({"cameras": {view: {"measured": self.eyes.cameras[view]["measured"]}}})
+            self._keep({"cameras": {view: {"measured": self.eyes.cameras[view]["measured"], "lens": None}}})
+            if not self.eyes.unmeasured():  # a person did what the robot could not
+                self.cell["known"] = {"by": "person", "at": time.time(), "cameras": self.knowing.cameras()}
+                self._keep({"known": self.cell["known"]})
+                self.knowing.keep()
             return worst
 
     def _keep(self, change):
         path = self.home / "cell.json"
         known = read_json(path) or {}
         for name, one in change.pop("cameras", {}).items():
-            known["cameras"] = {**(known.get("cameras") or {}), name: {**((known.get("cameras") or {}).get(name) or {}), **one}}
+            known["cameras"] = {**(known.get("cameras") or {}), name: {
+                key: value for key, value in {**((known.get("cameras") or {}).get(name) or {}), **one}.items() if value is not None}}
         write_json(path, {**known, **change})
 
     def look_still(self):
@@ -412,13 +441,14 @@ class Robot:
                 ready = False
             same = [t for t in tries if t.get("words") == words and "right" in t]
             return dict(
-                phase=self.phase, practice=bool(self.practice), ready=ready, setup=self._setup(), job=job, approved=self._approved(), events=self.events[-40:], ending=bool(self.now) and self.stopped.is_set(),
+                phase=self.phase, practice=bool(self.practice), ready=ready, setup=self._setup(), job=job, approved=self._approved(), events=self.events[-40:], ending=(bool(self.now) or self.phase == "knowing") and self.stopped.is_set(),
                 linked=bool(self.fixed or self.practice or brains.linked(self.home)),
                 seconds=round(time.time() - self.now["at"]) if self.now else 0, question=self.hide(self.hands.asked) if self.hands else None,
                 why=wrong or self.trouble or " ".join(filter(None, (self.pair and self.pair.fault, self._lost()))) or None, tries=[{k: v for k, v in t.items() if k in SHOWN} for t in tries[-20:]],
                 count=dict(same=len(same), right=sum(t["right"] for t in same), all=sum("right" in t for t in tries),
                            allright=sum(t.get("right") is True for t in tries)),
-                views=list(self.eyes.views), warm=self._heat() or None, simple=self.front.state(tries, job), **self.bell.shown())
+                views=list(self.eyes.views), warm=self._heat() or None, simple=self.front.state(tries, job),
+                knowing=self.knowing.now, known=self.knowing.last, unseen=bool(self.cell) and not self.cell["known"], **self.bell.shown())
 
     def _approved(self):
         with contextlib.suppress(OSError, ValueError, KeyError):  # a damaged file here must not hide the rest of the page
@@ -428,7 +458,7 @@ class Robot:
         if not self.cell:
             return None
         return dict(title=self.cell["title"], measure={key: dict(words=words, value=self.cell[key]) for key, words in setups.unmeasured(self.cell).items()},
-                    cameras=self.eyes.unmeasured(), uncut=self.bell.past.uncut(), tellers=[view for view in self.eyes.views if self.eyes.cameras[view].get("on") and self.eyes.tells(view)])
+                    cameras=self.eyes.unmeasured() if self.knowing.failed else [], uncut=self.bell.past.uncut(), tellers=[view for view in self.eyes.views if self.eyes.cameras[view].get("on") and self.eyes.tells(view)])
 
     def listen(self):
         """Check in with Fullshift's Office from time to time. Nothing that comes back moves an arm."""
@@ -574,7 +604,7 @@ class Page:
 
     def post(self, path, data):
         robot, job = self.robot, self.robot.job
-        busy = robot.phase in ("running", "back") or robot.front.now
+        busy = robot.phase in ("running", "back", "knowing") or robot.front.now
         if path in ("job", "job/approved", "photo/right", "photo/wrong", "photo/remove", "snap/right", "snap/wrong", "job.zip") and busy:
             raise Trouble("Wait until this try is over.")
         if path.startswith("photo/") and path != "photo/remove":
@@ -683,6 +713,8 @@ def gap_of(cell):
 
 def real(folder):
     """The robot that stands here. Which setup it is comes from `cell.json`, or else from Fullshift's Office."""
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        os.environ.setdefault("MUJOCO_GL", "egl")  # to draw its own hands (`station.selfsee`) on a computer without a screen
     from .eyes import Eyes
     from .yam import Reach
 
