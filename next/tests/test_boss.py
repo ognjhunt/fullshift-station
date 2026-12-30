@@ -321,7 +321,17 @@ class Choice(unittest.TestCase):
         write_json(self.home / ".fullshift.json", {"key": "a" * 64 + ".b"}, private=True)
         with patch.object(fullshift, "ask", return_value=(200, {"ai": entry})):
             self.assertTrue(brains.ask_office(self.home, "ready", []))
-        last = toy.run(robot, 40)
+        from dataclasses import replace
+        from station.policy_contract import CONTRACTS
+
+        # The real codec must reject the toy even with the right image and joint counts.
+        robot.pair.apart.gripper = "toy-fingers"
+        self.assertIn("not qualified", brains.current(self.home).model.lacks(robot))
+        # Run the two local servers with an explicit toy-only contract. Keep
+        # the real observation, action, timing and gripper checks in place.
+        toy_contract = replace(CONTRACTS["act"], family=("toy",), tools=("toy-fingers",))
+        with patch.dict(CONTRACTS, act=toy_contract):
+            last = toy.run(robot, 40)
         self.assertEqual((last["done"], last["ai"], robot.cell_.taken), (True, "Ours", ["red"]), last)
         self.assertEqual(moves, [{"instruction": "Put the red block in the tray"}])
         self.assertIn("task", [tool["function"]["name"] for tool in talk[0]["tools"]])

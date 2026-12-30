@@ -161,29 +161,9 @@ def open_arms(cell, gap, beside=contextlib.nullcontext):
     return (*arms, Nobody(gap.arm)) if cell["arms"] == 1 else tuple(arms)
 
 
-def _require_first_move():
+def _yam(port, cell):
     # Vendor startup can move the gripper before Station obtains the first frame.
     raise ValueError("Real arm movement is disabled until the installation and first path have independent clearance.")
-
-
-def _yam(port, cell):
-    _require_first_move()
-
-    from i2rt.robots.get_robot import get_yam_robot
-    from i2rt.robots.utils import GripperType
-
-    from .yam import Yam, ask
-
-    ask(port)
-    arm = Yam(get_yam_robot(channel=port, gripper_type=GripperType(cell["gripper"])))
-    lost, pinched = arm.gone(), arm.pinched()
-    if lost or pinched:
-        arm.close()
-    if lost:  # the maker's software gives an arm all the same when its power went meanwhile
-        raise RuntimeError(f"The arm at {port} stopped answering while its hand measured itself.")
-    if pinched:
-        raise ValueError("its gripper did not close and open all the way. If something is in it, take it out. If it is empty, another gripper is mounted than was written down: call Fullshift.")
-    return arm
 
 
 DRIVERS = {"yam": _yam, "none": None}

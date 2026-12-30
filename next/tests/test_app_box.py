@@ -46,6 +46,23 @@ class InApp(virtual_box.Program):
         return super().call(path, **body)
 
 
+class SimulatorIsolation(unittest.TestCase):
+    def test_only_the_virtual_bus_can_initialize(self):
+        from station import setups
+        import can
+
+        with self.assertRaisesRegex(ValueError, "independent clearance"):
+            setups.DRIVERS["yam"]("can0", {})
+        with mock.patch.object(virtual_box, "_place", return_value=Path(".")), \
+                mock.patch.object(Path, "is_socket", return_value=True), \
+                mock.patch.dict(can.interfaces.BACKENDS, socketcan=("unexpected", "Bus")):
+            with self.assertRaisesRegex(ValueError, "simulated motor bus"):
+                virtual_box._virtual_yam("can0", {})
+        with mock.patch.object(virtual_box.socket, "AF_CAN", 29, create=True):
+            with self.assertRaises(PermissionError):
+                virtual_box._no_kernel_can("socket.__new__", (None, 29, 3, 1))
+
+
 class Box(unittest.TestCase):
     def begin(self):
         """A computer that was switched on: the pretend box, and the app that opens the robot of yesterday."""

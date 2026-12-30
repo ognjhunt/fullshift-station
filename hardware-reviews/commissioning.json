@@ -4,11 +4,13 @@
       "strategy": "extend",
       "capability": "Endpoint inverse kinematics and local first-move refusal",
       "paths": [
+        "next/examples/virtual_box.py",
         "next/station/official_yam.py",
         "next/station/setups.py",
         "next/station/robot.py"
       ],
       "tests": [
+        "next/tests/test_app_box.py",
         "next/tests/test_official_yam.py",
         "next/tests/test_setups.py",
         "next/tests/test_two_arms.py"
@@ -18,7 +20,7 @@
       "compatibility": "Linux simulation, YAM linear 4310. No physical clearance.",
       "license": "MIT for I2RT. Optional numerical solvers evaluated separately, excluded from release.",
       "gap": "Single-arm IK omits the second arm, surveyed cell, guards, payload and installation permission. Vendor initialization may move a hand.",
-      "verification": "Verify both base frames and recheck forward pose, joints and candidate rows. Reject unknown gripper and blocked path.",
+      "verification": "Verify both base frames and recheck forward pose, joints and candidate rows. Reject unknown gripper and blocked path. Limit SDK startup to the ABC Box simulator process with a verified virtual bus, local Unix sockets and a kernel CAN socket refusal. Keep the installed driver disabled.",
       "retireWhen": "Retire the old endpoint solver for this binding once the vendor backend passes full cell, timing and physical tests. Keep the independent permission boundary."
     },
     {
