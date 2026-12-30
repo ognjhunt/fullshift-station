@@ -576,6 +576,8 @@ class Page:
                 robot.tell(body.get("words", ""))
             elif path in ("cameras", "show", "choose") and hasattr(robot, path):  # an arm on a desk (`station.desk`)
                 getattr(robot, path)(body.get("given"))
+            elif path == "state":  # a page says goodbye. One that was covered must not count as covered any longer
+                robot.away = False
             elif path in ("back", "free"):
                 getattr(robot, path)(body.get("confirmed"))
             elif path in ("start", "stop", "end", "ready"):
