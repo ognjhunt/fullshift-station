@@ -122,15 +122,32 @@ class RobotPage(unittest.TestCase):
         self.robot.now.update(phase="ready", setup=setup)
         tab = self.show(1366, 900)
         self.assertEqual(tab.get_by_role("button", name="Start", exact=True).count(), 0)
-        tab.get_by_label("To the right, in cm").fill("59.5")
+        # What it was told is only a guess beside an empty box, and it goes on only once every box has a number.
+        tab.get_by_role("button", name="Inches").click()
+        tab.get_by_text("My guess: 24").wait_for()
+        self.assertEqual([one.input_value() for one in tab.locator("#now input").all()], ["", "", ""])
+        tab.get_by_role("button", name="I measured it. This is right").click()
+        tab.get_by_text("Write a number in every box.").wait_for()
+        for name, inches in (("Ahead", "0"), ("To the right", "24"), ("Higher", "0")):
+            tab.get_by_label(name + ", in inches").fill(inches)
+        tab.get_by_role("button", name="Centimetres").click()  # no number counts in another unit than the one it was written in
+        self.assertEqual([one.input_value() for one in tab.locator("#now input").all()], ["", "", ""])
+        tab.get_by_text("My guess: 61").wait_for()
+        for name, cm in (("Ahead", "0"), ("To the right", "59.5"), ("Higher", "0")):
+            tab.get_by_label(name + ", in cm").fill(cm)
+        self.assertFalse([one for one in self.robot.pressed if one[0] == "size"])
         tab.get_by_role("button", name="I measured it. This is right").click()
         self.until(lambda: ("size", "right_foot", [0, -0.595, 0]) in self.robot.pressed)
         del setup["measure"]["right_foot"]
         tab.get_by_role("heading", name="camera post").wait_for()
-        self.assertEqual([tab.get_by_label(name).input_value() for name in ("Left edge, to the right, in cm", "Right edge, to the right, in cm")], ["27.5", "33.5"])
-        tab.get_by_label("Top, in cm").fill("65")
+        tab.get_by_role("button", name="Inches").click()
+        for name, inches in (("How far ahead its back edge is", "-2"), ("How far ahead its front edge is", "0"), ("How far right its left edge is", "11"),
+                             ("How far right its right edge is", "13"), ("How high it begins", "0"), ("How high it ends", "25")):
+            tab.get_by_label(name + ", in inches").fill(inches)
         tab.get_by_role("button", name="I measured it. This is right").click()
-        self.until(lambda: ("size", "blocks", [["camera post", [-0.05, 0], [-0.335, -0.275], [0, 0.65]]]) in self.robot.pressed)
+        self.until(lambda: any(one[:2] == ("size", "blocks") for one in self.robot.pressed))
+        ((name, *sides),) = self.robot.pressed[-1][2]
+        self.assertEqual((name, [[round(x, 4) for x in side] for side in sides]), ("camera post", [[-0.0508, 0], [-0.3302, -0.2794], [0, 0.635]]))
         setup["measure"] = {}
         tab.get_by_role("button", name="Start", exact=True).wait_for()
         tab.locator("#details > summary").click()
@@ -160,6 +177,36 @@ class RobotPage(unittest.TestCase):
         _, view, marks = next(one for one in self.robot.pressed if one[0] == "learn")
         self.assertEqual((view, len(marks), marks[0]["by"], marks[4]["place"]), ("above", 5, "wrist", [0.4, -0.2]))
         self.assertTrue(all(0 < x < 640 and 0 < y < 480 for one in marks for x, y in [one["at"]]), marks)
+
+    def test_a_camera_that_the_robot_could_not_place_is_asked_for_with_its_picture(self):
+        out = io.BytesIO()
+        Image.new("RGB", (640, 480), "grey").save(out, "JPEG")
+        self.robot.eyes = SimpleNamespace(views=("wrist2", "unsorted1", "unsorted2", "unsorted3"), peek=lambda view: out.getvalue())
+        setup = dict(title="I2RT ABC Box", cameras=[], tellers=[], measure=dict(cameras=dict(views=["unsorted1", "unsorted2", "unsorted3"], places=dict(above="above", wrist="on the left hand"))))
+
+        def cameras(given):
+            self.robot.pressed.append(("cameras", given))
+            setup["measure"] = {}
+        self.robot.cameras = cameras
+        self.robot.now.update(phase="ready", views=["wrist2", "unsorted1", "unsorted2", "unsorted3"], setup=setup)
+        tab = self.show(1366, 900)
+        tab.get_by_role("heading", name="Where is each camera?").wait_for()
+        self.assertEqual((tab.locator("select").count(), tab.get_by_role("button", name="Start", exact=True).count()), (3, 0))
+        self.assertNotIn("unsorted", tab.locator("#now").inner_text())
+        right = tab.get_by_role("button", name="This is right")
+        for chosen, trouble in (((), "Say it for every picture."), (("Above", "Above", "Not used"), "Two pictures have the same place."),
+                                (("Above", "Not used", "Not used"), "Which picture comes from the camera on the left hand?")):
+            for n, words in enumerate(chosen):
+                tab.locator("select").nth(n).select_option(label=words)
+            right.click()
+            tab.get_by_text(trouble).wait_for()
+        tab.locator("select").nth(1).select_option(label="On the left hand")
+        right.click()
+        tab.get_by_role("button", name="Start", exact=True).wait_for()
+        self.assertEqual(self.robot.pressed, [("cameras", {"above": "unsorted1", "wrist": "unsorted2"})])
+        tab.locator("#details > summary").click()
+        tab.get_by_role("button", name="Say again which camera is which").click()
+        self.until(lambda: self.robot.pressed[-1] == ("cameras", None))
 
     def test_an_arm_on_a_desk_has_its_own_words_and_the_keyboard_stops_it(self):
         out = io.BytesIO()

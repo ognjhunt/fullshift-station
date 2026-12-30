@@ -95,7 +95,7 @@ function setup() {
   if (state.join) { const { words, side } = joining(state.join, what => act("join", { do: what })); return [...words, side]; }
   if (state.desk && state.ready) return desk.setup(state, kit);
   const todo = Object.entries(state.setup?.measure || {});
-  if (todo.length) return sizes(...todo[0]);
+  if (todo.length) return todo[0][0] === "cameras" ? places(todo[0][1]) : sizes(...todo[0]);
   return [headline("Almost ready."), h("p.lead", {}, state.desk ? "This arm has no AI yet." : state.linked ? "Fullshift still has to give this robot its AI. That happens by itself." : "This copy of Station was not made for Fullshift's Office.")];
 }
 
@@ -110,6 +110,7 @@ function more() {
     ["running", "knowing"].includes(phase) && !state.ending && !state.desk && quiet("End this and go back", () => act("end")),
     phase === "held" && state.byhand && !state.fallen && quiet("Fold the arms by hand instead", fold),
     phase === "ready" && !simple.moving(state) && [simple.verdict(state, kit), state.desk && desk.more(state, kit), (state.setup?.cameras || []).map(name => quiet(`Show it where the camera “${name}” stands`, () => stand(name))),
+      state.setup && state.views.length > 1 && !state.setup.measure.cameras && quiet("Say again which camera is which", () => act("cameras", { given: null })),
       (state.setup?.uncut || []).map(name => quiet(`Choose what Fullshift may see of “${name}”`, () => inside(name, act)))],
     all > 0 && h("p", {}, same ? `${right} of ${same} right with the job as it is now.` : "Not tried yet since the job was changed.", all > same && ` ${allright} of ${all} right in all.`),
     state.known && h("p.small", {}, state.known),
@@ -117,12 +118,36 @@ function more() {
     state.practice && [h("p.small", {}, "This is a practice robot. Its table, arms and weights are simulated."), door()]];
 }
 
-/** Sizes that differ from site to site. They come filled in, and count only once somebody has held a ruler to them. */
+/** Where each camera is. Asked only where the robot could not see it by itself when its hands closed and opened (`station/whichcam.py`). */
+function places({ views, places }) {
+  const picked = {}, hands = Object.values(places).some(words => words.includes("hand"));
+  const say = words => words[0].toUpperCase() + words.slice(1);
+  const wrong = text => { throw Object.assign(new Error(text), { told: true }); };
+  return [headline("Where is each camera?"), h("p.lead", {}, "I could not see it by myself. Look at each picture and say where that camera is."),
+    hands && h("p.small", {}, "Left and right are as you see them with your back to the robot."),
+    h("div.kinds", {}, views.map(view => h("figure.photo.live", {}, h("img", { src: `view/${view}?${Date.now()}`, alt: "What this camera sees" }), h("figcaption", {},
+      h("select", { "aria-label": "Where this camera is", onchange: event => { picked[view] = event.target.value; } }, h("option", { value: "" }, "Choose"),
+        Object.entries(places).map(([place, words]) => h("option", { value: place }, say(words))), views.length > Object.keys(places).length && h("option", { value: "none" }, "Not used")))))),
+    button("This is right", async () => {
+      if (views.some(view => !picked[view])) wrong("Say it for every picture.");
+      const used = Object.entries(picked).filter(([, place]) => place !== "none");
+      if (new Set(used.map(([, place]) => place)).size < used.length) wrong("Two pictures have the same place.");
+      const missing = Object.keys(places).find(place => !used.some(([, one]) => one === place));
+      if (missing) wrong(`Which picture comes from the camera ${places[missing]}?`);
+      await act("cameras", { given: Object.fromEntries(used.map(([view, place]) => [place, view])) });
+    })];
+}
+
+/** Sizes that differ from site to site. The boxes are empty: what the robot was told stands beside them, as a guess. */
+let unit = /-US$/i.test(navigator.language) ? "in" : "cm";
 function sizes(key, { words, value }) {
-  const boxes = [];
+  const boxes = [], long = { in: 0.0254, cm: 0.01 };
   const box = (label, number, way = 1) => {      // `way` turns a size to the right or behind into the minus that the robot counts with
-    const one = field(label + ", in cm", { type: "number", step: "any", required: true });
-    one.input.value = +(number * way * 100).toFixed(1); boxes.push(() => one.input.valueAsNumber * way / 100); return one;
+    const one = field("", { type: "number", step: "any", required: true }), guess = h("span.small");
+    one.append(guess);
+    boxes.push(Object.assign(() => one.input.valueAsNumber * way * long[unit], { show() {
+      one.firstChild.textContent = `${label}, in ${{ in: "inches", cm: "cm" }[unit]}`; guess.textContent = `My guess: ${+(number * way / long[unit]).toFixed(1)}`; one.input.value = "";
+    } })); return one;
   };
   const six = (names, three, ways) => [0, 1, 2].map(i => h("div.two", {}, [0, 1].map(k => box(names[2 * i + k], three[i][k], ways[2 * i + k]))));
   const read = () => boxes.map(one => one() + 0), pairs = list => [0, 2, 4].map(i => [list[i], list[i + 1]]);
@@ -130,12 +155,15 @@ function sizes(key, { words, value }) {
     right_foot: () => [h("div.three", {}, box("Ahead", value[0]), box("To the right", value[1], -1), box("Higher", value[2]))],
     room: () => six(["Room behind", "Room ahead", "Room to the right", "Room to the left", "Height of the table", "Height of the ceiling"], value, [-1, 1, -1, 1, 1, 1]),
     blocks: () => value.map(([name, ...three]) => h("div.stack.tight", {}, h("h3", {}, name),
-      six(["Back edge, ahead", "Front edge, ahead", "Left edge, to the right", "Right edge, to the right", "Bottom", "Top"], [three[0], [three[1][1], three[1][0]], three[2]], [1, 1, -1, -1, 1, 1]))) };
+      six(["How far ahead its back edge is", "How far ahead its front edge is", "How far right its left edge is", "How far right its right edge is", "How high it begins", "How high it ends"], [three[0], [three[1][1], three[1][0]], three[2]], [1, 1, -1, -1, 1, 1]))) };
   const whole = { right_foot: read, room: () => pairs(read()),
     blocks: () => value.map(([name], i) => { const [ahead, [left, right], up] = pairs(read().slice(6 * i, 6 * i + 6)); return [name, ahead, [right, left], up]; }) };
-  return [headline("Check the sizes."), h("p.lead", {}, `This robot is set up as: ${state.setup.title}. Measure ${words}.`),
-    h("p.small", {}, key === "room" ? "Behind, ahead, right and left are seen from the left arm's foot, with your back to the robot." : "Seen from the left arm's foot. What lies on the other side counts as less than zero.", " A wrong number here can send an arm into something."),
-    ...parts[key](), button("I measured it. This is right", async () => {
+  const all = parts[key]();
+  boxes.forEach(one => one.show());
+  return [headline("Measure this."), h("p.lead", {}, `This robot is set up as: ${state.setup.title}. Measure ${words}.`),
+    h("p.small", {}, key === "room" ? "Behind, ahead, right and left are seen from the left arm's foot, with your back to the robot." : "Measure from the left arm's foot, with your back to the robot. Is something behind the foot, left of it or lower? Then write a minus before the number.", " A guess is only a guess: measure all of it. A wrong number here can send an arm into something."),
+    choices([["in", "Inches"], ["cm", "Centimetres"]], unit, picked => { unit = picked; boxes.forEach(one => one.show()); }, "Measured in"),      // it empties the boxes: no number counts in another unit
+    ...all, button("I measured it. This is right", async () => {
       if (read().some(Number.isNaN)) throw Object.assign(new Error("Write a number in every box."), { told: true });
       await act("size", { key, value: whole[key]() });
     })];

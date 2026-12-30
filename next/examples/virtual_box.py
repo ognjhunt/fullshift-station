@@ -296,6 +296,9 @@ class Box:
         for act in (self._live, self._watch):
             self.threads.append(threading.Thread(target=act, daemon=True))
             self.threads[-1].start()
+        until = time.monotonic() + 20  # its cameras are plugged in before anybody starts the program
+        while not all((self.place / serial).exists() for serial in SERIALS.values()) and time.monotonic() < until:
+            time.sleep(0.02)
 
     def close(self):
         self.over.set()
@@ -569,8 +572,9 @@ class Program:
         self.box, self.folder = box, Path(folder)
         if not (self.folder / "cell.json").exists():
             cameras = {view: {"source": "realsense:" + serial} for view, serial in SERIALS.items()}
-            known = {} if box.draw else {"known": {"by": "person", "cameras": {view: one["source"] for view, one in cameras.items()}}}
-            (self.folder / "cell.json").write_text(json.dumps({"setup": "abc-box", "cameras": cameras, **known}))  # grey pictures show nothing
+            known = {"cameras": cameras, "known": {"by": "person", "cameras": {view: one["source"] for view, one in cameras.items()}}}
+            # The Office says which setup it is, and nobody says anything else. Only grey pictures show nothing.
+            (self.folder / "cell.json").write_text(json.dumps({"setup": "abc-box", **({} if box.draw else known)}))
         if ai:
             brains.keep(folder, dict(name="pretend", kind="chat", url=ai.url, model="script"))
         if not JobFile(self.folder / "job").path.exists():
