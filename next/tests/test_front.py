@@ -84,11 +84,16 @@ class Words(unittest.TestCase):
             end = plain.over(dict(done=False, ended="stopped"), True, [call("move")], cause)
             self.assertEqual((end["how"], end["title"]), ("broke", title))
         row = dict(done=False, ended="failed", why="The AI's computer answered 402: Your credit is used up.")
-        self.assertEqual(plain.over(row, desk=True)["title"], "Put money on your AI account.")
+        end = plain.over(row, desk=True)
+        self.assertEqual((end["title"], end["words"]), ("Put money on your AI account.", "For Gemini: aistudio.google.com/billing."))
         site = plain.over(row)
         self.assertEqual((site["title"], site["words"]), ("Please check the internet.", "If that does not help, call Fullshift."))
         row["why"] = "The AI's computer answered 400: API key not valid. Please pass a valid API key."  # as Google says it
-        self.assertEqual(plain.over(row, desk=True)["title"], plain.KEY)
+        end = plain.over(row, desk=True)
+        self.assertEqual((end["title"], end["words"]), (plain.KEY, "Close Fullshift and open it again. Then I ask for a new one."))
+        row["why"] = "The AI's computer answered 503: The model is overloaded. Please try again later."  # the internet works then
+        end = plain.over(row, desk=True)
+        self.assertEqual((end["title"], end["words"], plain.over(row)["title"]), ("The AI has too much to do now.", "Try again in a minute.", "Please check the internet."))
         self.assertNotRegex(json.dumps(site), "402|credit|account")
 
     def test_what_it_could_not_do_counts_as_not_right_and_nothing_else_does_by_itself(self):
@@ -241,6 +246,12 @@ class OnePress(unittest.TestCase):
         time.sleep(.3)
         self.assertEqual((self.arm.went, self.desk.phase, self.desk.tries()), ([], "ready", []))
         self.assertTrue(self.desk.state()["simple"]["unmoved"])  # "I had not moved yet."
+        self.mind.calls[:] = [lambda: gate.wait(5) and None]
+        gate.clear()
+        self.front.start("Fold the towels.", clear=True)
+        self.desk.stop()
+        self.until(lambda: not self.front.now)
+        self.assertEqual((self.arm.went, self.desk.job.read()["do"]), ([], "Fold the towels."))  # so the next press does not do the job before it
 
     def test_who_left_the_page_does_not_start_anything(self):
         gate = threading.Event()

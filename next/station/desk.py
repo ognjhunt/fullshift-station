@@ -56,6 +56,7 @@ WORDS = Path(__file__).resolve().parent.parent / "assets" / "arms"  # of each ki
 SAME = 5  # of 100 that the hand opens: this near to the width of what it holds is no order to let go
 DOUBTS = 2  # how often an AI may say "done" against the second look
 SURE = 0.9
+SAID = "\nMeanwhile the person at the robot has said this, and where it differs it counts instead: "
 ROLES = {"above": "looks down on the desk", "side": "stands beside the desk", "wrist": "is on the arm, near the hand"}
 
 ABOUT = """You control one small robot arm on a desk with a few tools. You are doing one real job, once. It is a real arm with \
@@ -296,7 +297,8 @@ class DeskHands(agent.Hands):
             if seen["agrees"] is False and self.doubts < DOUBTS:
                 self.doubts, self.result = self.doubts + 1, None
                 raise ValueError("You say that it is done, but a second look does not agree. " + seen["say"] + " The arm is back in its rest pose. Look "
-                                 "at the pictures yourself. Go on if something is missing, or finish with done false.")
+                                 "at the pictures yourself. Go on if something is missing. If not, finish with done false and say "
+                                 "only what you did: the page itself asks the person to look.")
             # An AI that says "done" is only believed when the second look agrees.
             self.result.update(done=seen["agrees"] is True, said=True, checked=seen["agrees"])
             return ["Done.", *answer]
@@ -618,7 +620,7 @@ class Desk(Robot):
     def _second(self, job, before, after):
         """Whether another AI, which only decides, sees in the pictures that the job is done."""
         pictures = {**{f"Before {view}": one for view, one in before.items()}, **{f"After {view}": one for view, one in after.items()}}
-        goal = "Visual criterion\n" + (job["do"] + ("\nIt is right when: " + job["right"] if job["right"] else ""))
+        goal = "Visual criterion\n" + (job["do"] + ("\nIt is right when: " + job["right"] if job["right"] else "")) + self._told()
         try:
             found = self.second.decide(JUDGE, pictures, goal)
         except decide.NoAnswer as problem:
@@ -631,6 +633,22 @@ class Desk(Robot):
         sure = outcome["one"] == "finished" and chance >= SURE and helped < 0.5
         say = f"By the pictures it is {'done' if sure else 'not clearly done'} ({chance * 100:.0f}% sure)." + (" A person seems to have helped." if helped >= 0.5 else "")
         return dict(agrees=sure, say=say, usd=found["usd"], chances=[round(chance, 3), round(helped, 3)])
+
+    def _told(self):
+        """What the person said on the way and answered to a question, for the AIs that judge the work by the words of the job."""
+        asked, said = "", []
+        for event in list(self.events):
+            if event["kind"] == "person":
+                said.append((f'When asked "{asked}": ' if asked else "") + event["text"])
+            if event["kind"] in ("call", "person"):
+                given = event["given"] if event.get("tool") == "ask" and isinstance(event.get("given"), dict) else {}
+                asked = str(given.get("question") or "")
+        return SAID + " / ".join(said[-3:]) if said else ""
+
+    def tell(self, words):
+        super().tell(words)
+        if self.along:
+            self.along.job = self.along.job.partition(SAID)[0] + self._told()
 
     @staticmethod
     def _keep_all(folder, when, pictures):

@@ -28,7 +28,8 @@ SIDES = ("left", "right")
 # What to do once the arm is back, for what had stopped it. The first are on somebody's own bench only.
 MONEY, KEY = "Put money on your AI account.", "The AI does not take my key any more."
 THEN = {"money": MONEY, "key": KEY, "internet": "Please check the internet.", "sleep": "Please keep the computer open.",
-        "camera": "Please plug my camera in again.", "page": "Please keep this page open.", "long": "It took me too long."}
+        "camera": "Please plug my camera in again.", "page": "Please keep this page open.", "long": "It took me too long.", "busy": "The AI has too much to do now."}
+HOW = {"key": "Close Fullshift and open it again. Then I ask for a new one.", "money": "For Gemini: aistudio.google.com/billing.", "busy": "Try again in a minute."}
 
 FULL, BROKEN = "This computer's disk is full.", "Something in me went wrong. Close Fullshift and open it again."
 
@@ -189,6 +190,8 @@ def over(row, desk=False, events=(), cause=None):
         title, words = (THEN.get(cause) or "I stopped in the middle.") if how == "broke" else "Stopped.", "" if moved or how == "broke" else "I had not moved yet."
         if cause == "internet" and not desk:
             words = "If that does not help, call Fullshift."
+        if desk:
+            words = HOW.get(cause, words)
         if row.get("fault"):
             words = _less(row["fault"])
     return dict({key: row[key] for key in ("right", "lesson", "left") if key in row}, id=row.get("id"), how=how, title=title, words=words)
@@ -216,4 +219,4 @@ def failed(row, desk):
     code = re.search(r"answered (\d{3})", str(row.get("why")))
     if desk and code and code[1] == "400" and "api key" in row["why"].lower():  # so Google says it
         return "key"
-    return {"401": "key", "403": "key", "402": "money", "429": "money"}.get(code and code[1], "internet") if desk else "internet"
+    return {"401": "key", "403": "key", "402": "money", "429": "money", **dict.fromkeys(("500", "502", "503", "504", "529"), "busy")}.get(code and code[1], "internet") if desk else "internet"

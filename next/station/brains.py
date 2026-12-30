@@ -24,6 +24,7 @@ No robot model has moved a real arm through this yet. Their formats are written 
 
 import base64
 import contextlib
+import http.client
 import io
 import json
 import math
@@ -156,6 +157,10 @@ class Chat:
                         why = _words(problem.read(20_000).decode("utf-8", "replace"))
                         if problem.code not in (429, 500, 502, 503, 529) or again is None:
                             raise ValueError(f"The AI's computer answered {problem.code}: " + why.replace(self.key or "\0", "(key)")[:200]) from None
+                        time.sleep(again)
+                    except (OSError, http.client.HTTPException) as problem:  # a line that broke off for a moment must not leave an arm out there. Not after a long wait
+                        if again != 2 or isinstance(getattr(problem, "reason", problem), TimeoutError):
+                            raise
                         time.sleep(again)
             except Exception as problem:
                 done.put(problem)
