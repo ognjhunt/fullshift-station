@@ -162,6 +162,62 @@ class FrontPage(unittest.TestCase):
         self.button(tab, "Start").click()
         self.until(lambda: ("start", "Put the pen in the cup", True, True) in self.robot.pressed)
 
+    def test_who_says_that_a_piece_is_right_goes_on_with_the_same_press(self):
+        tab = self.show("24-first-piece")
+        tab.get_by_text("1 of 3 right in a row. Then it goes on by itself.").wait_for()
+        self.assertEqual([one.inner_text() for one in tab.locator("#now button").all()], ["Yes, next one", "No"])
+        self.button(tab, "Yes, next one").click()
+        self.until(lambda: self.robot.pressed == [("judge", states.TRY["id"], True, ""), ("start", None, False, True)])
+        self.robot.now = states.STATES["25-third-piece"]
+        self.robot.pressed.clear()
+        self.button(tab, "Yes, do the rest").wait_for()
+        tab.get_by_text("It goes on by itself until nothing is left.").wait_for()
+        self.button(tab, "No").click()
+        self.until(lambda: self.robot.pressed == [("judge", states.TRY["id"], False, "")])
+        self.robot.now = states.STATES["27-not-right"]
+        tab.get_by_role("heading", name="Not right.").wait_for()
+        tab.get_by_label("It should have …").type("let go lower")
+        self.button(tab, "Try again").click()
+        self.until(lambda: self.robot.pressed[1:] == [("judge", states.TRY["id"], None, "let go lower"), ("start", None, False, True)])
+        self.assertEqual(self.wrong, [])
+
+    def test_when_nothing_is_left_a_yes_starts_nothing(self):
+        tab = self.show("26-last-piece")
+        self.button(tab, "Yes, it is right").click()
+        self.until(lambda: self.robot.pressed == [("judge", states.TRY["id"], True, "")])
+        self.robot.now["simple"]["over"]["right"] = True
+        self.robot.now["batch"].update(earned=2)
+        tab.get_by_text("Put new things out first.").wait_for()
+        self.button(tab, "Next one").click()
+        self.until(lambda: self.robot.pressed[1:] == [("start", None, False, True)])
+
+    def test_without_its_second_look_it_never_promises_to_go_on_alone(self):
+        tab = self.show("25-third-piece", batch=states.rounds(earned=2, checked=False))
+        self.button(tab, "Yes, next one").wait_for()
+        self.assertEqual(tab.get_by_text("by itself").count(), 0)
+
+    def test_many_from_one_press_and_what_it_asks(self):
+        tab = self.show("31-batch")
+        tab.get_by_text("5 right").wait_for()
+        self.button(tab, "Stop after this one").click()
+        self.until(lambda: self.robot.batch.enough)
+        self.robot.now = states.STATES["32-is-this-right"]
+        self.button(tab, "Yes, go on").click()
+        self.until(lambda: self.robot.pressed == [("answer", True), ("start", None, False, True, True)])
+        self.robot.pressed.clear()
+        self.button(tab, "No").click()
+        self.until(lambda: self.robot.pressed == [("answer", False)])
+        self.robot.now = states.STATES["34-batch-stopped"]
+        tab.get_by_text("Something fell down").wait_for()
+        self.button(tab, "Go on").click()
+        self.until(lambda: self.robot.pressed[1:] == [("start", None, False, True, True)])
+        self.robot.pressed.clear()
+        self.robot.now = states.STATES["33-batch-over"]
+        tab.get_by_role("heading", name="All done.").wait_for()
+        self.button(tab, "Start again").click()
+        self.until(lambda: self.robot.pressed == [("start", None, False, True, False)])
+        self.assertEqual(self.wrong, [])
+
     def test_a_robot_behind_a_guard_keeps_its_words(self):
         tab = self.show("20-guard-ready-first")
         tab.get_by_text("The guard is shut, nobody is near").wait_for()

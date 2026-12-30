@@ -28,7 +28,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import agent, approved, brains, front, knowing, names, plain, setups
+from . import agent, approved, batch, brains, check, front, knowing, names, plain, setups
 from .arms import ARMS, LAYOUTS, YAM, Missing
 from .bell import NAME, Bell, Nobody
 from .files import Trouble, add_line, hold, read_json, read_lines, write_json
@@ -42,13 +42,14 @@ COOL = 60  # degrees Celsius to be under before the next try
 UPLOAD = 30_000_000
 OFFICE = 20  # seconds between two check-ins
 SOON = 3  # and between two looks whether the customer has approved a job
-SHOWN = ("id", "at", "seconds", "done", "note", "right", "lesson", "truth")  # of a try, to the site
+SHOWN = ("id", "at", "seconds", "done", "note", "right", "lesson", "truth", "batch", "went")  # of a try, to the site
 
 
 class Robot:
     """Two arms, their cameras, the job and its tries."""
 
     bell, hide = Nobody(), staticmethod(lambda thing: thing)  # `station.desk` keeps these
+    batch = batch.Never()  # what a robot has that makes none of its own
 
     def __init__(self, folder, arms, eyes, apart, reach, interlock, *, right, brain=None, cell=None, table=0.0, practice=None):
         self.home, self.arms, self.eyes, self.apart, self.reach = Path(folder), arms, eyes, apart, reach
@@ -56,12 +57,15 @@ class Robot:
         self.fixed, self.wiring = brain, threading.Lock()
         self.job, self.lock = JobFile(self.home / "job"), threading.RLock()
         self.limits = [tuple(map(float, x)) for side in reach.range for x in [*side, (0, 1.0001)]]
-        self.pair = self.hands = self.now = self.trouble = self.price = self.still = None
+        self.sight = {}
+        self.pair = self.hands = self.now = self.last = self.trouble = self.price = self.still = None
         self.phase, self.stopped, self.through, self.over, self.events = "ready", *(threading.Event() for _ in range(3)), []
         self.front = front.Front(self)
         self.knowing = knowing.Knowing(self)
+        self.batch = batch.Batch(self, COOL)
         self.ready()
         self.bell = Bell(self)
+        self.batch.tell = self.bell.batch
 
     # ------------------------------------------------------------ the arms
 
@@ -129,17 +133,22 @@ class Robot:
             if not self.pair.renew(attempt, LEASE):
                 return stopped.set()  # the arms are on hold, so there is nothing left to think about
 
-    def start(self):
-        """One try. A person has seen that the guard is shut and the things lie ready."""
-        if self.phase == "ready" and self._gone():
+    def awake(self):
+        """Once somebody presses Start: take arms back that had lost their power, and forget a hold in the start pose, as from a guard
+        that was opened right after a try."""
+        if self.phase == "ready" and (self._gone() or self.pair and self.pair.fault):
             pressed = time.monotonic()
             self.ready()
             if time.monotonic() - pressed > 20:  # the page has given up by then, and so has whoever pressed it
                 raise Trouble("The arms are connected again. Look at them, then press Start again.")
+
+    def start(self, turn=None):
+        """One try. A person has seen that the guard is shut and the things lie ready. `turn` says which round of which batch it is."""
+        self.awake()
         with self.lock:
             self.bell.check()
             job = self.job.read()
-            if self.phase != "ready" or not self.pair:
+            if self.phase != ("between" if turn else "ready") or not self.pair:
                 raise Trouble(self.trouble or "The arms are not ready.")
             if not job["do"]:
                 raise Trouble("Write down first what it should do.")
@@ -155,7 +164,7 @@ class Robot:
             self.trouble = None
             if self.phase == "ready" and self.knowing.wanted():  # it looks around first, and then this starts by itself
                 return self.knowing.begin(self.start)
-            if self.practice:
+            if self.practice and not turn:
                 self.practice.reset()
                 time.sleep(0.1)
             name = self._name()
@@ -166,10 +175,10 @@ class Robot:
                 if self.pair.fault:
                     self.ready()  # nothing has moved, so this hold needs nobody's hands
                 raise Trouble(why)
-            self.phase, self.events, self.price = "running", [], brains.price(self.home)
+            self.phase, self.events, self.sight, self.price = "running", [], {}, brains.price(self.home)
             self.hide = names.hider((brain.name, getattr(brain, "model", "")), json.dumps(job, ensure_ascii=False))
             self.now = dict(id=name, at=time.time(), words=self._words(), ai=brain.name, practice=bool(self.practice),
-                            arms=self.reach.arm.name, cameras=list(self.eyes.views))
+                            arms=self.reach.arm.name, cameras=list(self.eyes.views), **(turn or {}))
             threading.Thread(target=self._renew, args=(name,), daemon=True).start()
             threading.Thread(target=self._try, args=(name, brain), name="try", daemon=True).start()
 
@@ -207,6 +216,7 @@ class Robot:
             row.update(plain.gave_up(row, self.events))
             if self.practice:
                 row["truth"] = self.practice.judge()
+            self.last = row
             with contextlib.suppress(Exception):
                 (self.home / "tries" / name / "after.jpg").write_bytes(self.eyes.look()["above"])
             try:
@@ -214,7 +224,7 @@ class Robot:
             except (OSError, ValueError) as problem:  # what happens to the arms does not depend on a disk
                 print(f"This try could not be saved ({type(problem).__name__}).", flush=True)
             self.now = self.hands = None
-            self.phase = "held" if self.pair.fault else "ready"
+            self.phase = "held" if self.pair.fault else "between" if self.batch.running else "ready"
             if not self.pair.fault:
                 self.pair.report()
                 threading.Thread(target=self._settle, daemon=True).start()
@@ -225,7 +235,7 @@ class Robot:
         """A finished job makes way for the next one after two seconds."""
         time.sleep(2.2)
         with self.lock, contextlib.suppress(Exception):
-            if self.phase == "ready":
+            if self.phase in ("ready", "between"):
                 self.pair.report()
                 self.through.set()
 
@@ -257,6 +267,7 @@ class Robot:
     def stop(self):
         """Hold both arms where they are, at once."""
         with self.lock:
+            self.batch.halt("stop")
             self.stopped.set()
             if self.now or self.phase in ("back", "knowing"):
                 self.pair.stop(self.pair.attempt, "stopped")
@@ -266,6 +277,7 @@ class Robot:
         """End this try without a hold: the arms go back to their start pose."""
         if not self.now and self.phase != "knowing":
             raise Trouble("No try is running.")
+        self.batch.halt("ended")
         self.stopped.set()
         if self.hands:
             self.hands.tell("This try is over.")  # ends a movement at its next piece, and an open question
@@ -392,7 +404,7 @@ class Robot:
         event = event if event.get("kind") == "person" else self.hide(event)
         event.update(n=n, at=round(time.time() - self.now["at"], 1))
         if pictures:
-            event["seen"] = sorted(pictures)
+            event["seen"], self.sight = sorted(pictures), pictures  # the newest that the AI was shown
         self.events.append(event)
         with contextlib.suppress(OSError, ValueError):  # a full disk is no reason to stop the arms half way
             for view, picture in pictures.items():
@@ -423,9 +435,10 @@ class Robot:
             write_json(path, dict(row, **({} if right is None else {"right": right}), **({"lesson": lesson} if lesson else {})))
 
     def _tidy(self):
-        old = sorted(f for f in (self.home / "tries").glob("*") if NAME.fullmatch(f.name))[:-KEEP]
-        for folder in old:
-            shutil.rmtree(folder, ignore_errors=True)
+        judged = [row["id"] for row in self.tries() if "right" in row][-batch.EARNED:]  # what a batch is allowed by must not go in a long one
+        for folder in sorted(f for f in (self.home / "tries").glob("*") if NAME.fullmatch(f.name))[:-KEEP]:
+            if folder.name not in judged:
+                shutil.rmtree(folder, ignore_errors=True)
 
     def state(self):
         with self.lock:
@@ -448,7 +461,7 @@ class Robot:
                 count=dict(same=len(same), right=sum(t["right"] for t in same), all=sum("right" in t for t in tries),
                            allright=sum(t.get("right") is True for t in tries)),
                 views=list(self.eyes.views), warm=self._heat() or None, simple=self.front.state(tries, job),
-                knowing=self.knowing.now, known=self.knowing.last, unseen=bool(self.cell) and not self.cell["known"], **self.bell.shown())
+                knowing=self.knowing.now, known=self.knowing.last, unseen=bool(self.cell) and self.cell.get("known", True) is None, batch=self.batch.state(tries), **self.bell.shown())
 
     def _approved(self):
         with contextlib.suppress(OSError, ValueError, KeyError):  # a damaged file here must not hide the rest of the page
@@ -482,6 +495,7 @@ class Robot:
 
     def quit(self):
         """The arms fall when this program ends, unless they lie in their start pose. They still hold while the Office hears of it."""
+        self.batch.halt("program")
         self.over.set()
         self.stopped.set()
         if self.pair and self.pair.attempt and not self.pair.finished:
@@ -604,9 +618,9 @@ class Page:
 
     def post(self, path, data):
         robot, job = self.robot, self.robot.job
-        busy = robot.phase in ("running", "back", "knowing") or robot.front.now
+        busy = robot.phase in ("running", "back", "knowing", "between") or robot.front.now
         if path in ("job", "job/approved", "photo/right", "photo/wrong", "photo/remove", "snap/right", "snap/wrong", "job.zip") and busy:
-            raise Trouble("Wait until this try is over.")
+            raise Trouble("Wait until it has finished.")
         if path.startswith("photo/") and path != "photo/remove":
             job.add_photo(path[6:], data)
         elif path == "job.zip":
@@ -655,6 +669,12 @@ class Page:
                 robot.front.start(body.get("do"), body.get("other") is True, body.get("clear") is True)
             elif path in ("stop", "end", "ready"):
                 getattr(robot, path)()
+            elif path == "batch":
+                robot.front.start(clear=body.get("clear") is True, on=body.get("on") is True)
+            elif path == "batch/enough":
+                robot.batch.enough = True
+            elif path == "batch/answer" and type(body.get("right")) is bool:
+                robot.batch.answer(body["right"])
             elif path == "door" and robot.practice:
                 robot.practice.shut = body.get("shut") is True
             else:
@@ -749,16 +769,19 @@ def real(folder):
         raise
 
 
-def practice(folder, seed=None, arms="yam", cameras="wrists", one=False):
+def practice(folder, seed=None, arms="yam", cameras="wrists", one=False, n=None):
     from .practice import Cell
     from .yam import Gap, Reach
 
     arm = ARMS[arms]
     gap = Gap(gap=0.04, right=arm.right, room=arm.room, blocks=arm.blocks, arm=arm, one=one)
-    cell = Cell(gap, things(random.Random(seed), arm.work), seed=seed or 0, cameras=cameras)
-    cell.again = lambda: things(random.Random(), arm.work)
+    lay = lambda chance: many(chance, arm.work, n) if n else things(chance, arm.work)
+    cell = Cell(gap, lay(random.Random(seed)), seed=seed or 0, cameras=cameras)
+    cell.again = lambda: lay(random.Random())
     robot = Robot(folder, cell.run().arms, cell, gap, Reach(gap), lambda: cell.shut, right=arm.right, practice=cell)
-    if not robot.job.path.is_file():
+    if n:
+        robot.job.write(title="Tidy the table", **BATCH)
+    elif not robot.job.path.is_file():
         robot.job.write(title="Three things in the tray", do="Put the red block, the green block and the blue can in the white tray.",
                         right="All three things lie inside the tray.", wrong="Something is left on the table or lies on the rim of the tray.")
     return robot
@@ -776,21 +799,40 @@ def things(chance, work=(0, 0)):
             "tray": dict(kind="tray", colour="white", at=(0.36 + ahead, -0.32 + left), size=0.24)}
 
 
+BATCH = dict(do="Put every block and every can that lies on the table into the white tray.",
+             round="Take one block or one can from the table and put it into the white tray.", over="No block and no can is left on the table outside of the tray.",
+             right="It lies inside the tray, and all the others still lie where they were.", wrong="It lies beside the tray or on its rim, or another thing was pushed off the table.")
+
+
+def many(chance, work=(0, 0), n=8):
+    """A table with up to ten things and a larger tray: one thing for each round of a batch."""
+    kinds = [("red", "block"), ("green", "block"), ("blue", "can"), ("yellow", "block"), ("green", "can"),
+             ("blue", "block"), ("red", "can"), ("yellow", "can"), ("grey", "block"), ("grey", "can")][:n]
+    spots = [(x + work[0], y + work[1]) for x in (0.24, 0.33, 0.42) for y in (0.16, 0.06, -0.04, -0.14)]
+    chance.shuffle(spots)
+    found = {f"{colour} {kind}": dict(kind=kind, colour=colour, at=tuple(v + chance.uniform(-0.01, 0.01) for v in spot),
+                                      **(dict(tall=0.08) if kind == "can" else dict(turn=chance.uniform(-40, 40))))
+             for (colour, kind), spot in zip(kinds, spots)}
+    return {**found, "tray": dict(kind="tray", colour="white", at=(0.36 + work[0], -0.36 + work[1]), size=0.3)}
+
+
 def main(words=None):
     parser = argparse.ArgumentParser(prog="python -m station.robot", description=__doc__.split("\n")[0])
     parser.add_argument("folder", nargs="?", help="where the job, its tries and cell.json are")
     parser.add_argument("--practice", action="store_true", help="two simulated arms")
     parser.add_argument("--arms", choices=ARMS, help="for --practice: which arms (yam)")
     parser.add_argument("--cameras", choices=LAYOUTS, help="for --practice: which cameras (wrists, which is above and on both hands)")
+    parser.add_argument("--things", type=int, choices=range(1, 11), help="for --practice: so many things on the table, one for each round of a batch")
     parser.add_argument("--url", help="for Fullshift's own practice: the address of an AI. Its key is read from FULLSHIFT_AI_KEY")
     parser.add_argument("--model", default="", help="for Fullshift's own practice: the name of the model")
+    parser.add_argument("--checker", help="for Fullshift's own practice: the model of Google's Decisions API that checks a batch, with the same key")
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--no-browser", action="store_true")
     given = parser.parse_args(words)
     if not given.practice and not given.folder:
         parser.error("Name the folder of your robot, or use --practice.")
-    if not given.practice and (given.arms or given.cameras):
-        parser.error("Real arms and cameras are what cell.json says. --arms and --cameras are for --practice.")
+    if not given.practice and (given.arms or given.cameras or given.things):
+        parser.error("Real arms and cameras are what cell.json says. --arms, --cameras and --things are for --practice.")
     folder = Path(given.folder or Path.home() / ".local/share/fullshift-practice")
     folder.mkdir(parents=True, exist_ok=True)
     try:
@@ -800,8 +842,10 @@ def main(words=None):
     if given.practice:
         if given.url:
             brains.keep(folder, dict(name=given.model, kind="chat", url=given.url, model=given.model, key=os.environ.get("FULLSHIFT_AI_KEY", "")))
+        if given.checker:
+            check.keep(folder, dict(name=given.checker, kind="gemini", url="https://generativelanguage.googleapis.com/v1beta", model=given.checker, key=os.environ.get("FULLSHIFT_AI_KEY", "")))
         try:
-            robot = practice(folder, arms=given.arms or "yam", cameras=given.cameras or "wrists")
+            robot = practice(folder, arms=given.arms or "yam", cameras=given.cameras or "wrists", n=given.things)
         except Missing as problem:
             raise SystemExit(str(problem)) from None
     else:
@@ -827,6 +871,7 @@ def main(words=None):
             with contextlib.suppress(OSError):  # the window may be gone already
                 print("The arms would fall now, so they go back to their start pose first. If they are on hold, bring them back "
                       "on the page. Then press Ctrl-C again.", flush=True)
+            robot.batch.halt("program")
             robot.stopped.set()
     robot.quit()
 

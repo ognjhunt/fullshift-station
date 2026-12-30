@@ -41,6 +41,13 @@ def after(how, words, **more):
     return dict(simple=dict(over=dict(id=TRY["id"], how=how, words=words, **more)), tries=[TRY], count=dict(same=0, right=0, all=0, allright=0), events=SAYS)
 
 
+def rounds(**more):
+    """What the program says of the pieces that are done one after the other (`station.batch.Batch.state`)."""
+    return {**dict(id="20261230-010203-aaaa", running=False, doing=None, ending=False, state=None, why=None, say=None, round=0, minutes=0, right=0, wrong=0, unsure=0,
+                   asks=None, missing="After 3 tries in a row that you marked right it can keep going by itself. None yet.", earned=0, of=3, checked=True, on=False), **more}
+
+
+KNOWN = dict(missing=None, earned=3)
 RUNS = dict(phase="running", seconds=42, events=SAYS)
 STATES = {
     "0-getting-ready": state(desk=dict(DESK, confirmed=False, looking=True)),
@@ -62,10 +69,15 @@ STATES = {
     "22-guard-stopped": state(desk=None, phase="held", why="Somebody pressed Stop."),
     "23-guard-no-ai": state(desk=None, ready=False),
     "30-getting-to-know": state(desk=None, phase="knowing", knowing=dict(step=6, steps=15)),
-    "31-batch": state(desk=None, **{**RUNS, "seconds": 312}, simple=dict(line="Picking up the next can"), batch=dict(running=True, right=5, wrong=0, unsure=0, minutes=5, ending=False, state="running")),
-    "32-is-this-right": state(desk=None, batch=dict(running=False, right=5, wrong=0, unsure=1, minutes=5, state="asks", round=6, asks=dict(id=TRY["id"], pictures=["902-above.jpg"]))),
-    "33-batch-over": state(desk=None, batch=dict(running=False, id="b", right=8, wrong=0, unsure=0, minutes=9, state="over", round=8, say="Nothing is left.", on=False)),
-    "34-batch-stopped": state(desk=None, batch=dict(running=False, id="b", right=5, wrong=1, unsure=0, minutes=9, state="stopped", round=6, say="Something fell down, or lies where the robot cannot get it.", on=True)),
+    "31-batch": state(desk=None, **{**RUNS, "seconds": 312}, simple=dict(line="Picking up the next can"), batch=rounds(running=True, right=5, minutes=5, round=6, state="running", missing=None, earned=None)),
+    "32-is-this-right": state(desk=None, batch=rounds(right=5, unsure=1, minutes=5, state="asks", round=6, asks=dict(id=TRY["id"], pictures=["902-above.jpg"]), **KNOWN)),
+    "33-batch-over": state(desk=None, batch=rounds(right=8, minutes=9, state="over", round=8, say="Nothing is left.", **KNOWN)),
+    "34-batch-stopped": state(desk=None, batch=rounds(right=5, wrong=1, minutes=9, state="stopped", round=6, say="Something fell down, or lies where the robot cannot get it.", on=True, **KNOWN)),
+    "24-first-piece": state(desk=None, **after("done", "I put the red block in the tray.", left=True), batch=rounds()),
+    "25-third-piece": state(desk=None, **after("done", "I put the blue can in the tray.", left=True), batch=rounds(earned=2)),
+    "26-last-piece": state(desk=None, **after("done", "I put the last can in the tray.", left=False), batch=rounds(earned=1)),
+    "27-not-right": state(desk=None, **after("done", "I put the red block in the tray.", left=True, right=False), batch=rounds()),
+    "28-ready-for-all": state(desk=None, batch=rounds(**KNOWN)),
     "35-new-job": state(desk=None, approved=dict(version=1, by="Dana Birch", at=1798591707000, changed=True, new=dict(version=2, by="Dana Birch", at=1798591707000, words=dict(title="Jars", do="Put each jar in the box, label up."), photos=0, kept=False))),
 }
 
@@ -77,6 +89,7 @@ class Pretend:
         self.home = home and Path(home)
         self.now, self.pressed, self.slow, self.practice, self.away = copy.deepcopy(now), [], 0, None, False
         self.eyes = SimpleNamespace(views=("above", "side", "wrist", "wrist2"), peek=lambda view: (pictures or {}).get(self._when() + view, b"\xff\xd8\xff\xd9"))
+        self.batch = SimpleNamespace(enough=False, answer=self._press("answer"))
         self.job = SimpleNamespace(write=lambda **change: self.now["job"].update(change), add_photo=lambda *_: None)
 
     phase = property(lambda self: self.now["phase"])
@@ -87,7 +100,8 @@ class Pretend:
 
     @property
     def front(self):
-        return SimpleNamespace(now=self.now["simple"]["reading"], words=self._press("words"), start=self._press("start"))
+        start = lambda do=None, other=False, clear=False, **more: self._press("start")(do, other, clear, *more.values())
+        return SimpleNamespace(now=self.now["simple"]["reading"], words=self._press("words"), start=start)
 
     def state(self):
         time.sleep(self.slow)

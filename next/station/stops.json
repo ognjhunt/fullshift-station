@@ -30,6 +30,7 @@
   "freed": {"say": "The arms were freed by hand.", "needs": "nobody", "level": "note", "look": false},
   "warm": {"say": "The motors are warm and the arms are not resting.", "needs": "site", "level": "now", "look": false},
   "hot": {"say": "The motors are hot and the arms are not resting.", "needs": "both", "level": "now", "look": false},
+  "waits": {"say": "It has stopped between two pieces and waits for somebody at the site to look.", "needs": "site", "level": "soon", "look": false},
   "ai-lost": {"say": "The arms’ AI could not be reached.", "needs": "fullshift", "level": "soon", "look": false},
   "silent": {"say": "The robot is silent.", "needs": "fullshift", "level": "now", "look": false},
   "hurt": {"say": "Somebody is hurt.", "needs": "everybody", "level": "danger", "look": false},

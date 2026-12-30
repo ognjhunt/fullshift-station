@@ -62,7 +62,8 @@ def _steps(steps):
 
 
 def over(row, desk=False, events=()):
-    """How a try ended, for the page: {"id", "how": "done", "not", "unsure" or "stopped", "words", and "right" and "lesson" once somebody said so}.
+    """How a try ended, for the page: {"id", "how": "done", "not", "unsure" or "stopped", "words", "left" where the AI
+    said whether there is more to do, and "right" and "lesson" once somebody said so}.
     `events` of the try tell whether the AI had said that it is done before it gave up, because a second look at the pictures did not agree."""
     doubted = any(event.get("kind") == "call" and event.get("tool") == "finish" and (event.get("given") or {}).get("done") is True for event in events)
     ended, done, note = row.get("ended"), row.get("done"), _short(_less(row.get("note")), NOTE)
@@ -81,7 +82,7 @@ def over(row, desk=False, events=()):
         how = "not"
         if ended != "finished":
             note = {"failed": _silent(row, desk), "out of time": "It took too long.", "ended": "It stopped in the middle and did not say why."}.get(ended, note)
-    return dict({key: row[key] for key in ("right", "lesson") if key in row}, id=row.get("id"), how=how, words=note)
+    return dict({key: row[key] for key in ("right", "lesson", "left") if key in row}, id=row.get("id"), how=how, words=note)
 
 
 def gave_up(row, events=()):

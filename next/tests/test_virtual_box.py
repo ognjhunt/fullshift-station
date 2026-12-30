@@ -97,7 +97,7 @@ class Box(unittest.TestCase):
         """Nobody clicks, measures or shows it anything. One press of Start."""
         for _ in range(2):
             robot = self.begin(virtual_box.Ai, draw=True, clicked=False)
-            self.assertEqual(robot.call("start")["phase"], "knowing")
+            self.assertEqual(robot.call("start", clear=True)["phase"], "knowing")
             until = time.monotonic() + 400
             while time.monotonic() < until and not (now := robot.call())["tries"] and now["phase"] != "held" and not now["why"]:
                 time.sleep(0.5)

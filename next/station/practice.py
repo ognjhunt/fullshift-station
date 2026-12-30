@@ -54,6 +54,8 @@ class Cell:
         self.random = np.random.default_rng(seed)
         self.table, self.shut, self.again = table, True, None
         self.arm, self.words, self.sees = gap.arm, LAYOUTS[cameras]["words"], LAYOUTS[cameras]["views"]
+        self.cameras = {view: {"on": {"left_camera": "left", "right_camera": "right"}.get(stand) if isinstance(stand, str) else None}
+                        for view, (stand, _) in self.sees.items()}  # as `station.eyes` has them
         spec = self._spec(gap, things)
         self.model, self.things = spec.compile(), dict(things)
         self.data = mujoco.MjData(self.model)

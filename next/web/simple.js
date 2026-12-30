@@ -24,6 +24,10 @@ function face(state) {
   if (batch?.state && !simple.over && left !== batch.id + batch.round) return "batch";
   return simple.over ? "over" : "ready";
 }
+/** For a job that is done with one thing after the other: how many a person has called right in a row, of how many it takes until
+    the same press starts all the rest. */
+const rounds = ({ batch }) => batch && batch.earned !== null ? { yes: batch.earned, of: batch.of, on: !batch.missing, checked: batch.checked } : null;
+
 /** Where a person writes, the words come first. Everywhere else the picture does, where there is no room for both. */
 export const front = state => ["ready", "setup"].includes(face(state));
 /** The picture would only be in the way. */
@@ -32,8 +36,8 @@ export const alone = state => ["setup", "opening"].includes(face(state));
 /** The page is drawn anew only when this changes. What changes every second is put in by `beat`, so that nobody loses a word or a press. */
 export function key(state) {
   const now = face(state), { simple, batch, desk: on } = state, why = [state.why, simple.why, simple.trouble];
-  return [now, ...{ ready: [other, simple.clear, why, state.approved, state.unseen], over: [simple.over?.id, simple.over?.words, simple.over?.right, simple.clear, why],
-    setup: [state.setup, state.join, state.ready, state.linked, on && [on.confirmed, on.shots, on.blind]], held: [why, on?.fault, simple.clear, state.bell, state.help, state.fallen], hands: [why], batch: [batch, simple.clear, why], asks: [batch] }[now] || []];
+  return [now, ...{ ready: [other, simple.clear, why, state.approved, state.unseen, rounds(state)], over: [simple.over?.id, simple.over?.words, simple.over?.right, simple.clear, why, rounds(state)],
+    setup: [state.setup, state.join, state.ready, state.linked, on && [on.confirmed, on.shots, on.blind]], held: [why, on?.fault, simple.clear, state.bell, state.help, state.fallen], hands: [why], batch: [batch, simple.clear, why], asks: [batch, simple.clear, why] }[now] || []];
 }
 
 export function now(state, kit) {
@@ -82,7 +86,8 @@ function ready(at, kit) {
       typed = null; fresh = looked = false;
     }),
     why(at), h("div.right-when", { id: "right-when" }), at.approved && approved(at, kit),
-    at.unseen && h("p.small", {}, "First it gets to know the place, for about three minutes. There is nothing for you to do.")];
+    at.unseen && h("p.small", {}, "First it gets to know the place, for about three minutes. There is nothing for you to do."),
+    rounds(at)?.on && h("p.small", {}, "It goes on by itself until nothing is left.")];
 }
 
 /** A job that the customer approved on Fullshift's page. Only where somebody wrote another one here a person has to choose. */
@@ -112,7 +117,7 @@ function line({ phase, simple, ending, question, batch, desk: on }) {
   if (ending) return on ? "Stopping" : "Going back";
   if (question) return "It has a question";
   if (simple.reading) return simple.line;
-  return { back: "Going back", showing: "Looking at the desk", knowing: "Getting to know this place", between: { rests: "Resting, the motors are warm" }[batch?.doing] || "Looking at the result" }[phase] || simple.line || "Working";
+  return { back: "Going back", showing: "Looking at the desk", knowing: "Getting to know this place", between: batch?.doing === "rests" ? "Resting, the motors are warm" : batch?.round ? "Looking at the result" : "Looking at the place" }[phase] || simple.line || "Working";
 }
 
 /** What changes while nothing is drawn anew. */
@@ -141,7 +146,8 @@ export const use = save => { change = save; };
 const else_ = kit => big("Something else", () => { other += 1; fresh = true; typed = null; left = state.batch ? state.batch.id + state.batch.round : ""; kit.redo(); $("job-words")?.focus(); }, { kind: "plain" });
 
 function over(at, kit) {
-  const { how, words, id, right, lesson: said = "" } = at.simple.over, [box, seen] = look(at);
+  const { how, words, id, right, lesson: said = "" } = at.simple.over, [box, seen] = look(at), many = rounds(at);
+  if (many && ["done", "unsure"].includes(how) && right !== false) return piece(at, kit, many);
   const should = field("It should have …", { maxlength: 300, autocomplete: "off", placeholder: "gone lower before it closed the hand" });
   let kept = should.input.value = said || sent[id] || "";
   const keep = async (yes = null) => {      // the lesson counts also when nobody says yes or no
@@ -152,13 +158,28 @@ function over(at, kit) {
     try { await kit.act("judge", { id, right: yes, lesson: fresh }); } catch (error) { kept = sent[id] = before; throw error; }
     if (fresh) say("It remembers that.");
   };
+  const again = careful("Try again", async () => { const clear = seen(); await keep(); await kit.act("start", { clear }); looked = false; });
   should.input.addEventListener("change", () => keep().catch(error => trouble(should, error.message)));
   should.input.addEventListener("keydown", event => { if (event.key === "Enter") should.input.blur(); });
+  if (many) return [headline(right === false && how !== "not" ? "Not right." : { not: "I could not do it.", stopped: "It was stopped." }[how]), words && how !== "done" && h("p.lead", {}, words), should, box,
+    h("div.two-ways", {}, again, else_(kit)), why(at)];
   return [headline({ done: "Done.", not: "I could not do it.", unsure: "Is it done?", stopped: "It was stopped." }[how]), words && h("p.lead", {}, words), box,
-    h("div.two-ways", {}, careful("Try again", async () => { const clear = seen(); await keep(); await kit.act("start", { clear }); looked = false; }), else_(kit)),
+    h("div.two-ways", {}, again, else_(kit)),
     why(at), h("p.small", {}, "Put the things back before you press Try again. It starts at once."), should,
     ["done", "unsure"].includes(how) && (right === undefined ? h("div.line.was", {}, h("span", {}, "Was it right?"), button("Yes", () => keep(true), { kind: "plain less" }), button("No", () => keep(false), { kind: "plain less" }))
       : h("p", { role: "status" }, right ? "You said it was right. Thank you." : "You said it was not right. Thank you."))];      // when it could not, there is nothing to ask
+}
+
+/** One of many was done. Whoever says that it is right goes on with the same press, and after a few of them it does the rest alone. */
+function piece(at, kit, { yes, of, on, checked }) {
+  const { how, words, id, right, left } = at.simple.over, [box, seen] = look(at), count = yes + (right ? 0 : 1), rest = on || checked && count >= of;
+  const judge = right => kit.act("judge", { id, right, lesson: "" }), no = big("No", async () => { await judge(false); kit.redo(); }, { kind: "plain" });
+  const go = async () => { const clear = seen(); if (!right) await judge(true); await kit.act("start", { clear }); looked = false; };
+  return [headline(how === "done" ? "Done." : "Is it done?"), words && h("p.lead", {}, words), left === false && h("p.lead", {}, "I see nothing more to do."), box,
+    right ? h("div.two-ways", {}, careful(rest ? "Do the rest" : "Next one", go), else_(kit))
+      : left === false ? h("div.two-ways", {}, big("Yes, it is right", async () => { await judge(true); kit.redo(); }), no)
+        : h("div.two-ways", {}, careful(rest ? "Yes, do the rest" : "Yes, next one", go), no), why(at),
+    h("p.small", {}, right && left === false && "Put new things out first. ", rest ? "It goes on by itself until nothing is left." : checked && `${count} of ${of} right in a row. Then it goes on by itself.`)];
 }
 
 /** Many rounds from one press, and how they ended. */
@@ -166,11 +187,12 @@ function batch(at, kit) {
   const { state: how, say: words, right, wrong, unsure, on } = at.batch, [box, seen] = look(at), go = again => async () => { await kit.act("batch", { on: again, clear: seen() }); looked = false; };
   return [headline(how !== "over" ? "It stopped." : right ? "All done." : "Nothing to do."), h("p.lead", {}, words),
     right + wrong + unsure > 0 && h("p.lead", {}, h("strong", {}, `${right} right`), wrong > 0 && `, ${wrong} not right`, unsure > 0 && `, ${unsure} not sure`), box,
-    h("div.two-ways", {}, on ? careful("Go on", go(true)) : careful("Start again", go(false)), else_(kit)), why(at)];
+    h("div.two-ways", {}, on ? careful("Go on", go(true)) : careful("Start again", go(false)), else_(kit)), why(at), !on && h("p.small", {}, "Put new things out first. It starts at once.")];
 }
-function asks({ batch: { round } }, kit) {
-  const say = right => () => kit.act("batch/answer", { right });
-  return [headline("Is this right?"), h("p.lead", {}, `This is number ${round}. I am not sure about it.`), h("div.two-ways", {}, big("Yes", say(true)), big("No", say(false), { kind: "plain" }))];
+function asks(at, kit) {
+  const { batch: { round } } = at, [box, seen] = look(at), say = right => () => kit.act("batch/answer", { right });
+  const go = async () => { const clear = seen(); await say(true)(); await kit.act("batch", { on: true, clear }); looked = false; };
+  return [headline("Is this right?"), h("p.lead", {}, `This is number ${round}. I am not sure about it.`), box, h("div.two-ways", {}, careful("Yes, go on", go), big("No", say(false), { kind: "plain" })), why(at)];
 }
 
 // ---------------------------------------------------------------- it was stopped

@@ -383,7 +383,7 @@ class Pair:
         self.attempt = name
         return True
 
-    def stop(self, attempt):
+    def stop(self, attempt, code=None):
         self.fault = self.fault or self.reason or "The arms hold."
 
     def again(self, confirmed):

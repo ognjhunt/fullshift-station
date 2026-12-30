@@ -18,6 +18,7 @@ from .past import Past
 
 ALARM, OPEN = "alarm.json", ".stops.json"  # the red button, and the stops that are not over or that nobody has heard of
 NAME = re.compile(r"\d{8}-\d{6}-[0-9a-f]{4}")
+HERE = ("stop", "ended", "enough", "guard", "held")  # why a batch ended when somebody stands there, or when the arms tell it themselves
 SOON = 3  # seconds between two check-ins while something is open
 AGAIN = (2, 4, 8)  # and while nobody has heard of it
 LATER = 600  # until an Office that did not know these words is tried with them again. It may be a newer one by then
@@ -48,8 +49,8 @@ class Bell:
             if cause and cause is not self.seen and phase != "ready":
                 self._stopped(pair, cause)
                 self.seen, fresh = cause, True
-            for one in self.stops if phase == "ready" else ():
-                if "over" not in one and one["code"] != "ai-lost":
+            for one in self.stops:
+                if "over" not in one and (phase == "ready" and one["code"] not in ("ai-lost", "waits") or one["code"] == "waits" and self._came()):
                     one["over"], fresh = round(time.time(), 1), True
         if fresh:
             self.news.set()
@@ -90,6 +91,22 @@ class Bell:
                     one.setdefault("over", round(time.time(), 1))
         self.news.set()
         self._keep()
+
+    def batch(self, event):
+        """A row of rounds ended before its time (`station.batch`). The arms rest and nothing holds, but somebody has to come."""
+        if event["what"] in ("stopped", "asks") and event["why"] not in HERE:
+            code, fault = ("ai-lost" if event["why"] in ("lost", "unchecked") else "waits"), self.robot.pair and self.robot.pair.cause
+            with self.lock:
+                self.lost = event["say"] if code == "ai-lost" else self.lost
+                if not fault:
+                    self.stops.append(dict(id=self.robot._name(), at=round(event["at"], 1), code=code, resting=True, holds=[]))
+        self.news.set()
+        self._keep()
+
+    def _came(self):
+        """Whether somebody has pressed at the robot since a batch waits for that."""
+        row = self.robot.batch.row or {}
+        return self.phase not in ("ready", "held", "hands") or row.get("state") not in ("stopped", "asks") or row.get("why") == "answered"
 
     def warm(self, heat, now):
         """Arms that stand stretched out get hotter. 65 and 70 degrees are told at once, whatever else is told."""
@@ -189,7 +206,8 @@ class Bell:
     def more(self):
         """What a check-in says besides the phase and the tries."""
         robot, pair, stop, heat = self.robot, self.robot.pair, self._owed(), self._heat()
-        why = self.lost if stop and stop["code"] == "ai-lost" and "over" not in stop else robot.trouble or pair and pair.fault
+        waits = robot.batch.row["say"] if "waits" in self._open() and robot.batch.row else None
+        why = self.lost if stop and stop["code"] == "ai-lost" and "over" not in stop else robot.trouble or pair and pair.fault or waits
         rests = bool(pair) and robot.phase != "hands" and pair.resting()
         needs = stops.needs(*self._open(), *(["hot"] if heat >= HOT and not rests else ["warm"] if heat >= WARM and not rests else []))
         said = dict(why=str(why)[:300] if why else None, needs=needs, stop=stop, resting=rests, heat=round(heat, 1) if 0 < heat <= 200 else None,
@@ -207,7 +225,7 @@ class Bell:
                 more = self.more()
             except Exception as problem:  # the robot hears which AI to use, whatever goes wrong here
                 print(f"What happened could not be told ({type(problem).__name__}).", flush=True)
-        reply = brains.ask_office(self.robot.home, phase or self.robot.phase, self.robot.tries(), more)
+        reply = brains.ask_office(self.robot.home, phase or self.robot.phase, self.robot.tries(), more, self.robot.batch.report())
         if not reply:
             return False
         if reply.get("old"):
@@ -267,12 +285,15 @@ class Bell:
                     done = False
                     print(f"The Office check-in failed ({type(problem).__name__}).", flush=True)
                 if done or self.old or not self._owes():
-                    wait, failed = min(SOON, every) if set(self._open()) - {"ai-lost"} and not self.old else every, 0
+                    wait, failed = min(SOON, every) if set(self._open()) - {"ai-lost", "waits"} and not self.old else every, 0
                 elif self._owed() != before:  # this one was heard, and there is one more
                     wait, failed = 0, 0
                 else:
                     wait, failed = min(AGAIN[failed], every) if failed < len(AGAIN) else every, failed + 1
         self.past.run()
+        row = self.robot.batch.row
+        if row and row["why"] == "program" and not self.stops:  # it ended in the middle of a batch, and nobody was there to be told
+            self.batch(dict(what=row["state"], why=row["why"], say=row["say"], at=time.time()))
         self.news.set()  # the first one at once: something may be open from before, and the page needs the numbers to call
         for name, loop in (("news", watch), ("office", office)):
             threading.Thread(target=loop, name=name, daemon=True).start()

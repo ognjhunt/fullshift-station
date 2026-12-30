@@ -296,6 +296,34 @@ class Told(unittest.TestCase):
         self.assertEqual((read_json(self.home / bell.OPEN), self.office.heard[-1][1]["needs"]), ([], "nobody"))
         self.assertNotIn("why", self.office.heard[-1][1])
 
+    def test_rounds_that_ended_early_call_somebody_although_the_arms_rest(self):
+        def ends(why, state="stopped"):
+            batch = self.robot.batch
+            batch.row = dict(id=self.robot._name(), at=time.time(), words="w", seconds=5, rounds=[], events=[], state="running", why=None, say=None)
+            batch.running, self.robot.phase = True, "between"
+            batch._over(why, None)
+            self.assertEqual(batch.row["state"], state)
+        ends("fell")
+        self.until(lambda: self.office.stops())
+        body = next(one for _, one in self.office.heard if "stop" in one)
+        self.assertEqual((body["phase"], body["stop"]["code"], body["needs"], body["why"]), ("ready", "waits", "site", "Something fell down, or lies where the robot cannot get it."))
+        time.sleep(0.4)
+        self.assertNotIn("over", self.office.stops()[-1])  # the arms rest and are ready, and still somebody has to come
+        self.robot.start()  # somebody came and pressed
+        self.until(lambda: "over" in self.office.stops()[-1])
+        self.robot.end()
+        self.until(lambda: self.robot.phase == "ready" and not self.robot.now)
+        count = len(self.office.stops())
+        for why, state in (("all done", "over"), ("stop", "stopped"), ("enough", "stopped"), ("guard", "stopped")):  # nobody has to come, or somebody is there
+            ends(why, state)
+        time.sleep(0.6)
+        self.assertEqual(len(self.office.stops()), count)
+        ends("is it right", "asks")
+        self.until(lambda: len(self.office.stops()) > count)
+        self.assertEqual((self.office.stops()[-1]["code"], self.office.heard[-1][1]["why"]), ("waits", "Is this right?"))
+        self.robot.batch.row.update(state="stopped", why="answered")
+        self.until(lambda: "over" in self.office.stops()[-1])
+
     def test_an_arm_that_is_held_says_which_joint(self):
         for joint, stuck in ((3, True), (2, False)):
             self.doCleanups()

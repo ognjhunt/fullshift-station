@@ -201,7 +201,7 @@ const tries = () => state.tries.length > 0 && h("details", {}, h("summary", {}, 
   h("span", {}, clock(one.at * 1000), h("span.small", {}, " · " + (one.lesson ? `You said: ${one.lesson}` : one.note || "")),
     one.truth && h("span.small", {}, " · In the tray, by the simulation itself: " + (Object.entries(one.truth).filter(([, yes]) => yes).map(([name]) => name).join(", ") || "nothing")),
     state.desk && desk.sums(one), one.film && h("a", { href: `try/${one.id}/film.mp4`, target: "_blank", rel: "noopener" }, "Watch the film")),
-  h("span.line", {}, lasting(one.seconds), "right" in one ? mark(one.right ? "yes" : "no") : mark("ask"))])));
+  h("span.line", {}, lasting(one.seconds), mark({ true: "yes", false: "no", right: "yes", wrong: "no" }[one.right ?? one.went] || "ask"))])));
 
 const views = { above: "Above", side: "Side", wrist: "Left hand", wrist2: "Right hand" };
 let picture = null;

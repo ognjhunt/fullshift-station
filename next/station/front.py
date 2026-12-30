@@ -79,7 +79,7 @@ class Front:
                 return
             # A person's own words count more than the AI's, unless they were for another sentence.
             # One round is written down only where a robot works in rounds. Elsewhere an AI would take it for the whole job.
-            parts = found if hasattr(self.robot, "batch") else {key: text for key, text in found.items() if key not in ("round", "over")}
+            parts = found if self.robot.batch.rounds else {key: text for key, text in found.items() if key not in ("round", "over")}
             row["wrote"] = {key: text for key, text in parts.items() if text and (job[key] in ("", "New job") or before or job[key] == old.get(key))}
             if self.robot.phase == "ready":
                 self.robot.job.write(**row["wrote"])
@@ -87,8 +87,9 @@ class Front:
 
     # ------------------------------------------------------------ Start
 
-    def start(self, do=None, other=False, clear=False):
-        """The one press. A person has looked, once in each session, and everything after that is for the program to do."""
+    def start(self, do=None, other=False, clear=False, on=False):
+        """The one press. A person has looked, once in each session, and everything after that is for the program to do. `on` goes on
+        with the row of rounds that had stopped."""
         robot = self.robot
         with robot.lock:
             self._still()
@@ -104,7 +105,7 @@ class Front:
         if self.reader and self.reader.is_alive():
             threading.Thread(target=self._after, args=(self.reader, stopped), name="start", daemon=True).start()
         else:
-            self._go(stopped)
+            self._go(stopped, on)
 
     def _after(self, reader, stopped):
         """Start as soon as the AI has read the sentence, or without that when it takes too long."""
@@ -120,11 +121,15 @@ class Front:
         except (Trouble, ValueError, OSError) as problem:
             self.trouble = str(problem)
 
-    def _go(self, stopped):
-        """Without the lock: arms that have to be connected again take some seconds, and the page and its Stop go on meanwhile."""
-        tried = self.robot.job.read()["do"], max((f.name for f in (self.home / "tries").glob("*-*-*")), default="")
+    def _go(self, stopped, on=False):
+        """Without the lock: arms that have to be connected again take some seconds, and the page and its Stop go on meanwhile.
+        Whether this is one try or a row of rounds until nothing is left is for the program to know (`station.batch`)."""
+        tried, batch = (self.robot.job.read()["do"], max((f.name for f in (self.home / "tries").glob("*-*-*")), default="")), self.robot.batch
         try:
-            self.robot.start()
+            if on or not batch.missing():
+                batch.start(on)
+            else:
+                self.robot.start()
             self.looked, self.tried = time.monotonic(), tried
             if stopped.is_set():  # in the very moment in which it started
                 self.robot.stop()

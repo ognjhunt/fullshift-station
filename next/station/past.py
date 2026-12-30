@@ -152,7 +152,7 @@ class Past:
             return
         if STOP.fullmatch(stop):
             self._send("stop", stop, 0, lambda: self._past(stop))
-        now = next((one for one in reversed(self.robot.bell.stops) if "over" not in one and one["code"] != "ai-lost"), None)
+        now = next((one for one in reversed(self.robot.bell.stops) if "over" not in one and one["code"] not in ("ai-lost", "waits")), None)
         if type(look) is int and now:
             self._send("now", now["id"], look, lambda: self._now(now))
 

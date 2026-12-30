@@ -537,13 +537,13 @@ def people(folder):
     return {k: row[k] for k in ("emergency", "site", "fullshift") if isinstance(row.get(k), str)} if isinstance(row, dict) else {}
 
 
-def ask_office(folder, phase, tries, more=None):
+def ask_office(folder, phase, tries, more=None, batch=None):
     """Tell Fullshift's Office how the tries went and hear which AI to use. Without an answer everything stays as it is.
 
     `more` is what `station.bell` has to say. An Office that does not know such words yet refuses the whole call, so it
     then gets the rest alone: a robot must never lose its AI over this. Returns the answer, with "old" for such an Office.
     """
-    from . import approved, fullshift
+    from . import approved, check, fullshift
 
     there = fullshift.link(SimpleNamespace(home=Path(folder)))
     if not there:
@@ -551,7 +551,9 @@ def ask_office(folder, phase, tries, more=None):
     row = read_json(Path(folder) / FILE) or {}
     judged = [dict({k: t.get(k) for k in ("id", "at", "ai", "words", "seconds", "done", "right", "usd")})
               for t in tries if type(t.get("right")) is bool and not t.get("practice")][-50:]
-    known, old = {"using": row.get("name"), "phase": phase, "tries": judged}, False
+    known, old = {"using": row.get("name"), "phase": "running" if phase in ("between", "knowing") else phase, "tries": judged}, False
+    if batch and (Path(folder) / check.FILE).is_file():  # an Office that never sent a checker knows no batches either
+        known["batch"] = batch
     try:
         status, reply = fullshift.ask("POST", "/robot", there["key"], {**known, **(more or {})}, timeout=8)
         if status == 400 and more and phase != "closed":
@@ -561,6 +563,8 @@ def ask_office(folder, phase, tries, more=None):
             return False
         with contextlib.suppress(OSError):  # a full disk is no reason not to hear the rest
             keep(folder, reply["ai"])
+            if "checker" in reply:
+                check.keep(folder, reply["checker"])
             if isinstance(reply.get("setup"), str) and reply["setup"][:40] != told(folder):
                 write_json(Path(folder) / TOLD, {"setup": reply["setup"][:40]}, private=True)
             if isinstance(reply.get("people"), dict):
