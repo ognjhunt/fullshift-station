@@ -188,6 +188,16 @@ class Opens(Case):
         time.sleep(1.5)
         self.assertIsNone(self.app.wanted)
 
+    def test_a_computer_that_is_cut_off_does_not_go_on_waiting_for_a_person(self):
+        folder = app.data() / "robots/fullshift"
+        folder.mkdir(parents=True)
+        write_json(folder / ".fullshift.json", {"key": "a.b"})
+        with mock.patch.object(app, "AGAIN", 0.2), mock.patch.object(app.brains, "ask_office", lambda there, *_: write_json(there / ".fullshift.json", {}) if self.app.ask else None):
+            self.run_app(lambda app_, _: app_.person(yes="Connect the arms") and self.robot)
+            self.until(lambda: self.app.joined)
+            self.until(lambda: not self.app.wanted and not self.app.joined)
+        self.assertIsNone(self.app.robot)
+
     def test_a_sites_robot_waits_for_fullshift_by_itself_and_then_for_a_person(self):
         folder, answers = self.home / "robot", []
         folder.mkdir()

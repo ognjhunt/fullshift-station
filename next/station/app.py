@@ -194,7 +194,7 @@ class App:
         if self.join and fullshift.GIVEN:
             self.join.on = True
         self.trouble = self.told = self.lock = self.awake = None
-        self.leaving = self.other = False
+        self.leaving = self.other = self.cut = False
         self.seen = time.monotonic()
         self.page = Front(self)
 
@@ -227,7 +227,7 @@ class App:
         self.answers, self.ask, until = queue.Queue(), dict(ask, id=self.asks), time.monotonic() + (wait or 1e9)
         try:
             while time.monotonic() < until:
-                if self.leaving or self.other or self._alone():
+                if self.leaving or self.other or self.cut or self._alone():
                     raise Left
                 with contextlib.suppress(queue.Empty):
                     return self.answers.get(timeout=0.2)
@@ -239,13 +239,14 @@ class App:
     def run(self):
         if self.join:
             threading.Thread(target=self.join.listen, args=(self.done,), name="join", daemon=True).start()
+            threading.Thread(target=self._still, name="still", daemon=True).start()
         while not self._over():
             if self.other and self.safe():
                 self._close()
                 self.aside.add(self.wanted)
                 self.wanted = None
             self.other = False
-            joined, self.joined = self.joined, brains.linked(self.site)
+            joined, self.joined, self.cut = self.joined, brains.linked(self.site), False
             if self.joined and not joined:  # its page says from now on where this computer belongs
                 if getattr(self.join, "where", None) is not None:
                     self._remember(place=self.join.where)
@@ -258,6 +259,13 @@ class App:
             time.sleep(0.2)
         self.done.set()
         self._close()
+
+    def _still(self):
+        """Whether a site's robot that waits for a person still belongs to this computer. An open one asks by itself."""
+        while not self.done.wait(AGAIN):
+            if self.joined and not self.robot:
+                brains.ask_office(self.site, "ready", [])
+                self.cut = not brains.linked(self.site)
 
     def _plugged(self):
         """The one robot whose cable is in opens without a question."""
