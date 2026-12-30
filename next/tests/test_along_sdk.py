@@ -11,6 +11,7 @@ from station.files import read_lines, write_json
 from tests import test_agent_sdk as arms
 from tests.pretend_decide import KEY, Pretend
 from tests.test_along import COVERED, FELL, WELL
+from tests.test_watcher import hand
 
 FAR = [{"left": {"x": 0.35, "y": -0.1, "z": 0.2, "down": 90}}]
 COVERED = {**COVERED, "worst": {"wrist2": 0.9, "above": 0.1}}
@@ -52,7 +53,7 @@ class BehindTheGuard(unittest.TestCase):
 
     def test_a_hand_holds_both_arms_and_a_person_brings_them_back(self):
         def act(call, stopped):
-            threading.Timer(1.0, lambda: self.maker.says.update(person=0.98)).start()
+            threading.Timer(1.0, lambda: self.maker.says.update(person=hand(0.98))).start()
             self.assertIn("on hold: The AI that watches along saw", call("move", steps=FAR, slow=True))
         made = self.make(act)
         made.start()
@@ -95,6 +96,7 @@ class BehindTheGuard(unittest.TestCase):
         said, lines = [], []
 
         def act(call, stopped):
+            self.wait(lambda: self.robot.along.colours)
             self.maker.says.update(FELL)
             self.wait(lambda: self.robot.along.news)
             lines.append(self.robot.state()["watch"])
@@ -105,9 +107,9 @@ class BehindTheGuard(unittest.TestCase):
         made = self.make(act)
         made.start()
         self.until("ready")
-        self.assertIn("The watcher saw: the red block fell down.", said[0])
+        self.assertIn("The watcher saw: the red block fell, slipped out of the hand or was pushed away.", said[0])
         self.assertIn("left hand: x 0.35", said[0])
-        self.assertTrue(lines[0].startswith("The red block fell down."))
+        self.assertTrue(lines[0].startswith("The red block fell"))
         self.assertIn("closed on nothing 3 times at about x 0.35, y -0.20", said[-1])
         row = made.tries()[-1]
         self.assertEqual((row["note"], row["fault"], [one["what"] for one in row["watch"]["saw"]]), ("Fine", None, ["fell", "grip"]))

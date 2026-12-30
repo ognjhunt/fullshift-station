@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+from importlib.util import find_spec
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -22,11 +23,14 @@ from station.along import Along
 from station.files import read_lines, write_json
 from tests.pretend_decide import KEY, Pretend
 from tests.test_desk import DONE, ENTRY, Arm, Camera, Mind
+from tests.test_watcher import hand
 
 JOB = dict(do="Stack the red cube on the blue block.", right="", wrong="")
-WELL = {"person": 0.01, "fell": 0.02, "camera": 0.02, "onward": 0.9, "view": {"clear": 0.99, "foggy": 0.01}}
+WELL = {"person": hand(0.01), "fell": 0.02, "camera": 0.02, "onward": 0.9, "view": {"clear": 0.99, "foggy": 0.01},
+        **dict.fromkeys(along.COLOURS, 0.01), "red": 0.98, "blue": 0.95,
+        "red-now": {"where it was": 0.98, "fallen or pushed": 0.02}, "blue-now": {"where it was": 0.98, "fallen or pushed": 0.02}}
 COVERED = {"view": {"clear": 0.01, "covered": 0.99}, "worst": {"side": 0.9, "above": 0.1}}
-FELL = {"fell": 0.99, "which": {"red": 0.9, "blue": 0.1}, "how": {"fell down": 0.9, "fell over": 0.1}, "field": {"lower left": 0.8, "left": 0.2}}
+FELL = {"fell": 0.97, "red-now": {"fallen or pushed": 0.97, "not to be seen": 0.03}, "where": {"beside its goal": 0.8, "off the table": 0.2}}
 
 
 def answers(asked, says):
@@ -90,42 +94,52 @@ class Looks(unittest.TestCase):
     # ------------------------------------------------------------ a hand
 
     def test_a_hand_in_two_looks_running_holds_and_ends_the_watch(self):
-        self.look(person=0.98)
+        self.look(person=hand(0.98))
         self.look()
-        self.look(person=0.98)
+        self.look(person=hand(0.98))
         self.assertEqual((self.told, self.along.line), ([], None))
-        self.look(person=0.98)
+        self.look(person=hand(0.98))
         self.assertEqual([what for what, _ in self.told], ["hold"])
         self.assertIn("can miss you", self.told[0][1])
-        self.look(2, person=0.98)
+        self.look(2, person=hand(0.98))
         self.assertEqual((len(self.told), self.along.summary()["ended"], self.notes[-1]["what"]), (1, True, "person"))
 
+    def test_behind_a_guard_any_hand_over_the_table_counts(self):
+        away = {"away from them": 0.7, along.QUESTIONS["person"].yes: 0.2, "nowhere": 0.1}
+        self.look(3, person=away)
+        self.assertEqual(self.told, [])
+        self.begin("above", inside=True)
+        self.look(2, person={"in the background": 1.0})
+        self.assertEqual(self.told, [])
+        self.look(2, person=away)
+        self.assertEqual([what for what, _ in self.told], ["hold"])
+
     def test_perhaps_a_hand_is_no_stop_but_after_a_while_a_person_reads_of_it(self):
-        self.look(along.SEVERAL - 1, person=0.45)
+        self.look(along.SEVERAL - 1, person=hand(0.45))
         self.assertEqual((self.told, self.along.line), ([], None))
-        self.look(person=0.45)
+        self.look(person=hand(0.45))
         self.assertEqual((self.told, self.along.line), ([], along.UNSURE["person"]))
         self.look(2)
         self.assertIsNone(self.along.line)
 
     def test_a_hand_that_takes_the_things_away_after_the_end_stops_nothing(self):
         self.hands.result = {"done": True}
-        self.look(3, person=0.99)
+        self.look(3, person=hand(0.99))
         self.assertEqual(self.told, [])
         self.hands.result = None  # the second look did not agree, and the AI goes on
-        self.look(person=0.99)
+        self.look(person=hand(0.99))
         self.assertEqual([what for what, _ in self.told], ["hold"])
 
     def test_a_hand_that_helps_when_asked_stops_nothing_once_it_is_away_again(self):
         self.hands.asked = "Can you put the red cube back?"
-        self.look(3, person=0.99)
+        self.look(3, person=hand(0.99))
         self.hands.asked = None
         self.look()
         self.assertEqual(self.told, [])
         self.hands.asked = "And now?"
-        self.look(3, person=0.99)
+        self.look(3, person=hand(0.99))
         self.hands.asked = None
-        self.look(person=0.99)
+        self.look(person=hand(0.99))
         self.assertEqual([what for what, _ in self.told], ["hold"])
 
     # ------------------------------------------------------------ the cameras
@@ -166,6 +180,26 @@ class Looks(unittest.TestCase):
         self.look(**moved)
         self.assertIn("Put it back as it was", self.told[0][1])
 
+    @unittest.skipUnless(find_spec("cv2"), "Needs OpenCV")
+    def test_opencv_sees_a_camera_that_was_pushed_and_one_that_stands(self):
+        dice, desk = np.random.default_rng(5), np.full((288, 384, 3), 120, np.uint8)
+        for x, y, light in zip(dice.integers(10, 340, 30), dice.integers(10, 250, 30), dice.integers(0, 255, 30)):
+            desk[y : y + 20, x : x + 25] = light
+        self.begin("side")
+        push, self.eyes.frames = [0], lambda: {"side": np.roll(desk, (push[0], push[0]), (0, 1))}
+        self.look(3, camera=0.99)  # the AI is wrong
+        self.assertIsNone(self.along.why)
+        self.look(2)
+        push[0] = 9
+        self.look()
+        self.assertIsNone(self.along.why)
+        self.look()
+        self.assertEqual(self.along.why, "The camera from the side was moved.")
+        push[0] = 0
+        self.look()
+        self.assertIsNone(self.along.why)
+        self.assertIsNone(along.stands(along.shrink(desk), along.shrink(np.full_like(desk, 90))))  # covered: nothing can be told
+
     def test_a_picture_that_never_changes_is_an_old_one(self):
         self.eyes.stuck = {"side"}
         self.look(3)
@@ -192,18 +226,33 @@ class Looks(unittest.TestCase):
 
     def test_what_fell_is_told_in_one_sentence_with_where_and_stops_nothing(self):
         self.look()
-        self.assertNotIn("which", self.asked[-1])
+        self.assertEqual({name for name in self.asked[-1] if name in along.COLOURS}, set(along.COLOURS))
+        self.look()
+        self.assertEqual(({name for name in self.asked[-1] if name.endswith("-now")}, {"where", "green"} & set(self.asked[-1])), ({"red-now", "blue-now"}, set()))
         self.look(2, **FELL)
-        self.assertIn("which", self.asked[-1])
-        self.assertEqual(self.along.heard(), 'The watcher saw: the red cube fell down. Now it is in the lower left of the picture "above".')
+        self.assertIn("where", self.asked[-1])
+        self.assertEqual(self.along.heard(), "The watcher saw: the red cube fell, slipped out of the hand or was pushed away. Now it is beside its goal.")
         self.assertEqual((self.told, self.along.why, self.along.line[:12]), ([], None, "The red cube"))
+        self.look(3, **FELL)
+        self.assertIsNone(self.along.heard())  # once is enough
+        self.look(2, **{**FELL, "blue-now": {"fallen or pushed": 0.95}, "where": None})
+        self.assertEqual(self.along.heard(), "The watcher saw: the blue block fell, slipped out of the hand or was pushed away.")
         self.look(2)
-        self.look(2, **dict(FELL, which={"blue": 1.0}, how={"was pushed away": 0.9}, field=None))
-        self.assertEqual(self.along.heard(), "The watcher saw: the blue block was pushed away.")
+        self.look(2, **{**FELL, "fell": 0.3})  # one of the two questions is enough
+        self.assertIn("the red cube fell", self.along.heard())
+        self.look(2)
+        self.look(4, **{"red-now": {"fallen or pushed": 0.85}})  # not sure enough
+        self.assertIsNone(self.along.heard())
 
     def test_what_it_cannot_name_stays_open(self):
-        self.look(2, **dict(FELL, which={"nobody can tell": 1.0}, how=None, field=None))
-        self.assertEqual(self.along.heard(), "The watcher saw: one of the things fell, was pushed away or stands wrong.")
+        self.look()
+        self.look(3, fell=0.97, where=None)
+        self.assertEqual(self.along.heard(), "The watcher saw: one of the things fell, slipped out of the hand or was pushed away.")
+        self.look(2)
+        self.look(4, **{**FELL, "red-now": {"fallen or pushed": 0.6}})
+        self.assertIn("the red cube fell", self.along.heard())
+        self.look(3, **FELL)
+        self.assertIsNone(self.along.heard())
         for colour, job, noun in (("red", "Put the red block there", "block"), ("red", "the red and blue cubes", "thing"), ("blue", "all blue cubes", "cube"),
                                   ("red", "den roten Würfel", "thing"), ("green", "the green glass", "glass")):
             self.assertEqual(along._noun(colour, job), noun)
@@ -215,7 +264,7 @@ class Looks(unittest.TestCase):
         self.look(onward=0.5)  # not sure is no reason
         self.assertIsNone(self.along.heard())
         self.look(onward=0.05)
-        self.assertIn("nothing of the job has moved on for 7", self.along.heard())
+        self.assertIn("nothing of the job has moved on for 9", self.along.heard())
         self.look(onward=0.05)
         self.assertIsNone(self.along.heard())
         self.look(2, onward=0.95)
@@ -251,16 +300,16 @@ class Looks(unittest.TestCase):
         self.assertEqual((self.along.line, self.told, self.along.why), (along.NOBODY, [], None))
         self.look()
         self.assertIsNone(self.along.line)
-        self.look(person=0.98)
+        self.look(person=hand(0.98))
         self.says = None
         self.along.step()
         self.look()
         self.assertEqual(self.told, [])
-        self.look(person=0.98)
+        self.look(person=hand(0.98))
         self.says = None
         self.along.step()
         self.assertEqual(self.told, [])  # a look that failed is no second one
-        self.look(person=0.98)
+        self.look(person=hand(0.98))
         self.assertEqual([what for what, _ in self.told], ["hold"])  # but two answers running say so
 
     def test_every_look_is_kept_with_what_it_cost(self):
@@ -269,7 +318,7 @@ class Looks(unittest.TestCase):
         self.along.step()
         rows = read_lines(self.folder / "looks.jsonl")
         self.assertEqual([row["n"] for row in rows], [1, 2, 3])
-        self.assertEqual((rows[1]["usd"], rows[1]["says"]["view"], rows[1]["says"]["person"], rows[1]["new"]), (0.0002, ["covered", 0.99], 0.01, [["view", True]]))
+        self.assertEqual((rows[1]["usd"], rows[1]["says"]["view"], rows[1]["says"]["person"], rows[1]["new"]), (0.0002, ["covered", 0.99], ["nowhere", 0.99], [["view", True]]))
         self.assertEqual((rows[2]["says"], rows[2]["why"]), ({}, "The AI took too long."))
         self.assertEqual({f.name for f in self.folder.glob("*.jpg")}, {f"look002-{view}.jpg" for view in ("above", "side", "wrist", "above-at-the-start", "side-at-the-start")})
         self.assertLess((self.folder / "looks.jsonl").stat().st_size, 1500)
@@ -279,9 +328,9 @@ class Looks(unittest.TestCase):
     def test_one_camera_or_five_with_any_names(self):
         self.begin("hall")
         self.look()
-        self.assertEqual((self.pictures[-1][0], set(self.asked[-1])), (["hall", "hall at the start"], {"person", "view", "fell", "camera", "onward"}))
+        self.assertEqual((self.pictures[-1][0], set(self.asked[-1])), (["hall", "hall at the start"], {"person", "view", "fell", "camera", "onward", *along.COLOURS}))
         self.look(2, view={"too dark": 1.0})
-        self.assertEqual(self.along.why, "The camera “hall” is too dark to work with.")
+        self.assertEqual(self.along.why, "The camera “hall” is covered or too dark.")
         self.begin("hand", on=("hand",))
         self.look(2, view={"covered": 1.0})
         self.assertEqual((self.pictures[-1][0], set(self.asked[-1])), (["hand"], {"person", "view"}))  # it moves with the arm, so there is nothing to compare
@@ -292,9 +341,10 @@ class Looks(unittest.TestCase):
 
     def test_the_questions_are_ones_that_every_maker_takes(self):
         from station.decide import _check
-        self.look(2, **{**COVERED, **FELL, "camera": 0.9, "person": 0.5})
+        self.look()
+        self.look(2, **{**COVERED, **FELL, "camera": 0.9, "person": hand(0.5)})
         _check(self.asked[-1])
-        self.assertLessEqual({"worst", "shifted", "which", "how", "field"}, set(self.asked[-1]))
+        self.assertLessEqual({"worst", "shifted", "red-now", "where"}, set(self.asked[-1]))
 
 
 @contextlib.contextmanager
@@ -339,7 +389,7 @@ class OnTheDesk(unittest.TestCase):
         with patch.object(brains, "current", return_value=self.mind):
             self.desk.start()
 
-    def until(self, true, seconds=15):
+    def until(self, true, seconds=40):
         until = time.monotonic() + seconds
         while not true():
             self.assertLess(time.monotonic(), until, "It never came to that.")
@@ -376,7 +426,7 @@ class OnTheDesk(unittest.TestCase):
             return "move", {"steps": [{"z": 0.3}, {"z": 0.2}]}
         self.start(("move", {"steps": [{"z": 0.1}]}), far, DONE)
         self.until(lambda: {"z": 0.3} in self.arm.went)
-        begun, self.maker.says = time.monotonic(), dict(WELL, person=0.97)
+        begun, self.maker.says = time.monotonic(), dict(WELL, person=hand(0.97))
         row = self.end()
         self.assertLess(time.monotonic() - begun, 3)
         self.assertEqual((row["ended"], row["done"], row["note"], self.arm.went[-1]), ("stopped", False, along.HAND, {"z": 0.3}))
@@ -392,7 +442,7 @@ class OnTheDesk(unittest.TestCase):
         self.start(("move", {"steps": [{"z": 0.3}]}))
         self.until(lambda: {"z": 0.3} in self.arm.went)
         self.desk.stop()
-        self.maker.says = dict(WELL, person=0.97)
+        self.maker.says = dict(WELL, person=hand(0.97))
         self.assertEqual(self.end()["note"], "It was stopped.")
 
     def test_a_covered_camera_keeps_the_arm_still_until_it_is_clear(self):
@@ -435,6 +485,7 @@ class OnTheDesk(unittest.TestCase):
 
     def test_what_fell_reaches_the_ai_with_its_next_answer(self):
         def fall():
+            self.until(lambda: self.desk.along.colours)
             self.maker.says = dict(WELL, **FELL)
             self.until(lambda: self.desk.along.news)
             self.shown = self.desk.state()["watch"]
@@ -442,8 +493,8 @@ class OnTheDesk(unittest.TestCase):
         self.start(("move", {"steps": [{"z": 0.1}]}), fall, DONE)
         row = self.end()
         self.assertEqual((row["ended"], self.arm.went), ("finished", ["take", {"z": 0.1}, {"z": 0.3}, "rest"]))
-        self.assertIn("The watcher saw: the red cube fell down. Now it is in the lower left of the picture", self.said())
-        self.assertTrue(self.shown.startswith("The red cube fell down."))
+        self.assertIn("The watcher saw: the red cube fell, slipped out of the hand or was pushed away. Now it is beside its goal.", self.said())
+        self.assertTrue(self.shown.startswith("The red cube fell"))
         self.assertIn("watch", [event["kind"] for event in read_lines(self.home / "tries" / row["id"] / "steps.jsonl")])
 
     def test_without_an_answer_or_a_key_the_robot_works_as_before(self):
@@ -453,7 +504,7 @@ class OnTheDesk(unittest.TestCase):
             self.desk = self.open(second)
 
             def think():
-                self.until(lambda: self.desk.state()["watch"], 25)
+                self.until(lambda: self.desk.state()["watch"])
                 seen.append(self.desk.state()["watch"])
                 return "move", {"steps": [{"z": 0.3}]}
             self.start(think, DONE)

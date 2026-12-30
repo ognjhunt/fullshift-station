@@ -11,6 +11,12 @@
 THIS IS A HELP AND PROTECTS NOBODY. It looks only now and then, a hand is seen a few seconds late or not at all, and without the
 internet nobody looks. What protects people stays as it is: the guard, the Stop button, the arm's own switch and hands kept away.
 
+How good one look is, with gemini-decision-2 (30 December 2026). On a desk with a simulated NexArm and at real pictures of small arms: 36 of 36
+drawn and 30 of 30 real hands at the arm were seen, and none in 230 pictures without one, also not in a hand at the edge, somebody behind the
+desk or faces in a newspaper. 12 of 12 covered cameras. 12 of 22 moved ones, with OpenCV. Things that fell from a tower 10 of 16, but things that
+were pushed by 4 to 8 cm only 2 of 16, and none of 168 was a false alarm. At two arms behind a guard: 22 of 23 hands, 19 of 24 things that slipped out
+of the hand, and a false alarm about a thing in 2 of 40 looks. Real hands at a real desk with this program are still to be tried.
+
 It never asks an arm or a cable for anything and never waits for the AI at work, so neither of them gets slower by it. One
 question is on its way at a time. Every look is kept in `looks.jsonl` beside the try, with its answers and what it cost.
 """
@@ -27,28 +33,27 @@ from .watch import CLEAR, QUESTIONS, SHORT, THEN, VIEW, Watcher
 
 EVERY, WAIT = 2.0, 4.0  # seconds from one look to the next, and the longest that an answer may take
 PATIENCE = 30  # seconds that a camera may be without a clear picture before the try ends
-STALL = 75  # seconds in which nothing of the job moves on before the AI at work hears of it
+STALL = 90  # seconds in which nothing of the job moves on before the AI at work hears of it
 SEVERAL = 5  # looks in a row without an answer or without a sure one, before a person reads of it
 SAME, AGAIN = 0.025, 3  # metres: grips that are so near to each other are the same one, and the AI hears of the third that failed
 SHOWN = 30  # seconds that a person sees what the AI at work was told
 FROZEN = 3.5  # seconds without a new picture, or with the very same one while an arm moved
+PUSH = 4  # pixels of a small picture. A camera that only trembles by less stands still
 AGO, ONWARD = "a while ago", (0.3, 0.7)  # up to the first number nothing has moved on, from the second one on it has
 
 COLOURS = ("red", "orange", "yellow", "green", "blue", "purple", "pink", "brown", "black", "white", "grey")
-WHICH = {"ask": "One of the things of the job fell, was pushed away or stands wrong. Which one? Choose its colour.",
-         "one_of": {**{colour: f"The {colour} one." for colour in COLOURS}, "nobody can tell": "It has another colour, or it is not to be seen."}}
-HOW = {"ask": "What happened to that thing?", "one_of": {
-    "fell down": "It came down from where it stood, such as from a tower, a stack or the edge of the table.",
-    "slipped out of the hand": "The robot's hand had it and lost it on the way.",
-    "was pushed away": "It was not gripped, and stands on the table elsewhere than before.",
-    "fell over": "It lies on its side or leans, near to where it stood.",
-    "was put down in a wrong place": "The hand let go of it beside its goal or on the rim of it."}}
-FIELDS = {field: f"In the {field} of the picture." for field in ("upper left", "upper middle", "upper right", "left", "middle", "right", "lower left", "lower middle", "lower right")}
-BAD = {"too dark": "is too dark to work with", "too bright": "is blinded by light", "foggy": "is blurred, as through a dirty lens", "covered": "is covered"}
+MANY, ASTRAY = 8, 0.9  # so many colours at most are asked for one by one, and how sure it has to be that one of them is where it should not be
+PLACES = {"where it was": "It stands on the table where it stood at the start, also when the arm or a shadow is near it now or was near it then.",
+          "in the hand": "The robot's fingers hold it.", "where the job wants it": "It lies or stands where the job says, such as in the tray or on the other things of a tower.",
+          "fallen or pushed": "It clearly stands or lies in another place than at the start, and not where the job wants it: beside its goal, on its side, on the floor, "
+                              "or some centimetres away.",
+          "hard to tell": "An arm hides it, or hid it at the start, or the difference is too small to be sure."}
+WHERE = {"beside its goal": "Right beside the place where the job wants it, such as beside the tower.", "near its old place": "A few centimetres from where it stood.",
+         "elsewhere on the table": "Far from both.", "off the table": "On the floor, or half over the edge of the table."}
+BAD = {"too dark": "is covered or too dark", "too bright": "is blinded by light", "foggy": "is blurred, as through a dirty lens", "covered": "is covered"}
 CALLED = {"above": "from above", "side": "from the side", "wrist": "on the arm", "wrist2": "on the right hand"}
 
-HAND = ("The AI that watches along saw somebody's hand or arm near the robot, so the robot stopped. Do not count on it: it looks only every "
-        "few seconds and can miss you.")
+HAND = "The AI that watches along saw a hand near the robot and stopped it. Do not count on that: it looks only every few seconds and can miss you."
 NOBODY = "Nobody is watching along. The robot works as before."
 UNSURE = {"person": "Look yourself: the AI that watches along is not sure whether a hand is near the robot.",
           "view": "The AI that watches along is not sure whether the cameras see well.",
@@ -72,21 +77,22 @@ class Along(Watcher):
     end(why)      ends the try because the cameras cannot see
     note          keeps an event of the try
     patience      seconds until `end`. 0 for an AI that hears nothing on its way
+    inside        behind a guard any hand over the table counts. On a desk somebody sits beside it, and only a hand at the arm or the things does
     """
 
     TOLD = TOLD
 
-    def __init__(self, ai, job, eyes, hands, folder, *, hold, end, note=lambda **event: None, patience=None):
+    def __init__(self, ai, job, eyes, hands, folder, *, hold, end, note=lambda **event: None, patience=None, inside=False):
         still = tuple(view for view in eyes.views if view not in ("wrist", "wrist2") and not (getattr(eyes, "cameras", None) or {}).get(view, {}).get("on"))
         words = " ".join(filter(None, (job["do"], job["right"] and "It is right when: " + job["right"], job["wrong"] and "It is wrong when: " + job["wrong"])))
         super().__init__(ai, words, self._see, still=still)
-        self.every = EVERY
+        self.every, self.inside = EVERY, inside
         self.eyes, self.hands, self.folder, self.hold, self.end, self.note, self.patience = eyes, hands, folder, hold, end, note, PATIENCE if patience is None else patience
         self.began = self.since = self.mark = time.monotonic()
         self.why = self.ended = self.ago = None  # why nothing may move now, why the watcher ended the try, and how it looked when the job last moved on
         self.news, self.shown, self.saw = {}, {}, []  # for the AI at work until it hears them, for the person, and all of them
-        self.frozen, self.same, self.unsure, self.silent, self.forth = None, {}, {}, 0, 0
-        self.at, self.missed = {}, []
+        self.frozen, self.same, self.moved, self.unsure, self.silent, self.forth = None, {}, {}, {}, 0, 0
+        self.at, self.missed, self.colours, self.astray, self.pictures = {}, [], None, {}, {}
 
     # ------------------------------------------------------------ looking
 
@@ -105,6 +111,8 @@ class Along(Watcher):
                 found.append(view)
         late = eyes.late(FROZEN) if hasattr(eyes, "late") else []
         self.frozen = next(iter(found + late), None)
+        for view, picture in self.first[1].items() if self.first else ():
+            self.moved[view] = {None: 0, True: -1, False: max(self.moved.get(view, 0), 0) + 1}[stands(picture, small[view])]
         return small, self.hands.words.replace("\n", ". "), None
 
     def before(self):
@@ -113,21 +121,33 @@ class Along(Watcher):
 
     def asked(self, holding):
         """Only what something follows from. What exactly happened is asked once the look before has seen something."""
-        asked = {"person": _yes_no("person"), "view": VIEW}
+        asked = {"person": QUESTIONS["person"].asked(), "view": VIEW}
         views, doubt = list(self.eyes.views), {name for name, level in self.last.items() if level}
         if self.still:
             first = self.still[0]
-            asked.update(fell=_yes_no("fell"), camera=_yes_no("camera"), onward={
+            asked.update(fell=QUESTIONS["fell"].asked(), camera=QUESTIONS["camera"].asked(), onward={
                 "ask": f'Has the job itself moved on since the picture "{first} {AGO if self.ago else THEN}"?',
                 "yes": "At least one thing of the job was picked up, lies nearer to its goal, or lies right now.",
                 "no": "Every thing of the job lies as it did then. Only the robot arm, shadows or the light have changed."})
-            if "fell" in doubt:
-                asked.update(which=WHICH, how=HOW, field={"ask": f'Where in the newest picture "{first}" does that thing lie now?', "one_of": FIELDS})
+            if self.colours is None:
+                asked.update({colour: {"ask": f"Is one of the things that the job is about {colour}?"} for colour in COLOURS})
+            else:
+                asked.update({f"{colour}-now": {"ask": f'Where is the {colour} one now? Compare the newest pictures with those "{THEN}".', "one_of": PLACES} for colour in self.colours})
+            if "fell" in doubt or any(self.astray.values()):
+                asked["where"] = {"ask": "One of the things of the job lies where it should not. Where is that?", "one_of": WHERE}
         for sign, name, among in (("view", "worst", views), ("camera", "shifted", self.still)):
             if sign in doubt and len(among) > 1:
                 asked[name] = {"ask": "Which of the newest pictures is the least clear one?" if sign == "view" else "Which camera was moved or turned?",
                                "one_of": {view: f'The camera "{view}".' for view in among}}
         return asked
+
+    def judge(self, answers, why=""):
+        person = answers and answers.get("person")
+        if person and self.inside:
+            chances = dict(person["chances"])
+            chances[QUESTIONS["person"].yes] += chances.pop("away from them")
+            answers = dict(answers, person=dict(person, chances=chances))
+        return super().judge(answers, why)
 
     # ------------------------------------------------------------ what follows
 
@@ -153,17 +173,16 @@ class Along(Watcher):
         self.silent = 0 if self.found else self.silent + 1
         for name in UNSURE:
             self.unsure[name] = self.unsure.get(name, 0) + 1 if self.found and self.last.get(name) == 1 else 0
-        self._write(now, new, pictures)
+        self.pictures = pictures
         if self._over.is_set():
             return
+        self._write(now, new)
         # With a result the arm rests already, and somebody may take the things away. With a question open nothing moves, and it may be about help.
         if self.said.get("person") == self.last.get("person") == 2 and not self.hands.result and not self.hands.asked:
             return self._stop(HAND, "person", self.hold)
         self._cameras(now)
-        if any(report["what"] == "fell" and report["sure"] for report in new):
-            self._tell("fell", self._mishap())
-            if not self.last.get("camera"):  # from here on it looks for the next thing that falls
-                self.first = now, {view: pictures[view] for view in self.still}
+        if not self.why and not self.last.get("person"):  # else too little of the things is to be seen
+            self._things(new)
         self._onward(now, pictures)
 
     def _answer(self, name, least=0.5):
@@ -186,7 +205,9 @@ class Along(Watcher):
             view, what = self._answer("worst") or (self.eyes.views[0] if len(self.eyes.views) == 1 else None), "view"
             chances = (((self.found or {}).get("answers") or {}).get("view") or {}).get("chances") or {}
             bad = BAD.get(max((one for one in chances if one != CLEAR), key=chances.get, default=None), "does not see clearly")
-        elif self.said.get("camera") == 2:
+        elif max(self.moved.values(), default=0) > 1:
+            view, bad, what = max(self.moved, key=self.moved.get), "was moved", "camera"
+        elif self.said.get("camera") == 2 and set(self.moved.values()) != {-1}:  # where OpenCV sees that all of them stand, it knows better
             view, bad, what = self._answer("shifted") or (self.still[0] if len(self.still) == 1 else None), "was moved", "camera"
         else:
             if self.why:
@@ -202,12 +223,24 @@ class Along(Watcher):
             self._stop(self.why[:-1] + (", so the robot stopped. Put it back as it was or let the robot look at the place anew, then start again." if what == "camera" else
                                         ", so the robot stopped. See that all cameras have a clear view, then start again."), what, self.end)
 
-    def _mishap(self):
-        """What happened, in one sentence made of the choices."""
-        colour, how, field = self._answer("which"), self._answer("how", 0.4), self._answer("field", 0.4)
-        colour = colour if colour in COLOURS else None
-        name = f"the {colour} {_noun(colour, self.job)}" if colour else "one of the things"
-        return f"{name} {how or 'fell, was pushed away or stands wrong'}" + (f'. Now it is in the {field} of the picture "{self.still[0]}".' if field else ".")
+    def _things(self, new):
+        """Whether one of the things of the job fell or was pushed away. Each is told of once, until it is in order again."""
+        answers = (self.found or {}).get("answers") or {}
+        if self.colours is None:
+            self.colours = [colour for colour in COLOURS if (answers.get(colour) or {}).get("yes", 0) >= 0.6][:MANY] if answers else None
+            return
+        chance, lost = {colour: answers[f"{colour}-now"]["chances"]["fallen or pushed"] for colour in self.colours if answers.get(f"{colour}-now")}, []
+        for colour, sure in chance.items():
+            times = self.astray.get(colour, 0)
+            self.astray[colour] = times + 1 if sure >= ASTRAY else 0 if sure < 0.4 or times < 2 else times
+            lost += [colour] if times == 1 and self.astray[colour] == 2 else []
+        if not lost and any(report["what"] == "fell" and report["sure"] for report in new):
+            likely = max((colour for colour in chance if chance[colour] >= 0.5), key=chance.get, default=None)
+            lost = [likely] if self.astray.get(likely, 0) < 2 else []
+            self.astray.update({likely: 2} if likely else {})
+        if lost:
+            names, where = " and ".join(f"the {colour} {_noun(colour, self.job)}" if colour else "one of the things" for colour in lost), self._answer("where")
+            self._tell("fell", f"{names} fell, slipped out of the hand or was pushed away." + (f" Now it is {where}." if where and len(lost) == 1 else ""))
 
     def _onward(self, now, pictures):
         """Whether the job gets anywhere. A thing that was picked up counts, an arm that only moves does not."""
@@ -258,12 +291,16 @@ class Along(Watcher):
     def _keep(self, what, say):
         self.saw.append(dict(what=what, say=say, at=round(time.monotonic() - self.began, 1)))
         self.note(kind="watch", what=what, say=say)
+        with contextlib.suppress(OSError):  # a full disk is no reason to stop looking
+            for view, picture in self.pictures.items() if what not in ("grip", "onward") else ():
+                (self.folder / f"look{self.looks:03d}-{view.replace(' ', '-')}.jpg").write_bytes(picture)
 
     @property
     def line(self):
         """The newest report in plain words for a person, or None."""
-        if self.ended or self.why:
-            return self.ended or self.why + " Nothing moves until it is clear."
+        why = self.why  # another thread may take it away
+        if self.ended or why:
+            return self.ended or f"{why} Nothing moves until it is clear."
         if self.silent >= SEVERAL:
             return NOBODY
         doubt = next((name for name, times in self.unsure.items() if times >= SEVERAL), None)
@@ -274,21 +311,14 @@ class Along(Watcher):
         """For the try: how often it looked, how often no answer came, what that cost and what it saw."""
         return dict(looks=self.looks, lost=self.lost, usd=round(self.usd, 5), tokens=self.tokens[0], slowest=round(self.slowest, 1), saw=self.saw, ended=bool(self.ended))
 
-    def _write(self, now, new, pictures):
+    def _write(self, now, new):
         found = self.found or {}
         chance = lambda answer: answer and (round(answer["yes"], 2) if "yes" in answer else [answer["one"], round(answer["chances"][answer["one"]], 2)])
         row = dict(n=self.looks, at=round(now - self.began, 1), seconds=found.get("seconds"), usd=found.get("usd"),
                    says={name: chance(answer) for name, answer in (found.get("answers") or {}).items()}, **({"frozen": self.frozen} if self.frozen else {}),
                    **({"new": [[one["what"], one["sure"]] for one in new]} if new else {}), **({} if found else {"why": self.problem}))
-        with contextlib.suppress(OSError, ValueError):  # a full disk is no reason to stop looking
+        with contextlib.suppress(OSError, ValueError):
             add_line(self.folder / "looks.jsonl", row)
-            for view, picture in pictures.items() if any(one["sure"] and one["what"] in QUESTIONS or one["what"] == "view" for one in new) else ():
-                (self.folder / f"look{self.looks:03d}-{view.replace(' ', '-')}.jpg").write_bytes(picture)
-
-
-def _yes_no(name):
-    one = QUESTIONS[name]
-    return {"ask": one.ask, "yes": one.yes, "no": one.no}
 
 
 def _noun(colour, job):
@@ -297,6 +327,41 @@ def _noun(colour, job):
         if word.lower() not in ("and", "one", "ones", "into", "onto", "with", "from", "the"):
             return word[:-1] if word.endswith("s") and not word.endswith("ss") else word
     return "thing"
+
+
+def stands(then, now):
+    """Whether a camera still stands as it did at the start, by OpenCV: True, False, or None when that cannot be told.
+
+    The AI that only decides saw 2 of 22 moved cameras over a drawn desk. This saw 11 of them, and 122 of 194 pushes in the films of six real
+    arms. It never took a standing camera for a moved one, in 214 drawn and 644 real pairs of pictures (30 December 2026).
+    """
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        return None
+    try:
+        return _stands(cv2, np, *(cv2.GaussianBlur(cv2.imdecode(np.frombuffer(one, np.uint8), cv2.IMREAD_GRAYSCALE), (5, 5), 0) for one in (then, now)))
+    except cv2.error:  # such as a picture in which nothing can be found
+        return None
+
+
+def _stands(cv2, np, then, now):
+    points = cv2.goodFeaturesToTrack(then, 150, 0.01, 8)
+    if points is None or then.shape != now.shape:
+        return None
+    there, found, _ = cv2.calcOpticalFlowPyrLK(then, now, points, None, maxLevel=4)
+    back, again, _ = cv2.calcOpticalFlowPyrLK(now, then, there, None, maxLevel=4)
+    far = lambda a, b: np.linalg.norm(a - b, axis=2)[:, 0]
+    good = (found[:, 0] == 1) & (again[:, 0] == 1) & (far(points, back) < 1)
+    if good.sum() < 12:
+        return None
+    share = (far(points, there)[good] < PUSH).mean()
+    if share >= 0.1:
+        return True if share > 0.3 else None
+    # An arm or a person that fills the picture moves nearly all of these points too. But then the edges of the rest are where they were.
+    old, new = cv2.Canny(then, 40, 100) > 0, cv2.dilate(cv2.Canny(now, 40, 100), np.ones((3, 3), np.uint8)) > 0
+    return False if old.sum() > 200 and new[old].mean() < 0.45 else None
 
 
 def shrink(frame, short=SHORT):

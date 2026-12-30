@@ -205,7 +205,7 @@ class Robot:
         try:
             self.hands = agent.Hands(self.pair, self.reach, self.eyes, name, self.job, table=self.table, note=self._note, person=True)
             threading.Thread(target=self._rest, args=(self.hands,), daemon=True).start()
-            watched = self._watch(self._watcher(), job, folder, lambda why: self._seen(name, why), lambda why: self.end(),
+            watched = self._watch(self._watcher(), job, folder, lambda why: self._seen(name, why), lambda why: self.end(), inside=True,
                                   **(dict(patience=0) if isinstance(brain, brains.Movement) else {}))
             result = agent.work(self.hands, brain, right=self.right, simulated=bool(self.practice),
                                 stopped=self.stopped, seconds=SECONDS)
