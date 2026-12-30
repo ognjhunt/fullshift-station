@@ -43,7 +43,7 @@ def line(events):
         if event.get("tool") == "move":
             return _steps(given.get("steps"))
         return {"finish": "Going back to rest", "job": "Reading the job", "ask": "It has a question"}.get(event.get("tool"), "Looking")
-    return "Looking"
+    return "Working"
 
 
 def _steps(steps):

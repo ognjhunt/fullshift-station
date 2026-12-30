@@ -54,6 +54,7 @@ STATES = {
     "7-could-not": state(**after("not", "The cube slipped out of the hand twice.")),
     "8-is-it-done": state(**after("unsure", "I put the blue cube in the tray. The pictures do not show it clearly, so please look yourself.")),
     "9-stopped": state(phase="held"),
+    "9b-not-at-rest": state(phase="held", why="The arm is not in its rest pose.", simple=dict(clear=False)),
     "10-going-back": state(phase="back"),
     "11-blocked": state(phase="held", desk=dict(DESK, fault="The arm does not answer.")),
     "20-guard-ready-first": state(desk=None, simple=dict(clear=False)),

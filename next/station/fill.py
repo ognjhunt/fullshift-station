@@ -59,10 +59,8 @@ def fill(brain, do, before=None, stopped=None):
         said, tokens = brain._ask([{"role": "user", "content": ask}], [SHEET], WAIT, stopped)
         if said is None:
             raise NoSheet("It was stopped.")
-        call = next(call["function"] for call in said.get("tool_calls") or () if call["function"].get("name") == "sheet")
-        given = json.loads(call.get("arguments") or "{}")
-    except StopIteration:
-        raise NoSheet("It did not fill in the sheet.") from None
+        calls = [call["function"].get("arguments") or "{}" for call in said.get("tool_calls") or () if call["function"].get("name") == "sheet"]
+        given = json.loads(calls[0]) if calls else {}  # it has answered, only not that. To ask the same again would only cost again
     except (OSError, ValueError, TypeError, RecursionError, AttributeError) as problem:
         raise NoSheet(str(problem)[:300]) from None
     return clean(given, do), tokens

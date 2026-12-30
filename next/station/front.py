@@ -19,8 +19,7 @@ FILE = ".filled.json"  # for which sentence the AI filled in what, and what that
 ASIDE, KEPT = "jobs", 40  # earlier jobs, each as the file that travels to other robots
 ALIKE = 0.5  # sentences that share this much are the same job said better. Its lessons and photos stay
 IDLE = 30 * 60  # seconds without a movement, after which somebody looks again before the next one
-PAGE = 5  # seconds since the page last asked: who pressed Start and left does not want it any more
-PARTS = tuple(fill.MOST)
+PAGE = 10  # seconds since the page last asked: who pressed Start and left does not want it any more
 LOOK = "Look first that nobody is near, then tick it and press Start."
 
 
@@ -172,7 +171,7 @@ class Front:
     def state(self, tries, job):
         """What the front shows. No price and no name of an AI."""
         robot, row = self.robot, tries[-1] if tries else {}
-        if robot.phase != "ready" and self.looked is not None:
+        if robot.phase not in ("ready", "held", "hands") and self.looked is not None:
             self.looked = time.monotonic()
         over = None
         if row and row["id"] > self.before and robot.phase == "ready" and not self.now and not row.get("batch"):

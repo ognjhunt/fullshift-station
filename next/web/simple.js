@@ -32,7 +32,7 @@ export const alone = state => ["setup", "opening"].includes(face(state));
 export function key(state) {
   const now = face(state), { simple, batch, desk: on } = state, why = [state.why, simple.why, simple.trouble];
   return [now, ...{ ready: [other, simple.clear, why, state.approved, state.unseen, on?.learned], over: [simple.over?.id, simple.over?.words, simple.over?.right, simple.clear, why],
-    setup: [state.setup, state.join, state.ready, state.linked, on && [on.confirmed, on.shots, on.blind]], held: [why, on?.fault], hands: [why], batch: [batch, simple.clear, why], asks: [batch] }[now] || []];
+    setup: [state.setup, state.join, state.ready, state.linked, on && [on.confirmed, on.shots, on.blind]], held: [why, on?.fault, simple.clear], hands: [why], batch: [batch, simple.clear, why], asks: [batch] }[now] || []];
 }
 
 export function now(state, kit) {
@@ -107,7 +107,7 @@ function line({ phase, simple, ending, question, batch, desk: on }) {
   if (ending) return on ? "Stopping" : "Going back";
   if (question) return "It has a question";
   if (simple.reading) return simple.line;
-  return { back: "Going back", showing: "Looking at the desk", knowing: "Getting to know this place", between: { rests: "Resting, the motors are warm" }[batch?.doing] || "Looking at the result" }[phase] || simple.line || "Looking";
+  return { back: "Going back", showing: "Looking at the desk", knowing: "Getting to know this place", between: { rests: "Resting, the motors are warm" }[batch?.doing] || "Looking at the result" }[phase] || simple.line || "Working";
 }
 
 /** What changes while nothing is drawn anew. */
@@ -174,8 +174,8 @@ function held(at, kit) {
   const { desk: on } = at;
   if (on?.fault) return [headline("Switch the arm off."), h("p.lead", {}, "Hold it while you do, because it sinks down. Pull out its USB cable and look at it. Then start again: power first, USB cable last."),
     h("p.small", {}, on.fault)];
-  return [headline("Stopped."), h("p.lead", {}, on ? "Take your hands away and see that nothing is in the way, then bring the arm back."
+  return [headline(at.simple.clear ? "Stopped." : "First bring it back."), h("p.lead", {}, on ? "Take your hands away and see that nothing is in the way, then bring the arm back."
     : "Look from outside that nobody is near and nothing is caught, keep the guard shut, then bring the arms back."),
-    careful("Bring it back", () => kit.act("back", { confirmed: true })), !/pressed Stop/.test(at.why) && why(at)];
+    careful("Bring it back", () => kit.act("back", { confirmed: true })), !/pressed Stop|rest pose/.test(at.why) && why(at)];
 }
 const hands = (at, kit) => [headline("Fold the arms."), h("p.lead", {}, "Fold both arms back until they rest on their stops, open the hands and step away."), why(at), big("They are folded", () => kit.act("ready"))];

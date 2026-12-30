@@ -41,7 +41,7 @@ class Words(unittest.TestCase):
                             ([{"open": 100}], "Opening the hand"), ([{"open": 0}], "Closing the hand"), ([{"x": .2}], "Moving"), (None, "Moving"), ([7], "Moving")):
             self.assertEqual(plain.line([call("move", steps=steps)]), line, steps)
         self.assertEqual([plain.line(events) for events in ([], [call("look")], [dict(kind="call", tool="look", given=None)], [call("move", say=7)], [call("look"), dict(kind="second")])],
-                         ["Looking", "Looking", "Looking", "Moving", "Looking at the result"])
+                         ["Working", "Looking", "Looking", "Moving", "Looking at the result"])
 
     def test_how_it_ended_in_plain_words(self):
         for row, how, words in (
@@ -75,12 +75,12 @@ class Sheet(unittest.TestCase):
         self.assertEqual((both["round"], both["over"]), ("Put one jar in the box.", "No jar is left on the table."))
 
     def test_an_ai_that_answers_otherwise_fills_in_nothing(self):
+        def broken():
+            raise ValueError("The AI took too long.")
         for answer in (None, ("other", {}), ("sheet", "no")):
-            if answer == ("sheet", "no"):
-                self.assertEqual(fill.fill(test_desk.Mind(answer), DO)[0], dict.fromkeys(fill.MOST, ""))
-                continue
-            with self.assertRaises(fill.NoSheet):
-                fill.fill(test_desk.Mind(answer), DO)
+            self.assertEqual(fill.fill(test_desk.Mind(answer), DO)[0], dict.fromkeys(fill.MOST, ""))
+        with self.assertRaises(fill.NoSheet):
+            fill.fill(test_desk.Mind(broken), DO)
 
 
 class OnePress(unittest.TestCase):
@@ -195,6 +195,9 @@ class OnePress(unittest.TestCase):
         self.front.start(DO, clear=True)
         self.over()
         self.front.looked -= front.IDLE + 1
+        self.desk.phase = "held"  # also when it was left on hold with the page open
+        self.desk.state()
+        self.desk.phase = "ready"
         self.assertFalse(self.desk.state()["simple"]["clear"])
         with self.assertRaisesRegex(Trouble, "Look first"):
             self.front.start()
@@ -317,6 +320,9 @@ class OnePress(unittest.TestCase):
         self.assertEqual([one["source"] for one in made.eyes.cameras.values()], ["1"])
         (self.home / "cell.json").unlink()
         made = self.cameras(("cameras", {"camera1": "above"}), found=("0", "1"))
+        self.assertEqual((made.confirmed, self.mind.told), (False, []))
+        (self.home / "cell.json").unlink(missing_ok=True)
+        made = self.cameras(("cameras", {"camera1": "above"}), found=("0",), names={"0": "Integrated Webcam"})  # there is no other
         self.assertEqual((made.confirmed, self.mind.told), (False, []))
 
 

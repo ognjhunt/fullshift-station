@@ -32,7 +32,8 @@ def name(source):
 
 def known(one):
     """Whether it is certain that this is not the computer's own camera and no phone. A Mac's camera helper gives only others."""
-    return str(one["source"]).startswith("mac:") or bool(one.get("name") or name(one["source"]))
+    called = str(one.get("name") or name(one["source"]))
+    return not OWN.search(called) and (bool(called) or str(one["source"]).startswith("mac:"))
 
 
 def others(found):
