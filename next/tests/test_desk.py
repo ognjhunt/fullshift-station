@@ -368,6 +368,19 @@ class OnTheDesk(unittest.TestCase):
         self.assertEqual(self.arm.went, ["take", {"z": .3}])
         self.assertNotIn("no new picture", json.dumps(self.mind.told))
 
+    def test_a_camera_that_does_not_come_back_ends_the_try_and_is_named(self):
+        def dark():
+            self.camera("side").going = False
+            time.sleep(.5)
+            return DONE
+        with patch.object(desk, "LATE", .2), patch.object(desk, "BLINK", .2), patch.object(desk, "DARK", 1.5):
+            begun = time.monotonic()
+            row = self.go(dark, *[lambda: (time.sleep(.2), DONE)[1]] * 200)
+        self.assertLess(time.monotonic() - begun, 30)
+        self.assertEqual((row["ended"], row["done"], self.arm.went), ("stopped", False, ["take"]))
+        self.assertIn('no picture any more from "side"', row["note"])
+        self.assertIn('no picture any more from "side"', self.desk.state()["why"])
+
     def test_an_old_picture_never_passes_for_a_new_one(self):
         """In the simulator a side camera that lagged showed the end of the last try as the start of this one."""
         self.desk.cameras({"above": "camera1", "side": "camera2"})

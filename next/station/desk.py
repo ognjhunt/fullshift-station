@@ -48,6 +48,7 @@ GONE = 12  # seconds without the page before a try is stopped: its Stop button i
 SLEPT = 5  # seconds that the clock on the wall may jump: more means that the computer slept in the middle of a try
 LATE = 2.0  # seconds without a new picture before nothing moves any more
 BLINK = 4.0  # seconds that the arm then stands and waits for one, before the AI hears of it
+DARK = 20.0  # seconds without one from the same camera before the try ends: that camera does not come back by itself
 TAIL = 1.0  # seconds that the film goes on after the last movement
 SAME = 5  # of 100 that the hand opens: this near to the width of what it holds is no order to let go
 DOUBTS = 2  # how often an AI may say "done" against the second look
@@ -159,7 +160,7 @@ class DeskHands(agent.Hands):
         self.arm, self.eyes, self.attempt, self.job, self.stop = arm, eyes, attempt, job, stop
         self.note, self.judge, self.person = note, judge, person
         self.lock, self.said, self.reply = threading.Lock(), queue.Queue(), queue.Queue()
-        self.result, self.asked, self.closed, self.last = None, None, False, time.monotonic()
+        self.result, self.asked, self.closed, self.last, self.lost = None, None, False, time.monotonic(), None
         self.tools, self.way, self.seen, self.doubts = tools(arm, eyes, bool(job.photos())), None, {}, 0
         self.pair = SimpleNamespace(commanded=lambda attempt: self._able())  # what `_ask` looks at while it waits
 
@@ -175,6 +176,11 @@ class DeskHands(agent.Hands):
             if self.stop.wait(0.1):
                 raise Held("This try was stopped.")
             late = self.eyes.late(LATE)
+        dark = self.eyes.late(DARK)
+        if dark:  # or an AI asks again and again for ten minutes, and nobody hears why nothing happens
+            self.lost = f"There is no picture any more from {_and(dark)}. Look at that camera and its cable, then start this program again."
+            self.stop.set()
+            raise Held(self.lost)
         if late:
             raise ValueError(f"Nothing moved: there is no new picture from {_and(late)}. Look again in a moment.")
 
@@ -298,7 +304,7 @@ def work(hands, brain, stopped, seconds):
            }.get(found["ended"], "The AI ended without saying that it was done.")
     if found["ended"] == "failed" and found.get("why"):  # a key at its limit and a lost line look the same without this
         why += " It says: " + found["why"][:200]
-    return dict(found, done=False, note=hands.arm.fault or why)
+    return dict(found, done=False, note=hands.arm.fault or hands.lost or why)
 
 
 class Desk(Robot):
