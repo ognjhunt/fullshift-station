@@ -248,6 +248,11 @@ class DeskHands(agent.Hands):
             # An AI that says "done" is only believed when the second look agrees.
             self.result.update(done=seen["agrees"] is True, said=True, checked=seen["agrees"])
             return ["Done.", *answer]
+        if self.judge:  # also when it gives up: how far it came is not for itself to say either. It changes nothing, a person reads it
+            self._look()
+            seen = self.judge(self.seen)
+            self.note(kind="second", **seen)
+            self.result["checked"] = seen["agrees"]
         return ["Done. The arm is back in its rest pose."]
 
 
