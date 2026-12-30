@@ -147,6 +147,9 @@ class FrontPage(unittest.TestCase):
         self.assertEqual(self.robot.pressed, [("judge", states.TRY["id"], None, "gone lower"), ("start", None, False, True)])
         self.button(tab, "Yes").click()
         self.until(lambda: ("judge", states.TRY["id"], True, "") in self.robot.pressed)
+        self.robot.now["simple"]["over"]["right"] = True
+        tab.get_by_text("You said it was right.").wait_for()
+        self.assertEqual(tab.get_by_label("It should have …").input_value(), "gone lower")  # and does not seem to be lost
 
     def test_something_else_begins_with_an_empty_field(self):
         tab = self.show("7-could-not", PHONE)

@@ -7,7 +7,7 @@ import { h, headline, button, quiet, field, sentence, say, trouble, lasting } fr
 
 const $ = id => document.getElementById(id);
 const REST = 1500;      // for so long a button that moves the arm does not hear a press that was meant for the Stop before it
-let state = null, typed = null, other = 0, fresh = false, looked = false, moved = 0, left = "";      // `other`: how often somebody began something else
+let state = null, typed = null, other = 0, fresh = false, looked = false, moved = 0, left = "", sent = {};      // `other`: how often somebody began something else. `sent`: the lesson of each try
 
 export const moving = state => ["running", "back", "showing", "knowing", "between"].includes(state.phase) || state.simple.reading;
 
@@ -142,13 +142,13 @@ const else_ = kit => big("Something else", () => { other += 1; fresh = true; typ
 function over(at, kit) {
   const { how, words, id, right, lesson: said = "" } = at.simple.over, [box, seen] = look(at);
   const should = field("It should have …", { maxlength: 300, autocomplete: "off", placeholder: "gone lower before it closed the hand" });
-  let kept = should.input.value = said;
+  let kept = should.input.value = said || sent[id] || "";
   const keep = async (yes = null) => {      // the lesson counts also when nobody says yes or no
     const lesson = should.input.value.trim();
     const fresh = lesson !== kept ? lesson : "", before = kept;
     if (yes === null && !fresh) return;
-    kept = lesson;
-    try { await kit.act("judge", { id, right: yes, lesson: fresh }); } catch (error) { kept = before; throw error; }
+    kept = sent[id] = lesson;
+    try { await kit.act("judge", { id, right: yes, lesson: fresh }); } catch (error) { kept = sent[id] = before; throw error; }
     if (fresh) say("It remembers that.");
   };
   should.input.addEventListener("change", () => keep().catch(error => trouble(should, error.message)));
