@@ -1,7 +1,7 @@
 /* The front of the robot's page: one field, one button. While it works one line and one red Stop. After it Done, or why not.
    Everything else lies under Details, which `robot.js` draws. `robot.js` also gives what is needed here as `kit`.
    Where other parts of Station are built in, their fields are shown here too: `knowing` (it measures itself), `batch`, `approved` (a job
-   from the Office) and `join`. Without them nothing of that is drawn. */
+   from the Office), `watch` (what an AI that watches along sees) and `join`. Without them nothing of that is drawn. */
 import * as desk from "./desk.js";
 import { h, headline, button, quiet, field, sentence, say, trouble, lasting } from "./ui.js";
 
@@ -99,11 +99,11 @@ const works = ({ desk: on }, kit) => [h("h1", { id: "doing", "aria-live": "polit
   h("p.small", {}, on ? "The Esc key stops it too. So does the arm's own switch, and the arm then sinks down." : "Stop holds both arms where they are. In danger use the red button on the guard, never this one.")];
 
 /** What stands under Stop for a while. */
-function along({ phase, knowing, batch, simple, job }, kit) {
+function along({ phase, knowing, batch, simple, job, watch }, kit) {
   if (phase === "knowing") return [knowing && h("progress", { max: knowing.steps, value: knowing.step, "aria-label": "How far it is" }), h("p", {}, "This takes about two minutes. Then it starts by itself.")];
   if (batch?.running) return [h("p.lead", {}, h("strong", {}, `${batch.right} right`), batch.wrong > 0 && `, ${batch.wrong} not right`),
     !batch.ending && quiet("Stop after this one", () => kit.act("batch/enough"))];
-  return phase === "running" && simple.filled && h("p", {}, h("span.muted", {}, "Right when: "), job.right);
+  return phase === "running" && [simple.filled && h("p", {}, h("span.muted", {}, "Right when: "), job.right), watch && h("p.small", { role: "status" }, watch)];
 }
 
 /** The one line: what it does now. */
@@ -122,7 +122,7 @@ export function beat(at, kit) {
   if (doing && doing.dataset.words !== words) { doing.dataset.words = words; doing.replaceChildren(words, h("span.stop", {}, ".")); }
   if (doing && kit) {
     kit.part("question", at.question, () => at.question && [h("div.asks", { role: "status" }, h("strong", {}, at.question)), kit.talk("Your answer", "Say it")]);
-    kit.part("along", [at.phase, at.knowing, at.batch, at.simple.filled && at.job.right], () => along(at, kit));
+    kit.part("along", [at.phase, at.knowing, at.batch, at.watch, at.simple.filled && at.job.right], () => along(at, kit));
   }
   if (time) { time.hidden = !moving(at) || !at.seconds; time.textContent = lasting(at.seconds); }
   if (!right || right.contains(document.activeElement)) return;
@@ -153,7 +153,7 @@ function over(at, kit) {
   };
   should.input.addEventListener("change", () => keep().catch(error => trouble(should, error.message)));
   should.input.addEventListener("keydown", event => { if (event.key === "Enter") should.input.blur(); });
-  return [headline({ done: "Done.", not: "I could not do it.", unsure: "Is it done?", stopped: "You stopped it." }[how]), words && h("p.lead", {}, words), box,
+  return [headline({ done: "Done.", not: "I could not do it.", unsure: "Is it done?", stopped: "It was stopped." }[how]), words && h("p.lead", {}, words), box,
     h("div.two-ways", {}, careful("Try again", async () => { const clear = seen(); await keep(); await kit.act("start", { clear }); looked = false; }), else_(kit)),
     why(at), h("p.small", {}, "Put the things back before you press Try again. It starts at once."), should,
     ["done", "unsure"].includes(how) && (right === undefined ? h("div.line.was", {}, h("span", {}, "Was it right?"), button("Yes", () => keep(true), { kind: "plain less" }), button("No", () => keep(false), { kind: "plain less" }))

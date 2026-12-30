@@ -75,7 +75,7 @@ def over(row, desk=False, doubted=False):
     elif done is None and ended == "finished":
         how, note = "unsure", "Please look yourself."
     elif ended == "stopped":
-        how, note = "stopped", ""
+        how, note = "stopped", "" if note == "It was stopped." else note  # by a person, or by what the program says in the note
     else:
         how = "not"
         if ended != "finished":

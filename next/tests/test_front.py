@@ -53,6 +53,7 @@ class Words(unittest.TestCase):
                 (dict(done=False, said=True, checked=None, note=""), "unsure", "Nobody could check it, so please look yourself."),
                 (dict(done=None, ended="finished", note="The arms are back."), "unsure", "Please look yourself."),
                 (dict(done=False, ended="stopped", note="It was stopped."), "stopped", ""),
+                (dict(done=False, ended="stopped", note="A hand was in the way."), "stopped", "A hand was in the way."),
                 (dict(done=False, ended="out of time"), "not", "It took too long.")):
             found = plain.over(dict(row, id="x"))
             self.assertEqual((found["how"], found["words"]), (how, words))
