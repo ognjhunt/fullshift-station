@@ -10,7 +10,7 @@ For optional camera status and remote email alerts, see [Camera review](CAMERAS.
 
 ## Connect to the Fullshift website
 
-1. Open [Fullshift Fleet](https://tryblueprint.io/sign-in?fleet=1) and sign in with your own email. Keep the private link safe. It also grants access to that address’s jobs.
+1. Open [Fullshift Fleet](https://fullshift.us/sign-in?fleet=1) and sign in with your own email. Keep the private link safe. It also grants access to that address’s jobs.
 2. Choose **Add station** with the site and station names. On the station computer, open the Station folder and run `./fullshift connect` (Windows `python fullshift connect`).
 3. Check the job and shift hours, and say whether Fleet may also hear when [something is wrong](#when-something-is-wrong). Then paste the pairing code at the prompt. The code expires in ten minutes and works once. Never share it in chat. Leave the command running. No server setup is needed.
 
