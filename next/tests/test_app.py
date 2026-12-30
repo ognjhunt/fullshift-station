@@ -96,6 +96,25 @@ class Opens(Case):
         self.run_app()  # as after a power cut
         self.until(lambda: self.app.state()["on"] == "robot")
 
+    def test_a_drawn_robot_does_not_come_back_in_the_place_of_a_real_one(self):
+        """Their pages look the same, and somebody would wait for a real arm that nobody moves."""
+        cable, folder = [], self.home / "arm"
+        kinds = {"real": app.Kind("real", "The arm", "", None, folder=folder, there=lambda: cable), "drawn": app.Kind("drawn", "Drawn", "", None, drawn=True)}
+
+        def opens(last):
+            write_json(app.data() / "app.json", {"open": last})
+            with mock.patch.object(app, "kinds", lambda: kinds):
+                made = app.App()
+            made.page.server.server_close()
+            return made.wanted
+        self.assertEqual((opens(None), opens("drawn")), (None, "drawn"))
+        cable.append(1)
+        self.assertEqual((opens("drawn"), opens("real")), (None, "real"))  # none: whatever is plugged in opens by itself
+        cable.clear()
+        folder.mkdir()
+        (folder / "cell.json").touch()  # it was used here before, so its page shows what to plug in
+        self.assertEqual((opens(None), opens("drawn")), ("real", "drawn"))
+
     def test_what_is_missing_comes_first_and_is_looked_at_again(self):
         there = []
 
@@ -167,6 +186,7 @@ class Opens(Case):
         self.app.post("choose", {"name": "one"})
         self.until(lambda: self.app.state()["trouble"])
         self.assertIn("has this robot open", self.app.state()["trouble"])
+        self.assertEqual([one["name"] for one in self.app.state()["choices"]], ["one"])  # the words say "press Open"
         self.assertEqual(self.robot.heard, 0)
 
     def test_a_computer_that_was_just_connected_opens_its_robot_and_from_now_on_by_itself(self):
