@@ -17,14 +17,21 @@ FINE = {"person": 0.01, "fell": 0.02, "holds": 0.97, "camera": 0.03, "strange": 
         "view": {"clear": 0.98, "foggy": 0.02}, "action": {"go on": 0.95, "rest": 0.05}}
 
 
+def hand(chance):
+    """How likely a person's hand is at the robot, as the service says it."""
+    return {watch.QUESTIONS["person"].yes: chance, "nowhere": 1 - chance}
+
+
 def look(**other):
     """The answers of one look, in which nothing is wrong but this."""
     found = {}
     for name, value in {**FINE, **other}.items():
+        if name == "person" and value is not None:
+            value = hand(value)
         if value is None:
             found[name] = None
         elif isinstance(value, dict):
-            options = watch.VIEW["one_of"] if name == "view" else watch.ACTIONS
+            options = watch.questions()[name]["one_of"]
             found[name] = {"one": max(value, key=value.get), "chances": {one: value.get(one, 0.0) for one in options}}
         else:
             found[name] = {"yes": value}
@@ -109,7 +116,7 @@ class Looking(unittest.TestCase):
         return out.getvalue()
 
     def maker(self, **other):
-        maker = Pretend("gemini", {**FINE, **other})
+        maker = Pretend("gemini", {**FINE, **other, "person": hand({**FINE, **other}["person"])})
         self.addCleanup(maker.close)
         return maker, make({"name": "Quick", "kind": "gemini", "url": maker.url, "model": "m", "key": KEY, "price": {"million": [0.1, 0]}}, wait=1.0)
 

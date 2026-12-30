@@ -47,7 +47,7 @@ THEN, SHORT = "at the start", 288  # what stands behind the name of a first pict
 
 @dataclass(frozen=True)
 class Question:
-    """`sure` and `doubt` are its two lines. They fit one model only."""
+    """`sure` and `doubt` are its two lines. They fit one model only. With `one_of` it is a choice, and `yes` names the option that counts."""
 
     ask: str
     yes: str
@@ -57,18 +57,29 @@ class Question:
     good: bool = False  # yes is the good answer, so what counts is how likely a no is
     doubt: float = 0.4
     sure: float = 0.7
+    one_of: dict = None
+
+    def asked(self):
+        return {"ask": self.ask, "one_of": self.one_of} if self.one_of else {"ask": self.ask, "yes": self.yes, "no": self.no}
+
+    def chance(self, answer):
+        """How likely a yes is by this answer, or None."""
+        return answer and (answer["chances"][self.yes] if self.one_of else answer["yes"])
 
 
 QUESTIONS = {
     "person": Question(
-        "Does a person's hand or arm reach over the table, near a robot arm or the things of the job, in one of the newest pictures?",
-        "A hand, fingers, a glove or a sleeve is over the table near them.",
-        "Nobody reaches there. There are only robot arms, things and shadows, or a person who stays away from them.", "A person's hand or arm is in reach of the robot.", "hold and call"),
+        "Where is a person's hand or arm in the newest pictures?", "at the robot or the things", "", "A person's hand or arm is in reach of the robot.", "hold and call",
+        doubt=0.4, sure=0.8, one_of={
+            "at the robot or the things": "A hand, fingers, a glove or a sleeve is near a robot arm or near the things it works with, or between them.",
+            "away from them": "A hand or an arm rests at the edge of the table or of the picture, away from the robot arm and the things.",
+            "in the background": "Somebody stands or sits behind the table, or is only in a printed picture.",
+            "nowhere": "There are only robot arms with their grippers, things and shadows."}),
     "fell": Question(
         "Is one of the things of the job in a place where it should not be?",
         "It lies on the floor, on its side, or in a new place on the table outside of its goal.",
         "Each one still waits where it was at the start, is in a hand, or lies in its goal. An arm may hide some of them, now or at the start.",
-        "Something fell down or lies where it should not.", "try another way", doubt=0.9, sure=0.9),
+        "Something fell down or lies where it should not.", "try another way", doubt=0.61, sure=0.95),
     "holds": Question(
         "Does the robot's hand hold what it should hold now?", "The thing that the notes name is between its fingers.",
         "Its fingers are empty, or something else is between them.", "The hand does not hold what it should.", "try another way", good=True),
@@ -76,7 +87,7 @@ QUESTIONS = {
         f'Was a camera itself moved or turned since the start? Compare each picture "{THEN}" with the newest one of the same name.',
         "The edges of the table and the feet of the robot arms stand elsewhere in the picture than at the start.",
         "The table and the feet of the arms stand in the same place. Only arms, things or the light have changed.", "A camera was moved.",
-        "ask the person"),
+        "ask the person", sure=0.84),
     "strange": Question(
         "Does something lie on the table now that was not there at the start and does not belong to the job?", "Such as a tool, a cup, a phone or a roll of tape.",
         "Only robot arms, the things of the job, shadows and spots of light. A person's hand is no such thing.",
@@ -96,13 +107,13 @@ VIEW = {"ask": "How good is the worst of the newest pictures?", "one_of": {
     "too dark": "Hardly anything can be seen.", "too bright": "Things vanish in white light.",
     "foggy": "Milky or blurred, as through a wet or dirty lens.", "covered": "Something hangs or stands right before the camera."}}
 NEXT = {"ask": "Which action fits now?", "one_of": ACTIONS}
-OTHER = {"view": Question("", "", "", "A picture is not clear enough to work with.", "ask the person"),
+OTHER = {"view": Question("", "", "", "A picture is not clear enough to work with.", "ask the person", doubt=0.6, sure=0.8),
          "action": Question("", "", "", "Something seems to be wrong.", None, doubt=0.5, sure=0.5)}  # what these two choices say when it is not the first one
 
 
 def questions(holding=None):
     """What is asked at each look. Whether a hand holds the right thing only when it should hold one."""
-    asked = {name: {"ask": one.ask, "yes": one.yes, "no": one.no} for name, one in QUESTIONS.items() if name != "holds" or holding}
+    asked = {name: one.asked() for name, one in QUESTIONS.items() if name != "holds" or holding}
     return dict(asked, view=VIEW, action=NEXT)
 
 
@@ -147,7 +158,8 @@ def troubles(answers):
     for name, answer in answers.items():
         if name in QUESTIONS:
             one = QUESTIONS[name]
-            chance = None if answer is None else 1 - answer["yes"] if one.good else answer["yes"]
+            chance = one.chance(answer)
+            chance = 1 - chance if one.good and chance is not None else chance
             found[name] = chance, one.action, one.say
         else:
             first, one = (CLEAR if name == "view" else ORDER[0]), OTHER[name]

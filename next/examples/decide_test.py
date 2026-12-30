@@ -275,7 +275,11 @@ def make_up(moment, maker):
     chance, facts, says = random.Random(moment["id"]), moment["truth"], {}
     for name in watch.QUESTIONS:
         fact = facts[name] if facts[name] is not None else chance.random() < 0.5
-        says[name] = round(min(max((0.9 if fact != (chance.random() < 0.05) else 0.1) + chance.gauss(0, 0.06), 0), 1), 3)
+        says[name] = sure = round(min(max((0.9 if fact != (chance.random() < 0.05) else 0.1) + chance.gauss(0, 0.06), 0), 1), 3)
+        if watch.QUESTIONS[name].one_of:
+            one = watch.QUESTIONS[name]
+            good, other = (1 - sure, sure) if one.good else (sure, 1 - sure)
+            says[name] = {one.yes: round(good, 3), list(one.one_of)[-1]: round(other, 3)}
     view, act = facts["view"], facts["action"][0]
     says["view"], says["action"] = {view: 0.9, "foggy" if view == watch.CLEAR else watch.CLEAR: 0.1}, {act: 0.9, "go on" if act == "rest" else "rest": 0.1}
     maker.says = says
