@@ -20,8 +20,15 @@ ASIDE, KEPT = "jobs", 40  # earlier jobs, each as the file that travels to other
 ALIKE = 0.5  # without an AI: words that share this much with the job are the same job said better
 IDLE = 30 * 60  # seconds without a movement, after which somebody looks again before the next one
 PAGE = 10  # seconds since the page last asked: who pressed Start and left does not want it any more
+SLEPT = 5  # seconds that the clock on the wall may jump against the computer's own: more means that the computer slept
+ASLEEP = "The computer slept, so I have not started."
 LOOK = "Look first that nobody is near, then press Start."
 SAY = "Say first what I should do."
+
+
+def ahead():
+    """How far the clock on the wall is ahead of the computer's own, which stands still while the computer sleeps."""
+    return time.time() - time.monotonic()
 
 
 class Front:
@@ -51,7 +58,7 @@ class Front:
                 raise Trouble(robot.trouble or "I am not ready yet.")
             if not self.clear() and clear is not True:
                 raise Trouble(LOOK)
-            self.trouble, self.unmoved, self.now, stopped = None, False, True, threading.Event()
+            self.trouble, self.unmoved, self.now, stopped, pressed = None, False, True, threading.Event(), ahead()
             robot.stopped = stopped  # what Stop sets on every robot
             said = "" if said == job["do"] else said
             again = said and self._earlier(said)
@@ -60,13 +67,13 @@ class Front:
                 job, said = robot.job.read(), ""
             ask = self._ask(job, said)
         if ask or hangs:
-            threading.Thread(target=self._first, args=(ask, job, said, differently, hangs, stopped), name="start", daemon=True).start()
+            threading.Thread(target=self._first, args=(ask, job, said, differently, hangs, stopped, pressed), name="start", daemon=True).start()
         else:
             if said:
                 self._without(said, differently)
             self._go(stopped, on)
 
-    def _first(self, brain, job, said, differently, hangs, stopped):
+    def _first(self, brain, job, said, differently, hangs, stopped, pressed):
         """What comes before the job itself: the AI reads, or an arm that hangs gets up."""
         robot = self.robot
         try:
@@ -88,12 +95,14 @@ class Front:
                 if robot.phase != "ready":
                     return
             gone = time.monotonic() - getattr(robot, "seen", time.monotonic()) > PAGE
-            if gone or stopped.is_set() or robot.over.is_set():
-                self.trouble, self.unmoved = "You had closed this page, so I have not started." if gone else None, not gone and not hangs
+            slept = ahead() - pressed > SLEPT  # whoever pressed has shut the lid since, and may have gone
+            if gone or slept or stopped.is_set() or robot.over.is_set():
+                self.trouble = ASLEEP if slept else "You had closed this page, so I have not started." if gone else None
+                self.unmoved = not self.trouble and not hangs
                 return
             self._go(stopped)
-        except (Trouble, ValueError, OSError) as problem:
-            self.trouble = str(problem)
+        except (ValueError, OSError) as problem:
+            self.trouble = plain.raw(problem)
         finally:
             self.now = self.reads = False
 
@@ -234,7 +243,8 @@ class Front:
                 end = None
         seconds = time.time() - robot.now["at"] if robot.now else 0
         works, rules = robot.phase == "running", robot.desk  # what goes wrong by the rules of the site (`station.rules`). An arm on a desk has none
-        watch, fresh, waits = rules and rules.watch, rules.fresh() if rules else [], rules and rules.waits()
+        aside = [row["id"] for row in robot.batch.aside]  # that the batch tells itself
+        watch, fresh, waits = rules and rules.watch, [row for row in rules.fresh() if row["id"] not in aside] if rules else [], rules and rules.waits()
         now = watch.open() if works and watch else []
         return dict(clear=self.clear(), reading=self.now, trouble=self.trouble, unmoved=self.unmoved, hangs=self.hangs(),
                     seen=self._seen() if self.desk and robot.phase == "held" else None,
