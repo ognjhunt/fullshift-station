@@ -26,7 +26,7 @@ WARM, HOT, LIMIT = 65, 70, 75  # degrees Celsius. Nobody has measured what these
 
 class Bell:
     def __init__(self, robot):
-        self.robot, self.lock, self.news = robot, threading.RLock(), threading.Event()
+        self.robot, self.lock, self.disk, self.news = robot, threading.RLock(), threading.Lock(), threading.Event()
         self.old = False  # since when the Office does not know what is new here. It is told only what it knows
         kept = read_json(robot.home / OPEN)
         self.stops = [one for one in (kept if isinstance(kept, list) else []) if _sound(one)]
@@ -51,9 +51,9 @@ class Bell:
             for one in self.stops if phase == "ready" else ():
                 if "over" not in one and one["code"] != "ai-lost":
                     one["over"], fresh = round(time.time(), 1), True
-            if fresh:
-                self._keep()
-                self.news.set()
+        if fresh:
+            self.news.set()
+            self._keep()
 
     def _stopped(self, pair, cause):
         """One stop, as facts. It has the number of its try, and on the way back the number of that way too."""
@@ -88,8 +88,8 @@ class Bell:
             for one in self.stops if not lost else ():
                 if one["code"] == "ai-lost":
                     one.setdefault("over", round(time.time(), 1))
-            self._keep()
         self.news.set()
+        self._keep()
 
     def warm(self, heat, now):
         """Arms that stand stretched out get hotter. 65 and 70 degrees are told at once, whatever else is told."""
@@ -130,8 +130,8 @@ class Bell:
         with self.lock:
             if self._danger():
                 self.alarm.update(over=round(time.time(), 1), by=name, told=False)
-            self._keep()
         self.news.set()
+        self._keep()
 
     def _danger(self):
         return bool(self.alarm) and "over" not in self.alarm
@@ -141,18 +141,23 @@ class Bell:
         if self._danger():
             raise Trouble("There is an emergency. First somebody has to say that it is over.")
 
-    def _keep(self):
-        """On disk, so that a new start of the program does not forget it."""
-        with self.lock, contextlib.suppress(OSError, ValueError):  # a full disk is no reason not to tell anybody
-            self.stops = self.stops[-50:]  # of a robot that nobody listens to
-            now = self.robot.now if self.phase == "running" else None
-            if now and all(one["id"] != now["id"] for one in self.stops):  # if the computer dies in this job, its next start finds this
-                now = [dict(id=now["id"], at=round(now["at"], 1), code="ended", resting=False, holds=[])]
-            else:
-                now = []
-            write_json(self.robot.home / OPEN, self.stops + now, private=True)
-            if self.alarm:
-                write_json(self.robot.home / ALARM, self.alarm, private=True)
+    def _keep(self, alarm=None):
+        """On disk, so that a new start of the program does not forget it. `alarm` is one that is over and told.
+
+        Never while `lock` is held: a slow disk must not keep somebody waiting who presses Stop or the red button.
+        """
+        with self.disk, contextlib.suppress(OSError, ValueError):  # a full disk is no reason not to tell anybody
+            with self.lock:
+                self.stops = self.stops[-50:]  # of a robot that nobody listens to
+                now = self.robot.now if self.phase == "running" else None
+                if now and all(one["id"] != now["id"] for one in self.stops):  # if the computer dies in this job, its next start finds this
+                    now = [dict(id=now["id"], at=round(now["at"], 1), code="ended", resting=False, holds=[])]
+                else:
+                    now = []
+                rows, alarm = [dict(one) for one in self.stops] + now, dict(self.alarm or alarm or {})
+            write_json(self.robot.home / OPEN, rows, private=True)
+            if alarm:
+                write_json(self.robot.home / ALARM, alarm, private=True)
 
     # ------------------------------------------------------------ the Office
 
@@ -212,17 +217,19 @@ class Bell:
             return True
         stop, alarm, call = more.get("stop"), more.get("alarm"), reply.get("call")
         self.past.asked(reply)
+        keep, over = False, None
         with self.lock:
             if stop and reply.get("heard") == stop["id"]:
                 self.heard[stop["id"]] = "over" in stop
-                self.stops = [one for one in self.stops if not (self.heard.get(one["id"]) and "over" in one)]
-                self._keep()
+                self.stops, keep = [one for one in self.stops if not (self.heard.get(one["id"]) and "over" in one)], True
             if alarm and self.alarm and all(self.alarm.get(key) == alarm.get(key) for key in ("id", "kind", "over")):
-                self.alarm["told"] = True
-                self._keep()
-                self.alarm = self.alarm if self._danger() else None
+                self.alarm["told"], keep = True, True
+                if not self._danger():
+                    over, self.alarm = self.alarm, None
             self.call = {key: call[key] for key in ("called", "taken") if type(call.get(key)) in (int, float)} if isinstance(call, dict) else {}
-            return not self._owes()
+        if keep:
+            self._keep(over)
+        return not self._owes()
 
     def listen(self, every):
         """Check in from time to time, and at once when something happened. Nothing that comes back moves an arm."""

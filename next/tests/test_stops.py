@@ -534,6 +534,42 @@ class Told(unittest.TestCase):
         with self.assertRaisesRegex(Trouble, "Fold both arms by hand"):
             self.robot.back(True)
 
+    def test_a_stop_is_not_over_while_the_arms_are_loose_whatever_somebody_changes(self):
+        self.out()
+        self.robot.stop()
+        self.until(lambda: self.office.stops() and self.robot.phase == "held")
+        self.robot.free(True)
+        again = self.robot._reconnect
+        self.robot._reconnect = lambda: (time.sleep(0.4), again())  # it takes some seconds
+        self.robot.size("room", self.robot.cell["room"])
+        time.sleep(0.3)
+        self.assertEqual((self.robot.phase, ["over" in one for one in self.robot.bell.stops]), ("hands", [False]))
+
+    def test_a_slow_disk_keeps_nobody_waiting_who_presses_stop(self):
+        def write(path, value, private=False):
+            time.sleep(1.5)
+        for press in (lambda: self.robot.stop(), lambda: self.robot.bell.press("smoke")):
+            self.robot = self.make()
+            self.out()
+            with patch.object(bell, "write_json", write):
+                threading.Thread(target=self.robot.bell._keep, daemon=True).start()
+                time.sleep(0.1)
+                threading.Thread(target=self.robot.state, daemon=True).start()  # the page asks once a second
+                time.sleep(0.05)
+                begun = time.monotonic()
+                threading.Thread(target=press, daemon=True).start()
+                self.until(lambda: self.robot.pair.fault)
+                self.assertLess(time.monotonic() - begun, 1)
+            self.robot.quit()
+
+    def test_a_full_disk_does_not_keep_the_robot_from_hearing_the_office(self):
+        self.office.answer.update(call={"called": 1798567429}, setup="one-yam")
+        with patch.object(brains, "write_json", side_effect=OSError(28, "No space left on device")):
+            self.out()
+            self.robot.stop()
+            self.until(lambda: self.robot.state()["bell"].get("called"))
+            self.assertEqual(self.robot.bell._owes(), False)
+
     def test_a_lost_ai_is_told_and_is_over_with_the_next_good_try(self):
         self.script.act = lambda hands, stopped: {"ended": "failed", "why": "Alphabrain's computer answered 401."}
         self.robot.start()

@@ -312,8 +312,7 @@ class Robot:
             self.apart, self.reach, self.cell = gap, Reach(gap), cell
             self.right, self.table, self.eyes.reach, self.eyes.table = gap.right, gap.room[2][0], self.reach, gap.room[2][0]
             self._keep({key: value, "measured": cell["measured"]})
-            self.phase = "ready"
-            self.ready()
+            self.ready()  # decides itself whether the arms are: they may be loose, or without power
 
     def learn(self, view, marks):
         """Where a camera stands, from points that somebody clicked in it and either in a hand's camera or typed in."""

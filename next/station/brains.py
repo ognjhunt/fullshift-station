@@ -383,7 +383,8 @@ def _jpeg(image):
 def keep(folder, entry):
     """Take over the AI that Fullshift chose. It thinks from the next job on, never in the middle of one."""
     if entry is None:
-        write_json(Path(folder) / FILE, {}, private=True)
+        if read_json(Path(folder) / FILE) != {}:
+            write_json(Path(folder) / FILE, {}, private=True)
         return
     if not isinstance(entry, dict) or not all(isinstance(entry.get(k), str) for k in ("name", "kind", "url", "model")):
         raise Trouble("This AI is not described completely.")
@@ -451,22 +452,22 @@ def ask_office(folder, phase, tries, more=None):
     row = read_json(Path(folder) / FILE) or {}
     judged = [dict({k: t.get(k) for k in ("id", "at", "ai", "words", "seconds", "done", "right", "usd")})
               for t in tries if type(t.get("right")) is bool and not t.get("practice")][-50:]
-    told, old = {"using": row.get("name"), "phase": phase, "tries": judged}, False
+    known, old = {"using": row.get("name"), "phase": phase, "tries": judged}, False
     try:
-        status, reply = fullshift.ask("POST", "/robot", there["key"], {**told, **(more or {})}, timeout=8)
+        status, reply = fullshift.ask("POST", "/robot", there["key"], {**known, **(more or {})}, timeout=8)
         if status == 400 and more and phase != "closed":
-            status, reply = fullshift.ask("POST", "/robot", there["key"], told, timeout=8)
+            status, reply = fullshift.ask("POST", "/robot", there["key"], known, timeout=8)
             old = True
         if status != 200 or "ai" not in reply:
             return False
-        keep(folder, reply["ai"])
-        if isinstance(reply.get("setup"), str):
-            write_json(Path(folder) / TOLD, {"setup": reply["setup"][:40]}, private=True)
-        if isinstance(reply.get("people"), dict):
-            known = {k: v[:120] for k, v in reply["people"].items() if k in ("emergency", "site", "fullshift") and isinstance(v, str)}
-            with contextlib.suppress(OSError):
-                if known != people(folder):
-                    write_json(Path(folder) / PEOPLE, known, private=True)
+        with contextlib.suppress(OSError):  # a full disk is no reason not to hear the rest
+            keep(folder, reply["ai"])
+            if isinstance(reply.get("setup"), str) and reply["setup"][:40] != told(folder):
+                write_json(Path(folder) / TOLD, {"setup": reply["setup"][:40]}, private=True)
+            if isinstance(reply.get("people"), dict):
+                numbers = {k: v[:120] for k, v in reply["people"].items() if k in ("emergency", "site", "fullshift") and isinstance(v, str)}
+                if numbers != people(folder):
+                    write_json(Path(folder) / PEOPLE, numbers, private=True)
         return dict(reply, old=old)
     except (fullshift.Away, Trouble):
         return False
