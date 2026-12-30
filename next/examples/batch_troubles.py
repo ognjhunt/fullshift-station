@@ -164,6 +164,12 @@ class Table(Cell):
     def _jpeg(self, picture):
         return super()._jpeg(picture * self.light)
 
+    def judge(self):
+        """Inside the tray counts also what leans on another thing or lies on it."""
+        (left, ahead), long = self.things["tray"]["at"][::-1], self.things["tray"]["size"]
+        places = {name: self.where(name) for name in self.loose()}
+        return {name: abs(x - ahead) < long * 0.35 and abs(y - left) < long / 2 and self.table - 0.01 < z < self.table + 0.14 for name, (x, y, z) in places.items()}
+
     def loose(self):
         return [name for name, thing in self.things.items() if thing["kind"] != "tray"]
 
@@ -415,6 +421,8 @@ class Hand:
         cell = self.bench.cell
         name, (x, y, z) = min(((name, cell.where(name)) for name, place in cell.lies().items() if place == "table"), key=lambda one: one[1][1], default=(None, (0, 0, 0)))
         found = dict(ended="finished", tokens=[0, 0], calls=3)
+        if self.url:  # somebody cut its line
+            return dict(found, ended="failed", why="Nobody is there.")
         if not name:
             hands.call("finish", dict(done=False, note="Nothing lies there.", left=False))
             return found
