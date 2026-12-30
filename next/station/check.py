@@ -43,13 +43,13 @@ SINCE = {  # these compare with the picture from before the round
         "no": "Every thing lies on the table or where the job wants it. One that only lies on its side or in another place on the table is no such thing."},
     "right": {
         "ask": "Was the last round done right?",
-        "yes": f'What one round says has been done since "{BEFORE}", and it lies as "Right when" says.',
+        "yes": f'What one round says has been done since "{BEFORE}", and it lies as "Right when" says. New things that wait elsewhere do not matter.',
         "no": f'Nothing has changed since "{BEFORE}", or the thing of this round lies wrong, beside its goal, on a rim, or is gone.'}}
 AGAIN = {  # the second look asks the other way round as well
     "wrong": {
         "ask": "Did something go wrong in the last round, or was nothing done?",
         "yes": f'It is as "Wrong when" says, or the table looks the same as "{BEFORE}".',
-        "no": f'One round more has been done than in "{BEFORE}", and nothing lies wrong.'}}
+        "no": f'One round more has been done than in "{BEFORE}", and nothing lies wrong. New things that wait their turn are not wrong.'}}
 LEFT = {"ask": "Is anything left to do for one more round?", "yes": 'At least one thing still waits. It is not yet as "Over when" says.',
         "no": 'It is as "Over when" says: nothing waits any more.'}
 OVER = {"ask": 'Is it all over, as "Over when" says?', "yes": "Not one thing of the job waits on the table any more.", "no": "At least one thing of the job still waits."}
@@ -81,8 +81,9 @@ def notes(job, before):
     lines += [f"Also: {lesson}" for lesson in job.get("lessons") or ()]
     lines.append(f'"{BEFORE}" is the table from above just before the last round. All other pictures are from now, after it.' if before
                  else "The first round has not begun yet. All pictures are from now.")
-    return "\n".join([*lines, "The robot's own arms lie folded at the edge. The cameras see tall things at a slant: the top of one that stands inside may be "
-                      "drawn over the rim. It lies where its foot stands."])
+    return "\n".join([*lines, "The robot's own arms lie folded at the edge, and may hide a thing in part. Somebody may put out more things of the job at any time: "
+                      "that is fine and makes no round wrong. The cameras see tall things at a slant: the top of one that stands inside may be drawn over the rim. "
+                      "What counts is where its foot stands. On the rim or behind it is not inside."])
 
 
 def look(ai, job, now, before=None, again=False):
