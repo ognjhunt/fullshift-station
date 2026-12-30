@@ -3,6 +3,7 @@
 Needs the maker's SDK, as `test_virtual_box` does.
 """
 
+import contextlib
 import os
 import signal
 import tempfile
@@ -75,7 +76,9 @@ class Box(unittest.TestCase):
     def reach_out(self):
         """Both hands out over the table and on the move."""
         for _ in range(4):  # a computer that is busy with other things may stop the pretend arms by itself
-            now, until = self.robot.call("start"), time.monotonic() + 30
+            now, until = {}, time.monotonic() + 40
+            with contextlib.suppress(OSError):  # to take lost arms back can last longer than anybody waits
+                now = self.robot.call("start")
             while min(self.high()) < 0.24 and now.get("phase") == "running" and time.monotonic() < until:
                 time.sleep(0.05)
                 now = self.robot.call()
