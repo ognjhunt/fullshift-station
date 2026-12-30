@@ -125,6 +125,17 @@ class FrontPage(unittest.TestCase):
         tab.get_by_text("1 min 5 s").wait_for()
         self.assertEqual(tab.locator("#now [data-same]").count(), 1)  # the button under the finger is still the same one
 
+    def test_an_answer_that_broke_off_is_no_answer(self):
+        tab = self.show("4-working")
+        said = []
+        tab.on("console", lambda one: said.append(one.text))
+        tab.route("**/state", lambda route: route.fulfill(status=200, content_type="application/json", body='{"phase": "run'))
+        tab.get_by_text("No answer.").wait_for()
+        self.assertTrue(self.button(tab, "Stop").is_visible())
+        self.assertEqual([one for one in said if "TypeError" in one], [])
+        tab.unroute("**/state")
+        tab.get_by_text("Carrying the blue cube to the tray.").wait_for()
+
     def test_after_it_a_lesson_counts_without_yes_or_no(self):
         tab = self.show("6-done")
         tab.get_by_label("It should have …").type("gone lower")

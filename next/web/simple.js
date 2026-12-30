@@ -177,7 +177,7 @@ function asks({ batch: { round } }, kit) {
 
 function held(at, kit) {
   const { desk: on } = at;
-  if (on?.fault) return [headline("Switch the arm off."), h("p.lead", {}, "Hold it while you do, because it sinks down. Pull out its USB cable and look at it. Then start again: power first, wait for its screen, USB cable last."),
+  if (on?.fault) return [headline("Switch the arm off."), h("p.lead", {}, "Hold it while you do, because it sinks down. Pull out its USB cable and look at it. Then close Fullshift and open it again: power first, wait for its screen, USB cable last."),
     h("p.small", {}, on.fault)];
   return [headline(at.simple.clear ? "Stopped." : "First bring it back."), h("p.lead", {}, on ? "Take your hands away and see that nothing is in the way, then bring the arm back."
     : "Look from outside that nobody is near and nothing is caught, keep the guard shut, then bring the arms back."),

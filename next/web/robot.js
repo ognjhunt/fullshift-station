@@ -13,8 +13,8 @@ async function call(path, body, kind = "application/json") {
   const n = ++asked;
   const signal = ["state", "hidden", "stop"].includes(path) ? AbortSignal.timeout(3000) : undefined;      // a program that hangs must not look like one that works
   const reply = await fetch(path, body === undefined ? { signal } : { signal, method: "POST", headers: { "Content-Type": kind }, body: kind === "application/json" ? JSON.stringify(body) : body });
-  const answer = await reply.json().catch(() => ({ trouble: "The robot's program does not answer. Look at its window." }));
-  if (!reply.ok) throw Object.assign(new Error(answer.trouble || "That did not work."), { told: true });
+  const answer = await reply.json().catch(() => null);      // an answer that broke off half way is none
+  if (!reply.ok || !answer) throw Object.assign(new Error(answer ? answer.trouble || "That did not work." : "The robot's program does not answer. Look at its window."), { told: true });
   if (n < newest && state) return state;
   newest = n;
   return answer;
