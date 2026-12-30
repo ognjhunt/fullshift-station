@@ -42,7 +42,7 @@ def _count(path):
         jobs = [one for one in (json.loads(row[0]) for row in db.execute("SELECT data FROM cases")) if not one.get("demo")]
         cases = json.loads(db.execute("SELECT data FROM managed").fetchone()[0])["jobs"] if _has(db, "managed") else []
         own = [one for one in jobs if not one.get("managedCase")]
-        tries = [one for job in jobs if job.get("benchRuns") for one in job["attempts"] if not any(one.get(k) for k in ("mark", "issue", "excluded", "expired"))]
+        tries = [one for job in jobs if job.get("benchRuns") for one in job.get("attempts") or () if not any(one.get(k) for k in ("mark", "issue", "excluded", "expired"))]
         return dict(jobs=len(own) + len(cases), customers=len({one["site"].strip().lower() for one in own}) + len(cases),
                     photos=db.execute("SELECT count(*) FROM proof").fetchone()[0], unjudged=len(tries))
 

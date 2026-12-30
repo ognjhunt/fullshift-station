@@ -20,7 +20,7 @@
  "unplugged": {
   "title": "Now switch me off and on.",
   "steps": ["Keep holding my arm and push the switch to OFF. It gets heavy. Let it down slowly, then let go.", "Push the switch to ON. Wait until my small screen lights up.", "Push the USB plug back in."],
-  "after": "When the plug is in, close Fullshift and open it again.",
+  "after": "When the plug is in, Start is back on this screen. Press it, and I get up and go on with the job.",
   "shows": "The back of the foot. 1 is the switch, 2 the small screen, 3 the USB plug"
  },
  "cut": {

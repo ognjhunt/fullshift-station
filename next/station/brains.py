@@ -38,7 +38,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
-from . import intelligence
+from . import intelligence, plain
 from .agent import HOT, SHORT, TOOLS, WAYS
 from .files import Trouble, read_json, write_json
 from .pair import Held
@@ -50,6 +50,7 @@ MOST = 20_000  # characters of one call
 SENTENCE = 300  # characters of the job that a movement model gets
 LONG, GONE = 45, 1.5  # seconds that one task under a boss may take, and how long it goes on after a hand has let go
 THINK = ("minimal", "low", "medium", "high")  # how long an AI thinks before it answers, where it can be told
+AGAIN = (2, 8, 20, 30)  # seconds until an AI that is busy, or not to be reached, is asked once more
 
 
 class Chat:
@@ -145,27 +146,27 @@ class Chat:
         """One question and its answer: (message, tokens in and out). None when somebody stopped the robot meanwhile."""
         body = json.dumps(self._body(talk, tools)).encode()
         headers = {"Content-Type": "application/json", **self._headers()}
-        done = queue.Queue()
+        done, late = queue.Queue(), time.monotonic() + wait
+        out = any(one["role"] == "assistant" for one in talk)  # an arm may stand out there, and all would begin anew. So that is worth some patience
 
         def go():
             try:
-                for again in (2, 8, None):
+                for n, again in enumerate((*(AGAIN if out else AGAIN[:2]), None)):
                     try:
                         with _open(urllib.request.Request(self.url, body, headers), wait) as reply:
                             return done.put(json.loads(reply.read(4_000_000)))
                     except urllib.error.HTTPError as problem:
                         why = _words(problem.read(20_000).decode("utf-8", "replace"))
-                        if problem.code not in (429, 500, 502, 503, 529) or again is None:
+                        if problem.code not in (429, 500, 502, 503, 529) or again is None or plain.unpaid(why):
                             raise ValueError(f"The AI's computer answered {problem.code}: " + why.replace(self.key or "\0", "(key)")[:200]) from None
-                        time.sleep(again)
-                    except (OSError, http.client.HTTPException) as problem:  # a line that broke off for a moment must not leave an arm out there. Not after a long wait
-                        if again != 2 or isinstance(getattr(problem, "reason", problem), TimeoutError):
+                    except (OSError, http.client.HTTPException):  # the line is gone. Before anything has moved it is said soon
+                        if again is None or n and not out:
                             raise
-                        time.sleep(again)
+                    if stopped.wait(again) or time.monotonic() > late:
+                        return
             except Exception as problem:
                 done.put(problem)
         threading.Thread(target=go, name="brain", daemon=True).start()
-        late = time.monotonic() + wait
         while True:  # a person's stop does not wait for an answer from far away
             try:
                 answer = done.get(timeout=0.1)

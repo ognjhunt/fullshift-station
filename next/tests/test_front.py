@@ -95,6 +95,8 @@ class Words(unittest.TestCase):
         end = plain.over(row, desk=True)
         self.assertEqual((end["title"], end["words"], plain.over(row)["title"]), ("The AI has too much to do now.", "Try again in a minute.", "Please check the internet."))
         self.assertNotRegex(json.dumps(site), "402|credit|account")
+        for said, title in (("429: Your prepayment credits are depleted.", plain.MONEY), ("429: insufficient_quota", plain.MONEY), ("429: Resource has been exhausted (e.g. check quota).", plain.THEN["busy"])):
+            self.assertEqual(plain.over(dict(row, why="The AI's computer answered " + said), desk=True)["title"], title, said)
 
     def test_what_it_could_not_do_counts_as_not_right_and_nothing_else_does_by_itself(self):
         for row, wrong in ((dict(done=False, ended="finished"), True), (dict(done=False, ended="out of time"), True), (dict(done=False, ended="ended"), True),
@@ -286,7 +288,23 @@ class OnePress(unittest.TestCase):
                 with self.assertRaises(Trouble) as refused:  # and where no AI reads anything before it
                     self.front.start(clear=True)
             self.assertEqual(str(refused.exception), words)
+            self.assertEqual(self.desk.state()["simple"]["trouble"], words)  # also when the page has drawn itself anew before the answer came
         self.assertEqual(self.arm.went, [])
+
+    def test_a_piece_of_the_program_that_is_gone_does_not_end_a_press_in_silence(self):
+        """The packed app reads itself from its own file. When that was moved or replaced meanwhile, it raises SystemExit."""
+        gone = SystemExit("[Errno 2] No such file or directory: 'Fullshift Station'")
+        self.answers(test_desk.DONE)
+        with patch.object(self.desk, "start", side_effect=gone):
+            self.front.start(DO, clear=True)
+            self.until(lambda: not self.front.now)  # an AI has read it first
+            self.assertEqual(self.desk.state()["simple"]["trouble"], plain.BROKEN)
+            with self.assertRaisesRegex(Trouble, "Close Fullshift and open it again"):
+                self.front.start(clear=True)
+        with patch.object(self.desk, "_work", side_effect=gone):
+            self.front.start(clear=True)
+            self.until(lambda: self.desk.phase == "ready" and self.desk.trouble)
+        self.assertEqual(self.desk.trouble, plain.BROKEN)
 
     def test_a_person_looks_again_after_a_long_pause_and_after_a_new_start_of_the_program(self):
         self.answers(test_desk.DONE)
@@ -408,6 +426,18 @@ class OnePress(unittest.TestCase):
         self.assertEqual(self.arm.went[:3], ["take", "rest", "take"])
         self.assertTrue(self.desk.tries()[-1]["done"])
 
+    def test_an_arm_that_hangs_goes_on_however_long_it_takes_to_say_where_it_is(self):
+        """When it is back, the desk is on hold until it has read whether the arm rests. That is no reason to give up."""
+        self.desk.job.write(do=DO, right=SAID["right"])
+        self.arm.at["x"] = .3
+        self.open()
+        rests = self.arm.resting
+        self.arm.resting = lambda: (time.sleep(.2), rests())[1]
+        self.mind.calls[:] = [test_desk.DONE]
+        self.front.start(clear=True)
+        self.until(lambda: self.desk.phase == "ready" and not self.front.now)
+        self.assertTrue(self.desk.tries() and self.desk.tries()[-1]["done"])
+
     def test_it_says_stopped_only_once_the_arm_stands_still(self):
         self.desk.job.write(do=DO, right=SAID["right"])
         self.arm.pace, slides = 5, iter([.03, .02, .01])
@@ -468,6 +498,24 @@ class OnePress(unittest.TestCase):
             self.until(lambda: self.desk.state()["desk"]["broken"])
             self.assertEqual(self.desk.state()["desk"]["broken"], "lost" if lost else "motor")
         self.assertEqual(self.desk.state()["desk"]["broken"], "lost")
+
+    def test_nobody_is_asked_to_hold_an_arm_that_still_moves(self):
+        """After a fault nothing more is sent, and the last movement may go on for some seconds. "Hold my arm" is only for one that stands still."""
+        self.desk.job.write(do=DO, right=SAID["right"])
+        self.arm.pace, places = .3, iter([.23, .25, .27, .29, .31])
+        self.mind.calls[:] = [("move", {"steps": [{"x": .3}]})]
+        self.front.start(clear=True)
+        self.until(lambda: {"x": .3} in self.arm.went)
+        read, last = self.arm.read, []
+
+        def slides():
+            last.append(next(places, .31))
+            return {**read(), "x": last[-1]}
+        self.arm.read, self.arm.fault = slides, "Motor 2 does not move."
+        with patch.object(desk, "SETTLES", .1):
+            self.desk.stop()
+            self.until(lambda: self.desk.state()["desk"]["broken"])
+        self.assertEqual((self.desk.state()["desk"]["broken"], last[-2:]), ("motor", [.31, .31]))
 
     def test_an_arm_that_asks_waits_for_as_long_as_it_takes(self):
         self.desk.job.write(do=DO, right=SAID["right"])

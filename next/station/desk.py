@@ -312,8 +312,7 @@ class DeskHands(agent.Hands):
 
 def reason(why):
     """Why an AI did not work, for the person at the arm: here that is who pays for it and holds its key."""
-    low = why.lower()
-    if " 402" in why or "credits are depleted" in low or "insufficient" in low and "quota" in low:
+    if plain.unpaid(why):
         return "The account of this AI has no money left. Add some with its maker (for Gemini: aistudio.google.com/billing), then start again."
     if plain.failed({"why": why}, True) == "key":
         return "Close Fullshift and open it again. Then I ask for a new key."
@@ -466,27 +465,31 @@ class Desk(Robot):
             self.phase = "ready" if rests and not self.arm.fault else "held"
             self.trouble = self.arm.fault or self.trouble or (None if rests else "The arm is not in its rest pose.")
 
-    def _plug(self):
+    def _plug(self, stands):
         """An arm that failed on its way is told nothing more. If it still answers, one of its motors has given up, or the full disk of this
         computer took no word of the movement. When it stops answering then, somebody has pulled out its plug. If it does not answer at all,
-        nobody can stop it any more."""
+        nobody can stop it any more. Nobody is asked to hold an arm that still moves: its last movement may go on for some seconds."""
         try:
             write_bytes(self.home / ".room", bytes(100_000))
             (self.home / ".room").unlink()
             why = "motor"
         except OSError as problem:
             why = "disk" if plain.full(problem) else "motor"
+        at = None
         while not self.over.is_set():
             try:
-                self.arm.read()
+                now = self.arm.read()
             except OSError:
                 self.broken = "unplugged" if self.broken else "lost"
                 return
-            self.broken = why
-            self.over.wait(1)
+            stands = stands or at and all(abs(now[k] - at[k]) < STILL for k in "xyz")
+            if stands or why == "disk":
+                self.broken = why
+            at = now
+            self.over.wait(1 if self.broken else 0.3)
 
     def _settle(self):
-        """Wait until the arm stands still. Before that nobody may read that it has stopped."""
+        """Wait until the arm stands still. Before that nobody may read that it has stopped. True when it does."""
         until = time.monotonic() + SETTLES
         with contextlib.suppress(OSError):
             at = self.arm.read()
@@ -494,7 +497,7 @@ class Desk(Robot):
                 time.sleep(0.15)
                 now = self.arm.read()
                 if all(abs(now[k] - at[k]) < STILL for k in "xyz"):
-                    return
+                    return True
                 at = now
 
     def _go(self, phase, act):
@@ -503,7 +506,7 @@ class Desk(Robot):
         stopped, over, self.woken = self.stopped, threading.Event(), time.time()
 
         def watch():
-            while not over.wait(0.5):
+            while not over.wait(0.1):
                 if not self._awake():
                     stopped.set()
                 self.woken = time.time()
@@ -517,25 +520,24 @@ class Desk(Robot):
                 why = act(stopped)
             except (Held, ValueError, OSError) as problem:
                 why = plain.FULL if plain.full(problem) else str(problem)
-            except Exception as problem:  # whatever went wrong in here, the arm is told nothing more
-                why = "Something went wrong in this program."
+            except (Exception, SystemExit) as problem:  # whatever went wrong in here, the arm is told nothing more. SystemExit: the packed app was moved
+                why = plain.BROKEN
                 print(f"{type(problem).__name__}: {problem}", flush=True)
             finally:
                 over.set()
-                if stopped.is_set():
-                    self._settle()
+                stands = self._settle() if stopped.is_set() or self.arm.fault else None
                 with self.lock:
                     self.now = self.hands = None
                     self.phase, self.trouble = "held", self.arm.fault or (stopped.is_set() and self.trouble) or why
                     self.ready()
                 if self.arm.fault and not self.broken:
-                    threading.Thread(target=self._plug, name="plug", daemon=True).start()
+                    threading.Thread(target=self._plug, args=(stands,), name="plug", daemon=True).start()
         threading.Thread(target=watch, daemon=True).start()
         threading.Thread(target=go, name=phase, daemon=True).start()
 
     def _awake(self):
         """Whether the computer slept a moment ago. Its own clock stands still meanwhile, and the answer of an AI would move the arm on
-        waking up. So this is looked at right before each movement too, and not only twice a second."""
+        waking up. So this is looked at right before each movement too, and not only ten times a second."""
         if time.time() - self.woken <= SLEPT:
             return True
         if not self.stopped.is_set():
