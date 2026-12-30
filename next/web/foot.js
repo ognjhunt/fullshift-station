@@ -18,7 +18,7 @@ export async function act(path, body = {}) {
 function take(state) {
   if (state.leaving) return over("Fullshift is closed.", "You can close this window. To go on, open Fullshift Station again from its icon.");
   if (state.on !== here) return location.reload();
-  const own = state.site && state.on === "robot", key = JSON.stringify([state.chosen, state.site, state.place, state.office, state.move]);
+  const own = state.site && state.on === "robot", key = JSON.stringify([state.chosen, state.site, state.place, state.number, state.office, state.move]);
   note.hidden = navigator.onLine && !state.silent;
   put(note, navigator.onLine ? "Fullshift does not answer. Look at this computer's internet. " : "This computer is not on the internet. ", "This page and Stop work, the AI does not. It goes on by itself.");
   if (key !== drawn) {
@@ -26,7 +26,10 @@ function take(state) {
     const all = h("div.line", {},
         state.chosen && !own && quiet("Another robot", () => act("app/other")),
         state.site && quiet("Cameras, shift and records", async () => { open((await act("app/watch")).open, "_blank", "noopener"); }),
-        state.site && state.place && quiet(`This is not the robot of ${state.place}`, () => act("app/leave")),
+        state.site && state.place && quiet(`This is not the robot of ${state.place}`, async () => {
+          if (await ask({ title: "Really let go of this robot?", close: "Keep it", actions: [["Let it go"]],
+            body: `It stops working until Fullshift connects it again. For that somebody needs the phone with the private link, or calls Fullshift${state.number ? ` (${state.number})` : ""}.` })) await act("app/leave");
+        }),
         state.move && here === "robot" && quiet("The old Office on this computer", () => old(state)),
         state.office && h("a.quiet", { href: state.office, target: "_blank", rel: "noopener" }, "Open the Office"),
         quiet("Close Fullshift", () => act("app/quit")));

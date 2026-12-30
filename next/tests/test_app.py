@@ -502,6 +502,37 @@ class Office(Case):
         self.assertNotIn("secret", json.dumps(self.app.state()))
 
 
+class Site(Case):
+    """The app that Fullshift gives to a site."""
+
+    def setUp(self):
+        super().setUp()
+        change = mock.patch.object(app.fullshift, "GIVEN", "https://office.example/api/fleet")
+        change.start()
+        self.addCleanup(change.stop)
+
+    def test_its_page_has_no_list_of_robots_and_only_an_arm_that_somebody_closed(self):
+        with mock.patch.object(app.fullshift, "ask", side_effect=app.fullshift.Away("no")):
+            self.run_app()
+            self.app.kinds["two"] = app.Kind("two", "Two", "", lambda app_, folder: self.robot, there=lambda: True)
+            self.until(lambda: self.app.robot)
+            self.assertEqual(self.app.state()["choices"], [])
+            self.app.post("other", {})
+            self.until(lambda: not self.app.robot)
+            self.assertEqual([one["name"] for one in self.app.state()["choices"]], ["two"])
+
+    def test_every_page_that_says_call_says_the_number(self):
+        with mock.patch.object(app.fullshift, "ask", side_effect=app.fullshift.Away("no")):
+            self.run_app()
+            write_json(self.app.site / ".people.json", {"fullshift": "512 555 0199"})
+            self.app.page.robot = self.robot
+            self.robot.state = lambda: {"why": "Please call Fullshift.", "job": {"do": "Call Fullshift when the box is full."}, "steps": [{"words": "If that does not help, call Fullshift."}]}
+            _, found = self.app.page.get("state", b"")
+        said = json.loads(found)
+        self.assertEqual((said["why"], said["steps"][0]["words"]), ("Please call Fullshift (512 555 0199).", "If that does not help, call Fullshift (512 555 0199)."))
+        self.assertEqual(said["job"]["do"], "Call Fullshift when the box is full.")  # what a person typed is not changed
+
+
 class Mac(Case):
     def test_a_new_build_asks_for_the_cameras_again_and_the_same_one_does_not(self):
         program, asked = self.home / "Fullshift Station", []

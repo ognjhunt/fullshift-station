@@ -22,6 +22,7 @@ class Connecting(AppCase):
             change.start()
             self.addCleanup(change.stop)
         super().setUp()
+        app.write_json(self.app.site / brains.PEOPLE, {"fullshift": "512 555 0199"})
         self.app.kinds["fullshift"] = app.Kind("fullshift", "The robot of this site", "", lambda app_, folder: Arm())
 
     def show(self, link="none"):
@@ -47,10 +48,8 @@ class Connecting(AppCase):
         self.assertEqual(tab.get_by_text("An arm of your own?").count(), 0)  # a customer's app knows none
         self.app.kinds["one"].there = lambda: False
         tab.get_by_text("An arm of your own? Switch it on and plug in its cable.").wait_for()
-        tab.get_by_role("button", name="Something else").click()  # another thought, and back again
-        self.shot("join-else")
-        tab.get_by_role("button", name="Back").click()
-        tab.get_by_text("blue lamp").wait_for()
+        self.assertEqual(tab.get_by_role("button", name="Something else").count(), 0)  # and no list of robots, which only leads to a page for a key
+        tab.get_by_text("Call Fullshift (512 555 0199) and read out the two words.").wait_for()
         self.office.answers = [YES]
         self.on_its_page()
         self.more("Cameras, shift and records").wait_for()
@@ -64,7 +63,14 @@ class Connecting(AppCase):
         self.assertTrue(autostart.on())
         # Whoever stands there can say that it is the wrong robot. Then it shows a picture again.
         self.office.answers = [{}, WAIT]
-        tab.get_by_role("button", name="This is not the robot of Packing table 3, Alder Goods").click()
+        away = tab.get_by_role("button", name="This is not the robot of Packing table 3, Alder Goods")
+        away.click()
+        tab.get_by_text("It stops working until Fullshift connects it again.").wait_for()
+        self.shot("join-really")
+        tab.get_by_role("button", name="Keep it").click()
+        self.assertTrue(brains.linked(folder))
+        away.click()
+        tab.get_by_role("button", name="Let it go").click()
         tab.get_by_text("blue lamp").wait_for()
         self.assertFalse(brains.linked(folder) or autostart.on())
 

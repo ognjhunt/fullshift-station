@@ -40,6 +40,7 @@ class Join:
         self.watched = watched or (lambda: time.monotonic() - self.seen < LOOKED)
         self.on, self.wake, self.lock = on or self.path.is_file(), threading.Event(), threading.RLock()
         self.code = self.words = self.why = self.note = self.where = self.receipt = None
+        self.number = lambda: None  # whom to call without a phone that can scan
         self.until, self.seen, self.quietly = time.monotonic() + LOOKED, time.monotonic(), None  # nobody is at the page yet
 
     # ------------------------------------------------------------ for the page
@@ -53,7 +54,7 @@ class Join:
             if not self.on:
                 return dict(off=True) if fullshift.GIVEN else None
             there = time.monotonic() < self.until
-            return dict(words=there and self.words or None, code=there and self.code or None, office=origin(), why=self.why, note=self.note)
+            return dict(words=there and self.words or None, code=there and self.code or None, office=origin(), number=self.number(), why=self.why, note=self.note)
 
     def press(self, what):
         if what == "start":

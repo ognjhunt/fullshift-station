@@ -23,7 +23,7 @@ export function joining(join, press) {
     words: [headline("Scan this with your phone."), h("p.lead", {}, "Use the phone with your private link. It asks which words you see here:"),
       h("p.two-words", {}, join.words), why,
       h("a.quiet", { href: `${address}/${location.port}`, target: "_blank", rel: "noopener" }, "My private link is open on this computer"), join.note && h("p.bad", { role: "status" }, join.note),
-      h("p.small", {}, "No phone? Call Fullshift and read out the two words.")],
+      h("p.small", {}, `No phone? Call Fullshift${join.number ? ` (${join.number})` : ""} and read out the two words.`)],
     side: picture(address),
   };
 }
