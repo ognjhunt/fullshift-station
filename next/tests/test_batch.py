@@ -349,6 +349,17 @@ class Batches(unittest.TestCase):
             self.assertEnds(self.run_it(), "all done", "r" * 8)
 
 
+    def test_the_checker_also_sees_what_the_folded_arms_hide(self):
+        got = []
+        with patch.object(check, "look", lambda ai, job, now, before=None, again=False, during=None: (got.append(during), self.world.look(ai, job, now, before, again))[1]):
+            self.world = World(2)
+            self.robot = self.world.robot(tempfile.mkdtemp(dir=self.folder))
+            self.robot.sight = {"above": b"\xff\xd8the arm is out"}
+            self.robot.batch.start()
+            self.assertEnds(self.robot.until_over(), "all done", "rr")
+        self.assertEqual(got, [None, b"\xff\xd8the arm is out", b"\xff\xd8the arm is out"])  # before the first round nothing was out
+
+
 class Checker(unittest.TestCase):
     ENTRY = dict(name="Second look", kind="gemini", url="https://example.com/v1beta", model="m", key="secret")
 
@@ -384,6 +395,9 @@ class Checker(unittest.TestCase):
             self.assertEqual(list(pictures), (["before"] if before else []) + ["above"])
             for text in ("Over when: None left", "One round is: One", "Also: Gently"):
                 self.assertIn(text, words)
+            check.look(Pretend(), job, {"above": b"\xff\xd8now"}, before, again, b"\xff\xd8out")
+            self.assertIn("a moment ago", got[1][1])
+            self.assertIn("folded arms hide", got[1][2])
 
 
 class Office(unittest.TestCase):

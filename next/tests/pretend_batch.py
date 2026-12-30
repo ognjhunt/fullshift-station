@@ -44,7 +44,7 @@ class World:
         return {"lie": ("finished", True, True), "not done": ("finished", False, True), "lost": ("failed", False, None), "slow": ("out of time", False, None),
                 "hot": ("stopped", False, None), "dropped": ("finished", False, True)}[what]
 
-    def look(self, _, job, now, before=None, again=False):
+    def look(self, _, job, now, before=None, again=False, during=None):
         """In place of `check.look`."""
         self.looks += 1
         if self.silent:
@@ -70,7 +70,7 @@ class Robot:
     def __init__(self, world, home, earned=True):
         self.world, self.home, self.job, self.lock = world, home, JobFile(home / "job"), threading.RLock()
         self.phase, self.now, self.last, self.trouble, self.practice, self.rows, self.n = "ready", None, None, None, None, [], 100 * len(list((home / "batches").glob("*")))
-        self.pair = SimpleNamespace(attempt=None, fault=None)
+        self.pair, self.sight = SimpleNamespace(attempt=None, fault=None), {}
         self.eyes = SimpleNamespace(views=("above", "wrist"), cameras={"above": {}, "wrist": {"on": "left"}}, look=self._look, alive=self._alive)
         if earned:
             self.job.write(**JOB)

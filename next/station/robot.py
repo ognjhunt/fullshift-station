@@ -54,6 +54,7 @@ class Robot:
         self.fixed, self.wiring = brain, threading.Lock()
         self.job, self.lock = JobFile(self.home / "job"), threading.RLock()
         self.limits = [tuple(map(float, x)) for side in reach.range for x in [*side, (0, 1.0001)]]
+        self.sight = {}
         self.pair = self.hands = self.now = self.last = self.trouble = self.price = self.still = None
         self.phase, self.stopped, self.through, self.over, self.events = "ready", *(threading.Event() for _ in range(3)), []
         self.batch = batch.Batch(self, COOL)
@@ -159,7 +160,7 @@ class Robot:
                 if self.pair.fault:
                     self.ready()  # nothing has moved, so this hold needs nobody's hands
                 raise Trouble(why)
-            self.phase, self.events, self.price = "running", [], brains.price(self.home)
+            self.phase, self.events, self.sight, self.price = "running", [], {}, brains.price(self.home)
             self.now = dict(id=name, at=time.time(), words=self._words(), ai=brain.name, practice=bool(self.practice),
                             arms=self.reach.arm.name, cameras=list(self.eyes.views), **(turn or {}))
             threading.Thread(target=self._renew, args=(name,), daemon=True).start()
@@ -355,7 +356,7 @@ class Robot:
         n = len(self.events) + 1
         event.update(n=n, at=round(time.time() - self.now["at"], 1))
         if pictures:
-            event["seen"] = sorted(pictures)
+            event["seen"], self.sight = sorted(pictures), pictures  # the newest that the AI was shown
         self.events.append(event)
         with contextlib.suppress(OSError, ValueError):  # a full disk is no reason to stop the arms half way
             for view, picture in pictures.items():
