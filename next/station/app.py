@@ -137,7 +137,7 @@ def _fullshift(app, folder):
 
 def _real(app, folder):
     def connect():
-        app.person(title="Look at the robot.", yes="Yes, connect the arms", words="Do the arms lie folded, are the hands empty, is the guard shut and nobody near? Then connect them. Each hand closes and opens once.")
+        app.person(connectArms=True, title="Look at the robot.", yes="Yes, connect the arms", words="Do the arms lie folded, are the hands empty, is the guard shut and nobody near? Then connect them. Each hand closes and opens once.")
         app.moves = True  # no other step of this program moves anything
         try:
             return robot.real(folder), "They answer."
@@ -340,6 +340,9 @@ class App:
     # ------------------------------------------------------------ the main thread
 
     def run(self):
+        if getattr(self, "background", False):
+            from .site_account import Site
+            Site(self).start()
         if self.join:
             threading.Thread(target=self.join.listen, args=(self.done,), name="join", daemon=True).start()
             threading.Thread(target=self._still, name="still", daemon=True).start()
@@ -361,12 +364,15 @@ class App:
                 if getattr(self.join, "where", None) is not None:
                     self._remember(place=self.join.where)
                     self.join.press("right")
-                if not self.saved("starts"):  # once. Who does not want it says so in the settings of the computer
+                if not getattr(self, "background", False) and not self.saved("starts"):  # once. Who does not want it says so in the settings of the computer
                     self._remember(starts=True)
                     with contextlib.suppress(Trouble, OSError):
                         autostart.turn(True)
                 self.wanted = self.wanted or "fullshift"
-            if not self.wanted:
+            if getattr(self, "background", False):
+                if not self.joined and not self.robot:
+                    self.wanted = None
+            elif not self.wanted:
                 self._plugged()
             if self.wanted and not self.robot:
                 self._open(self.kinds.get(self.wanted))
@@ -407,7 +413,7 @@ class App:
 
     def _alone(self):
         """Nobody has looked for a while, and this is not the computer of a robot that works for its site. A window counts as somebody."""
-        return not self.window and time.monotonic() - self.seen > QUIET and self.wanted != "fullshift" and not autostart.on() and not self._watched()
+        return not getattr(self, "background", False) and not self.window and time.monotonic() - self.seen > QUIET and self.wanted != "fullshift" and not autostart.on() and not self._watched()
 
     @staticmethod
     def _watched():
@@ -714,16 +720,19 @@ def alone(browser, window):
             pass  # it is ending already
 
 
-def serve(browser=False, window=None):
+def serve(browser=False, window=None, background=False):
     """The program behind the page, until nobody needs it. Returns at once when it runs already."""
     data().mkdir(parents=True, exist_ok=True, mode=0o700)
     only = alone(browser, window)
     if not only:
         return
-    if autostart.on():  # the app may lie somewhere else since then
+    if not background and autostart.on():  # the app may lie somewhere else since then
         with contextlib.suppress(Trouble, OSError):
             autostart.turn(True)
     app = App(window)
+    if background:
+        app.background = True
+        app.wanted = None  # never auto-select a USB device or a standalone robot
     threading.Thread(target=app.page.server.serve_forever, daemon=True).start()
     write_json(data() / ".here.json", {"url": app.page.url, "pid": os.getpid()}, private=True)
     for name in ("SIGINT", "SIGHUP", "SIGTERM"):
@@ -820,6 +829,18 @@ def main(words):
             log.write_text(traceback.format_exc(), encoding="utf-8")
             print(traceback.format_exc(), flush=True)
             sys.exit(1)
+    if "--install-service" in words:
+        from .site_account import install
+        camera = words[-1] == "--enable-site-view"
+        args = words[:-1] if camera else words
+        if args[0] != "--install-service" or len(args) > 2:
+            sys.exit("Use --install-service [local key device] [--enable-site-view].")
+        try:
+            return install(args[1] if len(args) > 1 else "", camera)
+        except (Trouble, OSError, subprocess.SubprocessError) as problem:
+            sys.exit(str(problem))
+    if "--background" in words and (words != ["--serve", "--background"] or sys.platform != "linux"):
+        sys.exit("Use --serve --background on the dedicated Linux Station.")
     if "--serve" in words or "--app" in words:
         window = Window(sys.stdout) if "--app" in words else None  # before anything else is printed somewhere else
         data().mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -829,6 +850,8 @@ def main(words):
                 with contextlib.suppress(OSError, subprocess.SubprocessError):
                     ask_for_cameras_anew()
             sys.stdout = sys.stderr = path.open("w" if path.is_file() and path.stat().st_size > 2_000_000 else "a", encoding="utf-8", buffering=1)
+        if "--background" in words:
+            return serve(background=True)
         return serve("--open" in words, window)
     try:
         if getattr(sys, "frozen", False) and sys.platform == "linux":

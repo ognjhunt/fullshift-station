@@ -26,6 +26,18 @@ The page follows the remaining equipment checks. For a preapproved installation 
 
 Once the job is set up, open **Records**. Confirm the scheduled hours, record help or costs, check attempts against the office decisions and compare approved versions. Use **Download ZIP** for a copy you can read without Station. See [Production records](RECORDS.md) for the counting rules, optional photo permissions and a local fictional example.
 
+## Dedicated Ubuntu computer at a site
+
+The new background mode needs matching Station and Office builds. It is for commissioning and testing until the exact PC, controls, cameras and arms pass an on-site check. The regular desktop app still uses its own startup settings.
+
+1. Bring a temporary monitor and keyboard. Use a dedicated, non-root account on the new PC. Install the approved Ubuntu version, drivers and Station. Open the installed copy and pair it to this site. Verify each camera and arm adapter together under load. Check safe power recovery and disable suspend during work.
+2. To enable requests from the site account, assign a dedicated local operator keypad with F11 and F12 at the guarded station. Verify the keys, independent interlocks and emergency stop on site. Install Ubuntu’s `evtest` and grant read access only to this device for the service account. Avoid blanket access to the input group. The keypad confirms intent. It cannot replace a safety device.
+3. With the robot idle, run `"PATH TO INSTALLED STATION" --install-service /dev/input/by-id/DEVICE-event-kbd` as that user. Substitute the installed program and actual device paths. Without the keypad argument, connect and start using Station locally. Camera previews are off by default. Only with the site's authorization append `--enable-site-view`. Office consent, Station camera approval and work-area framing are also required.
+4. The installer enables the systemd user service and login lingering for the next boot. Under supervision, shut down safely and restart. Check `systemctl --user status fullshift-station.service` and the account view. Verify loss of connection, a held key and a restart cannot start work. Check that a new connection always requires confirmation at the robot. Leave the local controls in place when removing the temporary display.
+5. A site representative opens a fresh private link after activation and selects **Save to my site account**. Use a verified mailbox restricted to authorized operators. From that account they can check status, view permitted camera snapshots, request a start or pause after the current cycle. A local operator must confirm each connection and start after checking the guard and work area. For emergencies use the physical stop.
+
+To disable background startup while idle, use `systemctl --user disable fullshift-station.service` and shut down normally. Disable lingering only if this account has no other service that needs it. Recheck site access before reassigning the PC.
+
 ## Installation details
 
 A managed Station opened on Shift follows unfinished setup checks. For a single view with several differently named work cameras, choose the camera by name or compare the live pictures. Station leaves the spare cameras out once you assign the required views. A saved camera or a specific required model still takes priority.

@@ -1,0 +1,22 @@
+{
+  "decisions": [
+    {
+      "strategy": "reuse",
+      "capability": "Supervision of the existing approved Station runtime from the site account on a dedicated Linux host",
+      "upstream": "https://github.com/ognjhunt/fullshift-station",
+      "revision": "1d7cbda6cdf429d3d8daae24dc961bfc52b6f5b8 (app-85), I2RT 1.4.11 via Station",
+      "license": "Existing Fullshift Station project, I2RT SDK MIT. Linux systemd via the installed OS.",
+      "compatibility": "Ubuntu x86-64, two YAM arms and linear grippers. No firmware, hardware or GMKtec PC qualification in this change. Check USB bus capacity and latency on site.",
+      "gap": "The manufacturer SDK and ROS 2 controllers provide no site session, operator consent or billing. Keep Station as the sole existing controller. Use systemd for startup and the existing Station consent, front, approval, camera crop and stop paths. No new SDK, driver, motion protocol or controller.",
+      "verification": "Offline simulated sessions, job and station isolation, fresh local confirmation, disconnects, lost permissions and denied work. A restart must never start motion. Require on-site validation before production.",
+      "retireWhen": "Replace the account adapter when Station provides an equivalent scoped operator session. Preserve its hardware and stop gates.",
+      "paths": [
+        "next/station/site_account.py",
+        "next/station/app.py"
+      ],
+      "tests": [
+        "next/tests/test_site_account.py"
+      ]
+    }
+  ]
+}
