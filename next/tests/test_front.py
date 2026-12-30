@@ -57,6 +57,16 @@ class Words(unittest.TestCase):
             found = plain.over(dict(row, id="x"))
             self.assertEqual((found["how"], found["words"]), (how, words))
         self.assertEqual(plain.over(dict(done=False, ended="finished", note="It lies there."), doubted=True)["how"], "unsure")
+        found = plain.over(dict(done=False, ended="finished", checked=True, note="I lost it."))  # it gave up, and yet it may lie there
+        self.assertEqual((found["how"], found["words"]), ("unsure", "I lost it. By the pictures it looks done, so please look yourself."))
+
+    def test_what_it_could_not_do_counts_as_not_right_and_nothing_else_does_by_itself(self):
+        for row, wrong in ((dict(done=False, ended="finished"), True), (dict(done=False, ended="out of time"), True), (dict(done=False, ended="ended"), True),
+                           (dict(done=True, ended="finished"), False), (dict(done=False, ended="finished", said=True, checked=False), False),
+                           (dict(done=False, ended="finished", checked=True), False), (dict(done=False, ended="stopped"), False), (dict(done=None, ended="finished"), False),
+                           (dict(done=False, ended="failed"), False), (dict(done=False, ended="ended", fault="The guard was opened."), False),
+                           (dict(done=False, ended="finished", batch="b"), False)):
+            self.assertEqual(plain.gave_up(row), {"right": False} if wrong else {}, row)
 
     def test_a_site_reads_no_code_and_the_owner_reads_what_to_do(self):
         row = dict(done=False, ended="failed", why="The AI's computer answered 402: Your credit is used up.")
@@ -149,6 +159,14 @@ class OnePress(unittest.TestCase):
             robot.front.reader.join(5)
             job = robot.job.read()
             self.assertEqual((job["right"], job["round"], bool(job["over"])), (many["right"], round, bool(round)))
+
+    def test_an_ai_that_could_not_do_it_is_counted_and_nobody_is_asked(self):
+        self.answers(("finish", {"done": False, "note": "The cube slipped."}))
+        self.desk.second.decide = lambda *_, **__: test_desk.second(.02)
+        self.front.start(DO, clear=True)
+        over = self.over()
+        self.assertEqual((over["how"], over["words"], over["right"]), ("not", "The cube slipped.", False))
+        self.assertEqual(self.desk.state()["count"]["all"], 1)
 
     def test_a_silent_ai_does_not_keep_anybody_from_starting(self):
         def broken():

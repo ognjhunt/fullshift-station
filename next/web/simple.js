@@ -31,7 +31,7 @@ export const alone = state => ["setup", "opening"].includes(face(state));
 /** The page is drawn anew only when this changes. What changes every second is put in by `beat`, so that nobody loses a word or a press. */
 export function key(state) {
   const now = face(state), { simple, batch, desk: on } = state, why = [state.why, simple.why, simple.trouble];
-  return [now, ...{ ready: [other, simple.clear, why, state.approved, state.unseen, on?.learned], over: [simple.over?.id, simple.over?.words, simple.over?.right, simple.clear, why],
+  return [now, ...{ ready: [other, simple.clear, why, state.approved, state.unseen], over: [simple.over?.id, simple.over?.words, simple.over?.right, simple.clear, why],
     setup: [state.setup, state.join, state.ready, state.linked, on && [on.confirmed, on.shots, on.blind]], held: [why, on?.fault, simple.clear], hands: [why], batch: [batch, simple.clear, why], asks: [batch] }[now] || []];
 }
 
@@ -80,7 +80,7 @@ function ready(at, kit) {
       await kit.act("start", { do: words.value, other: fresh, clear });
       typed = null; fresh = looked = false;
     }),
-    why(at), h("div.right-when", { id: "right-when" }), at.approved && approved(at, kit), at.desk && desk.unlearned(at, kit),
+    why(at), h("div.right-when", { id: "right-when" }), at.approved && approved(at, kit),
     at.unseen && h("p.small", {}, "First it gets to know the place, for about two minutes. There is nothing for you to do.")];
 }
 
@@ -99,8 +99,7 @@ const works = ({ desk: on }, kit) => [h("h1", { id: "doing", "aria-live": "polit
   h("p.small", {}, on ? "The Esc key stops it too. So does the arm's own switch, and the arm then sinks down." : "Stop holds both arms where they are. In danger use the red button on the guard, never this one.")];
 
 /** What stands under Stop for a while. */
-function along({ phase, knowing, batch, simple, job, desk: on }, kit) {
-  if (["back", "showing"].includes(phase)) return h("p", {}, on ? "Keep your hands away." : "Keep the guard shut.");
+function along({ phase, knowing, batch, simple, job }, kit) {
   if (phase === "knowing") return [knowing && h("progress", { max: knowing.steps, value: knowing.step, "aria-label": "How far it is" }), h("p", {}, "This takes about two minutes. Then it starts by itself.")];
   if (batch?.running) return [h("p.lead", {}, h("strong", {}, `${batch.right} right`), batch.wrong > 0 && `, ${batch.wrong} not right`),
     !batch.ending && quiet("Stop after this one", () => kit.act("batch/enough"))];
@@ -157,8 +156,8 @@ function over(at, kit) {
   return [headline({ done: "Done.", not: "I could not do it.", unsure: "Is it done?", stopped: "You stopped it." }[how]), words && h("p.lead", {}, words), box,
     h("div.two-ways", {}, careful("Try again", async () => { const clear = seen(); await keep(); await kit.act("start", { clear }); looked = false; }), else_(kit)),
     why(at), h("p.small", {}, "Put the things back before you press Try again. It starts at once."), should,
-    right === undefined ? h("div.line.was", {}, h("span", {}, "Was it right?"), button("Yes", () => keep(true), { kind: "plain less" }), button("No", () => keep(false), { kind: "plain less" }))
-      : h("p", { role: "status" }, right ? "You said it was right. Thank you." : "You said it was not right. Thank you.")];
+    ["done", "unsure"].includes(how) && (right === undefined ? h("div.line.was", {}, h("span", {}, "Was it right?"), button("Yes", () => keep(true), { kind: "plain less" }), button("No", () => keep(false), { kind: "plain less" }))
+      : h("p", { role: "status" }, right ? "You said it was right. Thank you." : "You said it was not right. Thank you."))];      // when it could not, there is nothing to ask
 }
 
 /** Many rounds from one press, and how they ended. */

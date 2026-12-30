@@ -46,7 +46,6 @@ STATES = {
     "0-getting-ready": state(desk=dict(DESK, confirmed=False, looking=True)),
     "1-ready-first": state(simple=dict(clear=False), job=dict(JOB, title="", do="", right="", wrong="")),
     "2-ready": state(),
-    "2b-does-not-know-the-desk": state(desk=dict(DESK, learned={}, blind=["above"])),
     "3-reading": state(simple=dict(reading=True, line="Reading what you wrote"), job=dict(JOB, title="", right="", wrong="")),
     "4-working": state(**RUNS, simple=dict(line="Carrying the blue cube to the tray", filled=True)),
     "5-asks": state(**RUNS, simple=dict(line="Asking you"), question="There are two blue cubes. Which one do you mean?"),

@@ -28,7 +28,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import agent, brains, front, setups
+from . import agent, brains, front, plain, setups
 from .arms import ARMS, LAYOUTS, YAM, Missing
 from .files import Trouble, add_line, hold, read_json, read_lines, write_json
 from .jobfile import MOST, JobFile
@@ -188,6 +188,7 @@ class Robot:
                 self.pair.stop(name)
             seconds = round(time.monotonic() - begun)
             row = dict(self.now, seconds=seconds, fault=self.pair.fault, usd=brains.cost(self.price, result, seconds), **result)
+            row.update(plain.gave_up(row))
             if self.practice:
                 row["truth"] = self.practice.judge()
             with contextlib.suppress(Exception):
@@ -364,7 +365,7 @@ class Robot:
         return [row for row in rows if isinstance(row, dict)]
 
     def judge(self, name, right, lesson=""):
-        """What a person says about a try. Only this counts, never what the AI says about itself."""
+        """What a person says about a try. Only this counts, and that an AI could not do it (`plain.gave_up`), never that it is done."""
         with self.lock:  # a lesson and a yes can come at the same time, and neither may wipe out the other
             path = self.home / "tries" / str(name) / "try.json"
             row = read_json(path) if NAME.fullmatch(str(name)) else None

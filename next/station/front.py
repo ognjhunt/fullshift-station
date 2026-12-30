@@ -176,7 +176,8 @@ class Front:
             self.looked = time.monotonic()
         over = None
         if row and self.tried[0] == job["do"] and row["id"] > self.tried[1] and robot.phase == "ready" and not self.now and not row.get("batch"):
-            over = plain.over(row, self.desk, any(event.get("kind") == "second" and event.get("agrees") is False for event in robot.events))
+            over = plain.over(row, self.desk, any(
+                event.get("tool") == "finish" and event.get("kind") == "call" and (event.get("given") or {}).get("done") is True for event in robot.events))
         wrote, why = self._wrote(), None  # None: what the robot itself says. An empty text: nothing
         if row and robot.phase == "held" and robot.trouble and robot.trouble == row.get("note"):
             why = plain.over(row, self.desk)["words"]

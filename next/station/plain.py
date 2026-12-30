@@ -63,13 +63,15 @@ def _steps(steps):
 
 def over(row, desk=False, doubted=False):
     """How a try ended, for the page: {"id", "how": "done", "not", "unsure" or "stopped", "words", and "right" and "lesson" once somebody said so}.
-    `doubted` when the AI said that it is done and a second look at the pictures did not agree."""
+    `doubted` when the AI had said that it is done before it gave up, because a second look at the pictures did not agree."""
     ended, done, note = row.get("ended"), row.get("done"), _short(_less(row.get("note")), NOTE)
     if done is True:
         how = "done"
     elif row.get("said") or doubted and ended == "finished":
         how, note = "unsure", _more(note, "The pictures do not show it clearly, so please look yourself." if doubted or row.get("checked") is False
                                     else "Nobody could check it, so please look yourself.")
+    elif row.get("checked"):
+        how, note = "unsure", _more(note, "By the pictures it looks done, so please look yourself.")
     elif done is None and ended == "finished":
         how, note = "unsure", "Please look yourself."
     elif ended == "stopped":
@@ -79,6 +81,13 @@ def over(row, desk=False, doubted=False):
         if ended != "finished":
             note = {"failed": _silent(row, desk), "out of time": "It took too long.", "ended": "It stopped in the middle and did not say why."}.get(ended, note)
     return dict({key: row[key] for key in ("right", "lesson") if key in row}, id=row.get("id"), how=how, words=note)
+
+
+def gave_up(row):
+    """{"right": False} when the AI itself says that it could not, ran out of time or fell silent. Nobody is asked then, and without
+    this only the good tries would be counted. An AI that says it is done is never believed here."""
+    alone = row.get("ended") in ("finished", "out of time", "ended") and not row.get("fault") and not row.get("batch")
+    return {"right": False} if alone and over(row)["how"] == "not" else {}
 
 
 def _more(text, more):

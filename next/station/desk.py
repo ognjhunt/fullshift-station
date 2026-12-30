@@ -36,7 +36,7 @@ import webbrowser
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import agent, brains, decide, fill, film, front, whichcam
+from . import agent, brains, decide, fill, film, front, plain, whichcam
 from .eyes import Eyes, _and
 from .files import Trouble, read_json, write_json
 from .jobfile import JobFile
@@ -248,6 +248,11 @@ class DeskHands(agent.Hands):
             # An AI that says "done" is only believed when the second look agrees.
             self.result.update(done=seen["agrees"] is True, said=True, checked=seen["agrees"])
             return ["Done.", *answer]
+        if self.judge:  # also when it gives up: how far it came is not for itself to say either. It changes nothing, a person reads it
+            self._look()
+            seen = self.judge(self.seen)
+            self.note(kind="second", **seen)
+            self.result["checked"] = seen["agrees"]
         return ["Done. The arm is back in its rest pose."]
 
 
@@ -464,6 +469,7 @@ class Desk(Robot):
         if usd is not None:
             usd = round(usd + sum(one.get("usd") or 0 for one in looks), 5)
         row = dict(self.now, seconds=seconds, fault=self.arm.fault, usd=usd, film=filmed, **result)
+        row.update(plain.gave_up(row))
         try:
             write_json(folder / "try.json", row, private=True)
         except (OSError, ValueError) as problem:

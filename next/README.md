@@ -339,7 +339,7 @@ For a model that runs inside the controller itself. One on another computer uses
 | --- | --- |
 | **What should it do?** | One field, one tick, Start. Below it stands in one line when it counts as right, and that line can be changed |
 | "Going over the red cube." | The picture, one line of what it does now, how long it has worked, and **Stop**. Esc is one more Stop |
-| **Done**, **I could not do it** or **Is it done?** | What the AI says about it in plain words, **Try again** and **Something else**. "It should have ..." is a lesson for the next try. Whether it was right may be left open |
+| **Done**, **I could not do it** or **Is it done?** | What the AI says about it in plain words, **Try again** and **Something else**. "It should have ..." is a lesson for the next try. Whether it was right may be left open, and is not asked when it could not do it: that counts as not right |
 | **Stopped** | What to look at, and **Bring it back** |
 
 Everything else lies under **Details**: the whole job, photos, the job file, lessons, cameras, each step, earlier tries, a word to the AI while it works, and folding the arms by hand. Only on somebody's own desk also the AI, seconds and dollars.

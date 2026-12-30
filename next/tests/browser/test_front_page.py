@@ -151,6 +151,7 @@ class FrontPage(unittest.TestCase):
     def test_something_else_begins_with_an_empty_field(self):
         tab = self.show("7-could-not", PHONE)
         tab.get_by_text("The cube slipped out of the hand twice.").wait_for()
+        self.assertEqual((tab.get_by_text("Was it right?").count(), tab.get_by_label("It should have …").count()), (0, 1))  # there is nothing to ask
         self.button(tab, "Something else").click()
         words = tab.get_by_label("What should it do?")
         self.assertEqual((words.input_value(), tab.evaluate("document.activeElement.id")), ("", "job-words"))
