@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from .bench import unittest
@@ -83,19 +84,30 @@ class Lens:
 
     def read(self):
         time.sleep(0.02)
+        for _ in range(4):  # a busy computer paints so slowly that the arms have gone on meanwhile
+            row = self._row()
+            shot = self._paint(row)
+            if self._row() == row:
+                break
+        self._sign(shot[0])
+        return shot
+
+    def _row(self):
+        with self.place.lock:
+            return self.place.arms[0].read() + self.place.arms[1].read()
+
+    def _paint(self, row):
         place = self.place
         self.ground.append(self.ground.pop(0))
         self.count += 1
         picture = self.ground[0].copy()
-        picture[:8, self.count % 80 * 8 :][:, :8] = 255  # no two pictures are the same
         if self.view != "above":
             with place.lock:
-                at, axes = place.true.reach.frame(place.arms[0].read() + place.arms[1].read(), {"wrist": "left_camera", "wrist2": "right_camera"}[self.view])
+                at, axes = place.true.reach.frame(row, {"wrist": "left_camera", "wrist2": "right_camera"}[self.view])
             down = self.ways @ axes[2]
             far = np.where(down < -0.05, (GROUND - at[2]) / np.minimum(down, -0.05), 0).astype(np.float32)
             return picture, cv2.resize(far, (640, 480), interpolation=cv2.INTER_NEAREST), (430.0, 430.0, 319.5, 239.5)
         with place.lock:
-            row = place.arms[0].read() + place.arms[1].read()
             for k in (0, 1):
                 if row[7 * k + 6] > 0.5:
                     spots = np.round(place.camera.pixels(place.true.corners(row, k))).astype(np.int32)
@@ -103,8 +115,12 @@ class Lens:
         if place.camera is not place.first:  # what stands there moves in the picture too
             picture = np.roll(picture, 40, axis=1)
         if place.covered or place.light != 1:
-            picture = np.full_like(picture, 60) if place.covered else (picture * place.light).astype(np.uint8)
+            picture = (picture * (0.02 if place.covered else place.light) + 50 * place.covered).astype(np.uint8)
         return picture, None, None
+
+    def _sign(self, picture):
+        """No two pictures of a camera are the same."""
+        picture[:8, self.count % 80 * 8 :][:, :8] = 255
 
     def close(self):
         pass
@@ -132,15 +148,17 @@ class Place:
     """Where the robot stands, which is not quite what its cell.json says."""
 
     def __init__(self, test, folder, cell=CELL, right=(0.012, -0.625, 0.004), turn=2.0):
-        self.cell, self.lock = setups.full({**cell, **json.loads((folder / "cell.json").read_text())} if (folder / "cell.json").is_file() else cell), threading.Lock()
+        if not (folder / "cell.json").is_file():
+            (folder / "cell.json").write_text(json.dumps(cell))
+        self.cell, self.lock = setups.full(json.loads((folder / "cell.json").read_text())), threading.Lock()
         told = robot.gap_of(self.cell)
         one = self.cell["arms"] == 1
         self.true = Tips(told if one else Gap(gap=0.05, right=right, turn=turn))
         self.arms, self.light, self.covered = [Arm(), setups.Nobody(told.arm) if one else Arm()], 1.0, False
-        self.first = self.camera = camera((0.46, -0.24, 1.12), (0.36, -0.28, 0), 430)
+        self.first = self.camera = camera((0.46, -0.28, 1.12), (0.36, -0.31, 0), 370)
         names = {str(one["source"]): view for view, one in self.cell["cameras"].items()}
         for change in (patch.object(selfsee, "Model", Tips), patch.object(eyes, "_open", lambda source: Lens(self, names[str(source)])),
-                       patch.multiple(knowing, STEP=0.05, PLACES=11, PROOF=4)):
+                       patch.multiple(knowing, STEP=0.05, PLACES=(11, 7), PROOF=4)):
             change.start()
             test.addCleanup(change.stop)
         self.eyes = eyes.Eyes({view: {k: v for k, v in one.items() if k != "words"} for view, one in self.cell["cameras"].items()}, Reach(told),
@@ -191,7 +209,7 @@ class Knows(unittest.TestCase):
         self.assertTrue(place.robot.state()["unseen"])
         place.robot.start()
         self.assertEqual(place.robot.phase, "knowing")
-        self.assertEqual(place.robot.state()["knowing"], {"step": 0, "steps": knowing.PLACES + knowing.PROOF})
+        self.assertEqual(place.robot.state()["knowing"], {"step": 0, "steps": 15})
         until = time.monotonic() + 300
         while not place.brain.runs and time.monotonic() < until and place.robot.phase != "held" and not place.robot.trouble:
             time.sleep(0.02)  # it is ready for a moment between the two
@@ -212,7 +230,7 @@ class Knows(unittest.TestCase):
 
         # Somebody pushed the camera: it notices, and measures again before the next try.
         place = again
-        place.camera = camera((0.36, -0.24, 1.12), (0.28, -0.28, 0), 430)
+        place.camera = camera((0.36, -0.26, 1.12), (0.28, -0.29, 0), 370)
         time.sleep(0.1)
         self.assertIn('"above" was moved', place.eyes.moved())
         self.assertIsNone(place.robot.measure_again())
@@ -254,6 +272,14 @@ class Knows(unittest.TestCase):
         place.robot.back(True)
         state = place.wait("ready", "held")
         self.assertEqual((state["phase"], state["why"]), ("ready", None))
+
+    def test_a_right_arm_that_faces_the_left_one_can_be_turned_either_way(self):
+        look = knowing.Look.__new__(knowing.Look)
+        look.np, look.cameras, look._find = np, {"above": camera((0.4, 0, 1), (0.4, 0, 0), 400)}, lambda *_: True
+        look.robot = SimpleNamespace(apart=SimpleNamespace(one=False, right=(0.94, 0.0, 0.0), turn=180.0))
+        for turn, right in ((3.0, -177.0), (-3.0, 177.0)):
+            look.see = SimpleNamespace(between=lambda *_: (cv2.Rodrigues(np.array([0, 0, math.radians(turn)]))[0], np.zeros(3)))
+            self.assertAlmostEqual(look._foot()["right_turn"], right)  # -180 to 180, or `Gap` does not take it
 
     def test_it_stays_high_and_apart_until_it_knows(self):
         told = robot.gap_of(setups.full(CELL))

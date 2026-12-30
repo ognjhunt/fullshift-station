@@ -67,6 +67,17 @@ class Finding(unittest.TestCase):
                     away.append(math.hypot(place[0] - x, place[1] - y))
         return np.mean(away), max(away)
 
+    def test_where_nothing_changed_nothing_looks_like_a_hand(self):
+        """OpenCV compares an empty part of a picture with anything and may call it the same."""
+        r = random.Random(3)
+        for _ in range(60):
+            should = np.zeros((480, 640), np.uint8)
+            corners = cv2.boxPoints(((r.uniform(60, 580), r.uniform(60, 420)), (r.uniform(15, 60), r.uniform(10, 30)), r.uniform(0, 90)))
+            cv2.fillConvexPoly(should, np.round(corners).astype(np.int32), 1)
+            seen = cv2.dilate(np.roll(should, 7, axis=1), np.ones((3, 3), np.uint8)) * 2
+            self.assertLess(math.dist(selfsee.slid(should, seen, 40), (7, 0)), 1.5)
+        self.assertIsNone(selfsee.slid(should, 0 * seen, 40))
+
     def test_a_camera_that_nobody_measured_is_found_with_its_lens(self):
         for n, (place, f, bend) in enumerate((((0.4, -0.3, 1.15), 380, -0.06), ((0.42, -0.2, 0.95), 520, 0.0), ((1.25, -0.5, 0.6), 470, 0.0), ((0.4, 0.75, 0.5), 430, -0.04))):
             real, found = camera(place, (0.35, -0.25, 0.05), f, bend), Camera((640, 480))

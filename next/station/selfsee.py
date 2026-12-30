@@ -181,10 +181,10 @@ def slid(should, seen, reach):
     shape = cv2.GaussianBlur(should[low[1] : high[1], low[0] : high[0]].astype(np.float32), (0, 0), 1.5)
     there = cv2.copyMakeBorder(np.float32([0, 0.6, 1])[seen], reach, reach, reach, reach, cv2.BORDER_CONSTANT, value=0)
     there = cv2.GaussianBlur(there[low[1] : high[1] + 2 * reach, low[0] : high[0] + 2 * reach], (0, 0), 1.5)
-    if there.std() < 1e-3:
-        return None
-    _, alike, _, at = cv2.minMaxLoc(cv2.matchTemplate(there, shape, cv2.TM_CCOEFF_NORMED))
-    return np.subtract(at, reach) if alike > ALIKE else None
+    alike = cv2.matchTemplate(there, shape, cv2.TM_CCOEFF_NORMED)
+    alike[cv2.matchTemplate(there, np.ones_like(shape), cv2.TM_CCORR) < 0.2 * shape.sum()] = 0  # where nothing changed OpenCV may say anything, also 1
+    _, most, _, at = cv2.minMaxLoc(alike)
+    return np.subtract(at, reach) if most > ALIKE else None
 
 
 def find(model, camera, arm, pairs, rounds=4):

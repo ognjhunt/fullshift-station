@@ -24,7 +24,7 @@ from .pair import LEASE, Held
 SAFE = 0.15  # metres over the floor of the room as the setup tells it, for the outer half of an arm
 APART = 0.12  # between the arms, while nobody knows exactly where the right one stands
 OVER = 0.06  # over what a hand camera has seen below the hand, once it has seen it
-PLACES, MORE, PROOF = 16, 8, 5  # for the sum, once more if that was not enough, and to prove it
+PLACES, PROOF = (10, 6, 8), 5  # for the sum, each time some more if it is not sure yet, and to prove it
 STILL, WORST = 0.015, 0.02  # metres off that a still camera may seem to be, as a rule and at the most. Really it can be half as much again
 HAND = 0.005  # and a camera on a hand
 STEP = 0.025  # radians from one setpoint to the next, 30 a second
@@ -157,7 +157,7 @@ class Knowing:
     def _ready(self):
         robot = self.robot
         robot.stopped, robot.phase, robot.events, self.last = threading.Event(), "knowing", [], None
-        self.now = dict(step=0, steps=PLACES + PROOF)
+        self.now = dict(step=0, steps=PLACES[0] + PROOF)
 
     def _go(self, then):
         if self._know("ready") is None and self.robot.phase == "ready":
@@ -204,8 +204,11 @@ class Knowing:
             pair.report()
             time.sleep(0.1)
         robot.through = threading.Event()
-        if robot.stopped.is_set() or not pair.start("know", name, LEASE):
-            raise Unsure(pair.fault or pair.reason or "It was stopped.")
+        begun = time.monotonic()
+        while robot.stopped.is_set() or not pair.start("know", name, LEASE):
+            if robot.stopped.is_set() or time.monotonic() - begun > 2:
+                raise Unsure(pair.fault or pair.reason or "It was stopped.")
+            time.sleep(0.1)  # the sums just before may have kept the loop of the arms waiting
         threading.Thread(target=robot._renew, args=(name,), daemon=True).start()
         try:
             hands = agent.Hands(pair, robot.reach, robot.eyes, name, robot.job, table=robot.table)
@@ -243,8 +246,8 @@ class Look:
         self.cameras = {view: selfsee.Camera(picture.shape[1::-1], lens and (lens[0], lens[2], lens[3])) for view, (_, picture, _, lens) in still.items()}
         self.model = selfsee.Model(gap, [camera.size for camera in self.cameras.values()] or [(640, 480)])
         self.pairs, self.shots = {}, []  # {(camera, arm): what `selfsee.find` takes}, and pictures of the still cameras
-        # The picture of a network camera comes a second or two late.
-        self.late = 2.0 if any("://" in str(one["source"]) for one in self.eyes.cameras.values()) else 0
+        # The arms come to rest a little late, and so do pictures, those of a network camera by a second or two.
+        self.late = 2.0 if any("://" in str(one["source"]) for one in self.eyes.cameras.values()) else 0.2
         self.left = {}  # the still cameras that it could not find, and why
         self.near, self.below = {}, [self.np.zeros((0, 3))]  # what the hand cameras saw, and the points that they measured
 
@@ -252,12 +255,12 @@ class Look:
         try:
             if not self.cameras:
                 raise Unsure("This robot has no camera that stands still, so it cannot look at its own hands. Call Fullshift.")
-            self.knowing.out(lambda hands: self._around(hands, PLACES), self._home)
-            lost = [view for view in self.cameras if not self._find(view)]
-            if lost:
-                self.now["steps"] += MORE
-                self.knowing.out(lambda hands: self._around(hands, MORE), self._home)
+            for many in PLACES:
+                self.now["steps"] = max(self.now["steps"], self.now["step"] + many + PROOF)
+                self.knowing.out(lambda hands: self._around(hands, many), self._home)
                 lost = [view for view in self.cameras if not self._find(view)]
+                if not lost:
+                    break
             self._leave(lost)
             foot, self.pairs = self._foot(), {}
             for more in range(2):
@@ -400,7 +403,7 @@ class Look:
         *foot, turn = np.mean(found, axis=0)
         if math.dist(foot, told.right) > 0.08 or abs(turn) > 10:
             raise Unsure("The right arm does not stand where this setup has it. Look at its foot, or call Fullshift.")
-        return dict(right_foot=[round(float(x), 4) for x in foot], right_turn=round(told.turn + float(turn), 2))
+        return dict(right_foot=[round(float(x), 4) for x in foot], right_turn=round((told.turn + float(turn) + 180) % 360 - 180, 2))
 
     def _found(self, foot, proof):
         """What the robot keeps. None takes away what was known before."""
@@ -419,7 +422,8 @@ class Look:
             if after:  # else nothing lies there that it could look at from several sides, and it stays as it was
                 cameras[view] = dict(measured=np.c_[turn, move].round(5).tolist())
             off[view] = after and round(1000 * after)
-            tall += [(place + (self._points(far, lens) @ turn.T + move) @ axes.T)[:, 2] for place, axes, _, far, lens in looks]
+            if self.eyes.cameras[view]["on"] == "left":  # everything is counted from the left arm
+                tall += [(place + (self._points(far, lens) @ turn.T + move) @ axes.T)[:, 2] for place, axes, _, far, lens in looks]
         level = self._level(np.concatenate(tall)) if tall else None
         return dict(foot, cameras=cameras, level=level, known=dict(at=time.time(), off=off, cameras=self.knowing.cameras()),
                     say=" ".join(["The robot knows this place now."] + [f"In the camera {name(view)} it cannot tell where things are. {why}" for view, why in self.left.items()]))
