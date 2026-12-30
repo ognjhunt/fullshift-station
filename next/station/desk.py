@@ -742,7 +742,7 @@ class Desk(Robot):
         found = super().state()
         tries = [{key: one[key] for key in (*SHOWN, "ai", "usd", "said", "checked", "film", "ended", "calls") if key in one} for one in self.tries()[-20:]]
         return dict(found, linked=True, tries=tries, ending=self.stopped.is_set() and self.phase not in ("ready", "held"), desk=dict(
-            words=self.about, broken=self.broken, first=getattr(self, "first", None), sight=getattr(self, "sight", False), line=getattr(self, "line", None), view=getattr(self, "view", None),
+            words=self.about, broken=self.broken, first=getattr(self, "first", None), skip=getattr(self, "skips", False), line=getattr(self, "line", None), view=getattr(self, "view", None),
             name=self.arm.name, confirmed=self.confirmed, looking=self.looking, needs=self.needs, roles=ROLES, ai=now, ais=[one["name"] for one in self.ais], second=self.second is not None, fault=self.arm.fault,
             shots=len(self.shots), places=len(self.arm.show), film=film.tool() is not None,
             guess={role: view for view, one in self.eyes.cameras.items() for role, source in (self.said or {}).items() if one["source"] == source}, learned={view: dict(at=kept[view].get("learned", 0), worst=round(kept[view].get("worst", 0) * 1000))

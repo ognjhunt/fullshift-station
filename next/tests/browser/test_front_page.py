@@ -279,7 +279,7 @@ class FrontPage(unittest.TestCase):
         why = "I did not see my arm well enough."
         self.robot.now = {**states.STATES["30-empty"], "why": why}
         tab.get_by_text(why).wait_for()  # also when it is said while this page is there already
-        self.robot.now = {**states.STATES["30-empty"], "why": why, "desk": dict(states.DESK, first="empty", sight=True, guess=dict(above="above"))}
+        self.robot.now = {**states.STATES["30-empty"], "why": why, "desk": dict(states.DESK, first="empty", skip=True, guess=dict(above="above"))}
         tab.get_by_text("then I go by sight, and that is less exact.").wait_for()
         self.button(tab, "Skip it").click()
         tab.get_by_role("heading", name="Which camera is which?").wait_for()
