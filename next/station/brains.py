@@ -543,7 +543,7 @@ def ask_office(folder, phase, tries, more=None):
     `more` is what `station.bell` has to say. An Office that does not know such words yet refuses the whole call, so it
     then gets the rest alone: a robot must never lose its AI over this. Returns the answer, with "old" for such an Office.
     """
-    from . import fullshift
+    from . import approved, fullshift
 
     there = fullshift.link(SimpleNamespace(home=Path(folder)))
     if not there:
@@ -567,6 +567,7 @@ def ask_office(folder, phase, tries, more=None):
                 numbers = {k: v[:120] for k, v in reply["people"].items() if k in ("emergency", "site", "fullshift") and isinstance(v, str)}
                 if numbers != people(folder):
                     write_json(Path(folder) / PEOPLE, numbers, private=True)
+            approved.heard(folder, reply.get("job"))
         return dict(reply, old=old)
     except (fullshift.Away, Trouble):
         return False

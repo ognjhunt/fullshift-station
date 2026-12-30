@@ -28,7 +28,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import agent, brains, front, names, plain, setups
+from . import agent, approved, brains, front, names, plain, setups
 from .arms import ARMS, LAYOUTS, YAM, Missing
 from .bell import NAME, Bell, Nobody
 from .files import Trouble, add_line, hold, read_json, read_lines, write_json
@@ -41,6 +41,7 @@ KEEP = 60  # tries with their pictures
 COOL = 60  # degrees Celsius to be under before the next try
 UPLOAD = 30_000_000
 OFFICE = 20  # seconds between two check-ins
+SOON = 3  # and between two looks whether the customer has approved a job
 SHOWN = ("id", "at", "seconds", "done", "note", "right", "lesson", "truth")  # of a try, to the site
 
 
@@ -411,13 +412,17 @@ class Robot:
                 ready = False
             same = [t for t in tries if t.get("words") == words and "right" in t]
             return dict(
-                phase=self.phase, practice=bool(self.practice), ready=ready, setup=self._setup(), job=job, events=self.events[-40:], ending=bool(self.now) and self.stopped.is_set(),
+                phase=self.phase, practice=bool(self.practice), ready=ready, setup=self._setup(), job=job, approved=self._approved(), events=self.events[-40:], ending=bool(self.now) and self.stopped.is_set(),
                 linked=bool(self.fixed or self.practice or brains.linked(self.home)),
                 seconds=round(time.time() - self.now["at"]) if self.now else 0, question=self.hide(self.hands.asked) if self.hands else None,
                 why=wrong or self.trouble or " ".join(filter(None, (self.pair and self.pair.fault, self._lost()))) or None, tries=[{k: v for k, v in t.items() if k in SHOWN} for t in tries[-20:]],
                 count=dict(same=len(same), right=sum(t["right"] for t in same), all=sum("right" in t for t in tries),
                            allright=sum(t.get("right") is True for t in tries)),
                 views=list(self.eyes.views), warm=self._heat() or None, simple=self.front.state(tries, job), **self.bell.shown())
+
+    def _approved(self):
+        with contextlib.suppress(OSError, ValueError, KeyError):  # a damaged file here must not hide the rest of the page
+            return approved.shown(self)
 
     def _setup(self):
         if not self.cell:
@@ -428,6 +433,18 @@ class Robot:
     def listen(self):
         """Check in with Fullshift's Office from time to time. Nothing that comes back moves an arm."""
         self.bell.listen(OFFICE)
+
+        def job():
+            """Apart from the check-in: a job comes with photos, and a stop must not wait for them."""
+            wait = SOON
+            while not self.over.wait(wait):
+                wait = SOON
+                try:
+                    approved.take(self)
+                except Exception as problem:
+                    wait = OFFICE
+                    print(f"The approved job did not come ({type(problem).__name__}).", flush=True)
+        threading.Thread(target=job, name="job", daemon=True).start()
 
     def safe(self):
         """Whether the program may end without an arm falling."""
@@ -558,7 +575,7 @@ class Page:
     def post(self, path, data):
         robot, job = self.robot, self.robot.job
         busy = robot.phase in ("running", "back") or robot.front.now
-        if path in ("job", "photo/right", "photo/wrong", "photo/remove", "snap/right", "snap/wrong", "job.zip") and busy:
+        if path in ("job", "job/approved", "photo/right", "photo/wrong", "photo/remove", "snap/right", "snap/wrong", "job.zip") and busy:
             raise Trouble("Wait until this try is over.")
         if path.startswith("photo/") and path != "photo/remove":
             job.add_photo(path[6:], data)
@@ -570,6 +587,8 @@ class Page:
                 raise Trouble("Expected one JSON object.")
             if path == "job":
                 job.write(**{key: body[key] for key in (*MOST, "lessons") if key in body})
+            elif path == "job/approved":
+                approved.choose(robot, body.get("use") is True)
             elif path == "photo/remove":
                 job.photo(str(body.get("name"))).unlink()
             elif path in ("snap/right", "snap/wrong"):

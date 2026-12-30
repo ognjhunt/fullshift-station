@@ -355,6 +355,8 @@ Everything else lies under **Details**: the whole job, photos, the job file, les
 
 **The job is a folder**: `job.md`, which anybody can read and change, and photos. **Save this job as a file** makes one zip of it. Open it on the next robot and it starts with what this one learned. Camera places, limits and keys stay with each robot, because they are measured there.
 
+**The customer can write the job on Fullshift's page** and approve it there (`station/approved.py`). The answer to the check-in then names that job and its version, and the robot fetches the whole of it once (`POST /robot/job`). It takes it over between two tries, never during a try or a batch, and keeps the lessons of the same job. Another job's folder goes to `jobs/` and gives its lessons back when that job returns. If somebody wrote or changed the job at the robot, nothing is overwritten: the page shows both and a person chooses. `One round` says what the robot does from one start to its finish, `Over when` how it sees that nothing is left.
+
 **Which AI thinks for the arms is chosen in Fullshift's Office, never here.** The program checks in every 20 seconds, and at once when something happens (`POST /robot`), hears its name, kind, address, model, key and price, and uses it from the next try on. The entry may also say how long it thinks (`"think": "low"`) and how it points (`"points": "yx1000"` for Google's models, which always give [y, x] from 0 to 1000). A price may say what repeated text costs (`"cached": 0.1`). The page never shows any of it. Without an answer from the Office the last one stays.
 
 | Kind | What it is |

@@ -121,6 +121,10 @@ class JobFile:
                 raise ValueError
         except (ValueError, KeyError, OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError):
             raise Trouble("This is not a job file from Station.") from None
+        return self.replace(job, photos)
+
+    def replace(self, job, photos):
+        """Other words and photos in place of these."""
         with lock(self.home):
             self.write(**job)  # refuses what is too long before anything is lost
             for name in self.photos():

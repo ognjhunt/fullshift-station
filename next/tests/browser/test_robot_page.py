@@ -4,6 +4,7 @@ import io
 import threading
 import time
 from types import SimpleNamespace
+from unittest.mock import patch
 
 try:
     from PIL import Image
@@ -198,6 +199,23 @@ class RobotPage(unittest.TestCase):
         while self.robot.away and time.monotonic() < until:
             tab.wait_for_timeout(100)
         self.assertFalse(self.robot.away)
+
+    def test_a_job_that_the_customer_approved_says_so_and_is_not_forced_on_words_written_here(self):
+        words, at = dict(title="Pack all jars", do="Put each jar in the box. Label facing out."), 1798567428000
+        self.robot.now.update(phase="ready", approved=dict(version=1, by="Ana Ruiz", at=at, changed=False, new=None))
+        chosen = []
+        with patch.object(robot.approved, "choose", lambda _, use: chosen.append(use)):
+            tab = self.show(390, 844)
+            tab.get_by_text("Approved by Ana Ruiz.").wait_for()
+            self.robot.now["approved"] = dict(version=1, by="Ana Ruiz", at=at, changed=True, new=dict(version=2, by="Ben Ito", at=at, words=words, photos=1, kept=False))
+            tab.get_by_text("Label facing out.").wait_for()
+            self.assertLessEqual(tab.evaluate("document.documentElement.scrollWidth"), 390)
+            tab.get_by_role("button", name="Keep this one").click()
+            self.until(lambda: chosen == [False])
+            self.robot.now["approved"]["new"]["kept"] = True
+            tab.get_by_text("Ben Ito approved another job.").wait_for()
+            tab.get_by_role("button", name="Use that one").click()
+            self.until(lambda: chosen == [False, True])
 
     def until(self, test, seconds=6):
         end = time.monotonic() + seconds

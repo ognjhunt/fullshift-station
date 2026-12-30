@@ -52,6 +52,7 @@ function job() {
     edit("title", "Name of the job", "Pack jars", "input"),
     edit("right", "It is right when", "Every jar stands in the box and the lid is shut."),
     edit("wrong", "It is wrong when", "A jar is left over, or a label faces the wrong way."),
+    state.batch && [edit("round", "What it does with one of them", "Put one jar in the box."), edit("over", "It is finished when", "No jar is left on the table.")],
     h("div.kinds", {}, prints("right"), prints("wrong")),
     job.lessons.length > 0 && h("div.stack.tight", {}, h("h3", {}, "What it has learned"), h("ul.lessons", {}, job.lessons.map((lesson, i) =>
       h("li", {}, h("span", {}, lesson), !busy && quiet("Forget", () => act("job", { lessons: job.lessons.filter((_, k) => k !== i) })))))),
@@ -61,7 +62,26 @@ function job() {
         await act("job.zip", file, "application/zip"); say("This robot has the job now. Its cameras and limits stay its own."); })),
     h("p.small", {}, "The file holds the words, photos and lessons. Give it to the next robot, and it starts with what this one learned.")];
 }
-const jobKey = () => JSON.stringify([state.job, ["running", "back"].includes(state.phase)]);
+const jobKey = () => JSON.stringify([state.job, state.approved, state.count.same === 0, ["running", "back"].includes(state.phase)]);
+
+/** Who said yes to this job. If somebody changed it here, or wrote another one, both are shown and a person chooses. */
+function approved(busy) {
+  const one = state.approved, day = at => new Date(at).toLocaleDateString([], { day: "numeric", month: "long", year: "numeric" });
+  if (!one) return null;
+  const parts = { do: "What it should do", round: "One round", over: "It is over when", right: "It is right when", wrong: "It is wrong when" };
+  const take = use => async () => { await act("job/approved", { use }); say(use ? "The robot has the approved job now." : "The robot keeps the job that is here."); };
+  const { new: next } = one;
+  if (next && one.changed && !next.kept) return h("div.choice.stack", {}, h("h2", {}, `New job, approved by ${next.by} on ${day(next.at)}`),
+    h("p", {}, "The job on this robot was written or changed here. Which one should it do?"),
+    h("details", { open: true }, h("summary", {}, `The approved job: ${next.words.title}`),
+      Object.entries(parts).map(([key, name]) => next.words[key] && h("div", {}, h("h3", {}, name), h("p.words-of", {}, next.words[key]))),
+      h("p.small", {}, `${next.photos === 1 ? "One photo comes" : `${next.photos || "No"} photos come`} with it. The job that is here now is kept in this robot's folder "jobs".`)),
+    !busy && h("div.line", {}, button("Use the approved job", take(true)), button("Keep the job that is here", take(false), { kind: "plain" })));
+  if (next) return h("p.small", {}, one.changed ? `${next.by} approved another job on ${day(next.at)}. This robot does the one that is written here. ` : `New job, approved by ${next.by} on ${day(next.at)}. The robot takes it after this one. `,
+    one.changed && !busy && quiet("Use the approved job", take(true)));
+  if (one.changed) return h("p.small", {}, `Changed here since ${one.by} approved it on ${day(one.at)}.`);
+  return h("p.good", {}, `${state.count.same ? "Job" : "New job,"} approved by ${one.by} on ${day(one.at)}.`);
+}
 
 function pick(label, accept, use) {
   const input = h("input", { type: "file", accept, hidden: true }), press = quiet(label, () => input.click());
