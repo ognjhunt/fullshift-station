@@ -1,14 +1,26 @@
 # Fullshift Station for an assigned job
 
-## Start from the job
+## Connect this computer
 
-When the office has assigned this computer, use **Open Station** in Jobs. The first open starts Station and connects it to that job. On a separate site computer, open the technician visit link there, select **Install and connect Station** and open the download with the same browser within ten minutes. If the visit is on a phone, choose **Get Station link** and open the one-use installer link on the camera computer. Keep the Station window open. For preapproved setups the office accepts a matching installation report automatically. Other installations await office review. The job and required camera views come from the assignment.
+The computer beside a site's robot belongs to that one robot. Nobody types a code. The computer makes a key for itself, asks to be connected and shows a picture and two words. There are three ways to say yes:
 
-On an assigned Apple silicon Mac the bundled download opens as **Fullshift Station** and can keep a copy in Applications. On x64 Windows or Linux, extract the whole folder and open **Open Station.cmd** or **Open Station.sh**. On later visits, find **Fullshift Station** in the Start or applications menu. If your computer does not allow this, keep the extracted folder and open it there. These packages include the camera checks. A source-only package has separate prerequisites below.
+1. **Your private link is open on this computer.** Press **Install and connect** there and open the file that it downloads. It connects by itself.
+2. **Your private link is on your phone.** Point its camera at the picture. The phone asks which words you see on this screen. Press them.
+3. **No phone and no link.** Call Fullshift and read out the two words.
+
+The top of the page then says which place this computer belongs to. If that is wrong, open **Details** and press **This is not the robot of ...**. Connecting moves nothing. A robot has one computer: when another one takes its place, or Fullshift cuts this one off, it loses the AI and shows a new picture.
+
+| It says | What to do |
+| --- | --- |
+| No answer from Fullshift | Check this computer's internet. It goes on by itself. What the phone has already said stays said. |
+| This computer thinks that it is January 1, 1970 | Set the date and time. A secure connection needs them. |
+| This picture is used up (on the phone) | Each one works once, for ten minutes. Scan the new one. |
+
+The picture holds an address that is good once, and no secret. Whoever photographs it gets nothing without a private link of a visit that is still open. The key itself is in no picture, on no page and in no download. It lies in a file that only this user can read, and the Office keeps a fingerprint of it. The code is in [join.py](station/join.py). The app knows Fullshift's address from `office.json`, which is packed with it. Without that file nothing here speaks to Fullshift.
 
 Allow the work cameras for the local Station page. Station uses the saved devices and can match a complete set of unique camera names. If two cameras are identical, choose the requested picture. If the setup is incomplete, use **Choose the cameras**. Do not select personal cameras. Check the actual views against the approved plan before saving their first reference.
 
-The page follows the remaining equipment checks. For a preapproved installation with local control, a person presses **Start** at Station for both monitoring and the robot. Monitoring-only setups use a normal example and a separate start in the existing job software. A pairing code remains available for a different browser or an expired visit handoff.
+The page follows the remaining equipment checks. For a preapproved installation with local control, a person presses **Start** at Station for both monitoring and the robot. Monitoring-only setups use a normal example and a separate start in the existing job software.
 
 ## Review production
 
@@ -66,9 +78,38 @@ A managed launch locks the station to one job. Use only the dedicated work camer
 
 New photos for a managed job expire according to that job’s retention period. Station checks them while running, even without a network connection. On expiry it removes unchanged photos and keeps the numerical records. Unsent work with expired photos cannot count. Check local files if Station reports a changed or inaccessible photo.
 
-## Start it
+## The app
 
-`python3 desktop.py` opens Station in your browser. It needs Python 3.9 or newer and nothing else. Keep the page open while the robot works.
+**Fullshift Station** is one app for the computer beside a robot, on a Mac, on Windows and on Linux. Its icon opens a page in the browser of that computer, and the page is by itself the right one:
+
+- **The robot's own page**, when one is set up here or its cable is plugged in.
+- **What is missing**, such as an arm that does not answer.
+- **A picture to scan**, when there is no robot yet. That connects the computer to a site's robot, see [above](#connect-this-computer). "Something else" opens another robot, or drawn arms to try it without one.
+
+What it does, and what it never does:
+
+- **Nothing moves because it opens.** Not after a power cut, not when a cable is plugged in, not when it is connected to Fullshift. Where a hand closes and opens when its arm is connected (I2RT YAM), somebody presses for that first.
+- **Closing the page ends nothing.** An arm on a desk stops then, because its Stop button is gone. **Details**, below every page, has **Close Fullshift**. It refuses while an arm stands out where it would fall. When the computer shuts down, a try ends and the arms go home first. No program can prevent a pulled plug, a killed program, or on a Mac and on Windows a shutdown that does not wait. The arms that fall only work with Linux, where the app also asks the computer to wait.
+- **It ends by itself** ten minutes after the last page was closed, but not on the computer of a site's robot.
+- **After a power cut** the computer of a site's robot opens it again when somebody signs in. To switch that off use the computer's own list of programs that start by themselves. The computer also has to come back, and only a person can set that. Windows and Linux: *Restore on AC power loss* in the BIOS, and automatic sign-in. Mac: *Start up automatically after a power failure* and automatic sign-in.
+- **Everything lies in one folder:** `~/.local/share/fullshift`. `robots/NAME` is one robot with its job and its tries, `app.log` is for whoever looks after it. The Office of an earlier Fullshift app moves to the website with one press, and stays on this computer as it was.
+- **Cameras, shift and records**, under **Details**, is the older program (`station/server.py`). It stays until the robot's page sends the same.
+
+From source: `python app.py`. To build it, on the same kind of computer as it is for:
+
+```bash
+python -m pip install --no-deps -r needs.txt
+python -m PyInstaller --noconfirm app.spec
+"dist/Fullshift Station/Fullshift Station" --check-build
+```
+
+**Run workflow** on the workflow `next` builds it for all three and puts the files into a new release, where Fullshift's website takes them from. It needs the variable `FULLSHIFT_OFFICE`, the address of that website.
+
+`FULLSHIFT_OWN` names a folder with robots of your own: a file `own_robots.py` with a list `ROBOTS` of `station.app.Kind`, and `check()` for the build. A `needs.txt` there names what they need besides. Films need `imageio-ffmpeg`, whose program is under the GPL, so it is not in the public app. `app.log` and the messages of a packed app are in the folder above.
+
+## Start only the program that watches
+
+`python3 desktop.py` opens it in your browser. It needs Python 3.9 or newer and nothing else. Keep the page open while the robot works.
 
 It sends to a Fullshift on the same computer, `http://127.0.0.1:8750/api/fleet`, unless `FULLSHIFT_ADDRESS` says otherwise.
 
@@ -76,7 +117,8 @@ Only the browser that Station opened gets in. Any other one only tells you to op
 
 ## Test it
 
-- `python3 -m unittest tests.test_station tests.test_safe tests.test_managed`: the program, a few seconds.
+- `python3 -m unittest tests.test_app`: the app, half a minute. `tests.browser.test_app_page` is its page, and `tests.test_app_box` shuts the computer down while two pretend arms that would fall stand out there (it needs `i2rt==1.4.11`).
+- `python3 -m unittest tests.test_station tests.test_safe tests.test_managed`: the program that watches, a few seconds.
 - `python3 -m unittest tests.browser.test_page`: the page with drawn cameras in a real browser, several minutes. It needs Playwright and Pillow.
 
 ## Managed hardware checks
@@ -463,7 +505,7 @@ Station knows whole setups by name, each with its own driver, sizes, cameras and
 | `one-yam` | One I2RT YAM arm on a table | simulated |
 | `own` | Anything else, written down whole | nothing |
 
-1. Install `i2rt==1.4.11 pillow pyserial opencv-python-headless`, and `pyrealsense2` for RealSense cameras, on the robot's Ubuntu computer. Connect the folder to Fullshift's Office, then start `python -m station.robot FOLDER`. **The Office says which setup this site bought**, and the program compares it with what is plugged in. Without the Office, write `FOLDER/cell.json` with `{"setup": "abc-box"}`.
+1. Install `i2rt==1.4.11 pillow pyserial opencv-python-headless`, and `pyrealsense2` for RealSense cameras, on the robot's Ubuntu computer. [Connect the folder](#connect-this-computer) to Fullshift's Office, then start `python -m station.robot FOLDER`. **The Office says which setup this site bought**, and the program compares it with what is plugged in. Without the Office, write `FOLDER/cell.json` with `{"setup": "abc-box"}`.
 2. `cell.json` holds only what differs here. **Any camera will do**: a USB one (`"/dev/video0"`), one on the network (`"rtsp://..."`), a RealSense (`"realsense:serial"`), or your own (`"module:function"`). Add as many as you like, and set one that the setup has to `null` to leave it out. Another maker's arms need a driver: a function `"module:function"` that opens one port and gives an object as `station.pair` describes it. For example:
 
    ```json

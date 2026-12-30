@@ -577,9 +577,12 @@ class Program:
             JobFile(self.folder / "job").write(title="Tidy", do="Put the red block in the white tray.", right="The red block lies in the tray.")
         self.log = open(self.folder / "window.txt", "a+b")
         self.process = subprocess.Popen(
-            [sys.executable, "-u", "-m", "examples.virtual_box", "--inside", str(folder), "--no-browser"], stdout=self.log, stderr=self.log,
+            [sys.executable, "-u", *self.words(folder)], stdout=self.log, stderr=self.log,
             cwd=Path(__file__).resolve().parent.parent, env={**os.environ, PLACE: str(box.place)}, start_new_session=True)
         self.url, self.from_here = None, self.log.tell()
+
+    def words(self, folder):
+        return "-m", "examples.virtual_box", "--inside", str(folder), "--no-browser"
 
     def window(self):
         """What its window says."""

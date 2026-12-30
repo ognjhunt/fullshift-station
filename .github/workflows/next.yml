@@ -1,7 +1,9 @@
 # Checks the next Station, in the folder next/, on the three kinds of computer an operator might have.
-# It publishes nothing: people still download the Station from this repository's front page.
+# "Run workflow" on main also publishes: once everything here is green it puts the app for the three kinds of computer into a new
+# release, where Fullshift's website takes it from. The variable FULLSHIFT_OFFICE of this repository names that website.
 name: next
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths: ['next/**', 'benchmarks/**', '.github/workflows/next.yml']
@@ -54,11 +56,11 @@ jobs:
         run: |
           python -m pip install opencv-python-headless==4.14.0.94
           python -m unittest tests.test_hardware tests.test_stereo tests.test_unattended tests.test_qualification tests.test_selfsee
-      - name: Check two arms in the maker's simulator
+      - name: Check two arms in the maker's simulator, and the app with them
         if: runner.os == 'Linux' && matrix.python == '3.11'
         run: |
           python -m pip install i2rt==1.4.11 mujoco-menagerie==2026.12.10 msgpack pillow "websockets>=15"
-          python -m unittest tests.test_two_arms_sdk tests.test_agent_sdk tests.test_batch_sdk tests.test_other_arms_sdk tests.test_robot_models tests.test_eyes tests.test_knowing_sdk
+          python -m unittest tests.test_app_box tests.test_two_arms_sdk tests.test_agent_sdk tests.test_batch_sdk tests.test_other_arms_sdk tests.test_robot_models tests.test_eyes tests.test_knowing_sdk tests.test_along_sdk
   page:                                # a real browser with drawn cameras
     strategy:
       fail-fast: false
@@ -77,28 +79,72 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install playwright==1.66.1 pillow==13.0.0
       - run: python -m playwright install --with-deps ${{ matrix.browser }}
-      - run: python -m unittest tests.browser.test_page tests.browser.test_robot_page tests.browser.test_front_page tests.browser.test_robot_bell tests.browser.test_robot_inside
+      - run: python -m unittest tests.browser.test_page tests.browser.test_robot_page tests.browser.test_front_page tests.browser.test_robot_bell tests.browser.test_robot_inside tests.browser.test_app_page
       - if: matrix.part == '1/4'
-        run: python -m unittest tests.browser.test_control tests.browser.test_records tests.browser.test_preview
-  desktop:                             # the app can be built, and the built app starts
+        run: python -m unittest tests.browser.test_control tests.browser.test_records tests.browser.test_preview tests.browser.test_join tests.browser.test_app_join
+  app:                                 # the app can be built, and the built app starts
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        os: [ubuntu-22.04, windows-latest, macos-latest]       # a Linux app runs on systems as new as the one that built it, or newer
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install pyinstaller==6.16.0
-      - run: python -m PyInstaller --noconfirm desktop.spec
+      - run: 'python -m pip install --no-deps --only-binary :all: -r needs.txt'
+      - if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          OFFICE: ${{ vars.FULLSHIFT_OFFICE }}
+        run: |
+          [[ "$OFFICE" =~ ^https://[a-z0-9.-]+$ ]] || { echo "Set the variable FULLSHIFT_OFFICE to the website, like https://office.example"; exit 1; }
+          echo "{\"address\": \"$OFFICE/api/fleet\"}" > office.json
+      - run: python -m PyInstaller --noconfirm app.spec
       - if: runner.os == 'Linux'
-        run: dist/Fullshift --check-build
+        run: |
+          sudo apt-get update && sudo apt-get install -y libegl1 libgl1-mesa-dri
+          "dist/Fullshift Station/Fullshift Station" --check-build
       - if: runner.os == 'macOS'
-        run: dist/Fullshift.app/Contents/MacOS/Fullshift --check-build
+        run: |
+          codesign --verify --deep --strict "dist/Fullshift Station.app"
+          "dist/Fullshift Station.app/Contents/MacOS/Fullshift Station" --check-build
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $proc = Start-Process dist/Fullshift.exe -ArgumentList '--check-build' -Wait -PassThru
+          $proc = Start-Process "dist/Fullshift Station/Fullshift Station.exe" -ArgumentList '--check-build' -Wait -PassThru
           exit $proc.ExitCode
+      - if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) tar -C dist -czf Fullshift-Station-Linux.tar.gz "Fullshift Station" ;;
+            macOS) ditto -c -k --keepParent "dist/Fullshift Station.app" Fullshift-Station-Mac.zip ;;
+            Windows) powershell -Command "Compress-Archive 'dist/Fullshift Station' Fullshift-Station-Windows.zip" ;;
+          esac
+      - if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ runner.os }}
+          path: next/Fullshift-Station-*
+          compression-level: 0
+          if-no-files-found: error
+  release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [command, page, app]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - run: gh release create "app-${{ github.run_number }}" files/* --latest --target "$GITHUB_SHA" --title "Fullshift Station ${{ github.run_number }}" --notes "The app for the computer beside a robot, for Mac, Windows and Linux."
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

@@ -509,6 +509,19 @@ def told(folder):
     return (read_json(Path(folder) / TOLD) or {}).get("setup")
 
 
+def tell(folder, setup):
+    if isinstance(setup, str):
+        write_json(Path(folder) / TOLD, {"setup": setup[:40]}, private=True)
+
+
+def forget(folder):
+    """This computer is no robot's any more: the AI goes first, then the connection."""
+    from . import fullshift
+
+    keep(folder, None)
+    write_json(fullshift._file(SimpleNamespace(home=Path(folder))), {}, private=True)
+
+
 def price(folder):
     """What the AI in use costs, as it was told with it."""
     return (read_json(Path(folder) / FILE) or {}).get("price") or {}
@@ -559,14 +572,17 @@ def ask_office(folder, phase, tries, more=None, batch=None):
         if status == 400 and more and phase != "closed":
             status, reply = fullshift.ask("POST", "/robot", there["key"], known, timeout=8)
             old = True
-        if status != 200 or "ai" not in reply:
+        if status != 200 or "ai" not in reply:  # an Office that has lost its records is no reason to stop a robot
+            return False
+        if reply.get("connected") is False:  # another computer took its place, or Fullshift cut it off
+            forget(folder)
             return False
         with contextlib.suppress(OSError):  # a full disk is no reason not to hear the rest
             keep(folder, reply["ai"])
             if "checker" in reply:
                 check.keep(folder, reply["checker"])
             if isinstance(reply.get("setup"), str) and reply["setup"][:40] != told(folder):
-                write_json(Path(folder) / TOLD, {"setup": reply["setup"][:40]}, private=True)
+                tell(folder, reply["setup"])
             if isinstance(reply.get("people"), dict):
                 numbers = {k: v[:120] for k, v in reply["people"].items() if k in ("emergency", "site", "fullshift") and isinstance(v, str)}
                 if numbers != people(folder):

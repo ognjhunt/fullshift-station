@@ -62,12 +62,12 @@ def home():
     return Path(rest[0]["path"]) if rest else None
 
 
-def make(name="My station"):
-    """A new, empty station folder of its own."""
+def make(name="My station", folder=None):
+    """A new, empty station folder of its own, or in a folder that is there already."""
     name = " ".join(str(name).split())[:60] or "My station"
-    folder = fresh(stations_home() / (slug(name).capitalize() or "Station"))
-    stations_home().mkdir(parents=True, exist_ok=True, mode=0o700)      # photos of somebody's work: other accounts on this computer do not see them
-    (folder / "jobs").mkdir(parents=True)
+    folder = folder or fresh(stations_home() / (slug(name).capitalize() or "Station"))
+    folder.parent.mkdir(parents=True, exist_ok=True, mode=0o700)      # photos of somebody's work: other accounts on this computer do not see them
+    (folder / "jobs").mkdir(parents=True, exist_ok=True)
     folder.chmod(0o700)
     write_json(folder / "station.json", {"format": "fullshift-station-1", "id": "s-" + secrets.token_hex(4), "name": name, "made": now(), "job": None, "parts": {}})
     remember(folder)

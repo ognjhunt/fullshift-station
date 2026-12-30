@@ -29,7 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import agent, along, approved, batch, brains, check, decide, front, knowing, names, plain, setups
+from . import agent, along, approved, batch, brains, check, decide, front, join, knowing, names, plain, setups
 from .arms import ARMS, LAYOUTS, YAM, Missing
 from .bell import NAME, Bell, Nobody
 from .files import Trouble, add_line, hold, read_json, read_lines, write_json
@@ -53,11 +53,14 @@ class Robot:
     bell, hide = Nobody(), staticmethod(lambda thing: thing)  # `station.desk` keeps these
     batch, knowing = batch.Never(), SimpleNamespace(now=None, last=None, failed=False)  # and what a robot has that makes none of its own
     along, noting = None, threading.Lock()  # who watches along during a try
+    join = None  # how this computer gets connected to Fullshift. An arm on somebody's own desk has nothing of it
 
     def __init__(self, folder, arms, eyes, apart, reach, interlock, *, right, brain=None, cell=None, table=0.0, practice=None):
         self.home, self.arms, self.eyes, self.apart, self.reach = Path(folder), arms, eyes, apart, reach
         self.interlock, self.right, self.table, self.practice, self.cell = interlock, right, table, practice, cell
         self.fixed, self.wiring = brain, threading.Lock()
+        if not brain and not practice:
+            self.join = join.of_robot(folder)
         self.job, self.lock = JobFile(self.home / "job"), threading.RLock()
         self.limits = [tuple(map(float, x)) for side in reach.range for x in [*side, (0, 1.0001)]]
         self.sight = {}
@@ -497,7 +500,7 @@ class Robot:
             same = [t for t in tries if t.get("words") == words and "right" in t]
             return dict(
                 phase=self.phase, practice=bool(self.practice), ready=ready, setup=self._setup(), job=job, approved=self._approved(), events=self.events[-40:], ending=(bool(self.now) or self.phase == "knowing") and self.stopped.is_set(),
-                linked=bool(self.fixed or self.practice or brains.linked(self.home)),
+                linked=bool(self.fixed or self.practice or brains.linked(self.home)), join=self.join and self.join.look(),
                 seconds=round(time.time() - self.now["at"]) if self.now else 0, question=self.hide(self.hands.asked) if self.hands else None, answers=self.hide(self.hands.answers) if self.hands and self.hands.asked else None,
                 why=wrong or self.trouble or " ".join(filter(None, (self.pair and self.pair.fault, self._lost()))) or None, tries=[{k: v for k, v in t.items() if k in SHOWN} for t in tries[-20:]],
                 count=dict(same=len(same), right=sum(t["right"] for t in same), all=sum("right" in t for t in tries),
@@ -535,6 +538,8 @@ class Robot:
                     wait = OFFICE
                     print(f"The approved job did not come ({type(problem).__name__}).", flush=True)
         threading.Thread(target=job, name="job", daemon=True).start()
+        if self.join:
+            threading.Thread(target=self.join.listen, args=(self.over,), name="join", daemon=True).start()
 
     def safe(self):
         """Whether the program may end without an arm falling."""
@@ -557,6 +562,7 @@ class Robot:
 # ---------------------------------------------------------------- the page
 
 FILES = {"": ("robot.html", "text/html; charset=utf-8"), "robot.js": ("robot.js", "text/javascript"),
+         "join.js": ("join.js", "text/javascript"), "qrcode.js": ("qrcode.js", "text/javascript"),
          "ui.js": ("ui.js", "text/javascript"), "desk.js": ("desk.js", "text/javascript"), "simple.js": ("simple.js", "text/javascript"),
          "bell.js": ("bell.js", "text/javascript"), "inside.js": ("inside.js", "text/javascript"),
          "simple.css": ("simple.css", "text/css"), "app.css": ("app.css", "text/css"), "robot.css": ("robot.css", "text/css"),
@@ -575,6 +581,8 @@ class Server(ThreadingHTTPServer):
 
 class Page:
     """Everything lies under one secret word in the address, and only this computer can ask."""
+
+    join = property(lambda self: getattr(self.robot, "join", None))  # who hears that the browser comes back from Fullshift's page
 
     def __init__(self, robot, port=0):
         self.robot, self.word = robot, secrets.token_urlsafe(24)
@@ -596,6 +604,11 @@ class Page:
                 start, _, rest = self.path.partition("?")[0].lstrip("/").partition("/")
                 if here and self.command == "GET" and self.path == FONT:  # the style sheet asks for it by this address
                     return self._send(200, "font/woff2", (WEB.parent / "assets" / FONT[7:]).read_bytes())
+                if here and self.command == "GET" and start == "joined" and page.join:  # from Fullshift's page, which does not know the word
+                    back = join.BACK
+                    if page.join.receive(rest):  # it went there by itself, so it comes back by itself
+                        back = f'<!doctype html><meta http-equiv="refresh" content="0;url={page.url}">'.encode()
+                    return self._send(200, "text/html; charset=utf-8", back)
                 if not here or not own or not secrets.compare_digest(start.encode(), page.word.encode()):
                     return self._send(403, "text/plain", b"Open the address that Station printed.")
                 if not size.isdigit() or int(size) > UPLOAD:
@@ -668,6 +681,9 @@ class Page:
 
     def post(self, path, data):
         robot, job = self.robot, self.robot.job
+        if path == "join":
+            robot.join.press(json.loads(data).get("do"))
+            return "application/json", json.dumps(robot.state()).encode()
         busy = robot.phase in ("running", "back", "knowing", "between") or robot.front.now
         if path in ("job", "job/approved", "photo/right", "photo/wrong", "photo/remove", "snap/right", "snap/wrong", "job.zip") and busy:
             raise Trouble("Wait until it has finished.")

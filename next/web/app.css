@@ -215,3 +215,7 @@ span.where { cursor: default; overflow-wrap: anywhere; max-width: min(44vw, 38re
 .test-alert h2 { color: var(--bad) }
 .guard-check { display:flex; align-items:flex-start; gap:0.7em; padding:0.8em 0; line-height:1.45; cursor:pointer }
 .guard-check input { flex-shrink:0; width:1.35em; height:1.35em; margin:0.1em 0 0; accent-color:currentColor }
+
+/* connecting this computer: big enough to scan from two steps away */
+.two-words { font-size: clamp(2rem, 4vw, 3.2rem); font-weight: 700; letter-spacing: -.02em; line-height: 1.1; background: var(--paper); padding: 14px 22px; border-radius: var(--corner); }
+.scan { background: #fff; border-radius: var(--picture); width: min(100%, 440px); } .scan svg { width: 100%; height: auto; shape-rendering: crispEdges; }

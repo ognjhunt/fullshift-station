@@ -4,6 +4,7 @@ import * as desk from "./desk.js";
 import * as simple from "./simple.js";
 import { red } from "./bell.js";
 import { inside } from "./inside.js";
+import { joining } from "./join.js";
 import { h, put, headline, button, quiet, field, rows, choices, mark, ask, say, clock, count, lasting, svg, trouble } from "./ui.js";
 
 const $ = id => document.getElementById(id);
@@ -91,10 +92,11 @@ async function jpeg(file) {
 
 /** What a person has to do before there can be a job: the first thing that is missing. */
 function setup() {
+  if (state.join) { const { words, side } = joining(state.join, what => act("join", { do: what })); return [...words, side]; }
   if (state.desk && state.ready) return desk.setup(state, kit);
   const todo = Object.entries(state.setup?.measure || {});
   if (todo.length) return sizes(...todo[0]);
-  return [headline("Almost ready."), h("p.lead", {}, state.desk ? "This arm has no AI yet." : state.linked ? "Fullshift still has to connect this robot to its AI. That happens by itself." : "This robot is not connected to Fullshift yet. Please call Fullshift.")];
+  return [headline("Almost ready."), h("p.lead", {}, state.desk ? "This arm has no AI yet." : state.linked ? "Fullshift still has to give this robot its AI. That happens by itself." : "This copy of Station was not made for Fullshift's Office.")];
 }
 
 const fold = async () => { if (await sure("The arms go loose", ["I stand at the arms and hold both of them.", "I have taken out what the hands hold."], "Let them go loose")) await act("free", { confirmed: true }); };
