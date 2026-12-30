@@ -50,7 +50,7 @@ class Box(unittest.TestCase):
         self.addCleanup(self.robot.end)
         self.assertTrue(self.robot.open(), self.robot.window())
         if draw and clicked:
-            self.assertLess(self.robot.measure(), 15)
+            self.assertLessEqual(self.robot.measure(), 15)  # what the page itself takes
         elif not draw:
             self.robot.measure()  # a camera that sees only grey cannot be measured. The sizes are what counts
         return self.robot

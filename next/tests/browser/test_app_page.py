@@ -75,13 +75,18 @@ class AppCase(unittest.TestCase):
         return self.tab
 
     def on_its_page(self):
-        self.tab.locator("#picture").wait_for(state="attached")
+        self.tab.locator("#details footer button").first.wait_for(state="attached")  # it has drawn itself, so nothing moves away under a click
 
     def more(self, name):
         """One of the few things below the page, which nobody needs every day."""
-        if not self.tab.get_by_role("button", name=name).is_visible():
+        button = self.tab.get_by_role("button", name=name)
+        if not button.is_visible():
             self.tab.get_by_text("Details", exact=True).click()
-        return self.tab.get_by_role("button", name=name)
+        try:
+            button.wait_for()
+        except Exception as problem:
+            raise AssertionError(self.tab.evaluate("[location.pathname.length, document.hidden, ...[...document.querySelectorAll('details, .foot')].map(one => one.outerHTML.slice(0, 600))].join('\\n')")) from problem
+        return button
 
     def shot(self, name):
         self.assertLessEqual(self.tab.evaluate("document.documentElement.scrollWidth"), self.tab.viewport_size["width"], name)

@@ -3,6 +3,7 @@
 What really happened is in `Cell.taken` and `Cell.where`, and never what an AI says.
 """
 
+import itertools
 import tempfile
 import threading
 import time
@@ -116,13 +117,13 @@ class Cell:
     views, words = VIEWS, "Pretend cameras."
 
     def __init__(self, **things):
-        self.lock, self.taken, self.up, self.slippery, self.early, self.count = threading.RLock(), [], set(), set(), set(), 0  # `early`: falls just before it is put down
+        self.lock, self.taken, self.up, self.slippery, self.early = threading.RLock(), [], set(), set(), set()  # `early`: falls just before it is put down
+        self.pictures = itertools.count()  # no two are the same. The clock of Windows stands still for 16 ms, and the same picture twice is a camera that stuck
         self.things = {name: dict(at=(*at, 0.02), wide=wide) for name, (*at, wide) in things.items()}
         self.arms = Arm(self, 0), Arm(self, 1)
 
     def look(self):
-        self.count += 1
-        return {view: b"\xff\xd8%s %d\xff\xd9" % (view.encode(), time.monotonic_ns()) for view in self.views}
+        return {view: b"\xff\xd8%s %d\xff\xd9" % (view.encode(), next(self.pictures)) for view in self.views}
 
     def peek(self, view):
         return self.look()[view]

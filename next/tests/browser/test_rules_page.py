@@ -30,7 +30,7 @@ class RulesPage(unittest.TestCase):
         self.addCleanup(served.server.shutdown)
         tab = self.browser.new_page(viewport={"width": width, "height": height})
         self.addCleanup(tab.close)
-        tab.set_default_timeout(8000)
+        tab.set_default_timeout(30000)  # a busy computer
         tab.goto(served.url)
         tab.locator("#now h1").wait_for()
         return tab

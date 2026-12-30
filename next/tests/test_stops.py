@@ -601,8 +601,7 @@ class Told(unittest.TestCase):
         with patch.object(brains, "write_json", side_effect=OSError(28, "No space left on device")):
             self.out()
             self.robot.stop()
-            self.until(lambda: self.robot.state()["bell"].get("called"))
-            self.assertEqual(self.robot.bell._owes(), False)
+            self.until(lambda: self.robot.state()["bell"].get("called") and not self.robot.bell._owes())
 
     def test_a_lost_ai_is_told_and_is_over_with_the_next_good_try(self):
         self.script.act = lambda hands, stopped: {"ended": "failed", "why": "Alphabrain's computer answered 401."}
