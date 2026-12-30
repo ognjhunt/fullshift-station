@@ -280,16 +280,19 @@ class Batch:
         one, looks = self.row["rounds"][-1] if turn else {}, []
         went = [row["went"] for row in self.row["rounds"][self.first :]][: -1 if turn else None]
         self.doing = "looks"
-        what, one["went"], why = decide(turn, [], went)
+        what, how, why = decide(turn, [], went)
         while what == "look":
             self._go()
             says = self._look(one, turn and self.before, looks)
-            what, one["went"], why = decide(turn, [*(found["says"] for found in looks[:-1]), says], went, self._limit(), self.enough)
-        self.before = self.after
+            what, how, why = decide(turn, [*(found["says"] for found in looks[:-1]), says], went, self._limit(), self.enough)
+        self.before, one["went"] = self.after, how  # not before: the page would count it while it is still looked at
         if turn:
             self._keep(one, looks)
         if what in ("ask", "end"):
-            raise Ended(why, self.robot.pair.fault if why == "held" else None)
+            if why == "nothing there" and self.first:
+                why = "all done"  # a person looked and pressed go on, and that was the last one
+            signs = [why] if why == "person" else [sign for sign in check.SIGNS if why in check.SIGNS and says.get(sign, False) is not False]
+            raise Ended(why, self.robot.pair.fault if why == "held" else " ".join(WHY[sign] for sign in signs))  # whoever comes hears of all of it
         self._go()
 
     def _look(self, one, before, looks):
