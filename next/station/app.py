@@ -372,7 +372,7 @@ class App:
 
     def state(self):
         self.seen, move, home = time.monotonic(), also("move"), not self.wanted and not self.robot
-        return dict(on="robot" if self.robot else "home", choices=[dict(name=one.name, title=one.title, words=one.words, drawn=one.drawn) for one in self.kinds.values() if one.name != "fullshift" or self.joined],
+        return dict(on="robot" if self.robot else "home", choices=[dict(name=one.name, title=one.title, words=one.words, drawn=one.drawn, plugs=bool(one.there)) for one in self.kinds.values() if one.name != "fullshift" or self.joined],
                     chosen=self.wanted and getattr(self.kinds.get(self.wanted), "title", None), site=self.wanted == "fullshift", place=self.saved("place") if self.joined else None,
                     steps=self.steps, ask=self.ask, trouble=self.trouble, told=self.told, leaving=self.leaving, office=office(), move=move and move.state(), moved=self.saved("moved"),
                     visit=self.join.visit(self.page.server.server_port, 0) if self.join and home else None, join=self.join.look() if self.join and home else None)

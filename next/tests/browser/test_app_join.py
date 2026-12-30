@@ -44,6 +44,9 @@ class Connecting(AppCase):
         tab.get_by_role("img", name="A picture for the camera of your phone").wait_for()
         self.shot("join-scan")
         self.assertIn(f"/join/{CODE}", tab.get_by_role("link", name="My private link is open on this computer").get_attribute("href"))
+        self.assertEqual(tab.get_by_text("An arm of your own?").count(), 0)  # a customer's app knows none
+        self.app.kinds["one"].there = lambda: False
+        tab.get_by_text("An arm of your own? Switch it on and plug in its cable.").wait_for()
         tab.get_by_role("button", name="Something else").click()  # another thought, and back again
         self.shot("join-else")
         tab.get_by_role("button", name="Back").click()

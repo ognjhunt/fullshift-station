@@ -25,7 +25,7 @@ function draw() {
   else if (state.move && (!state.moved || state.move.made) && !later) { put(now, added.move(state.move, { act }), quiet(state.moved ? "It is there now" : "Later", go(() => { later = true; }))); put(more); }
   else if (state.join && !state.join.off) {
     const { words, side } = added.joining(state.join, what => act("join", { do: what }));
-    put(now, words, other()); put(more, side);
+    put(now, words, state.choices.some(one => one.plugs) && h("p.small", {}, "An arm of your own? Switch it on and plug in its cable. It opens here by itself."), other()); put(more, side);
   }
   else { put(now, headline("Plug in the robot."), h("p.lead", {}, "Switch it on, then put its USB cable into this computer. It opens here by itself."), other()); put(more); }
 }
