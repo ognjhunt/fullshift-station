@@ -71,13 +71,14 @@ class Join:
         until = time.monotonic() + wait
         while not self.code and not self.why and time.monotonic() < until:
             time.sleep(0.05)
-        self.quietly = bool(self.code) or None
+        self.quietly = time.monotonic() if self.code else None
         return self.code and f"{origin()}/join/{self.code}/{port}"
 
     def receive(self, receipt):
         """The browser on this computer comes back from Fullshift's page. Only Fullshift can tell whether this receipt is good.
         Gives True after the way of `visit`, where the browser still has to be shown the page of this program."""
-        quietly, self.quietly = self.quietly, False
+        # Who comes back is shown the address of this page, which nobody else may know. So only right after it was sent there.
+        quietly, self.quietly = self.quietly and time.monotonic() - self.quietly < LOOKED, False
         if re.fullmatch(r"[\w-]{43}", receipt, re.ASCII):
             self.receipt, self.note = receipt, None
         elif not quietly:

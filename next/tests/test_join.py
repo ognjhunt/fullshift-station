@@ -235,6 +235,8 @@ class Joining(Bench):
         self.assertIsNone(it.look()["note"], "nobody has asked for it yet")
         self.assertFalse(it.receive("none"))
         self.assertIn("not open in this browser", it.look()["note"])
+        it.quietly = time.monotonic() - 61
+        self.assertFalse(it.receive("none"), "a browser that comes a minute later is another one")
 
     # ------------------------------------------------------------ the robot's own program
 
