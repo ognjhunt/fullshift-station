@@ -296,7 +296,8 @@ class DeskHands(agent.Hands):
             if seen["agrees"] is False and self.doubts < DOUBTS:
                 self.doubts, self.result = self.doubts + 1, None
                 raise ValueError("You say that it is done, but a second look does not agree. " + seen["say"] + " The arm is back in its rest pose. Look "
-                                 "at the pictures yourself. Go on if something is missing, or finish with done false.")
+                                 "at the pictures yourself. Go on if something is missing. If not, finish with done false and say "
+                                 "only what you did: the page itself asks the person to look.")
             # An AI that says "done" is only believed when the second look agrees.
             self.result.update(done=seen["agrees"] is True, said=True, checked=seen["agrees"])
             return ["Done.", *answer]

@@ -262,6 +262,7 @@ class OnTheDesk(unittest.TestCase):
         row = self.go(DONE, ("look", {}), DONE)
         self.assertEqual((row["done"], row["checked"], self.arm.went.count("rest")), (True, True, 2))
         self.assertIn("does not agree", json.dumps(self.mind.told[1][0]))
+        self.assertIn("say only what you did", json.dumps(self.mind.told[1][0]))  # or the page tells the person twice to look
         self.answers = [second(.2), second(.95, .7), second(.85)]
         row = self.go(DONE, DONE, DONE, set_up=False)
         self.assertEqual((row["done"], row["said"], row["checked"]), (False, True, False))
