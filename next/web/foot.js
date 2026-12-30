@@ -3,7 +3,7 @@
 import { h, put, quiet, headline, ask } from "./ui.js";
 
 export const heard = [];
-const here = document.getElementById("job") ? "robot" : "home", under = document.getElementById("details"), foot = h("footer.foot.small"), note = h("p.warn.foot", { role: "status", hidden: true }, "This computer is not on the internet. This page and Stop work, the AI does not.");
+const here = document.getElementById("job") ? "robot" : "home", under = document.getElementById("details"), foot = h("footer.foot.small"), note = h("p.warn.foot", { role: "status", hidden: true });
 (under || document.body).append(foot); document.body.append(note);
 let drawn = "", closed = false;
 
@@ -19,7 +19,8 @@ function take(state) {
   if (state.leaving) return over("Fullshift is closed.", "You can close this window. To go on, open Fullshift Station again from its icon.");
   if (state.on !== here) return location.reload();
   const own = state.site && state.on === "robot", key = JSON.stringify([state.chosen, state.site, state.place, state.office, state.move]);
-  note.hidden = navigator.onLine;
+  note.hidden = navigator.onLine && !state.silent;
+  put(note, navigator.onLine ? "Fullshift does not answer. Look at this computer's internet. " : "This computer is not on the internet. ", "This page and Stop work, the AI does not. It goes on by itself.");
   if (key !== drawn) {
     drawn = key;
     const all = h("div.line", {},

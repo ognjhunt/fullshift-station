@@ -138,6 +138,15 @@ class AppPage(AppCase):
         tab.get_by_text("This computer is not on the internet.").wait_for()
         self.shot("offline")
 
+    def test_a_sites_computer_says_when_fullshift_does_not_answer(self):
+        self.app.joined = True
+        with mock.patch.object(app.brains, "linked", lambda _: True), mock.patch.object(app.fullshift, "silent", True):
+            self.app.page.robot = self.robot
+            tab = self.show()
+            tab.get_by_text("Fullshift does not answer. Look at this computer's internet.").wait_for()
+            app.fullshift.silent = False
+            tab.get_by_text("Fullshift does not answer.").wait_for(state="hidden")
+
 
 if __name__ == "__main__":
     unittest.main()

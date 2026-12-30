@@ -414,6 +414,16 @@ class Key(Case):
 
 
 class Office(Case):
+    def test_it_knows_when_nobody_answers_and_when_somebody_does_again(self):
+        google = Google()  # any server on this computer that answers with words that are not Fullshift's
+        threading.Thread(target=google.serve_forever, daemon=True).start()
+        for port, silent in ((9, True), (google.server_port, False)):
+            with mock.patch.object(app.fullshift, "ADDRESS", f"http://127.0.0.1:{port}"), self.assertRaises(app.fullshift.Away):
+                app.fullshift.ask("GET", "/robot", "key", timeout=5)
+            self.assertEqual(app.fullshift.silent, silent)
+        google.shutdown()
+        google.server_close()
+
     def test_the_office_is_only_linked_where_somebody_set_it_up(self):
         self.assertIsNone(app.office())
         write_json(self.home / ".config/fullshift-v2/remote-office.json", {"origin": "https://office.example", "key": "secret"})

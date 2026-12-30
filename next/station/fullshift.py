@@ -36,12 +36,16 @@ class Busy(Away):
         self.status = status
 
 
+silent = False  # whether the last call got no answer at all
+
+
 def ask(method, path, key, body=None, timeout=90, *, batch=None):
     """One call. → (status, answer) when Fullshift itself says something about the call.
 
     A server in between, another program or an older website says other things, and then nothing here is given up for good:
     only Fullshift's own words refuse a job, and only `connected: false` ends the connection.
     """
+    global silent
     target = urlsplit(ADDRESS)
     if target.scheme != "https" and target.hostname != "127.0.0.1":
         raise Trouble("Fullshift's address has to begin with https.")
@@ -56,11 +60,12 @@ def ask(method, path, key, body=None, timeout=90, *, batch=None):
         client.request(method, target.path + path, None if body is None else json.dumps(body), {"Authorization": "Bearer " + key, "Content-Type": "application/json"})
         reply = client.getresponse()
         status, data = reply.status, reply.read()
+        silent = False
         if batch is not None and status == 200 and not reply.will_close:
             batch[peer] = client
             client = None
     except (OSError, http.client.HTTPException) as problem:
-        away = Away(type(problem).__name__)
+        silent, away = True, Away(type(problem).__name__)
         away.clock = getattr(problem, "verify_code", 0) in (9, 10)          # OpenSSL: its certificate is not valid yet, or not any more
         raise away from None
     finally:
