@@ -405,7 +405,7 @@ class Bench:
         for one, how in zip(self.rounds, went):
             one["went"] = how
         looks = [found for one in self.rounds for found in (robot.read_json(self.home / "tries" / one["id"] / "try.json") or {}).get("checks", [])]
-        row = dict(seed=self.given.seed, trouble=self.given.trouble, happened=self.happened, things=sum(place != "away" for place in lies.values()),
+        row = dict(seed=self.given.seed, trouble=self.given.trouble, happened=self.happened, things=sum(name != "spare block" or place != "away" for name, place in lies.items()),
                    right=sum(place == "tray" for place in lies.values()), lies=lies, rounds=len(self.rounds),
                    missed=[n for n, one in enumerate(self.rounds, 1) if one["went"] == "right" and not one["really"]],  # called right, and is not
                    doubted=[n for n, one in enumerate(self.rounds, 1) if one["went"] != "right" and one["really"]],
