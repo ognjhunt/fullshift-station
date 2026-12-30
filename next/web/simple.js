@@ -18,7 +18,7 @@ const words = state => state.desk?.words || {};
 /** On somebody's own bench it asks what to do next. At a site the job comes from Fullshift. */
 const own = state => !!state.desk && !state.approved;
 /** The job as the robot says it. Before an AI has read it, as it was written. */
-export const says = ({ job }) => job.says || (job.do.length <= 120 ? job.do : job.title);
+export const says = ({ job }) => job.says || [job.do, job.do.match(/^[^\n]*?[.!?](?=\s)/)?.[0] || ""].find(one => one && one.length <= 120) || job.title;
 
 /** For a job that is done with one thing after the other: how many a person has called right in a row, and of how many it takes until the
  *  same press does all the rest. `on`: that is so now. `checked`: a second AI looks after each one, without which it never goes on alone. */
