@@ -1305,6 +1305,11 @@ class Shift(Browser):
         page = self.start()
         self.bench("bench.frozen.add('dev-b');")
         page.get_by_role("alert").filter(has_text="is stuck on one picture").wait_for()
+        # A startup stall in the other stream can trigger the same alert.
+        self.until(lambda: page.evaluate("""async () => {
+          const { eyes } = await import('/eyes.js');
+          return eyes.ready('above') && eyes.get('side')?.state === 'frozen';
+        }"""), say="the side camera alone should be stuck")
         self.work()
         self.comes("can't tell")
         self.assertEqual(self.fullshift.jobs[1]["unseen"], ["side"], "the page said that these jobs are not counted")

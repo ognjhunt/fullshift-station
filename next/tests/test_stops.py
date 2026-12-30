@@ -16,7 +16,7 @@ from unittest.mock import patch
 from station import bell, brains, checkin, fullshift, names, production, robot, setups, stops
 from station.arms import YAM
 from station.files import Trouble, read_json, write_json
-from station.pair import Held
+from station.pair import BEAT, Held
 from station.yam import Yam
 from . import test_execution
 from .bench import ROOT, unittest
@@ -350,7 +350,13 @@ class Told(unittest.TestCase):
         def slip(hands, stopped):
             self.script.go(hands, {1: 0.6})
             real = self.arms[0].get_joint_pos
-            self.arms[0].get_joint_pos = lambda: [x + 0.25 * (k == 1) for k, x in enumerate(real())]
+            # A jump is time-dependent. Inject it exactly one beat after the last
+            # reading so a busy runner cannot turn it into a following error.
+            with hands.pair.lock:
+                tick = hands.pair.beaten + BEAT
+                self.arms[0].get_joint_pos = lambda: [x + 0.25 * (k == 1) for k, x in enumerate(real())]
+                with patch.object(hands.pair, "clock", return_value=tick):
+                    hands.pair.beat()
             stopped.wait(9)
         self.script.act = slip
         self.robot.start()

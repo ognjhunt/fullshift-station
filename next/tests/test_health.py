@@ -414,10 +414,19 @@ class Meanwhile(unittest.TestCase):
     """What a person presses while the check is still busy with something. Pretend arms, and the real loop that moves them."""
 
     def setUp(self):
-        # A just-ended try may still write its last file. Python 3.9 lacks this option.
-        options = {"ignore_cleanup_errors": True} if sys.version_info >= (3, 10) else {}
-        folder = tempfile.TemporaryDirectory(**options)
+        folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
+        # After quit, let this test's writers finish before deleting their home.
+        # Do not suppress real cleanup errors on any Python version.
+        existing = set(threading.enumerate())
+
+        def finish_writes():
+            for worker in set(threading.enumerate()) - existing:
+                if worker.name in ("check", "try", "health-try"):
+                    worker.join(5)
+                    self.assertFalse(worker.is_alive(), worker.name)
+
+        self.addCleanup(finish_writes)
         self.arms, self.shut, self.online = (Arm(), Arm()), True, threading.Event()
         away = patch.object(health.Health, "_outside", lambda _: self.online.wait(20) and [("The internet is gone", "Look at the network box")])
         away.start()
@@ -465,6 +474,9 @@ class Meanwhile(unittest.TestCase):
         self.answers()
         self.assertEqual((self.robot.phase, through.wait(2.5), self.robot.health.on is heard), ("running", False, True))
         self.robot.stop()
+        # Stop signals the attempt. Wait for it to finish recording under the
+        # robot lock before the temporary home is removed, including on Windows.
+        self.until(lambda: self.robot.state()["phase"] == "held")
 
     def test_arms_that_somebody_took_by_hand_stay_with_them(self):
         self.stopped()
