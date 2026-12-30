@@ -183,6 +183,8 @@ class Batches(unittest.TestCase):
                 self.assertEqual(len(row["rounds"]), 3)
         row = self.run_it(when={2: lambda: (self.world.things.append("strange"), self.world.things.__setitem__(7, "floor"))})
         self.assertEqual((row["why"], row["say"]), ("strange", f"{WHY['strange']} {WHY['fell']}"))  # a person hears of both
+        row = self.run_it(when={2: lambda: (setattr(self.world, "hand", True), self.world.things.append("strange"))})
+        self.assertEqual(row["say"], WHY["person"])  # the strange thing is the hand itself
         self.assertEnds(self.run_it("right", "held"), "held", "ru")
         self.assertIn("The arms stopped", self.robot.batch.row["say"])
         self.assertEqual((self.robot.batch.report()["detail"], self.robot.batch.report()["unsure"]), (None, 1))
