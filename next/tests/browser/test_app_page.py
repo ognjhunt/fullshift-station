@@ -70,7 +70,7 @@ class AppCase(unittest.TestCase):
         self.addCleanup(self.tab.close)
         self.tab.set_default_timeout(30000)  # a busy computer
         if go:
-            self.tab.goto(self.app.page.url)
+            self.tab.goto(self.app.page.way_in())  # as the browser is started
         return self.tab
 
     def on_its_page(self):
@@ -94,6 +94,9 @@ class AppPage(AppCase):
         for width, height in ((1366, 768), (390, 800)):
             with self.subTest(width=width):
                 self.there, tab = False, self.show(width, height)
+                tab.get_by_role("heading", name="Plug in the robot.").wait_for()
+                self.assertEqual(tab.url, self.app.page.url)
+                tab.reload()  # the address that worked once is gone, the page stays
                 tab.get_by_role("heading", name="Plug in the robot.").wait_for()
                 self.shot(f"plug-{width}")
                 tab.get_by_role("button", name="Something else").click()

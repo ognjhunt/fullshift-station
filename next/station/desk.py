@@ -761,7 +761,7 @@ def serve(desk, port=0, browser=True):
     print(f"The page: {page.url}\nNothing has moved yet. Leave this window open.\n\nENTER in this window stops the arm at once. "
           "Ctrl-C stops it and ends the program.", flush=True)
     if browser:
-        webbrowser.open(page.url)
+        webbrowser.open(page.way_in())
     ended = []
 
     def end(*_):

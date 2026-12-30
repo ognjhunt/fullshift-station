@@ -436,6 +436,8 @@ class Front(Page):
     def get(self, path, data_):
         if path == "app":
             return "application/json", json.dumps(self.app.state()).encode()
+        if path == "way-in":  # for the icon, see `show`
+            return "application/json", json.dumps({"open": self.way_in()}).encode()
         if path in self.MINE:
             return self.MINE[path], (WEB / path).read_bytes()
         if path == "" and not self.robot:
@@ -482,6 +484,15 @@ def running():
         return None
 
 
+def show(there):
+    """The page of the program that runs, in the browser. Its lasting address stays out of the browser's command line, see `Page.way_in`."""
+    try:
+        with brains.HERE.open(there + "way-in", timeout=5) as answer:
+            return server.show(json.loads(answer.read(1000))["open"])
+    except (OSError, ValueError, KeyError):
+        raise Trouble("Fullshift does not answer. Open it once more.") from None
+
+
 def launch():
     """The icon. On a Mac an app that still runs is only brought to the front by a second click, so the one that was clicked ends."""
     there = running()
@@ -499,7 +510,7 @@ def launch():
         full = shutil.disk_usage(str(Path.home())).free < server.ROOM
         raise Trouble("Fullshift did not start, because this computer's disk is full. Make some room, then open it again." if full
                       else f"Fullshift did not start. This file may say why: {data() / 'app.log'}")
-    if not server.show(there):
+    if not show(there):
         raise Trouble("Fullshift runs, but this computer has no browser to show its page.")
 
 
@@ -510,7 +521,7 @@ def serve(browser=False):
         only = hold(data() / ".app.lock", 2)
     except Trouble:
         there = running()
-        return browser and there and webbrowser.open(there)
+        return browser and there and show(there)
     if autostart.on():  # the app may lie somewhere else since then
         with contextlib.suppress(Trouble, OSError):
             autostart.turn(True)
@@ -522,7 +533,7 @@ def serve(browser=False):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), app.leave)
     if browser:
-        webbrowser.open(app.page.url)
+        webbrowser.open(app.page.way_in())
     try:
         app.run()
         time.sleep(1.5)  # the page hears that it was the last answer

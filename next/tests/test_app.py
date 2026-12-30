@@ -330,6 +330,43 @@ class Program(Case):
             self.assertIsNone(app.running())
             self.assertEqual((app.data() / ".here.json").exists(), False)
 
+    @unittest.skipIf(os.name == "nt", "The pretend browser is a shell script")
+    def test_the_browsers_command_line_opens_the_page_once_and_never_again(self):
+        """Every account on this computer can read the command line of a browser."""
+        told, browser = self.home / "told", self.home / "browser"
+        browser.write_text(f'#!/bin/sh\necho "$@" >> {told}\n')
+        browser.chmod(0o755)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with mock.patch.dict(os.environ, BROWSER=f"{browser} %s"):
+            said = lambda: told.read_text().split() if told.exists() else []
+            program = subprocess.Popen([sys.executable, str(ROOT / "app.py"), "--serve", "--open"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.addCleanup(program.wait)
+            self.addCleanup(program.kill)
+            self.until(said, 30)
+            url = app.running()
+            for words in ((), ("--serve", "--open")):  # a second click on the icon, and a second start after signing in
+                before = len(said())
+                subprocess.run([sys.executable, str(ROOT / "app.py"), *words], timeout=40, check=True)
+                self.until(lambda: len(said()) > before)
+        self.assertEqual(len(set(said())), 3)
+        for way in said():
+            self.assertNotIn(url.split("/")[3], way)
+            with opener.open(way, timeout=5) as answer:
+                self.assertEqual(answer.geturl(), url)
+            with self.assertRaises(urllib.error.HTTPError) as again:
+                opener.open(way, timeout=5)
+            self.assertEqual(again.exception.code, 403)
+            self.assertNotIn(url.split("/")[3], again.exception.read().decode())
+
+    def test_a_way_in_that_nobody_used_ends_by_itself(self):
+        page = app.robot.Page(None)
+        threading.Thread(target=page.server.serve_forever, daemon=True).start()
+        self.addCleanup(page.server.server_close)
+        self.addCleanup(page.server.shutdown)
+        way, now = page.way_in(), time.monotonic()
+        with mock.patch.object(app.robot.time, "monotonic", lambda: now + 301), self.assertRaises(urllib.error.HTTPError):
+            urllib.request.build_opener(urllib.request.ProxyHandler({})).open(way, timeout=5)
+
     def test_the_older_program_that_watches_runs_inside_and_is_not_closed_while_somebody_watches(self):
         program = self.start("--serve")
         self.until(app.running, 30)
