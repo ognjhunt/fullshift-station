@@ -20,6 +20,7 @@ import cv2
 import numpy as np
 
 ALIKE = 0.45  # how much what changed has to look like the fingers, from 0 to 1
+BLUR = 1.0  # how many pixels a hand is seen beside where it is, as a rule: joints are a little off, and so are pictures. In one 480 high
 BEND = 0.08  # how much the lens of an ordinary camera bends its picture
 LENSES = [330 * 1.1**n for n in range(14)]  # focal lengths to try for a camera that does not tell its own, in a picture 480 high
 
@@ -187,26 +188,28 @@ def slid(should, seen, reach):
     return np.subtract(at, reach) if most > ALIKE else None
 
 
-def find(model, camera, arm, pairs, rounds=4):
+def find(model, camera, arm, pairs, rounds=4, near=False):
     """Where a still camera is, from [(pose, pose, what `moved` between their pictures)] of one arm, which only opened or
-    closed its hand in between. Changes `camera`. Gives how many of them fit in the end, 0 if it is not found."""
+    closed its hand in between. Changes `camera`, which is `near` when it stands about right already. Gives how many of them fit
+    in the end, 0 if it is not found."""
     tall = camera.size[1] / 480
     pairs = [(a, b, seen) for a, b, seen in pairs if middle(seen) is not None]
     if len(pairs) < 7:
         return 0
     places = np.array([model.middle(arm, a, b) for a, b, _ in pairs])
-    maybe = [(place, spot) for place, (_, _, seen) in zip(places, pairs) for spot in clusters(seen)]
-    best = 0, None
-    for f in [camera.lens[0]] if camera.known else [f * tall for f in LENSES]:
-        camera.lens[0] = f
-        good, turn, move, fit = cv2.solvePnPRansac(*(np.array(part) for part in zip(*maybe)), camera.matrix(), None, reprojectionError=16 * tall,
-                                                   iterationsCount=1500, flags=cv2.SOLVEPNP_AP3P)
-        if good and len(fit) > best[0]:
-            best = len(fit), (f, turn, move)
-    if best[0] < 6:
-        return 0
-    camera.lens[0] = best[1][0]
-    camera._stand(*best[1][1:])
+    if not near:
+        maybe = [(place, spot) for place, (_, _, seen) in zip(places, pairs) for spot in clusters(seen)]
+        best = 0, None
+        for f in [camera.lens[0]] if camera.known else [f * tall for f in LENSES]:
+            camera.lens[0] = f
+            good, turn, move, fit = cv2.solvePnPRansac(*(np.array(part) for part in zip(*maybe)), camera.matrix(), None, reprojectionError=16 * tall,
+                                                       iterationsCount=1500, flags=cv2.SOLVEPNP_AP3P)
+            if good and len(fit) > best[0]:
+                best = len(fit), (f, turn, move)
+        if best[0] < 6:
+            return 0
+        camera.lens[0] = best[1][0]
+        camera._stand(*best[1][1:])
     keep = np.zeros(0)
     for n in range(rounds):
         shift, keep = np.zeros((len(pairs), 2)), np.zeros(len(pairs), bool)
@@ -226,7 +229,7 @@ def find(model, camera, arm, pairs, rounds=4):
 
 def doubt(camera, spots, chance, tries=30, share=0.9):
     """How far off places on the ground may be, in metres, as a rule and at the worst of these `spots`: by how much they move when
-    the sum is made again with other choices of the same marks."""
+    the sum is made again with other choices of the same marks, each `BLUR` pixels beside itself, as no arm and no picture is better."""
     places, goal = camera.marks
     pixels, moves = camera.pixels(spots), []
     inside = (pixels > 0).all(axis=1) & (pixels < camera.size).all(axis=1) & (camera.place[2] - spots[:, 2] > 0.17 * np.linalg.norm(spots - camera.place, axis=1))
@@ -235,7 +238,8 @@ def doubt(camera, spots, chance, tries=30, share=0.9):
         if len(set(some)) < 6:
             continue
         other = copy.deepcopy(camera)
-        other.fit(places[some], goal[some], 12)
+        beside = np.array([[chance.gauss(0, BLUR), chance.gauss(0, BLUR)] for _ in some]) * camera.size[1] / 480
+        other.fit(places[some], (goal[some] + beside).astype(np.float32), 12)
         found = [other.ground(*pixel, spot[2]) for pixel, spot in zip(pixels[inside], spots[inside])]
         moves.append([math.inf if place is None else math.dist(place, spot) for place, spot in zip(found, spots[inside])])
     if len(moves) < tries / 2:

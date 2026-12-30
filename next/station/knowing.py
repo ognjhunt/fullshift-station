@@ -258,22 +258,24 @@ class Look:
             for many in PLACES:
                 self.now["steps"] = max(self.now["steps"], self.now["step"] + many + PROOF)
                 self.knowing.out(lambda hands: self._around(hands, many), self._home)
-                lost = [view for view in self.cameras if not self._find(view)]
-                if not lost:
+                sure = [view for view in self.cameras if self._find(view)]
+                good = self._proof(sure) if len(sure) == len(self.cameras) or sure and many == PLACES[-1] else {}
+                if len(good) == len(self.cameras):
                     break
-            self._leave(lost)
-            foot, self.pairs = self._foot(), {}
-            for more in range(2):
-                self.now["steps"] += PROOF * more
-                self.knowing.out(lambda hands: self._around(hands, PROOF), self._home)
-                proof = {view: self.see.proof(self.model, camera, 0, self.pairs[view, 0]) for view, camera in self.cameras.items()}
-                if min(map(len, proof.values())) >= 3:  # else a camera saw too few of these places
-                    break
-            proof = {view: proven(seen) for view, seen in proof.items()}
-            self._leave([view for view, seen in proof.items() if seen is None])
-            return self._found(foot, proof)
+            self._leave([view for view in self.cameras if view not in good])
+            return self._found(self._foot(), good)
         finally:
             self.model.close()
+
+    def _proof(self, sure):
+        """The cameras that also know where the hands are at new places, and how far off. What was seen there counts from then on."""
+        before, self.pairs = self.pairs, {}
+        try:
+            self.knowing.out(lambda hands: self._around(hands, PROOF), self._home)
+            found = {view: proven(self.see.proof(self.model, self.cameras[view], 0, self.pairs[view, 0])) for view in sure}
+        finally:
+            self.pairs = {key: before[key] + self.pairs.get(key, []) for key in before}
+        return {view: off for view, off in found.items() if off is not None}
 
     def _leave(self, lost):
         """Go on without these still cameras, which then only show how things look. One of them has to know where things are."""
@@ -378,10 +380,10 @@ class Look:
 
     # ------------------------------------------------------------ the sums
 
-    def _find(self, view, camera=None, k=0):
+    def _find(self, view, camera=None, k=0, near=False):
         """Whether this still camera is found by the hand of arm `k`, and well enough for the places on the ground where that works."""
         np, camera = self.np, camera or self.cameras[view]
-        if self.see.find(self.model, camera, k, self.pairs[view, k]) < 8:
+        if self.see.find(self.model, camera, k, self.pairs[view, k], near=near) < 8:
             return False
         (ahead, left), places = self.robot.reach.arm.work, self.places
         spots = np.array([(x + ahead, 2 * places.middle - y - left if side else y + left, places.floor)
@@ -395,7 +397,7 @@ class Look:
         for view, camera in self.cameras.items() if not told.one else ():
             other = copy.deepcopy(camera)
             other.known = True  # the same lens
-            if self._find(view, other, 1):
+            if self._find(view, other, 1, near=True) or self._find(view, other, 1):
                 turn, move = self.see.between(camera, other)
                 found.append([*(turn @ np.array(told.right) + move), math.degrees(math.atan2(turn[1, 0], turn[0, 0]))])
         if not found:

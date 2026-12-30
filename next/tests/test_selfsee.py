@@ -107,6 +107,16 @@ class Finding(unittest.TestCase):
         noise = [(a, b, cv2.circle(np.zeros((480, 640), np.uint8), tuple(int(v) for v in r.uniform(60, 420, 2)), 20, 1, -1)) for a, b, _ in self.pairs(real, 16)]
         self.assertLess(selfsee.find(Hand(), Camera((640, 480)), 0, noise), 8)
 
+    def test_a_few_places_that_fit_by_chance_are_not_sure(self):
+        """Hands that were only high up do not tell the lens from the distance, however well they fit."""
+        real = camera((0.4, -0.3, 1.1), (0.35, -0.25, 0), known=True)
+        real.known, r = False, random.Random(2)
+        spots = np.array([(x, y, 0.0) for x in (0.22, 0.34, 0.46) for y in (-0.5, -0.3, 0.0)])
+        for low, n, sure in ((0.36, 8, False), (0.05, 24, True)):
+            there = np.array([(r.uniform(0.2, 0.5), r.uniform(-0.6, 0.1), r.uniform(low, 0.45)) for _ in range(n)], np.float32)
+            real.marks = there, real.pixels(there).astype(np.float32)
+            self.assertEqual(selfsee.doubt(real, spots, random.Random(1))[1] < 0.02, sure, (low, n))
+
     def test_the_right_arm_stands_where_the_camera_sees_it(self):
         real, turn = camera((0.4, -0.3, 1.1), (0.35, -0.25, 0)), math.radians(3)
         way = np.array([[math.cos(turn), -math.sin(turn), 0], [math.sin(turn), math.cos(turn), 0], [0, 0, 1]])

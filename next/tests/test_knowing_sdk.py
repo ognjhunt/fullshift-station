@@ -107,13 +107,13 @@ class Lens:
             down = self.ways @ axes[2]
             far = np.where(down < -0.05, (GROUND - at[2]) / np.minimum(down, -0.05), 0).astype(np.float32)
             return picture, cv2.resize(far, (640, 480), interpolation=cv2.INTER_NEAREST), (430.0, 430.0, 319.5, 239.5)
+        if place.camera is not place.first:  # what stands there moves in the picture too
+            picture = np.roll(picture, 40, axis=1)
         with place.lock:
             for k in (0, 1):
                 if row[7 * k + 6] > 0.5:
                     spots = np.round(place.camera.pixels(place.true.corners(row, k))).astype(np.int32)
                     cv2.fillConvexPoly(picture, cv2.convexHull(spots), ((210, 40, 30), (30, 60, 220))[k])
-        if place.camera is not place.first:  # what stands there moves in the picture too
-            picture = np.roll(picture, 40, axis=1)
         if place.covered or place.light != 1:
             picture = (picture * (0.02 if place.covered else place.light) + 50 * place.covered).astype(np.uint8)
         return picture, None, None
