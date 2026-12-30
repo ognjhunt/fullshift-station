@@ -8,6 +8,7 @@ from tests.browser import drive, states
 from tests.browser.drive import unittest
 
 SMALL, PHONE = (1366, 641), (390, 664)  # a common laptop and a phone, with what the browser takes of their screens
+WINDOW, TABLET = (1280, 720), (820, 1060)
 
 
 @unittest.skipUnless(drive.sync_playwright, "Playwright is not installed")
@@ -120,7 +121,7 @@ class FrontPage(unittest.TestCase):
                 tab.close()
 
     def test_nothing_that_moves_the_arm_stands_where_stop_was_or_hears_the_second_press(self):
-        for size in (SMALL, PHONE):
+        for size in (SMALL, WINDOW, TABLET, PHONE):
             for after, label in (("5-stopped", "Bring my arm back"), ("3-done", "Start"), ("4-could-not", "Go on")):
                 tab = self.show("2-working", size)
                 stop = self.button(tab, "Stop").bounding_box()
@@ -135,8 +136,8 @@ class FrontPage(unittest.TestCase):
                 box = self.button(tab, label).bounding_box()
                 self.button(tab, label).click()  # once somebody has seen it, it works
                 self.until(lambda: any(one[0] in ("back", "start") for one in self.robot.pressed))
-                if size == SMALL:
-                    self.assertLessEqual(box["y"] + box["height"], stop["y"] + 1, label)
+                if size != PHONE:
+                    self.assertLessEqual(box["y"] + box["height"], stop["y"] + 1, (label, size))
                 tab.close()
 
     def test_the_line_changes_and_nothing_else(self):
@@ -159,8 +160,33 @@ class FrontPage(unittest.TestCase):
         self.button(tab, "Bring my arm back").click()
         self.until(lambda: ("back", True) in self.robot.pressed)
 
+    def test_a_small_message_never_lies_on_stop(self):
+        for size in (SMALL, WINDOW, TABLET, PHONE):
+            tab = self.show("2-working", size)
+            box = self.button(tab, "Stop").bounding_box()
+            tab.evaluate("import(new URL('ui.js', location.href)).then(ui => ui.say('“What I should do” is saved, and it counts from the next try on.'))")
+            tab.locator("#said > div").wait_for()
+            said = tab.locator("#said > div").bounding_box()
+            self.assertLessEqual(said["y"] + said["height"], box["y"], size)
+            tab.close()
+
+    def test_details_are_not_cut_by_stop(self):
+        for size in (SMALL, WINDOW, TABLET, (768, 1024), (1920, 1080)):
+            tab = self.show("2-working", size)
+            stop, details = self.button(tab, "Stop").bounding_box(), tab.locator("#details > summary").bounding_box()
+            self.assertGreaterEqual(details["y"], stop["y"] + stop["height"], size)
+            tab.close()
+
+    def test_when_the_watcher_stopped_it_the_page_says_why(self):
+        hand = "The AI that watches along saw a hand near the robot and stopped it."
+        tab = self.show("20-i-stopped", simple={**states.SIMPLE, "held": "program", "seen": hand}, why=hand)
+        tab.get_by_role("heading", name="I stopped.").wait_for()
+        tab.get_by_text(hand).wait_for()
+        self.button(tab, "Bring my arm back").wait_for()
+
     def test_an_answer_is_a_press_too(self):
         tab = self.show("15-a-question")
+        tab.get_by_text("Press when everybody is one big step away from me.").wait_for()
         self.button(tab, "In the left box").click()
         self.until(lambda: ("tell", "In the left box") in self.robot.pressed)
         tab = self.show("16-a-question-in-words")
@@ -235,11 +261,16 @@ class FrontPage(unittest.TestCase):
     def test_the_first_time(self):
         tab = self.show("30-empty")
         tab.get_by_text("Take everything away in front of me.").wait_for()
+        self.assertEqual(tab.get_by_text("Esc").count(), 1)  # what stops it is said once
         self.button(tab, "Start").click()
         self.until(lambda: ("look_around", True) in self.robot.pressed)
         self.robot.now = states.STATES["32-put-out"]
         tab.get_by_text("Put the jars and an empty tray inside the white line in the picture.").wait_for()
-        self.assertEqual(tab.locator("#picture svg.draw").count(), 1)
+        for wide, high in (WINDOW, TABLET, PHONE):  # the line lies on the picture itself, also where there is little room
+            tab.set_viewport_size(dict(width=wide, height=high))
+            box, line = (tab.locator(f"#picture {one}").bounding_box() for one in ("img", "svg.draw"))
+            self.assertAlmostEqual(box["width"] / box["height"], 4 / 3, 2, (wide, high))
+            self.assertEqual([round(box[key]) for key in box], [round(line[key]) for key in box], (wide, high))
 
     def test_who_says_that_a_piece_is_right_goes_on_with_the_same_press(self):
         tab = self.show("45-first-piece")
@@ -302,6 +333,8 @@ class FrontPage(unittest.TestCase):
         tab.get_by_role("checkbox").check()
         self.button(tab, "Start").click()
         self.until(self.starts)
+        self.robot.now = states.STATES["44-guard-done"]
+        tab.get_by_text("Press when the guard is shut and nobody is near me.").wait_for()  # hands were in there for the next things
         self.robot.now = states.STATES["41-guard-working"]
         tab.get_by_text("In danger use the red button on the guard, never this one.").wait_for()
         self.robot.now = states.STATES["42-guard-stopped"]
