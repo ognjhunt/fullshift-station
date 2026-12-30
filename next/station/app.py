@@ -392,16 +392,21 @@ class App:
         """The number of Fullshift: as the Office said it last, or as it was built in."""
         return brains.people(self.site).get("fullshift") or (read_json(ROOT / "office.json") or {}).get("phone")
 
+    def old(self):
+        """The Office of the earlier app on this computer, until somebody says that it is on the website now."""
+        there = None if self.saved("moved") or not also("move") else also("move").state()
+        return there and dict(there, opened=bool(self.saved("opened")))
+
     def _offered(self, one):
         """What the page lets somebody choose. At a site only its own robot, and an arm that somebody closed while its cable is in."""
         return self.joined if one.name == "fullshift" else not fullshift.GIVEN or one.name in self.aside
 
     def state(self):
-        self.seen, move, home = time.monotonic(), also("move"), not self.wanted and not self.robot
+        self.seen, home = time.monotonic(), not self.wanted and not self.robot
         return dict(on="robot" if self.robot else "home", choices=[dict(name=one.name, title=one.title, words=one.words, drawn=one.drawn) for one in self.kinds.values() if self._offered(one)],
                     own=any(one.there for one in self.kinds.values()), number=self.number(),
                     chosen=self.wanted and getattr(self.kinds.get(self.wanted), "title", None), site=self.wanted == "fullshift", place=self.saved("place") if self.joined else None,
-                    steps=self.steps, moves=self.moves, ask=self.ask, trouble=self.trouble, told=self.told, leaving=self.leaving, silent=self.joined and fullshift.silent, office=office(), move=move and move.state(), moved=self.saved("moved"),
+                    steps=self.steps, moves=self.moves, ask=self.ask, trouble=self.trouble, told=self.told, leaving=self.leaving, silent=self.joined and fullshift.silent, office=office(), move=self.old(),
                     visit=self.join.visit(self.page.server.server_port, 0) if self.join and home else None, join=self.join.look() if self.join and home else None)
 
     def post(self, path, body):
@@ -503,8 +508,9 @@ class Front(Page):
                 raise Trouble("Expected one JSON object.")
             if there:
                 answer = there.post(rest, body)
-                if path == "move/open":
-                    self.app._remember(moved=True)  # the first page does not ask again
+                if first == "move" and rest in ("open", "done"):  # only a person can say that everything is there. Until then the way back stays
+                    self.app._remember(**{"opened" if rest == "open" else "moved": True})
+                    answer["move"] = self.app.old()
                 return "application/json", json.dumps(answer).encode()
             self.app.join.press(body.get("do"))
             return "application/json", json.dumps(self.app.state()).encode()

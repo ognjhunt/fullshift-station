@@ -30,7 +30,7 @@ function take(state) {
           if (await ask({ title: "Really let go of this robot?", close: "Keep it", actions: [["Let it go"]],
             body: `It stops working until Fullshift connects it again. For that somebody needs the phone with the private link, or calls Fullshift${state.number ? ` (${state.number})` : ""}.` })) await act("app/leave");
         }),
-        state.move && here === "robot" && quiet("The old Office on this computer", () => old(state)),
+        state.move && quiet("The old Office on this computer", () => old(state)),
         state.office && h("a.quiet", { href: state.office, target: "_blank", rel: "noopener" }, "Open the Office"),
         quiet("Close Fullshift", () => act("app/quit")));
     put(foot, under ? all : h("details", { open: foot.querySelector("details")?.open }, h("summary", {}, "Details"), all));
@@ -38,9 +38,9 @@ function take(state) {
   heard.forEach(use => use(state));
 }
 
-/** Beside a robot the old Office waits here. On a page without one it comes first. */
+/** The way back to the old Office, until its owner says that everything is on the website. On a page without a robot it also comes first. */
 async function old(state) {
-  const { move } = await import("./move.js"), box = h("div.stack"), draw = at => put(box, move(at, { act: async (path, body) => { const { move } = await act(path, body); draw(move); } }));
+  const { move } = await import("./move.js"), box = h("div.stack"), draw = at => put(box, move(at, { act: async (path, body) => { const { move } = await act(path, body); if (move) draw(move); else box.closest("dialog").close(); } }));
   draw(state.move);
   await ask({ title: "The old Office", body: box, close: "Close" });
 }
