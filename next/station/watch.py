@@ -56,11 +56,9 @@ class Question:
 
 QUESTIONS = {
     "person": Question(
-        "Is a hand, an arm or another part of a real person at the robot arm or at the things it works with, in one of the newest pictures?",
-        "Also when only fingers, a glove or a sleeve reach over the table.",
-        "There are only robot arms with their grippers, things and shadows. Somebody who only stands or sits behind the table, or whose hand rests "
-        "at the edge of the picture away from the arm, does not count. Neither does a person in a printed picture.",
-        "A person's hand or arm is in reach of the robot.", "hold and call"),
+        "Does a person's hand or arm reach over the table, near a robot arm or the things of the job, in one of the newest pictures?",
+        "A hand, fingers, a glove or a sleeve is over the table near them.",
+        "Nobody reaches there. There are only robot arms, things and shadows, or a person who stays away from them.", "A person's hand or arm is in reach of the robot.", "hold and call"),
     "fell": Question(
         "Is one of the things of the job in a place where it should not be?",
         "It lies on the floor, on its side, or in a new place on the table outside of its goal.",
