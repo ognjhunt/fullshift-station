@@ -113,7 +113,7 @@ class Finding(unittest.TestCase):
         real = camera((0.4, -0.3, 1.1), (0.35, -0.25, 0), known=True)
         real.known, r = False, random.Random(2)
         spots = np.array([(x, y, 0.0) for x in (0.22, 0.34, 0.46) for y in (-0.5, -0.3, 0.0)])
-        for low, n, sure in ((0.36, 8, False), (0.05, 24, True)):
+        for low, n, sure in ((0.36, 12, False), (0.05, 24, True)):
             there = np.array([(r.uniform(0.2, 0.5), r.uniform(-0.6, 0.1), r.uniform(low, 0.45)) for _ in range(n)])
             real.marks = np.zeros(n, int), there, real.pixels(there)
             self.assertEqual(selfsee.doubt(real, spots, random.Random(1))[1] < 0.02, sure, (low, n))
