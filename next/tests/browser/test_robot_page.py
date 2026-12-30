@@ -17,11 +17,18 @@ from tests.browser.drive import unittest
 JOB = dict(title="Pack jars", do="Put each jar in the box.", right="", wrong="", lessons=[], photos=[])
 
 
+class Pretend(states.Pretend):
+    """A robot that packs jars, for the page's tests and for those of the app."""
+
+    def __init__(self):
+        super().__init__(states.state(desk=None, phase="running", seconds=1, job=dict(JOB)))
+
+
 @unittest.skipUnless(drive.sync_playwright, "Playwright is not installed")
 class RobotPage(unittest.TestCase):
     def setUp(self):
         self.browser = drive.browser()
-        self.robot = states.Pretend(states.state(desk=None, phase="running", seconds=1, job=dict(JOB)))
+        self.robot = Pretend()
         self.served = robot.Page(self.robot)
         threading.Thread(target=self.served.server.serve_forever, daemon=True).start()
         self.addCleanup(self.served.server.shutdown)
