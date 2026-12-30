@@ -339,7 +339,7 @@ For a model that runs inside the controller itself. One on another computer uses
 
 **The job is a folder**: `job.md`, which anybody can read and change, and photos. **Save this job as a file** makes one zip of it. Open it on the next robot and it starts with what this one learned. Camera places, limits and keys stay with each robot, because they are measured there.
 
-**Which AI thinks for the arms is chosen in Fullshift's Office, never here.** The program checks in every 20 seconds (`POST /robot`), hears its name, kind, address, model, key and price, and uses it from the next try on. The page never shows any of it. Without an answer from the Office the last one stays.
+**Which AI thinks for the arms is chosen in Fullshift's Office, never here.** The program checks in every 20 seconds (`POST /robot`), hears its name, kind, address, model, key and price, and uses it from the next try on. The entry may also say how long it thinks (`"think": "low"`) and how it points (`"points": "yx1000"` for Google's models, which always give [y, x] from 0 to 1000). A price may say what repeated text costs (`"cached": 0.1`). The page never shows any of it. Without an answer from the Office the last one stays.
 
 | Kind | What it is |
 | --- | --- |
@@ -378,6 +378,18 @@ After each round the program decides, and no AI alone. It believes that a round 
 **The checker** is one of the AIs that only decide (`station/decide.py`). Fullshift's Office sends it with the check-in as `"checker"`, beside `"ai"`, and the page never shows it. Its questions and the lines between yes, no and not sure are in `station/check.py`. They were set with pictures of the simulated table, so they have to be measured again with real ones. **No batch has run on real arms yet.**
 
 `python -m examples.batch_troubles FOLDER --url ... --model ... --trouble tape` runs a whole batch on the simulated table with trouble in the middle, and counts what went through and what stopped it.
+
+#### One small arm on a desk
+
+`station/desk.py` gives the same page, job and tools to a hobby arm that takes a place and a time instead of a hundred setpoints a second, such as Hiwonder's NexArm. There is no guard, so its rules are others:
+
+- **A person stands beside it** and starts every single try. Stop on the page, Esc on the page, Enter in the program's window and the arm's own power switch all stop it. The arm then stays where it is, and only a press brings it back. A page that is closed or covered for 12 seconds stops it too, because its Stop button is gone.
+- **Nothing moves when the program starts.** It asks at every start which camera is which.
+- **The cameras learn the desk from the hand itself.** On the empty desk the closed fingertips go to a few places, and a person clicks the tip in each picture. After that `where` gives metres in the arm's own numbers, for things about 2 cm high. A camera on the arm only shows how things look.
+- **"Done" is only believed when a second look agrees.** An AI that only decides (`station/decide.py`) compares the pictures from before and after with the two questions by which Fullshift's Office judges finished work. The AI that works hears a no and may go on, twice.
+- **Every try is kept**: pictures of all cameras before, during and after, what the AI said and asked for, seconds, tokens, dollars, and one film of all cameras side by side.
+
+The program of the arm brings a small object with `read`, `plan`, `go`, `rest` and a few more, described at the top of the file, and opens the page with `desk.serve(desk.Desk(folder, arm, cameras, ais, second))`. It needs `numpy pillow opencv-python-headless imageio-ffmpeg`. Station has been tested with made-up arms and cameras only. The limits of a real arm belong into its own driver.
 
 #### Try it without a robot
 

@@ -15,9 +15,13 @@ Every camera is good for looking. One can also say where a thing is when it is o
 Never tried with real cameras on real arms yet.
 """
 
+import contextlib
+import glob
 import importlib
 import io
+import os
 import re
+import sys
 import threading
 import time
 
@@ -28,9 +32,10 @@ KNOWN = {"above": "looks down on the table. Up in the picture is ahead and left 
 
 
 class Eyes:
-    """`cameras` as above. `read` gives the pose of both arms and `reach` says where their hands' cameras then are."""
+    """`cameras` as above. `read` gives the pose of both arms and `reach` says where their hands' cameras then are.
+    `opens` may open a source that is not known here. For any other it gives None."""
 
-    def __init__(self, cameras, reach, read, table=0.0):
+    def __init__(self, cameras, reach, read, table=0.0, opens=None):
         import numpy as np
 
         self.np, self.reach, self.read, self.table = np, reach, read, table
@@ -42,13 +47,15 @@ class Eyes:
             raise ValueError("Two cameras have the same source.")
         self.cameras, self.views = {name: dict(one) for name, one in cameras.items()}, tuple(cameras)
         self.newest, self.kept, self.lock, self.running, self.open = {}, {}, threading.Lock(), True, {}
+        self.called, self.watchers = {name: name for name in cameras}, {}
         try:
             for name, one in cameras.items():
                 try:
-                    self.open[name] = _open(one["source"])
+                    self.open[name] = opens and opens(one["source"]) or _open(one["source"])
                 except Exception as problem:  # whatever its library raises
                     raise ValueError(f'The camera "{name}" ({one["source"]}) does not open: {problem}') from None
-                threading.Thread(target=self._watch, args=(name, self.open[name]), name=name, daemon=True).start()
+                self.watchers[name] = threading.Thread(target=self._watch, args=(name, self.open[name]), name=name, daemon=True)
+                self.watchers[name].start()
             until = time.monotonic() + 12
             while len(self.newest) < len(cameras):
                 if time.monotonic() > until:
@@ -59,14 +66,15 @@ class Eyes:
             raise
 
     def _watch(self, name, camera):
-        while self.running:
+        while self.running and name in self.called:
             try:
                 picture, depth, lens = camera.read()
             except Exception:  # whatever its library raises. Its picture grows old meanwhile, and that stops the arms
                 time.sleep(0.2)
                 continue
             with self.lock:  # the time is a little after the picture itself. A camera that sticks gets no new one at all
-                self.newest[name] = (time.monotonic(), picture, depth, lens)
+                if name in self.called:
+                    self.newest[self.called[name]] = (time.monotonic(), picture, depth, lens)
 
     @property
     def words(self):
@@ -108,6 +116,16 @@ class Eyes:
         with self.lock:
             shot = self.newest[view]
         return _jpeg(shot[1])
+
+    def frames(self):
+        """The newest picture of every camera as it is, for a film."""
+        with self.lock:
+            return {view: self.newest[view][1] for view in self.views}
+
+    def late(self, most):
+        """The cameras that gave no new picture for `most` seconds."""
+        with self.lock:
+            return [view for view in self.views if time.monotonic() - self.newest[view][0] > most]
 
     # ------------------------------------------------------------ telling where
 
@@ -188,9 +206,22 @@ class Eyes:
         self.cameras[view]["measured"] = matrix
         return worst
 
+    def only(self, cameras, now):
+        """Go on with some of the open cameras under new names: `cameras` as above, `now` {new name: its name until now}.
+        Nothing is closed and opened again: a Mac can crash when a camera is closed while somebody reads from it."""
+        with self.lock:
+            here = {name: first for first, name in self.called.items()}
+            self.newest = {name: self.newest[old] for name, old in now.items()}
+            self.called = {here[old]: name for name, old in now.items()}  # who is not in it stops reading
+            self.cameras, self.views, self.kept = {name: dict(cameras[name]) for name in now}, tuple(now), {}
+
     def close(self):
         self.running = False
-        for camera in self.open.values():
+        for name, camera in self.open.items():
+            if name in self.watchers:
+                self.watchers[name].join(3)
+                if self.watchers[name].is_alive():  # it still reads, so it must not be closed under its hands. The end of the program does that
+                    continue
             try:
                 camera.close()
             except Exception:
@@ -217,6 +248,38 @@ def plug(name):
         raise ValueError(f"{name} cannot be loaded ({problem}).") from None
 
 
+def find(most=8):
+    """The USB cameras of this computer that give a picture, as sources. On Linux each is named by the plug that it is in, so
+    it keeps its name. Elsewhere it only has a number, which can change when something is plugged in."""
+    if sys.platform.startswith("linux"):
+        there, seen = [], set()
+        for path in sorted(glob.glob("/dev/v4l/by-path/*-index0")) or sorted(glob.glob("/dev/video*")):
+            if os.path.realpath(path) not in seen:
+                seen.add(os.path.realpath(path))
+                there.append(path)
+    else:
+        there = [str(n) for n in range(most)]
+    good = []
+    for source in there:
+        try:
+            camera = Video(source)
+        except ValueError:
+            if source.isdigit():
+                break  # they are numbered without a gap
+            continue
+        until = time.monotonic() + 3  # some give their first picture only after a second or two
+        try:
+            while time.monotonic() < until:
+                with contextlib.suppress(OSError):
+                    camera.read()
+                    good.append(source)
+                    break
+                time.sleep(0.05)
+        finally:
+            camera.close()
+    return good
+
+
 class Video:
     """Any USB or network camera that OpenCV can open."""
 
@@ -224,7 +287,13 @@ class Video:
         import cv2
 
         self.cv2 = cv2
-        self.film = cv2.VideoCapture(int(source) if source.isdigit() else source)
+        usb = source.isdigit() or source.startswith("/dev/")
+        how = {"win32": cv2.CAP_DSHOW, "darwin": cv2.CAP_AVFOUNDATION}.get(sys.platform, cv2.CAP_V4L2) if usb else cv2.CAP_ANY
+        self.film = cv2.VideoCapture(int(source) if source.isdigit() else source, how)
+        if usb:  # three cameras at one plug only have room for small pictures that are packed
+            self.film.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+            self.film.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+            self.film.set(cv2.CAP_PROP_FRAME_HEIGHT, TALL)
         self.film.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         if not self.film.isOpened():
             raise ValueError(f"The camera {source} does not open.")

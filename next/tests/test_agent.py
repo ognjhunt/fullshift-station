@@ -93,6 +93,69 @@ class Brain(unittest.TestCase):
         self.run_it(says(None, ("finish", {})))
         self.assertEqual(names(), ["above", "side"])
 
+    def test_how_long_it_thinks_and_what_that_costs(self):
+        answer = says(None, ("finish", {}))
+        answer["usage"].update(total_tokens=60, prompt_tokens_details={"cached_tokens": 4})  # Google counts what it thought only here
+        self.answers = [answer]
+        found = Chat(self.url, "m", think="low").run(self.hands, "THE JOB", self.stopped, 20)
+        self.assertEqual((self.got[0][2]["reasoning_effort"], found["tokens"]), ("low", [9, 51]))
+        self.assertAlmostEqual(brains.cost({"million": [1, 5], "cached": .1}, found, 1) * 1e6, 5 + 4 * .1 + 51 * 5)
+        self.assertAlmostEqual(brains.cost({"million": [1, 5]}, found, 1) * 1e6, 9 + 51 * 5)
+        self.hands.result = None
+        self.run_it(says(None, ("finish", {})))
+        self.assertNotIn("reasoning_effort", self.got[-1][2])
+        self.assertIn("additionalProperties", json.dumps(self.got[-1][2]))
+        self.hands.result, self.hands.points, self.answers = None, lambda way: None, [says(None, ("finish", {}))]
+        Chat(self.url, "m", points="yx1000").run(self.hands, "THE JOB", self.stopped, 20)
+        self.assertNotIn("additionalProperties", json.dumps(self.got[-1][2]))  # a word that Google refuses
+        with tempfile.TemporaryDirectory() as home:
+            entry = dict(name="A", kind="chat", url="https://an.ai/v1", model="m", think="low", points="yx1000")
+            brains.keep(home, entry)
+            self.assertEqual((brains.current(home).think, brains.current(home).points), ("low", "yx1000"))
+            for wrong in (dict(entry, think="a lot"), dict(entry, points="xy")):
+                self.assertRaises(Trouble, brains.keep, home, wrong)
+
+    def test_what_google_signs_goes_back_as_it_came(self):
+        """Without the signature the next question is refused with 400 (ai.google.dev/gemini-api/docs/generate-content/thought-signatures)."""
+        mark = {"google": {"thought_signature": "SIG"}}
+        first = says(None, ("where", {}), ("look", {}))
+        first["choices"][0]["message"]["tool_calls"][0].update(id="", extra_content=mark)
+        self.run_it(first, says(None, ("finish", {})))
+        _, said, *answers, pictures = self.got[-1][2]["messages"]
+        self.assertEqual(said["tool_calls"][0]["extra_content"], mark)
+        self.assertNotIn("content", said)
+        self.assertEqual([one["tool_call_id"] for one in answers], [one["id"] for one in said["tool_calls"]])
+        self.assertTrue(all(one["tool_call_id"] and one["name"] in ("where", "look") for one in answers))
+
+    def test_google_in_its_own_format(self):
+        def gives(*parts, **more):
+            return {"candidates": [{"content": {"role": "model", "parts": list(parts)}}],
+                    "usageMetadata": {"promptTokenCount": 9, "candidatesTokenCount": 1, "thoughtsTokenCount": 5, "cachedContentTokenCount": 4}, **more}
+        look = {"functionCall": {"name": "look", "args": {}, "id": "a1"}, "thoughtSignature": "SIG"}
+        where = {"functionCall": {"name": "where", "args": {"view": "above"}}}
+        self.answers = [gives({"text": "I look."}, look, where), gives(), gives({"functionCall": {"name": "finish", "args": {"done": False, "note": ""}}})]
+        self.hands.points = lambda way: None
+        found = brains.Gemini(self.url, "gemini-x", "secret", think="low", points="yx1000").run(self.hands, "THE JOB", self.stopped, 20)
+        self.assertEqual((found["ended"], found["tokens"], found["cached"], self.hands.notes), ("finished", [27, 18], 12, [{"kind": "says", "text": "I look."}]))
+        path, bearer, body = self.got[1]
+        self.assertEqual((path, bearer), ("/v1/models/gemini-x:generateContent", None))
+        asked, said, answered = body["contents"]
+        self.assertEqual((asked, said["role"], said["parts"][:2]), ({"role": "user", "parts": [{"text": "THE JOB"}]}, "model", [{"text": "I look."}, look]))
+        self.assertEqual([next(iter(part)) for part in answered["parts"]], ["functionResponse"] * 2 + ["text", "inlineData"])
+        self.assertEqual([part["functionResponse"]["id"] for part in answered["parts"][:2]], ["a1", said["parts"][2]["functionCall"]["id"]])
+        self.assertEqual(body["generationConfig"]["thinkingConfig"], {"thinkingLevel": "low"})
+        self.assertNotIn("additionalProperties", json.dumps(body))
+        self.assertEqual([one["role"] for one in self.got[2][2]["contents"]], ["user", "model", "user", "model", "user"])  # one that said nothing is asked to go on
+        self.hands.result = None
+        for answer, why in ((gives(candidates=[], promptFeedback={"blockReason": "OTHER"}), "gave no answer: OTHER"), ([], "usual form"),
+                            ((400, b'[{"error": {"code": 400, "message": "API key not valid."}}]'), "answered 400: API key not valid.")):
+            self.answers = [answer]
+            self.assertIn(why, brains.Gemini(self.url, "gemini-x").run(self.hands, "THE JOB", self.stopped, 20)["why"])
+        with tempfile.TemporaryDirectory() as home:
+            brains.keep(home, dict(name="G", kind="gemini", url="https://an.ai/v1beta", model="gemini-x", think="low", points="yx1000"))
+            self.assertIsInstance(brains.current(home), brains.Gemini)
+            self.assertRaises(Trouble, brains.keep, home, dict(name="G", kind="gemini", url="https://an.ai/v1beta", model="a/b"))
+
     def test_an_ai_that_only_talks_is_asked_once_to_go_on(self):
         self.assertEqual(self.run_it(says("Hello"), says("Still talking"))["ended"], "ended")
         self.assertIn("Call finish", self.got[1][2]["messages"][-1]["content"])

@@ -8,6 +8,7 @@ renewed. None of this protects people: that is what the guard and its stop butto
 """
 
 import copy
+import io
 import math
 import queue
 import threading
@@ -58,13 +59,14 @@ PLACE = {"type": "object", "additionalProperties": False, "properties": {
     "turn": {"type": "number", "description": "degrees to the left"},
     "twist": {"type": "number", "description": "degrees about its own axis, seldom needed"},
     "open": {"type": "number", "description": "millimetres between the fingers. 0 closes. Done after the hand has moved"}}}
+PIXELS = "Give pixels from the top left corner of the picture."
 TOOLS = [
     dict(name="job", title="The job", description="The job in words, and the photos of right and wrong.",
          inputSchema={"type": "object", "properties": {}, "additionalProperties": False}),
     dict(name="look", title="Look", description="New pictures of all cameras, and where the hands are.",
          inputSchema={"type": "object", "properties": {}, "additionalProperties": False}),
-    dict(name="where", title="Where is it", description="The places of points in the newest pictures, in metres. Give pixels from the "
-         "top left corner of the picture. It is the point on the surface that the camera sees there.",
+    dict(name="where", title="Where is it", description="The places of points in the newest pictures, in metres. " + PIXELS +
+         " It is the point on the surface that the camera sees there.",
          inputSchema={"type": "object", "additionalProperties": False, "required": ["view", "points"], "properties": {
              "view": {"type": "string", "enum": ["above", "wrist", "wrist2"]},
              "points": {"type": "array", "minItems": 1, "maxItems": POINTS, "items": {
@@ -86,6 +88,10 @@ TOOLS = [
 ]
 
 
+WAYS = {  # how some AIs always point, whatever they are asked. `where` then takes it from them
+    "yx1000": "Give each point as [y, x], both from 0 to 1000 of the picture, as you always point."}
+
+
 def tools(views, one=False, rounds=False):
     """The tools for a robot with these cameras, with one arm or two, and for a job that goes in rounds or not."""
     mine = copy.deepcopy(TOOLS)
@@ -97,6 +103,14 @@ def tools(views, one=False, rounds=False):
         schema["finish"]["left"] = {"type": "boolean", "description": 'true if something is left to do after this round, by "Over when"'}
         next(tool for tool in mine if tool["name"] == "finish")["inputSchema"]["required"].append("left")
     return mine
+
+
+def size(picture):
+    """How wide and how tall a JPEG is, in pixels."""
+    from PIL import Image
+
+    with Image.open(io.BytesIO(picture)) as image:
+        return image.size
 
 
 def number(value, low, high, name):
@@ -115,6 +129,7 @@ class Hands:
         self.sequence, self.result, self.asked, self.closed = 0, None, None, False
         self.reply, self.last = queue.Queue(), time.monotonic()
         self.wide, self.tools = reach.opening * 1000, tools(eyes.views, reach.one, bool(job.read()["round"]))
+        self.way, self.seen = None, {}
         self.sides = SIDES[:1] if reach.one else SIDES
         pair.by_word(attempt)
 
@@ -125,6 +140,13 @@ class Hands:
         (self.reply if self.asked else self.said).put(" ".join(str(words).split())[:TEXT])
 
     # ------------------------------------------------------------ what the agent calls
+
+    def points(self, way):
+        """This AI points in its own way, one of `WAYS`."""
+        self.way = way
+        for tool in self.tools:
+            if tool["name"] == "where":
+                tool["description"] = tool["description"].replace(PIXELS, WAYS[way])
 
     def call(self, name, given):
         """The answer to one call: a list of texts and pictures, and whether it is a refusal. Never raises."""
@@ -166,7 +188,7 @@ class Hands:
         return answer
 
     def _look(self):
-        pictures = self.eyes.look()
+        pictures = self.seen = self.eyes.look()
         answer = [self._state()]
         for view in self.views:
             answer += [view + ":", pictures[view]]
@@ -179,11 +201,19 @@ class Hands:
         for point in points:
             if not isinstance(point, list) or len(point) != 2:
                 raise ValueError("A point is two numbers: pixels from the left and from the top.")
-            place = self.eyes.spot(view, number(point[0], 0, 10_000, "A pixel"), number(point[1], 0, 10_000, "A pixel"))
+            place = self.eyes.spot(view, *self._pixel(view, point))
             found.append(f"({point[0]:g}, {point[1]:g}): " + (
                 "outside the picture, or the camera cannot tell how far away it is" if place is None else
                 "x %.3f, y %.3f, z %.3f" % tuple(place)))
         return ["\n".join(found)]
+
+    def _pixel(self, view, point):
+        if self.way != "yx1000":
+            return [number(one, 0, 10_000, "A pixel") for one in point]
+        if view not in self.seen:
+            raise ValueError("Look first.")
+        wide, tall = size(self.seen[view])
+        return number(point[1], 0, 1000, "x") / 1000 * wide, number(point[0], 0, 1000, "y") / 1000 * tall
 
     def _move(self, steps, slow=False):
         if not isinstance(steps, list) or not 1 <= len(steps) <= STEPS:
