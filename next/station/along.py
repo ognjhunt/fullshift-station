@@ -42,7 +42,8 @@ PUSH = 4  # pixels of a small picture. A camera that only trembles by less stand
 AGO, ONWARD = "a while ago", (0.3, 0.7)  # up to the first number nothing has moved on, from the second one on it has
 
 COLOURS = ("red", "orange", "yellow", "green", "blue", "purple", "pink", "brown", "black", "white", "grey")
-MANY, ASTRAY = 8, 0.9  # so many colours at most are asked for one by one, and how sure it has to be that one of them is where it should not be
+MANY = 8  # colours at most that are asked for one by one
+ASTRAY = 0.85, 0.9  # how sure it has to be that a thing is where it should not be, on a desk and behind a guard, where two arms hide more
 PLACES = {"where it was": "It stands on the table where it stood at the start, also when the arm or a shadow is near it now or was near it then.",
           "in the hand": "The robot's fingers hold it.", "where the job wants it": "It lies or stands where the job says, such as in the tray or on the other things of a tower.",
           "fallen or pushed": "It clearly stands or lies in another place than at the start, and not where the job wants it: beside its goal, on its side, on the floor, "
@@ -234,7 +235,7 @@ class Along(Watcher):
         chance, lost = {colour: answers[f"{colour}-now"]["chances"]["fallen or pushed"] for colour in self.colours if answers.get(f"{colour}-now")}, []
         for colour, sure in chance.items():
             times = self.astray.get(colour, 0)
-            self.astray[colour] = times + 1 if sure >= ASTRAY else 0 if sure < 0.4 or times < 2 else times
+            self.astray[colour] = times + 1 if sure >= ASTRAY[self.inside] else 0 if sure < 0.4 or times < 2 else times
             lost += [colour] if times == 1 and self.astray[colour] == 2 else []
         if not lost and any(report["what"] == "fell" and report["sure"] for report in new):
             likely = max((colour for colour in chance if chance[colour] >= 0.5), key=chance.get, default=None)

@@ -246,7 +246,7 @@ class Looks(unittest.TestCase):
         self.look(2, **{**FELL, "fell": 0.3})  # one of the two questions is enough
         self.assertIn("the red cube fell", self.along.heard())
         self.look(2)
-        self.look(4, **{"red-now": {"fallen or pushed": 0.85}})  # not sure enough
+        self.look(4, **{"red-now": {"fallen or pushed": 0.8}})  # not sure enough
         self.assertIsNone(self.along.heard())
 
     def test_what_it_cannot_name_stays_open(self):
