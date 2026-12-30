@@ -208,17 +208,17 @@ def _name(paint):
 
 
 def spots(area, things, room):
-    """Free places in an area for a thing that needs `room` metres around its middle, in rows."""
+    """Free places in an area for a thing that needs `room` metres around its middle, APART from each other."""
     c, s = math.cos(math.radians(area.turn)), math.sin(math.radians(area.turn))
-    counts, found = [], []
-    for side in area.sides:
-        left = side - 2 * room - 0.01
-        counts.append([0.0] if left < APART else [left * (n / int(left / APART) - 0.5) for n in range(int(left / APART) + 1)])
-    for a in counts[0]:
-        for b in counts[1]:
-            x, y = area.at[0] + a * c - b * s, area.at[1] + a * s + b * c
-            if min(area.sides) >= 2 * room and all(math.dist((x, y), one.at[:2]) > room + one.sides[0] / 2 + 0.004 for one in things):
-                found.append((x, y))
+    left = [side / 2 - room - 0.005 for side in area.sides]
+    steps = [max(1, round(2 * most / 0.015)) for most in left]
+    found = []
+    for i in range(steps[0] + 1) if min(left) >= 0 else ():
+        for k in range(steps[1] + 1):
+            a, b = left[0] * (2 * i / steps[0] - 1), left[1] * (2 * k / steps[1] - 1)
+            spot = area.at[0] + a * c - b * s, area.at[1] + a * s + b * c
+            if all(math.dist(spot, one.at[:2]) > room + one.sides[0] / 2 + 0.004 for one in things) and all(math.dist(spot, one) >= APART for one in found):
+                found.append(spot)
     return found
 
 
