@@ -30,6 +30,7 @@ from .watch import ask_chat
 SURE = 0.7  # the line for every answer. It fits one model only: `examples/decide_test.py` measures it
 MESH = 8  # pixels between two measured points. Close to a thing it is every pixel
 LOW, TALL = 0.012, 0.15  # metres above the table: less is flat, more is an arm
+THIN = 0.012  # metres: what is thinner is a rim or an edge
 ARM = 0.07  # metres around the middle line of an arm where nothing is taken for a thing
 ALIKE = 0.012, 0.03  # how far the colours of two neighbours may differ on a flat area, and on a thing
 AREA = 0.08, 0.5  # metres: the sides that a tray may have
@@ -116,8 +117,8 @@ def find(picture, spot, arms=(), table=0.0):
         middle, sides, turn = _frame(np, high[:, :2])
         area = next((n for n, one in enumerate(areas) if _well_inside(one, *middle, 0.01)), None)
         base, top = table if area is None else areas[area].base, float(np.median(high[:, 2]))
-        if sides[1] < 0.008 or top - base < 0.008 or any(math.dist(middle, one.at[:2]) < one.sides[1] / 2 for one in things):
-            continue  # nothing, or the side of a thing that is known already
+        if sides[1] < THIN or top - base < 0.008 or any(math.dist(middle, one.at[:2]) < one.sides[1] / 2 for one in things):
+            continue  # a piece of a rim, or the side of a thing that is known already
         things.append(Thing((*middle, top), sides, turn, top - base, base, _name(np.median(paint[cells], axis=0)), at, area))
     return sorted(things, key=lambda one: one.pixel)[:9], areas[:8]
 
@@ -401,7 +402,8 @@ class Driver:
         plain, numbered = mark(picture, things, places, _pixels(spot, picture, places))
         job = hands.job.path.read_text(encoding="utf-8") if hands.job.path.is_file() else ""
         sent = questions(things, places), {"above": plain, "numbered": numbered}, "\n".join([notes(job, things, areas, places), *self.said[-3:]])
-        look = {"by": "decide", "things": [one.words() for one in things], "at": [[*one.at, one.turn] for one in things], "places": len(places), "finding": round(time.monotonic() - begun, 2)}
+        look = {"by": "decide", "things": [one.words() for one in things], "at": [[*one.at, one.turn] for one in things], "places": len(places),
+                "finding": round(time.monotonic() - begun, 2)}
         try:
             got = self.ai.decide(*sent)
             found["tokens"], found["calls"] = [a + b for a, b in zip(found["tokens"], got["tokens"] or (0, 0))], found["calls"] + 1

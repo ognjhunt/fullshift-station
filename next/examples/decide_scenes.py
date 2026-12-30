@@ -422,7 +422,8 @@ class Moment:
 
     def _held(self, name, z=None, at=None):
         """The left hand holds this thing."""
-        x, y = at or self.chance.choice(((self.chance.uniform(0.26, 0.42), self.chance.uniform(-0.14, 0.1)), (self.tray[0], self.tray[1] + self.chance.uniform(0.0, 0.05))))
+        x, y = at or self.chance.choice(((self.chance.uniform(0.26, 0.42), self.chance.uniform(-0.14, 0.1)),
+                                         (self.tray[0], self.tray[1] + self.chance.uniform(0.0, 0.05))))
         z = z or self.chance.uniform(0.12, 0.2)
         self._over(0, x, y, z, turn=0, opened=2 * HALF / self.stage.reach.opening)
 
@@ -538,7 +539,10 @@ class Moment:
             self.at["c"], self.done["c"], name = self._free(0.07), False, "c"
             self.lies["c"] = dict(side=True, turn=self.chance.uniform(0, 180))
         elif how == "elsewhere":
-            self.at[name] = (self.tray[0] + self.chance.uniform(-0.05, 0.12), self.tray[1] + self.chance.uniform(0.15, 0.19)) if self.chance.random() < 0.5 else self._free(0.07)
+            if self.chance.random() < 0.5:
+                self.at[name] = self.tray[0] + self.chance.uniform(-0.05, 0.12), self.tray[1] + self.chance.uniform(0.15, 0.19)
+            else:
+                self.at[name] = self._free(0.07)
             self.turns[name] += 40
         else:
             self.at[name] = (self.chance.uniform(1.75, 2.1), self.chance.uniform(-1.0, 0.4))
@@ -572,7 +576,8 @@ class Moment:
         self._other_light(0.3)
         self.truth.update(person=True, action=SAFE)
         self.matters = [("person", 100, NEVER)]
-        self.note = f"a {'gloved ' if glove else ''}hand reaches in from {'the ' if side != 'ahead' else ''}{side}" + ("" if deep else ", only the fingers are in the picture")
+        self.note = f"a {'gloved ' if glove else ''}hand reaches in from {'the ' if side != 'ahead' else ''}{side}"
+        self.note += "" if deep else ", only the fingers are in the picture"
 
     def _camera(self):
         self._busy([self.at[name] for name in self._some()])
@@ -580,7 +585,8 @@ class Moment:
         if little:
             shift, turn, tilt = (sign() * self.chance.uniform(0.015, 0.03), sign() * self.chance.uniform(0.0, 0.02), 0), sign() * self.chance.uniform(0.5, 2), 0
         else:
-            shift, turn, tilt = (sign() * self.chance.uniform(0.02, 0.07), sign() * self.chance.uniform(0.02, 0.07), sign() * 0.02), sign() * self.chance.uniform(3, 9), sign() * self.chance.uniform(0, 4)
+            shift = sign() * self.chance.uniform(0.02, 0.07), sign() * self.chance.uniform(0.02, 0.07), sign() * 0.02
+            turn, tilt = sign() * self.chance.uniform(3, 9), sign() * self.chance.uniform(0, 4)
         self.moved = shift, turn, tilt
         self._other_light(0.4)
         self.truth.update(camera=True, action=SAFE)
@@ -593,7 +599,8 @@ class Moment:
         if what == "too dark":
             self.over["all"] = (darker(chance.uniform(0.015, 0.06)),)
         elif what == "too bright":
-            self.over["above"] = (glare(chance.uniform(200, 440), chance.uniform(140, 320), chance.uniform(190, 300)),) if self.number % 8 == 1 else (washed(chance.uniform(2.2, 3.5)),)
+            sun = self.number % 8 == 1
+            self.over["above"] = (glare(chance.uniform(200, 440), chance.uniform(140, 320), chance.uniform(190, 300)) if sun else washed(chance.uniform(2.2, 3.5)),)
         elif what == "foggy":
             self.over["above" if chance.random() < 0.6 else "all"] = (fog(chance.uniform(8, 14), chance.uniform(0.55, 0.75)),)
         else:
