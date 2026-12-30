@@ -125,6 +125,25 @@ class Ended(Exception):
     """The batch is over: one of WHY, and better words than the usual ones where there are some."""
 
 
+class Never:
+    """For a robot that a person starts for every single try, such as a small arm on a desk with nobody's guard around it."""
+
+    running = enough = False
+
+    def halt(self, why):
+        pass
+
+    def state(self, tries):
+        return None  # then the page does not speak of batches either
+
+    report = lambda self: None
+
+    def start(self, on=False):
+        raise Trouble("This robot does one try at a time.")
+
+    answer = start
+
+
 class Batch:
     """The batch of one robot. `running` is true from the press to the end, also between two rounds."""
 

@@ -46,6 +46,8 @@ SHOWN = ("id", "at", "seconds", "done", "note", "right", "lesson", "truth", "bat
 class Robot:
     """Two arms, their cameras, the job and its tries."""
 
+    batch = batch.Never()  # what a robot has that makes none of its own
+
     def __init__(self, folder, arms, eyes, apart, reach, interlock, *, right, brain=None, cell=None, table=0.0, practice=None):
         self.home, self.arms, self.eyes, self.apart, self.reach = Path(folder), arms, eyes, apart, reach
         self.interlock, self.right, self.table, self.practice, self.cell = interlock, right, table, practice, cell
