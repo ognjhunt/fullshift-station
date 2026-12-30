@@ -242,7 +242,8 @@ function draw(all) {
   part("now", open || [state.phase, state.why, state.ending, state.count, state.tries.length, doorShut, state.ready, state.linked, state.setup, state.desk], now);
   const asks = $("asks");      // only this line changes, so that nobody loses the words they are typing
   if (asks) { asks.hidden = !state.question; asks.lastChild.textContent = state.question || ""; }
-  $("watch").hidden = !state.watch; $("watch").textContent = state.watch || "";
+  const watch = $("watch"), line = state.watch || "";      // read out once, not every second
+  if (watch.textContent !== line) { watch.textContent = line; watch.hidden = !line; }
   part("feed", state.phase === "ready" && !state.events.length ? 0 : state.events.length + (state.events[0]?.n || 0), feed);
   part("tries", [state.tries.length, state.count], tries);
 }

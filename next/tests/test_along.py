@@ -520,6 +520,14 @@ class OnTheDesk(unittest.TestCase):
             self.assertEqual("Another AI watches along" in self.said(), bool(second))
             self.assertEqual(row["watch"] and row["watch"]["saw"], [] if second else None)
 
+    def test_a_watcher_that_breaks_breaks_no_job(self):
+        with patch.object(along, "Along", side_effect=RuntimeError):
+            self.start(("move", {"steps": [{"z": 0.3}]}), DONE)
+        self.assertEqual((self.end()["ended"], self.arm.went), ("finished", ["take", {"z": 0.3}, "rest"]))
+        with patch.object(Along, "_things", side_effect=RuntimeError):
+            self.start(("move", {"steps": [{"z": 0.3}]}), lambda: (self.looks(), DONE)[1])
+            self.assertEqual(self.end()["ended"], "finished")
+
     def test_a_slow_service_slows_nothing(self):
         def slow():
             time.sleep(3)

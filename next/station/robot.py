@@ -177,8 +177,11 @@ class Robot:
 
     def _watch(self, ai, job, folder, hold, end, **more):
         """Somebody watches along from now on, if Fullshift has chosen an AI for it. The robot works just the same without."""
-        if ai:
-            self.along = self.hands.along = along.Along(ai, job, self.eyes, self.hands, folder, hold=hold, end=end, note=self._note, **more).start()
+        try:
+            if ai:
+                self.along = self.hands.along = along.Along(ai, job, self.eyes, self.hands, folder, hold=hold, end=end, note=self._note, **more).start()
+        except Exception as problem:  # no job depends on this
+            print(f"Nobody can watch along ({type(problem).__name__}).", flush=True)
         return self.along
 
     def _unwatch(self):
