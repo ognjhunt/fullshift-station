@@ -14,7 +14,7 @@ export const setup = (state, kit) => !state.desk.confirmed || choosing ? which(s
 export function more({ desk, simple }, kit) {
   const told = Object.keys(desk.learned);
   return [h("div.stack.tight", {}, h("h3", {}, "Which AI"), choices(desk.ais.map(name => [name, name]), desk.ai, name => kit.act("choose", { given: name }).then(() => say(`${name} thinks from the next try on.`)), "Which AI")),
-    h("div.stack.tight", {}, h("h3", {}, "Where things are"),
+    desk.confirmed && h("div.stack.tight", {}, h("h3", {}, "Where things are"),
       h("p.small", {}, told.length ? told.map(view => `“${names[view]}” knows the desk to ${desk.learned[view].worst} mm, learned ${clock(desk.learned[view].at * 1000)}.`).join(" ") + " Show it again when a camera was moved."
         : "The cameras do not know the desk yet, so the AI goes by sight in small steps. Show them once, it takes about two minutes."),
       quiet(told.length ? "Show the desk again" : "Show the cameras the desk", async () => {

@@ -2,7 +2,7 @@
    The front with its one field and one button is `simple.js`. Here is what lies under Details, and how all of it is drawn. */
 import * as desk from "./desk.js";
 import * as simple from "./simple.js";
-import { h, put, headline, button, quiet, field, rows, choices, mark, ask, say, clock, count, lasting, trouble } from "./ui.js";
+import { h, put, headline, button, quiet, field, rows, choices, mark, ask, say, clock, count, lasting, svg, trouble } from "./ui.js";
 
 const $ = id => document.getElementById(id);
 let state = null, view = "", shown = {}, drawn = 0;
@@ -20,8 +20,13 @@ async function call(path, body, kind = "application/json") {
   return answer;
 }
 const act = async (path, body = {}, kind) => { state = await call(path, body, kind); draw(!/^(job|photo|snap|tell|words|judge)/.test(path)); };
-const halt = () => act("stop").catch(error => { throw error.told ? error : Object.assign(new Error("The robot's program does not answer. " + danger()), { told: true }); });
-const danger = () => state?.desk ? "Switch the arm off." : "Press the red button on the guard.";
+/** A Stop that the program has not heard is said again until it has. */
+let owed = false;
+async function halt() {
+  owed = true;
+  try { await act("stop"); owed = false; }
+  catch (error) { if (error.told) { owed = false; throw error; } silent(); }
+}
 
 /** Draw a part again only when what it shows has changed, so that nobody loses the place where they type. */
 function part(id, key, make) {
@@ -35,7 +40,7 @@ function part(id, key, make) {
 function job() {
   const { job } = state, busy = ["running", "back"].includes(state.phase);
   const edit = (key, label, hint, tag = "textarea") => {
-    const el = field(label, { placeholder: hint, disabled: busy, maxlength: { title: 90, do: 4000 }[key] || 600 }, tag);
+    const el = field(label, { placeholder: hint, disabled: busy, maxlength: { title: 90, do: 4000, says: 120, out: 200, press: 120 }[key] || 600 }, tag);
     el.input.value = job[key];
     el.input.addEventListener("change", async () => {
       try { state = await call("job", { [key]: el.input.value }); shown.job = jobKey(); trouble(el, ""); say("Saved."); draw(); } catch (error) { trouble(el, error.message); }
@@ -48,6 +53,10 @@ function job() {
     !busy && h("div.line", {}, quiet("Take one now", () => act("snap/" + kind)), pick("Add a photo", "image/*", async file => act("photo/" + kind, await jpeg(file), "image/jpeg"))));
   return [h("h2", {}, "The job"),
     edit("title", "Name of the job", "Pack jars", "input"),
+    edit("do", "What I should do", "Say it as you would to somebody new. Put each jar in the box, label facing out."),
+    edit("says", "In one sentence, as I say it", "I put the jars in the box.", "input"),
+    edit("out", "What to put out", "The jars and an empty box.", "input"),
+    edit("press", "Also before every press", "and the machine stands still", "input"),
     edit("right", "It is right when", "Every jar stands in the box and the lid is shut."),
     edit("wrong", "It is wrong when", "A jar is left over, or a label faces the wrong way."),
     h("div.kinds", {}, prints("right"), prints("wrong")),
@@ -92,8 +101,9 @@ function more() {
     state.views.length > 1 && choices(Object.entries(seen).filter(([key]) => state.views.includes(key)), view, key => { view = key; fresh(); }, "Camera"),
     phase === "running" && !state.ending && [talk("Tell it something while it works", "Say it"), !state.desk && quiet("End this try and go back", () => act("end"))],
     phase === "held" && !state.desk && quiet("Fold the arms by hand instead", async () => { if (await sure("The arms go loose", ["I stand at the arms and hold both of them.", "I have taken out what the hands hold."], "Let them go loose")) await act("free", { confirmed: true }); }),
-    phase === "ready" && !simple.moving(state) && [state.desk?.confirmed && desk.more(state, kit), (state.setup?.cameras || []).map(name => quiet(`Show it where the camera “${name}” stands`, () => stand(name)))],
+    phase === "ready" && !simple.moving(state) && [simple.verdict(state, kit), state.desk && desk.more(state, kit), (state.setup?.cameras || []).map(name => quiet(`Show it where the camera “${name}” stands`, () => stand(name)))],
     all > 0 && h("p", {}, same ? `${right} of ${same} right with the job as it is now.` : "Not tried yet since the job was changed.", all > same && ` ${allright} of ${all} right in all.`),
+    h("p.small", {}, "While I work, the pictures go to an AI on the internet."),
     state.practice && [h("p.small", {}, "This is a practice robot. Its table, arms and weights are simulated."), door()]];
 }
 
@@ -158,7 +168,7 @@ const redo = () => { shown.now = shown.more = ""; draw(); };
 
 const door = () => { return quiet(doorShut ? "Open the guard, to see what happens" : "Shut the guard", async () => { doorShut = !doorShut; await act("door", { shut: doorShut }); redo(); }); };
 let doorShut = true;
-const stop = () => button("Stop", halt, { kind: "stop big" });
+const stop = () => button("Stop", halt, { kind: "stop" });
 
 function talk(label, press) {
   const words = field(label, { maxlength: 500, autocomplete: "off" });
@@ -198,19 +208,28 @@ const tries = () => state.tries.length > 0 && h("details", {}, h("summary", {}, 
 const views = { above: "Above", side: "Side", wrist: "Left hand", wrist2: "Right hand" };
 let picture = null;
 function drawPicture() {
-  const seen = state.views.join();
-  if (picture?.seen === seen) return;
-  if (!state.views.includes(view)) view = state.views.includes("side") ? "side" : state.views[0];
-  picture = { seen, image: h("img", { alt: "What the robot sees now" }) };
-  put($("picture"), h("figure.photo.live", {}, picture.image, h("span.tag", { id: "time", hidden: true })));
+  const drawn = simple.drawing(state), seen = JSON.stringify([state.views, drawn]);
+  if (picture?.seen !== seen) {
+    if (!state.views.includes(view)) view = state.views.includes("side") ? "side" : state.views[0];
+    picture = { seen, image: drawn ? null : h("img", { alt: "What the robot sees now" }) };
+    put($("picture"), drawn ? h("figure.photo.live.drawn", {}, h("img", drawn)) : h("figure.photo.live", {}, picture.image, line(), h("span.tag", { id: "time", hidden: true })), h("div", { id: "beside" }));
+  }
+  put($("beside"), simple.beside(state));
+}
+/** How far the arm reaches, where its program says so: points from 0 to 1 in the picture of one camera. */
+function line() {
+  const reach = state.desk?.line;
+  if (!reach || reach.view !== view) return null;
+  const el = svg("M" + reach.points.map(([x, y]) => `${x * 100} ${y * 100}`).join("L") + "Z", 100, 0.6);
+  el.setAttribute("preserveAspectRatio", "none"); el.classList.add("draw"); return el;
 }
 let loading = false;
 async function fresh() {
-  if (loading || document.hidden) return;
+  if (loading || document.hidden || !picture?.image) return;
   loading = true;
   try {
     const reply = await fetch(`view/${view}?${Date.now()}`);
-    if (reply.ok) { const old = picture.image.src; picture.image.src = URL.createObjectURL(await reply.blob()); if (old) setTimeout(() => URL.revokeObjectURL(old), 1000); }
+    if (reply.ok && picture.image) { const old = picture.image.src; picture.image.src = URL.createObjectURL(await reply.blob()); if (old) setTimeout(() => URL.revokeObjectURL(old), 1000); }
   } finally { loading = false; }
 }
 
@@ -222,6 +241,10 @@ function draw(all) {
   main.toggle("moves", works); main.toggle("front", simple.front(state)); main.toggle("alone", !!simple.alone(state));
   part("now", simple.key(state), () => simple.now(state, kit));
   simple.beat(state, kit);
+  document.body.classList.toggle("alarm", !!simple.alarm(state));
+  part("links", [simple.key(state)[0], state.simple.over?.how, !!state.job.do], () => simple.links(state, kit));
+  part("off", [simple.key(state)[0], state.desk?.words?.off?.link], () => simple.offlink(state, kit));
+  awake(works);
   if (shown.job !== jobKey() && !$("job").contains(document.activeElement?.closest?.("textarea, input"))) { shown.job = jobKey(); put($("job"), job()); }
   part("more", [state.phase, state.ending, state.simple.reading, state.count, state.views, doorShut, state.setup, state.desk], more);
   part("feed", state.phase === "ready" && !state.events.length ? 0 : state.events.length + (state.events[0]?.n || 0), feed);
@@ -229,18 +252,44 @@ function draw(all) {
 }
 
 const kit = { act, call, part, halt, stop, talk, sure, setup, redo, take: answer => { state = answer; redo(); } };
-simple.use(change => act("job", change).catch(error => say(error.message)));
 $("details").addEventListener("toggle", () => $("main").classList.toggle("open", $("details").open));
+
+/** The screen stays on while the arm moves. */
+let lock = null;
+async function awake(on) {
+  if (!navigator.wakeLock || !!lock === on || document.hidden) return;
+  if (!on) { lock.release?.(); lock = null; return; }
+  lock = {};
+  try { lock = await navigator.wakeLock.request("screen"); lock.addEventListener("release", () => { lock = null; }); } catch { lock = null; }
+}
+
+/** Nobody hears a Stop any more. Where an arm may be moving, only cutting its power helps. */
+function silent() {
+  const moves = !!state && (simple.moving(state) || owed), about = state?.desk?.words?.cut;
+  document.body.classList.toggle("alarm", moves); $("main").classList.remove("moves"); shown = { ...shown, now: "", links: "", off: "" };
+  put($("links")); put($("off"));
+  if (!moves) return put($("now"), headline("I do not answer any more."), h("p.lead", {}, "Close Fullshift and open it again."));
+  put($("now"), headline(state.desk ? about?.title || "Cut my power now." : "Press the red button on the guard now."), h("p.lead", {}, "I cannot stop my arm any more. Keep your hands away."),
+    (state.desk ? about?.words || [] : []).map(text => h("p.lead", {}, text.replace("I cannot stop my arm any more. ", ""))), about?.after && h("p", {}, about.after));
+  if (about && state.desk.words.pictures?.cut) { picture = { seen: "", image: null }; put($("picture"), h("figure.photo.live.drawn", {}, h("img", { src: cut || "", alt: about.shows || "" }))); }
+}
 
 // The keyboard is one more way to stop.
 addEventListener("keydown", event => { if (event.key === "Escape" && state && simple.moving(state)) { event.preventDefault(); halt().catch(error => say(error.message)); } });
 
-let lost = 0;
+let lost = 0, cut = "";
+/** The drawing for the worst moment has to be here before it comes: then nobody answers any more. */
+async function keep() {
+  const name = state.desk?.words?.pictures?.cut;
+  if (cut || !name) return;
+  cut = "arm/" + name;
+  try { cut = URL.createObjectURL(await (await fetch(cut)).blob()); } catch { cut = ""; }
+}
 async function beat() {
   // A page that is covered by another window goes on asking, only seldom. One that is closed never asks again.
-  try { state = await call(document.hidden ? "hidden" : "state"); lost = 0; draw(); fresh(); }
+  try { if (owed) { await call("stop", {}); owed = false; } state = await call(document.hidden ? "hidden" : "state"); lost = 0; draw(); fresh(); keep(); }
   catch (error) {
-    if (++lost === 2) { put($("now"), headline("No answer."), h("p.lead", {}, "The robot's program has ended or does not answer. In danger: " + danger() + " Then look at the program's window. A real arm may have fallen."), stop()); shown.now = ""; $("main").classList.add("moves"); }
+    if (++lost === 2) silent();
     console.error(error);
   }
   setTimeout(beat, document.hidden ? 4000 : 1000);

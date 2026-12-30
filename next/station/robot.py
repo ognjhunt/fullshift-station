@@ -397,7 +397,7 @@ class Robot:
             return dict(
                 phase=self.phase, practice=bool(self.practice), ready=ready, setup=self._setup(), job=job, events=self.events[-40:], ending=bool(self.now) and self.stopped.is_set(),
                 linked=bool(self.fixed or self.practice or brains.linked(self.home)),
-                seconds=round(time.time() - self.now["at"]) if self.now else 0, question=self.hands.asked if self.hands else None,
+                seconds=round(time.time() - self.now["at"]) if self.now else 0, question=self.hands.asked if self.hands else None, answers=self.hands.answers if self.hands and self.hands.asked else None,
                 why=wrong or self.trouble or " ".join(filter(None, (self.pair and self.pair.fault, self._lost()))) or None, tries=[{k: v for k, v in t.items() if k in SHOWN} for t in tries[-20:]],
                 count=dict(same=len(same), right=sum(t["right"] for t in same), all=sum("right" in t for t in tries),
                            allright=sum(t.get("right") is True for t in tries)),
@@ -525,6 +525,9 @@ class Page:
         if path in ("state", "hidden"):  # a page that is covered by another window says so
             robot.away = path == "hidden"
             return "application/json", json.dumps(robot.state()).encode()
+        drawn = re.fullmatch(r"arm/([a-z0-9-]+\.svg)", path)
+        if drawn and getattr(robot, "pictures", None):  # how this kind of arm is held, switched off and plugged in
+            return "image/svg+xml", (robot.pictures / drawn[1]).read_bytes()
         if path == "job.zip":
             return "application/zip", robot.job.pack()
         kind, _, name = path.partition("/")
@@ -582,10 +585,8 @@ class Page:
                 getattr(robot, path)(body.get("given"))
             elif path in ("back", "free"):
                 getattr(robot, path)(body.get("confirmed"))
-            elif path == "words":
-                robot.front.words(body.get("do"), body.get("other") is True)
             elif path == "start":
-                robot.front.start(body.get("do"), body.get("other") is True, body.get("clear") is True)
+                robot.front.start(body.get("do"), body.get("clear") is True, body.get("differently") is True)
             elif path in ("stop", "end", "ready"):
                 getattr(robot, path)()
             elif path == "door" and robot.practice:

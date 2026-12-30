@@ -13,9 +13,9 @@ from pathlib import Path
 from .files import Trouble, lock
 
 # An older Station adds a heading that it does not know to the part above it. "What to do" has room for that.
-PARTS = (("do", "What to do"), ("round", "One round"), ("over", "Over when"), ("right", "Right when"), ("wrong", "Wrong when"),
-         ("lessons", "Lessons"))
-MOST = {"title": 90, "do": 4000, "round": 600, "over": 600, "right": 600, "wrong": 600}
+PARTS = (("do", "What to do"), ("says", "In one sentence"), ("out", "Put out"), ("press", "Also before every press"), ("round", "One round"),
+         ("over", "Over when"), ("right", "Right when"), ("wrong", "Wrong when"), ("lessons", "Lessons"))
+MOST = {"title": 90, "do": 4000, "says": 120, "out": 200, "press": 120, "round": 600, "over": 600, "right": 600, "wrong": 600}
 LESSON, LESSONS = 300, 40
 PHOTO, PHOTOS = 4_000_000, 6  # bytes in one, and how many of each kind
 NAME = re.compile(r"(right|wrong)-([1-6])\.jpg")
@@ -31,7 +31,10 @@ class JobFile:
         return self.home / "job.md"
 
     def read(self):
-        """{"title", "do", "round", "over", "right", "wrong": text, "lessons": [text], "photos": [name]}. Empty for a new one."""
+        """{"title", "do", "says", "out", "press", "round", "over", "right", "wrong": text, "lessons": [text], "photos": [name]}. Empty for a new one.
+
+        `says` is the job as the robot says it, "I put the jars into the tray, six in each.", `out` what a person puts out for it, "The jars and an
+        empty tray.", and `press` what else has to be so before every press, "and the machine stands still"."""
         try:
             text = self.path.read_text(encoding="utf-8-sig")
         except FileNotFoundError:
@@ -52,7 +55,8 @@ class JobFile:
                     # A line that looks like one of our headings would end the part it stands in.
                     job[key] = _line(value, MOST[key]) if key == "title" else re.sub(r"(?m)^#+\s*", "", value)
                 else:
-                    raise Trouble("A job has a title, what to do, one round, when it is over, when it is right or wrong, and lessons.")
+                    raise Trouble("A job has a title, what to do, the same in one sentence, what to put out, what else to look for before every press, one round, when it is over, "
+                                  "when it is right or wrong, and lessons.")
             body = "# " + (job["title"] or "New job") + "\n"
             for key, name in PARTS:
                 text = "\n".join("- " + one for one in job[key]) if key == "lessons" else job[key]

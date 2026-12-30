@@ -9,6 +9,7 @@ renewed. None of this protects people: that is what the guard and its stop butto
 
 import copy
 import io
+import itertools
 import math
 import queue
 import threading
@@ -73,13 +74,15 @@ TOOLS = [
              "steps": {"type": "array", "minItems": 1, "maxItems": STEPS, "items": {
                  "type": "object", "additionalProperties": False, "properties": {"left": PLACE, "right": PLACE}}},
              "slow": {"type": "boolean", "description": "At a third of the speed, near fragile things"}}}),
-    dict(name="ask", title="Ask", description="Ask the person at the robot one short question, and wait up to a minute for the answer.",
-         inputSchema={"type": "object", "additionalProperties": False, "required": ["question"],
-                      "properties": {"question": {"type": "string"}}}),
+    dict(name="ask", title="Ask", description="Ask the person at the robot one short question, and wait up to a minute for the answer. Only what "
+         "nobody but a person can know, and only if the answer changes what you do.",
+         inputSchema={"type": "object", "additionalProperties": False, "required": ["question"], "properties": {
+             "question": {"type": "string"}, "answers": {"type": "array", "maxItems": 2, "items": {"type": "string"},
+                                                         "description": "Two short answers to choose from, the more careful one first, such as: Leave them"}}}),
     dict(name="finish", title="Finish", description="The end. Both arms go back to their start pose. Let go of everything first.",
          inputSchema={"type": "object", "additionalProperties": False, "required": ["done", "note"], "properties": {
              "done": {"type": "boolean", "description": "true only if you have seen that the job is done right"},
-             "note": {"type": "string", "description": "One or two plain sentences for the person at the robot, without places or numbers of these tools: what you did, or why it did not work"}}}),
+             "note": {"type": "string", "description": plain.FINISH}}}),
 ]
 
 
@@ -96,7 +99,7 @@ def tools(views, one=False):
         del schema["move"]["steps"]["items"]["properties"]["right"]
     for tool in mine:  # for the one line on the page. It moves nothing, and a call without it is as good
         if tool["name"] in ("look", "where", "move"):
-            tool["inputSchema"]["properties"] = {"say": plain.SAY, **tool["inputSchema"]["properties"]}
+            tool["inputSchema"]["properties"] = {**plain.WORDS, **tool["inputSchema"]["properties"]}
             tool["inputSchema"]["required"] = ["say", *tool["inputSchema"].get("required", ())]
     return mine
 
@@ -118,11 +121,13 @@ def number(value, low, high, name):
 class Hands:
     """The tools of one job. `eyes` has look(), which returns {view: JPEG}, and spot(view, x, y) for the newest of them."""
 
+    patience = 550  # tenths of a second that a question waits for its answer. None: for as long as it takes, and nothing moves meanwhile
+
     def __init__(self, pair, reach, eyes, attempt, job, *, table=0.0, note=lambda **event: None, person=None):
         self.pair, self.reach, self.eyes, self.attempt, self.job = pair, reach, eyes, attempt, job
         self.table, self.note, self.person = table, note, person
         self.lock, self.said = threading.Lock(), queue.Queue()
-        self.sequence, self.result, self.asked, self.closed = 0, None, None, False
+        self.sequence, self.result, self.asked, self.answers, self.closed = 0, None, None, [], False
         self.reply, self.last = queue.Queue(), time.monotonic()
         self.wide, self.tools = reach.opening * 1000, tools(eyes.views, reach.one)
         self.way, self.seen = None, {}
@@ -155,7 +160,7 @@ class Hands:
                     raise ValueError("There is no such tool.")
                 if not isinstance(given, dict):
                     raise ValueError("What you gave this tool is not a JSON object.")
-                answer, wrong = getattr(self, "_" + name)(**{key: one for key, one in given.items() if key != "say"}), False
+                answer, wrong = getattr(self, "_" + name)(**{key: one for key, one in given.items() if key not in plain.WORDS}), False
             except Held as stop:
                 answer, wrong = [f"The arms are on hold: {stop} A person has to look at them. This job is over."], True
             except TypeError:
@@ -234,14 +239,15 @@ class Hands:
             notes.append(f"No straight line was possible in step {', '.join(curved)}, so the arm swung round.")
         return notes + answer
 
-    def _ask(self, question):
+    def _ask(self, question, answers=()):
         if self.person is None:
             return ["Nobody is at the robot now. Decide yourself, or finish."]
         while not self.reply.empty():
             self.reply.get()
+        self.answers = [" ".join(str(one).split())[:40] for one in answers[:2]] if isinstance(answers, list) else []
         self.asked = " ".join(str(question).split())[:TEXT]
         try:
-            for _ in range(550):
+            for _ in range(self.patience) if self.patience else itertools.count():
                 try:
                     return ["The person answers: " + self.reply.get(timeout=0.1)]
                 except queue.Empty:

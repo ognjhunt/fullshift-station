@@ -38,7 +38,7 @@ from types import SimpleNamespace
 
 from . import agent, brains, decide, fill, film, front, plain, whichcam
 from .eyes import Eyes, _and
-from .files import Trouble, read_json, write_json
+from .files import Trouble, read_json, slug, write_json
 from .jobfile import JobFile
 from .pair import Held
 from .robot import SECONDS, SHOWN, Page, Robot
@@ -47,6 +47,8 @@ GONE, AWAY = 12, 90  # seconds without the page before a try is stopped: closed,
 SLEPT = 5  # seconds that the clock on the wall may jump: more means that the computer slept in the middle of a try
 LATE = 2.0  # seconds without a new picture before nothing moves any more
 TAIL = 1.0  # seconds that the film goes on after the last movement
+STILL, SETTLES = 0.003, 3  # metres that an arm at rest may seem to move between two looks, and how many seconds it gets to come to rest after a stop
+WORDS = Path(__file__).resolve().parent.parent / "assets" / "arms"  # of each kind of arm, by its name: how it is switched off, what to do when it is stuck
 SAME = 5  # of 100 that the hand opens: this near to the width of what it holds is no order to let go
 DOUBTS = 2  # how often an AI may say "done" against the second look
 SURE = 0.9
@@ -118,6 +120,8 @@ def tools(arm, eyes, photos=True):
             tool["description"] = ("Move the hand, one step after the other. What you leave out stays as it is. All steps are checked first: if one "
                                    "cannot be done, nothing moves and you hear why.")
             tool["inputSchema"]["properties"]["steps"]["items"] = {"type": "object", "additionalProperties": False, "properties": step}
+        if tool["name"] == "ask":
+            tool["description"] = tool["description"].replace("wait up to a minute for the answer", "wait for the answer. The arm stays still until then")
         if tool["name"] == "finish":
             tool["description"] = "The end. The arm goes back to its rest pose. Let go of everything first."
     return [tool for tool in mine if (tool["name"] != "where" or tool["inputSchema"]["properties"]["view"]["enum"]) and (tool["name"] != "job" or photos)]
@@ -154,11 +158,13 @@ class DeskEyes(Eyes):
 class DeskHands(agent.Hands):
     """The tools of one job for an arm on a desk."""
 
+    patience = None  # nothing here moves without a press, so an arm that has asked something waits for the answer
+
     def __init__(self, arm, eyes, attempt, job, stop, *, note=lambda **event: None, judge=None, person=True):
         self.arm, self.eyes, self.attempt, self.job, self.stop = arm, eyes, attempt, job, stop
         self.note, self.judge, self.person = note, judge, person
         self.lock, self.said, self.reply = threading.Lock(), queue.Queue(), queue.Queue()
-        self.result, self.asked, self.closed, self.last = None, None, False, time.monotonic()
+        self.result, self.asked, self.answers, self.closed, self.last = None, None, [], False, time.monotonic()
         self.tools, self.way, self.seen, self.doubts = tools(arm, eyes, bool(job.photos())), None, {}, 0
         self.pair = SimpleNamespace(commanded=lambda attempt: self._able())  # what `_ask` looks at while it waits
 
@@ -297,6 +303,9 @@ class Desk(Robot):
         self.confirmed, self.shots, self.seen, self.film, self.away = False, [], time.monotonic(), None, False
         self.cell = dict(read_json(self.home / "cell.json") or {}, title=arm.name, arms=1)
         self.phase, self.trouble, self.front = "ready", None, front.Front(self)
+        self.cause, self.broken, self.fresh = None, None, True  # what stopped it, one of `plain.THEN`; what is wrong with it; and that nothing has moved yet
+        self.pictures = WORDS / slug(arm.name)
+        self.about = getattr(arm, "words", None) or read_json(self.pictures / "words.json") or {}
         known = {str(one.get("source")): role for role, one in (self.cell.get("cameras") or {}).items() if role in ROLES}
         names = {}
         for n, one in enumerate(found, 1):
@@ -334,7 +343,7 @@ class Desk(Robot):
 
     def _take(self, roles):
         """As soon as the arm rests. It may have to be brought back first."""
-        while self.phase != "ready" and not self.over.wait(0.2):
+        while self.phase != "ready" and not self.front.hangs() and not self.over.wait(0.2):
             pass
         self.cameras(roles)
 
@@ -349,7 +358,7 @@ class Desk(Robot):
     def cameras(self, roles):
         """A person has looked at the pictures and said which camera is which: {role: name of a picture}."""
         with self.lock:
-            if self.phase != "ready":
+            if self.phase != "ready" and not self.front.hangs():
                 raise Trouble("Wait until the arm rests.")
             if not isinstance(roles, dict) or not set(roles) <= set(ROLES) or not set(roles) & {"above", "side"} \
                     or len(set(roles.values())) != len(roles) or not set(roles.values()) <= set(self.eyes.views):
@@ -388,9 +397,33 @@ class Desk(Robot):
             self.phase = "ready" if rests and not self.arm.fault else "held"
             self.trouble = self.arm.fault or self.trouble or (None if rests else "The arm is not in its rest pose.")
 
+    def _plug(self):
+        """An arm that failed on its way is told nothing more. If it still answers, one of its motors has given up, and when it stops
+        answering then, somebody has pulled out its plug. If it does not answer at all, nobody can stop it any more."""
+        while not self.over.is_set():
+            try:
+                self.arm.read()
+            except OSError:
+                self.broken = "unplugged" if self.broken else "lost"
+                return
+            self.broken = "motor"
+            self.over.wait(1)
+
+    def _settle(self):
+        """Wait until the arm stands still. Before that nobody may read that it has stopped."""
+        until = time.monotonic() + SETTLES
+        with contextlib.suppress(OSError):
+            at = self.arm.read()
+            while time.monotonic() < until:
+                time.sleep(0.15)
+                now = self.arm.read()
+                if all(abs(now[k] - at[k]) < STILL for k in "xyz"):
+                    return
+                at = now
+
     def _go(self, phase, act):
         """One piece of work of the arm in its own thread, which ends when the page is gone."""
-        self.phase, self.stopped, self.seen = phase, threading.Event(), time.monotonic()
+        self.phase, self.stopped, self.seen, self.cause, self.fresh = phase, threading.Event(), time.monotonic(), None, False
         stopped, over = self.stopped, threading.Event()
 
         def watch():
@@ -398,10 +431,10 @@ class Desk(Robot):
             while not over.wait(0.5):
                 slept, last = time.time() - last > SLEPT, time.time()
                 if slept and not stopped.is_set():  # its own clock stands still meanwhile, and the AI's answer would move the arm on waking up
-                    self.trouble = "The computer slept, or was too busy to watch the arm. So the arm was stopped. Keep it awake and its lid open."
+                    self.trouble, self.cause = "The computer slept, or was too busy to watch the arm. So the arm was stopped. Keep it awake and its lid open.", "sleep"
                     stopped.set()
                 if time.monotonic() - self.seen > (AWAY if self.away else GONE) and not stopped.is_set():
-                    self.trouble = "The page was closed, and with it the Stop button. So the arm was stopped. Open it again."
+                    self.trouble, self.cause = "The page was closed, and with it the Stop button. So the arm was stopped. Open it again.", "page"
                     stopped.set()
 
         def go():
@@ -415,10 +448,14 @@ class Desk(Robot):
                 print(f"{type(problem).__name__}: {problem}", flush=True)
             finally:
                 over.set()
+                if stopped.is_set():
+                    self._settle()
                 with self.lock:
                     self.now = self.hands = None
                     self.phase, self.trouble = "held", self.arm.fault or (stopped.is_set() and self.trouble) or why
                     self.ready()
+                if self.arm.fault and not self.broken:
+                    threading.Thread(target=self._plug, name="plug", daemon=True).start()
         threading.Thread(target=watch, daemon=True).start()
         threading.Thread(target=go, name=phase, daemon=True).start()
 
@@ -469,7 +506,9 @@ class Desk(Robot):
         if usd is not None:
             usd = round(usd + sum(one.get("usd") or 0 for one in looks), 5)
         row = dict(self.now, seconds=seconds, fault=self.arm.fault, usd=usd, film=filmed, **result)
-        row.update(plain.gave_up(row, self.events))
+        if result["ended"] != "finished" and self.eyes.late(LATE) and not (stopped.is_set() and not self.cause):
+            self.cause = "camera"
+        row.update(plain.gave_up(row, self.events), cause=self.cause)
         try:
             write_json(folder / "try.json", row, private=True)
         except (OSError, ValueError) as problem:
@@ -600,7 +639,8 @@ class Desk(Robot):
         now = (read_json(self.home / brains.FILE) or {}).get("name")
         found = super().state()
         tries = [{key: one[key] for key in (*SHOWN, "ai", "usd", "said", "checked", "film", "ended", "calls") if key in one} for one in self.tries()[-20:]]
-        return dict(found, linked=True, tries=tries, desk=dict(
+        return dict(found, linked=True, tries=tries, ending=self.stopped.is_set() and self.phase not in ("ready", "held"), desk=dict(
+            words=self.about, broken=self.broken, first=getattr(self, "first", None), line=getattr(self, "line", None),
             name=self.arm.name, confirmed=self.confirmed, looking=self.looking, roles=ROLES, ai=now, ais=[one["name"] for one in self.ais], second=self.second is not None, fault=self.arm.fault,
             shots=len(self.shots), places=len(self.arm.show), film=film.tool() is not None,
             guess={role: view for view, one in self.eyes.cameras.items() for role, source in (self.said or {}).items() if one["source"] == source}, learned={view: dict(at=kept[view].get("learned", 0), worst=round(kept[view].get("worst", 0) * 1000))
