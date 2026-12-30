@@ -158,7 +158,7 @@ function works(state, kit) {
 function along({ phase, knowing, batch, watch }, kit) {
   if (phase === "knowing") return knowing && h("progress", { max: knowing.steps, value: knowing.step, "aria-label": "How far it is" });
   return [batch?.running && h("p", {}, h("strong", {}, `${batch.right} right`), batch.wrong > 0 && `, ${batch.wrong} not right`),
-    batch?.running && !batch.ending && quiet("Stop after this one", () => kit.act("batch/enough")), watch && h("p", { role: "status" }, watch)];
+    batch?.running && !batch.ending && quiet("Stop after this one", () => kit.act("batch/enough")), watch && h("p", { role: "status" }, /^Nobody/.test(watch) ? h("span.small", {}, watch) : h("strong", {}, watch))];      // small when there is nothing to do about it
 }
 
 /** The one line, and what is said about it: [what it does now, how much is left, what a person does meanwhile]. */
