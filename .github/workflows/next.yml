@@ -126,6 +126,7 @@ jobs:
             macOS) ditto -c -k --keepParent "dist/Fullshift Station.app" Fullshift-Station-Mac.zip ;;
             Windows) powershell -Command "Compress-Archive 'dist/Fullshift Station' Fullshift-Station-Windows.zip" ;;
           esac
+          python check_archive.py "$GITHUB_SHA"
       - if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:

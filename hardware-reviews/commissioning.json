@@ -1,0 +1,98 @@
+{
+  "decisions": [
+    {
+      "strategy": "extend",
+      "capability": "Endpoint inverse kinematics and local first-move refusal",
+      "paths": [
+        "next/station/official_yam.py",
+        "next/station/setups.py",
+        "next/station/robot.py"
+      ],
+      "tests": [
+        "next/tests/test_official_yam.py",
+        "next/tests/test_setups.py",
+        "next/tests/test_two_arms.py"
+      ],
+      "upstream": "https://github.com/i2rt-robotics/i2rt",
+      "revision": "i2rt 1.4.11 with Mink 1.5.0, qpsolvers 4.7.1, quadprog 0.1.14",
+      "compatibility": "Linux simulation, YAM linear 4310. No physical clearance.",
+      "license": "MIT for I2RT. Optional numerical solvers evaluated separately, excluded from release.",
+      "gap": "Single-arm IK omits the second arm, surveyed cell, guards, payload and installation permission. Vendor initialization may move a hand.",
+      "verification": "Verify both base frames and recheck forward pose, joints and candidate rows. Reject unknown gripper and blocked path.",
+      "retireWhen": "Retire the old endpoint solver for this binding once the vendor backend passes full cell, timing and physical tests. Keep the independent permission boundary."
+    },
+    {
+      "strategy": "reuse",
+      "capability": "Optional manufacturer simulator",
+      "paths": [
+        "next/station/openyam_sim.py"
+      ],
+      "tests": [
+        "next/tests/test_openyam_sim.py"
+      ],
+      "upstream": "https://pypi.org/project/anvil-robotics/2.2.0/",
+      "revision": "anvil-robotics[sim] 2.2.0",
+      "compatibility": "OpenYAM V2 single and dual in Linux simulation only.",
+      "license": "Proprietary. No redistribution.",
+      "gap": "Simulator command ownership and step sequence must be checked against each session.",
+      "verification": "Stepped World, SimHw and JointController with controller claim, feedback and shutdown tests.",
+      "retireWhen": "Recheck on any SDK or hardware version change. No hardware authority in this module."
+    },
+    {
+      "strategy": "extend",
+      "capability": "Read-only feedback and model identity",
+      "paths": [
+        "next/station/readback.py",
+        "next/station/workcell.py"
+      ],
+      "tests": [
+        "next/tests/test_managed_assignment.py",
+        "next/tests/test_workcell.py",
+        "next/tests/test_franka_binding.py",
+        "next/tests/test_piper_sdk.py"
+      ],
+      "upstream": "https://github.com/UniversalRobots/RTDE_Python_Client_Library/tree/28db033e2cde98f782431452eb810fb76ebad17c",
+      "revision": "RTDE 2.8.4, xarm-python-sdk 1.18.21, piper-sdk 0.6.2, pylibfranka 0.21.3, LeRobot 0.7.1",
+      "compatibility": "Native SDK sessions supplied by the caller. Linux test fixtures. No competing controller.",
+      "license": "RTDE and xArm BSD-3-Clause, PiPER MIT, pylibfranka and LeRobot Apache-2.0. No additional vendor binaries packaged.",
+      "gap": "A vendor sample alone lacks a Fullshift installation identity, cross-sample liveness and an approved tool.",
+      "verification": "UR5e and UR10e RTDE loopback, two UFACTORY rich reports, PiPER V2 vendor CAN decoder for all three joint groups, status and grip, Franka native enum and API checks with synthetic state. Aggregate PiPER timestamps cannot establish complete joint feedback.",
+      "retireWhen": "Use qualified vendor bindings as they become available. Keep only identification, unit and policy checks in adapters."
+    },
+    {
+      "strategy": "extend",
+      "capability": "Surveyed board fitting and bounded clearance checks",
+      "paths": [
+        "next/station/metrology.py"
+      ],
+      "tests": [
+        "next/tests/test_metrology.py"
+      ],
+      "upstream": "https://docs.opencv.org/4.x/d5/d1f/calib3d_solvePnP.html",
+      "revision": "OpenCV 4.14.0.94 and NumPy 2.2.6",
+      "compatibility": "Undistorted stationary images with surveyed marks, or measured 3D correspondences.",
+      "license": "OpenCV Apache-2.0, NumPy BSD. Retain original notices.",
+      "gap": "Factory camera intrinsics do not locate the fixture. Known-coverage screening does not generate or certify trajectories.",
+      "verification": "Hold back check points. Exercise bad correspondences, drift and missing swept volume.",
+      "retireWhen": "Prefer vendor calibration or a qualified planning-scene integration where it captures the same physical references and error bounds."
+    },
+    {
+      "strategy": "extend",
+      "capability": "Reject unsupported managed execution paths",
+      "paths": [
+        "next/station/desk.py"
+      ],
+      "tests": [
+        "next/tests/test_managed_assignment.py",
+        "next/tests/test_rules.py"
+      ],
+      "upstream": "https://github.com/ognjhunt/fullshift-station",
+      "revision": "Station 98338878 baseline",
+      "compatibility": "Existing small-arm Desk interface and managed versioned jobs.",
+      "license": "Existing project code. No new dependencies.",
+      "gap": "An SDK cannot decide whether a customer-approved rule remains enforceable.",
+      "verification": "Managed jobs stop on unsupported interfaces or expired permissions.",
+      "retireWhen": "Allow this path only when it can enforce every mandatory rule and the hardware is qualified."
+    }
+  ]
+}

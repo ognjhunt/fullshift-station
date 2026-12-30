@@ -590,9 +590,17 @@ class Hands:
 
     # ------------------------------------------------------------ moving and telling
 
+    # A fixed-step simulation can supply its own feedback clock. Wall
+    # time still governs user interactions and external permissions.
+    def feedback_time(self):
+        return time.monotonic()
+
+    def feedback_wait(self, seconds):
+        time.sleep(seconds)
+
     def _feel(self, still=False):
         """Compare what the arms were told with what they do. What does not fit is said once, to the AI and to the person."""
-        now, asked, pose = time.monotonic(), self.pair.commanded(self.attempt), self.pair.measured()
+        now, asked, pose = self.feedback_time(), self.pair.commanded(self.attempt), self.pair.measured()
         for arm, side in enumerate(self.sides):
             told, since, wide = self.grips[arm]
             here = self.shut + pose[self.row.grippers[arm]] * self.travel
@@ -677,7 +685,7 @@ class Hands:
             time.sleep(0.01)
         before = self.pair.measured()
         for _ in range(15):  # soft arms arrive a little later than they were told to
-            time.sleep(0.05)
+            self.feedback_wait(0.05)
             self.watch.look()
             now = self.pair.measured()
             if max(abs(a - b) for a, b in zip(before, now)) < 0.002:

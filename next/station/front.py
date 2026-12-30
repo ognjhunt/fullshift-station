@@ -116,6 +116,20 @@ class Front:
         Whether this is one try or a row of rounds until nothing is left is for the program to know (`station.batch`)."""
         tried, batch = (self.robot.job.read()["do"], max((f.name for f in (self.home / "tries").glob("*-*-*")), default="")), self.robot.batch
         try:
+            # A fast Yes / Next press can arrive during the controller's
+            # two-second completion report. Keep this press cancellable.
+            pair = getattr(self.robot, "pair", None)
+            until = time.monotonic() + 5
+            while pair and getattr(pair, "finished", None) and not pair.fault:
+                if stopped.wait(.05) or self.robot.over.is_set():
+                    self.unmoved = True
+                    return
+                if time.monotonic() >= until:
+                    raise Trouble("Wait until the last round has ended, then press Start.")
+                pair.report()
+            if stopped.is_set():
+                self.unmoved = True
+                return
             if on or not batch.missing():
                 batch.start(on)
             else:

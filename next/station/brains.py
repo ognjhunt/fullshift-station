@@ -290,11 +290,15 @@ def _open(request, wait):
 class Movement:
     """A robot model that turns pictures and one sentence into movement."""
 
-    def __init__(self, client, name):
+    def __init__(self, client, name, codec=None):
+        from .policy_contract import CONTRACTS
         self.client, self.name = client, name
+        self.requirements = CONTRACTS[codec] if codec else None
 
     def lacks(self, hands):
         """What this robot has not got and such a model needs, or None."""
+        if self.requirements:
+            return self.requirements.check(hands)
         if not {"above", "wrist", "wrist2"} <= set(hands.eyes.views) or hands.reach.one or hands.pair.row.joints != 6:
             return "A robot model needs two arms of six joints, a camera above and one on each hand."
 
@@ -349,6 +353,8 @@ class Movement:
         pair, attempt, watch = hands.pair, hands.attempt, getattr(hands, "watch", None)
         looked, felt, warm, model = 0.0, 0.0, 0, self.client(words)
         try:
+            if self.requirements and not self.requirements.timing(model):
+                raise Trouble("The controller timing differs from the qualified model.")
             while True:
                 why = also()
                 if why:
@@ -691,13 +697,20 @@ def ask_office(folder, phase, tries, more=None, batch=None, events=None):
         known["batch"] = batch
     try:
         ask = lambda *parts: fullshift.ask("POST", "/robot", there["key"], {key: one for part in parts for key, one in (part or {}).items()}, timeout=8)
-        status, reply = ask(known, more, events)
+        status, reply = ask(known, more, events, {"protocol": 2})
+        if status == 400:
+            status, reply = ask(known, more, events)
         if status in (400, 409) and events:
             status, reply = ask(known, more)
             deaf = status == 200
         if status == 400 and more and phase != "closed":
             status, reply = ask(known)
             old = deaf = True
+        # Process a managed hold even when another setting is missing or
+        # its cache cannot be written. The hardware protection is separate.
+        if status == 200 and isinstance(reply, dict):
+            with contextlib.suppress(OSError):
+                approved.heard(folder, reply.get("job"))
         if status != 200 or "ai" not in reply:  # an Office that has lost its records is no reason to stop a robot
             return False
         if reply.get("connected") is False:  # another computer took its place, or Fullshift cut it off
@@ -713,7 +726,6 @@ def ask_office(folder, phase, tries, more=None, batch=None, events=None):
                 numbers = {k: v[:120] for k, v in reply["people"].items() if k in ("emergency", "site", "fullshift") and isinstance(v, str)}
                 if numbers != people(folder):
                     write_json(Path(folder) / PEOPLE, numbers, private=True)
-            approved.heard(folder, reply.get("job"))
         return dict(reply, old=old, deaf=deaf and bool(events))
     except (fullshift.Away, Trouble):
         return False
@@ -735,14 +747,14 @@ def _make(row):
             return (Chat if kind == "chat" else Gemini)(url, model, key, name=name, think=row.get("think"), points=row.get("points"))
         if kind == "act":
             _address(url)
-            return Movement(lambda words: Act(url, key, words), name)
+            return Movement(lambda words: Act(url, key, words), name, kind)
         if kind == "openpi":
             from .open_model import _address as line
 
             line(url)
-            return Movement(lambda words: Openpi(url, key, model), name)
+            return Movement(lambda words: Openpi(url, key, model), name, kind)
         if kind == "dream" and key and model:
-            return Movement(lambda words: Dream(key, model), name)
+            return Movement(lambda words: Dream(key, model), name, kind)
     except ValueError as problem:
         raise Trouble(str(problem)) from None
     raise Trouble("This AI is not described completely, or its kind is not known here.")

@@ -62,16 +62,19 @@ def ur_reading(driver, client, model):
     return packet.timestamp, packet.payload, [x * 1000 for x in packet.tcp_offset[:3]], fault, False, list(packet.actual_q), "rad"
 
 
-def xarm_reading(arm):
+def xarm_reading(arm, family="xarm6"):
     """SDK 1.18.18 rich reports. Older short frames default simulation to false, so reject them."""
+    identity = {"xarm6": 6, "lite6": 9}.get(family)
+    if not identity:
+        raise ValueError("Unknown UFACTORY family.")
     data = arm.report_data
     stamp = arm._arm._last_report_time
     if (arm.connected is not True or arm._arm._report_type != "rich" or not number(stamp)
             or not 0 <= time.monotonic() - stamp <= 2 or data.data_size < 417
-            or data.robot_axis != 6 or data.robot_type != 6 or data._is_simulation_robot not in (0, 1)
+            or data.robot_axis != 6 or data.robot_type != identity or data._is_simulation_robot not in (0, 1)
             or not vector(data.actual_joint_angle, 7) or not vector(data.tcp_offset, 6)
             or not vector(data.tcp_payload, 4)):
-        raise ValueError("Need a recent xArm 6 type 6 rich report with simulation status.")
+        raise ValueError(f"Need a recent {'xArm 6' if identity == 6 else 'Lite 6'} type {identity} rich report with simulation status.")
     fault = (data.state not in (1, 2) or data.mode not in (0, 1, 4, 5, 6, 7)
              or data.error_code != 0 or data.warn_code != 0 or data.motor_enable_status & 63 != 63)
     return stamp, data.tcp_payload[0], data.tcp_offset[:3], fault, data.is_simulation_robot, list(data.actual_joint_angle[:6]), "native"

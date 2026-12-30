@@ -194,13 +194,17 @@ class Setups(unittest.TestCase):
             self.assertEqual(({name: one["source"] for name, one in kept["cameras"].items()}, kept["known"], made.eyes.cameras["wrist"]),
                              ({"above": "realsense:4", "wrist": "realsense:1", "wrist2": "realsense:3"}, None, {"source": "realsense:1", "on": "left"}))
 
+    def test_no_controller_without_port_lock(self):
+        with patch.object(robot.socket, "socket", side_effect=PermissionError), self.assertRaisesRegex(ValueError, "permissions"):
+            robot._take("test-port")
+
     @unittest.skipUnless(find_spec("numpy"), "The cameras need NumPy")
     def test_what_does_not_start_is_said_in_one_line(self):
         from station import eyes, robot
 
         with tempfile.TemporaryDirectory() as folder:
             write_json(Path(folder) / "cell.json", {"setup": "abc-box", "cameras": {n: {"source": f"realsense:{n}"} for n in ("above", "wrist", "wrist2")}})
-            with patch.object(robot, "TAKEN", f"\0test-{folder}-"), patch.object(robot, "gap_of"), patch("station.yam.Reach"), patch.object(robot, "Line") as guard, \
+            with patch.object(robot, "_take"), patch.object(robot, "gap_of"), patch("station.yam.Reach"), patch.object(robot, "Line") as guard, \
                     patch.object(setups, "find_cameras", lambda cell: (cell["cameras"], [])), patch.object(setups, "open_arms", side_effect=RuntimeError("motor 1 is silent")) as arms, \
                     patch.object(eyes, "_open", side_effect=RuntimeError("No device connected")):
                 with self.assertRaisesRegex(SystemExit, "did not start. The camera above does not open. Look at its cable."):
