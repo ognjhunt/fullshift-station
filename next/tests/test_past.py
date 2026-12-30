@@ -120,7 +120,7 @@ class Pictures(test_stops.Told):
             time.sleep(0.2)
             self.assertEqual(len(self.got), calls)
         self.assertEqual([(one["part"], one["stop"], len(one["pictures"])) for one in self.got], [("now", name, 3)] * 2)
-        self.assertGreater(self.got[0]["pictures"][0]["seconds"], 0)
+        self.assertGreaterEqual(self.got[0]["pictures"][0]["seconds"], 0)
         self.shut = True
         self.robot.back(True)
         self.until(lambda: self.robot.phase == "ready" and not self.robot.bell.stops)

@@ -22,7 +22,7 @@ from mac_bundle import runtime_libraries
 needs = [place / "needs.txt" for place in (here, own) if place and (place / "needs.txt").is_file()]
 parts = [line.split("==")[0] for one in needs for line in one.read_text().splitlines() if "==" in line and (";" not in line or f'"{sys.platform}"' in line)]
 
-files = [(str(here / "web"), "web"), (str(here / "assets"), "assets"), *([(str(here / "office.json"), ".")] if (here / "office.json").is_file() else []),
+files = [(str(here / "web"), "web"), (str(here / "assets"), "assets"), (str(here / "station" / "*.json"), "station"), *([(str(here / "office.json"), ".")] if (here / "office.json").is_file() else []),
          *collect_data_files("i2rt", includes=[f"robot_models/{part}/**" for part in ("station", "arm/yam", "gripper")]),
          *(file for part in parts for file in copy_metadata(part))]
 names = ["desktop", *collect_submodules("station"), *(sorted(one.stem for one in own.glob("*.py")) if own else [])]
