@@ -478,7 +478,7 @@ class App:
         robot = self.robot
         if not robot:
             return "moves" if self.moves else "rests"
-        if getattr(getattr(robot, "arm", None), "fault", None) and not robot.fresh and robot.broken not in ("motor", "unplugged"):
+        if getattr(getattr(robot, "arm", None), "fault", None) and not robot.fresh and robot.broken in (None, "lost"):
             return "lost"  # no Stop reaches it any more, and it may still be on its way
         if robot.front.now:
             return "moves"  # somebody has pressed. An AI still reads what they wrote, and then it goes at once

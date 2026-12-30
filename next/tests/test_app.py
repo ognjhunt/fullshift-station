@@ -374,7 +374,8 @@ class InWindow(Case):
                             ("rests", dict(phase="held", hangs=True)),  # it lay there before the program began
                             ("moves", dict(now=True)),  # the AI still reads
                             ("lost", dict(phase="running", fault="no answer")), ("lost", dict(phase="held", fault="no answer", broken="lost")),
-                            ("out", dict(phase="held", fault="no answer", broken="motor")), ("out", dict(phase="held", fault="no answer", fresh=True))):
+                            ("out", dict(phase="held", fault="no answer", broken="motor")), ("out", dict(phase="held", fault="no word taken", broken="disk")),
+                            ("out", dict(phase="held", fault="no answer", fresh=True))):
             with self.subTest(robot):
                 self.app.page.robot = SimpleNamespace(phase=robot.get("phase", "ready"), fresh=robot.get("fresh", False), broken=robot.get("broken"), arm=SimpleNamespace(fault=robot.get("fault")),
                                                       front=SimpleNamespace(now=robot.get("now", False), hangs=lambda: robot.get("hangs", False)), safe=lambda: True, quit=lambda: None)
