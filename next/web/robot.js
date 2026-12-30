@@ -7,11 +7,16 @@ import { h, put, headline, button, quiet, field, rows, choices, mark, ask, say, 
 const $ = id => document.getElementById(id);
 let state = null, view = "", shown = {}, drawn = 0;
 
+/** An answer that was asked for before the one on the page is old news, however late it comes. */
+let asked = 0, newest = 0;
 async function call(path, body, kind = "application/json") {
+  const n = ++asked;
   const signal = ["state", "hidden", "stop"].includes(path) ? AbortSignal.timeout(3000) : undefined;      // a program that hangs must not look like one that works
   const reply = await fetch(path, body === undefined ? { signal } : { signal, method: "POST", headers: { "Content-Type": kind }, body: kind === "application/json" ? JSON.stringify(body) : body });
   const answer = await reply.json().catch(() => ({ trouble: "The robot's program does not answer. Look at its window." }));
   if (!reply.ok) throw Object.assign(new Error(answer.trouble || "That did not work."), { told: true });
+  if (n < newest && state) return state;
+  newest = n;
   return answer;
 }
 const act = async (path, body = {}, kind) => { state = await call(path, body, kind); draw(!/^(job|photo|snap|tell|words|judge)/.test(path)); };

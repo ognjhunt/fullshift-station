@@ -365,14 +365,15 @@ class Robot:
 
     def judge(self, name, right, lesson=""):
         """What a person says about a try. Only this counts, never what the AI says about itself."""
-        path = self.home / "tries" / str(name) / "try.json"
-        row = read_json(path) if NAME.fullmatch(str(name)) else None
-        lesson = " ".join(str(lesson or "").split())
-        if not isinstance(row, dict) or type(right) is not bool and (right is not None or not lesson):  # a lesson counts also without yes or no
-            raise Trouble("That try is not here.")
-        if lesson:
-            self.job.learn(lesson)
-        write_json(path, dict(row, **({} if right is None else {"right": right}), **({"lesson": lesson} if lesson else {})))
+        with self.lock:  # a lesson and a yes can come at the same time, and neither may wipe out the other
+            path = self.home / "tries" / str(name) / "try.json"
+            row = read_json(path) if NAME.fullmatch(str(name)) else None
+            lesson = " ".join(str(lesson or "").split())
+            if not isinstance(row, dict) or type(right) is not bool and (right is not None or not lesson):  # a lesson counts also without yes or no
+                raise Trouble("That try is not here.")
+            if lesson:
+                self.job.learn(lesson)
+            write_json(path, dict(row, **({} if right is None else {"right": right}), **({"lesson": lesson} if lesson else {})))
 
     def _tidy(self):
         old = sorted(f for f in (self.home / "tries").glob("*") if NAME.fullmatch(f.name))[:-KEEP]

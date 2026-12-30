@@ -62,7 +62,7 @@ def _steps(steps):
 
 
 def over(row, desk=False, doubted=False):
-    """How a try ended, for the page: {"id", "how": "done", "not", "unsure" or "stopped", "words", and "right" once somebody said it}.
+    """How a try ended, for the page: {"id", "how": "done", "not", "unsure" or "stopped", "words", and "right" and "lesson" once somebody said so}.
     `doubted` when the AI said that it is done and a second look at the pictures did not agree."""
     ended, done, note = row.get("ended"), row.get("done"), _short(_less(row.get("note")), NOTE)
     if done is True:
@@ -78,7 +78,7 @@ def over(row, desk=False, doubted=False):
         how = "not"
         if ended != "finished":
             note = {"failed": _silent(row, desk), "out of time": "It took too long.", "ended": "It stopped in the middle and did not say why."}.get(ended, note)
-    return dict({"right": row["right"]} if "right" in row else {}, id=row.get("id"), how=how, words=note)
+    return dict({key: row[key] for key in ("right", "lesson") if key in row}, id=row.get("id"), how=how, words=note)
 
 
 def _more(text, more):

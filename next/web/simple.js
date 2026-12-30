@@ -31,7 +31,7 @@ export const alone = state => ["setup", "opening"].includes(face(state));
 /** The page is drawn anew only when this changes. What changes every second is put in by `beat`, so that nobody loses a word or a press. */
 export function key(state) {
   const now = face(state), { simple, batch, desk: on } = state, why = [state.why, simple.why, simple.trouble];
-  return [now, ...{ ready: [other, simple.clear, why, state.approved, state.unseen, on?.learned], over: [simple.over, simple.clear, why],
+  return [now, ...{ ready: [other, simple.clear, why, state.approved, state.unseen, on?.learned], over: [simple.over?.id, simple.over?.words, simple.over?.right, simple.clear, why],
     setup: [state.setup, state.join, state.ready, state.linked, on && [on.confirmed, on.shots, on.blind]], held: [why, on?.fault], hands: [why], batch: [batch, simple.clear, why], asks: [batch] }[now] || []];
 }
 
@@ -136,9 +136,9 @@ export const use = save => { change = save; };
 const else_ = kit => big("Something else", () => { other += 1; fresh = true; typed = null; left = state.batch ? state.batch.id + state.batch.round : ""; kit.redo(); $("job-words")?.focus(); }, { kind: "plain" });
 
 function over(at, kit) {
-  const { how, words, id, right } = at.simple.over, [box, seen] = look(at);
+  const { how, words, id, right, lesson: said = "" } = at.simple.over, [box, seen] = look(at);
   const should = field("It should have …", { maxlength: 300, autocomplete: "off", placeholder: "gone lower before it closed the hand" });
-  let kept = "";
+  let kept = should.input.value = said;
   const keep = async (yes = null) => {      // the lesson counts also when nobody says yes or no
     const lesson = should.input.value.trim();
     const fresh = lesson !== kept ? lesson : "", before = kept;

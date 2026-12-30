@@ -258,6 +258,18 @@ class OnePress(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError):
             post("judge", id=over["id"], right=None)
 
+    def test_a_lesson_and_a_yes_at_the_same_time_are_both_kept(self):
+        self.answers(test_desk.DONE)
+        self.front.start(DO, clear=True)
+        name = self.over()["id"]
+        for n in range(12):  # whoever leaves the field by pressing Yes sends both at once
+            path = self.home / "tries" / name / "try.json"
+            path.write_text(json.dumps({key: one for key, one in json.loads(path.read_text()).items() if key not in ("right", "lesson")}))
+            both = [threading.Thread(target=self.desk.judge, args=given) for given in ((name, None, "gone lower"), (name, True, ""))]
+            [one.start() for one in both], [one.join(10) for one in both]
+            row = json.loads(path.read_text())
+            self.assertEqual((row.get("right"), row.get("lesson")), (True, "gone lower"), n)
+
     # ------------------------------------------------------------ which camera is which
 
     def cameras(self, *answers, found=("mac:1", "mac:2"), names=None):
