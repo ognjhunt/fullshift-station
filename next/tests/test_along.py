@@ -116,6 +116,8 @@ class Looks(unittest.TestCase):
 
     def test_perhaps_a_hand_is_no_stop_but_after_a_while_a_person_reads_of_it(self):
         self.look(along.SEVERAL - 1, person=hand(0.45))
+        self.says = None
+        self.along.step()
         self.assertEqual((self.told, self.along.line), ([], None))
         self.look(person=hand(0.45))
         self.assertEqual((self.told, self.along.line), ([], along.UNSURE["person"]))

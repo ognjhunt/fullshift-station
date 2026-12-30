@@ -158,7 +158,9 @@ class Along(Watcher):
                 self.step()
             except Exception as problem:  # such as no picture. The robot never depends on this
                 self.silent += 1
-                print(f"The AI that watches along could not look ({type(problem).__name__}).", flush=True)
+                if not self.problem:
+                    print(f"The AI that watches along could not look ({type(problem).__name__}).", flush=True)
+                self.problem = type(problem).__name__
             at_once = not before and self.last.get("person", 0)  # perhaps a hand: the second look does not wait
             self._over.wait(0.05 if at_once else max(self.every - (time.monotonic() - begun), 0.05))
 
@@ -171,8 +173,8 @@ class Along(Watcher):
         new, pictures, _ = self.once()
         now = time.monotonic()
         self.silent = 0 if self.found else self.silent + 1
-        for name in UNSURE:
-            self.unsure[name] = self.unsure.get(name, 0) + 1 if self.found and self.last.get(name) == 1 else 0
+        for name in UNSURE if self.found else ():
+            self.unsure[name] = self.unsure.get(name, 0) + 1 if self.last.get(name) == 1 else 0
         self.pictures = pictures
         if self._over.is_set():
             return
