@@ -252,6 +252,11 @@ class DeskHands(agent.Hands):
                 ended, remark = self.arm.go(goal, slow, self.stop)
                 if self.field_run:
                     self._inspect("after", ended)
+            except field.Reobserve as problem:
+                # An empty close was executed. Discard any queued lift and
+                # return fresh views even if this was the first step.
+                notes.append(str(problem))
+                break
             except ValueError as problem:
                 if not done:
                     raise
@@ -266,7 +271,7 @@ class DeskHands(agent.Hands):
             if remark:
                 notes.append(f"Step {n}: {remark}")
         grips = [step["open"] for step in steps if "open" in step]
-        if grips and grips[-1] < 90 and not self.arm.holds():
+        if not self.field_run and grips and grips[-1] < 90 and not self.arm.holds():
             notes.append("You hold nothing. See in the pictures where the thing is now, and grip it again before you go on.")
         answer = notes + self._look()
         if self.along and done == len(plan):
