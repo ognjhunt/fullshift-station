@@ -1,4 +1,4 @@
-"""Optional two-camera instrument. No controller, network, files, job or motion calls.
+"""Optional stereo and aligned depth instruments. No controller, network, files, job or motion calls.
 
 Use surveyed reference points in the base and tool coordinate frames (mm).
 Manufacturer software can provide the two sets of image points directly.
@@ -50,10 +50,12 @@ def angle(rotation):
     return math.degrees(math.acos(float(np.clip((np.trace(rotation)-1)/2, -1., 1.))))
 
 
-class Stereo:
+class SurveyedMarkers:
+    count = 2
+
     def __init__(self, spec, bodies=("base", "tool")):
         self.roles = tuple(spec["roles"])
-        expect(len(self.roles) == 2 and len(set(self.roles)) == 2
+        expect(len(self.roles) == self.count == len(set(self.roles))
                and all(isinstance(k, str) and k for k in self.roles))
         self.lenses = {}
         for role in self.roles:
@@ -67,11 +69,6 @@ class Stereo:
                    and 0 < k[0, 2] < size[0] and 0 < k[1, 2] < size[1]
                    and np.array_equal(k[2], [0, 0, 1]))
             self.lenses[role] = (tuple(size), k, array(dist, (len(dist),)))
-        r, t = array(spec["rotation"], (3, 3)), array(spec["translationMm"], (3,))
-        expect(np.allclose(r.T @ r, np.eye(3), atol=1e-5) and abs(np.linalg.det(r)-1) < 1e-5
-               and np.linalg.norm(t) > 0)
-        self.r, self.t = r, t
-        self.matrices = (np.eye(3, 4), np.column_stack((r, t)))
         self.models = {}
         for name in bodies:
             points = spec[name]["pointsMm"]
@@ -80,6 +77,76 @@ class Stereo:
             expect(len(np.unique(model, axis=0)) == len(model))
             self.models[name] = model
         self.spec = spec
+
+    def landmarks(self, frames):
+        """One detection pass per native monochrome image for all surveyed bodies."""
+        ids = {n:self.spec[n]["marker"] for n in self.models}
+        expect(all(type(v) is int and 0 <= v < 50 for v in ids.values())
+               and len(set(ids.values())) == len(ids) and all(len(v)==4 for v in self.models.values()))
+        dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+        settings = cv2.aruco.DetectorParameters()
+        settings.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+        detector = cv2.aruco.ArucoDetector(dictionary, settings)
+        tracked = {name:{} for name in ids}
+        for role in self.roles:
+            frame = frames[role]
+            expect(frame.shape[::-1] == self.lenses[role][0])
+            corners, found, _ = detector.detectMarkers(frame)
+            expect(found is not None)
+            for name, label in ids.items():
+                indexes = np.flatnonzero(found.ravel()==label)
+                expect(len(indexes) == 1)
+                xy = corners[indexes[0]].reshape(4,2)
+                expect(cv2.contourArea(xy) > 900)
+                tracked[name][role] = xy
+        return tracked
+
+
+class AlignedDepth(SurveyedMarkers):
+    """Aligned, undistorted or calibrated color pixels and metric optical-axis depths."""
+    count = 1
+
+    def __init__(self, spec, bodies):
+        super().__init__(spec, bodies)
+        self.unit = spec["mmPerUnit"]
+        self.residual = spec["maxResidualMm"]
+        expect(type(self.unit) in (int, float) and 0 < self.unit <= 1)
+        expect(type(self.residual) in (int, float) and 0 < self.residual <= 1)
+
+    def deproject(self, coords, depth):
+        # For a plane, inverse optical-axis depth is affine in the normalized
+        # image coordinates. Sample inside the marker to avoid background edges.
+        role, = self.roles
+        (w, h), matrix, distortion = self.lenses[role]
+        xy = array(coords[role], (4, 2))
+        expect(np.all(xy > 1) and np.all(xy < [w-2, h-2]))
+        square = np.float32([[0,0],[1,0],[1,1],[0,1]])
+        transform = cv2.getPerspectiveTransform(square, xy.astype(np.float32))
+        grid = np.float64([[x/6, y/6] for y in range(1,6) for x in range(1,6)])
+        pixels = np.rint(cv2.perspectiveTransform(grid[:,None,:], transform).reshape(-1,2))
+        expect(np.all(pixels >= 0) and np.all(pixels < [w,h]) and len(np.unique(pixels, axis=0)) == 25)
+        u, v = pixels.astype(np.int32).T
+        raw = depth[v, u]
+        expect(np.all((raw > 0) & (raw < 65535)))
+        z = raw.astype(np.float64) * self.unit
+        points = np.vstack((pixels, xy))
+        rays = cv2.undistortPoints(points[:,None,:], matrix, distortion).reshape(-1,2)
+        rays = np.column_stack((rays, np.ones(len(points))))
+        plane, _, rank, _ = np.linalg.lstsq(rays[:-4], 1/z, rcond=None)
+        inverse = rays @ plane
+        expect(rank == 3 and np.all(inverse > 0) and np.isfinite(inverse).all())
+        expect(np.max(np.abs(z - 1/inverse[:-4])) <= self.residual)
+        return rays[-4:] / inverse[-4:,None]
+
+
+class Stereo(SurveyedMarkers):
+    def __init__(self, spec, bodies=("base", "tool")):
+        super().__init__(spec, bodies)
+        r, t = array(spec["rotation"], (3, 3)), array(spec["translationMm"], (3,))
+        expect(np.allclose(r.T @ r, np.eye(3), atol=1e-5) and abs(np.linalg.det(r)-1) < 1e-5
+               and np.linalg.norm(t) > 0)
+        self.r, self.t = r, t
+        self.matrices = (np.eye(3, 4), np.column_stack((r, t)))
 
     def triangulate(self, coords, count):
         rays, observations = [], []
@@ -118,29 +185,6 @@ class Stereo:
     def markers(self, images):
         """In this adapter each plate has four surveyed corners in printed marker order."""
         return self.pose(self.landmarks({role: decode(images[role]) for role in self.roles}))
-
-    def landmarks(self, frames):
-        """One detection pass per native monochrome image for all surveyed bodies."""
-        ids = {n:self.spec[n]["marker"] for n in self.models}
-        expect(all(type(v) is int and 0 <= v < 50 for v in ids.values())
-               and len(set(ids.values())) == len(ids) and all(len(v)==4 for v in self.models.values()))
-        dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
-        settings = cv2.aruco.DetectorParameters()
-        settings.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
-        detector = cv2.aruco.ArucoDetector(dictionary, settings)
-        tracked = {name:{} for name in ids}
-        for role in self.roles:
-            frame = frames[role]
-            expect(frame.shape[::-1] == self.lenses[role][0])
-            corners, found, _ = detector.detectMarkers(frame)
-            expect(found is not None)
-            for name, label in ids.items():
-                indexes = np.flatnonzero(found.ravel()==label)
-                expect(len(indexes) == 1)
-                xy = corners[indexes[0]].reshape(4,2)
-                expect(cv2.contourArea(xy) > 900)
-                tracked[name][role] = xy
-        return tracked
 
     @staticmethod
     def travel(first, last):

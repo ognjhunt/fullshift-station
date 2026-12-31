@@ -548,12 +548,12 @@ class Station(test_dream_control.Rented):
         super().prepare(single)
 
     def publish(self, phase="ready", attempt=None):
+        self.runner.tick(lambda: dict(
+            workcell_facts(self.p), phase=phase, attempt=attempt, at=time.time(), simulated=False))
         if getattr(self, "sample", None):
             from .field_fixtures import refresh
             self.sample["scene"] = "target-1"
             refresh(self.runner,self.sample,phase,attempt)
-        self.runner.tick(lambda: dict(
-            workcell_facts(self.p), phase=phase, attempt=attempt, at=time.time(), simulated=False))
 
     def check(self):
         self.do("hardware.check", id=self.p["id"])

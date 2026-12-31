@@ -30,6 +30,14 @@ A trusted local camera owner can supply synchronized base64 JPEG images keyed by
 
 Identify the active attempt and send one step at each observed transition under steps[arm ID], with action and actual contact. Use approach while open at the surveyed engagement point, close, travel through lift and retention, release, then travel through retreat. The inspector derives tool and part positions from the images. See `tests/test_field_fleet.py` for the complete input sequence. Alternative qualified instruments can report the same timed contact, visibility, tip, object and separation measurements directly in proof.grips. An instrument configured for raw stereo rejects supplied hand poses and precomputed grip events.
 
+## Fixed RGB-D measurements on the tray
+
+For the D435 overhead view use `aligned-depth-aruco-v1` on each hand. The measurement is independent of the requested trajectory. A trusted local camera owner supplies aligned color and depth. It must use the manufacturer's calibrated alignment and optical-axis depth units. The two moving D405 wrist cameras remain required for observation. Never use a wrist as the fixed reference.
+
+Use `roles: ["above"]`, the aligned color lens calibration, surveyed plate coordinates, the actual `mmPerUnit` and the largest qualified plane fit residual in `maxResidualMm`. The residual must be within the survey uncertainty. Each hand and object needs distinct tags. Send the overhead JPEG in `images.above` and a corresponding `depths.above` object with sensor ID in `sensor`, matching exposure `id`, Station clock timestamp `at` and `z16` containing base64 little-endian uint16 values in image row order. Zero and saturated depths on sampled plate interiors, repeated buffers and over 10 ms of color to depth skew invalidate the observation. Surveyed origin, plate shape and drift checks still apply.
+
+See `tests/test_field_depth.py` for projected fixture inputs. They do not establish physical sensor range, depth accuracy, exposure synchronization, pad visibility or safe operation. Run the camera owner locally and qualify the actual stream, under load, before making any physical decision.
+
 ## Stops and completion
 
 The executor creates an exclusive `cycle.pending` file before dispatch. It keeps that file on interruption, uncertain delivery or rejected proof. Preserve it for qualified on-site recovery. Restart, network recovery and a repeated request cannot clear it. A local cutoff and independently validated controller stop remain essential.

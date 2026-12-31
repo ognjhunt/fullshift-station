@@ -17,14 +17,14 @@ class Controlled(fixtures.Installation):
         self.s = self.station
 
     def publish(self, phase="ready", attempt=None):
-        if getattr(self,"sample",None):
-            field_fixtures.refresh(self.runner,self.sample,phase,attempt)
         self.seq += 1
         self.tick(
             SimpleNamespace(receive=lambda: fixtures.packet(timestamp=self.seq)),
             phase=phase,
             attempt=attempt,
         )
+        if getattr(self,"sample",None):
+            field_fixtures.refresh(self.runner,self.sample,phase,attempt)
 
     def prepare(self, single=False):
         if single:
@@ -122,6 +122,10 @@ class Controlled(fixtures.Installation):
         self.do(
             "production.pulse", tab="main", token=self.token, ready=True, pixels=list(color) * 256
         )
+        # The simulated inspector, like a real reader, takes another sample
+        # after the UI has processed the request and before a possible start.
+        if not self.engine.active:
+            field_fixtures.refresh(self.runner, self.sample)
 
     def test_one_test_without_staged_examples(self):
         self.prepare(single=True)

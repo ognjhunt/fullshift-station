@@ -1,4 +1,4 @@
-"""Read-only single-part bench instrument. No commands, estimates from goals or camera opens."""
+"""Read-only marked-part instruments for one or more hands. No commands, estimates from goals or camera opens."""
 import base64
 from collections import deque
 import hashlib
@@ -7,7 +7,7 @@ import time
 
 from . import field
 from .field import Hold, number, require
-from .stereo import Stereo, array, decode, rigid
+from .stereo import AlignedDepth, Stereo, array, decode, rigid
 import cv2
 import numpy as np
 
@@ -22,14 +22,20 @@ class Instrument:
         self.devices = record["observed"]["cameras"]
         self.survey = record["survey"]
         self.spec = spec = self.survey["instrument"] if instrument is None else instrument
-        require(spec["kind"] == "stereo-aruco-v1")
-        self.rig = Stereo(spec, self.bodies)
+        if instrument is not None and spec["kind"] == "aligned-depth-aruco-v1":
+            self.rig = AlignedDepth(spec, self.bodies)
+            camera = self.devices[self.rig.roles[0]]
+            require(camera["stream"].get("depth") == "z16" and camera["stream"]["color"] == "rgb8"
+                    and self.rig.residual <= number(self.survey["uncertainty"]), "camera")
+        else:
+            require(spec["kind"] == "stereo-aruco-v1")
+            self.rig = Stereo(spec, self.bodies)
         if instrument is None:
             require(record["requested"] == "desk" and self.rig.roles == ("above","side"), "camera")
         else:
             for role in self.rig.roles:
                 camera = self.devices[role]
-                require(camera["mount"] == "fixed" and
+                require(role not in ("wrist", "wrist2", "robot") and camera["mount"] == "fixed" and
                         [camera["stream"][k] for k in ("width","height")] == spec["lenses"][role]["size"], "camera")
         self.rotation = r = array(spec["baseRotation"], (3, 3))
         self.origin = array(spec["baseOriginMm"], (3,))
@@ -42,11 +48,15 @@ class Instrument:
         self.tracking = None
         self.offset = time.time() - time.monotonic()
 
-    def measure(self, frames):
+    def measure(self, frames, depths=None):
         """The two jaw models have origins at their inside pad centers. +Z is up."""
         corners = self.rig.landmarks(frames)
-        poses = {name: rigid(model, self.rig.triangulate(corners[name], 4))
-                 for name, model in self.rig.models.items()}
+        if isinstance(self.rig, AlignedDepth):
+            depth = depths[self.rig.roles[0]]
+            points = {name: self.rig.deproject(xy, depth) for name, xy in corners.items()}
+        else:
+            points = {name: self.rig.triangulate(xy, 4) for name, xy in corners.items()}
+        poses = {name: rigid(model, points[name]) for name, model in self.rig.models.items()}
         base, origin = poses["base"]
         relative = {k: base.T @ (p - origin) for k, (_, p) in poses.items()}
         a, b, part = (relative[k] for k in ("left", "right", "part"))
@@ -151,6 +161,9 @@ class WorkcellStereo:
         require(required and required <= arms and self.hands.keys() == required, "identity")
         self.roles = {role for hand in self.hands.values() for role in hand.rig.roles}
         self.recent = deque(maxlen=64)
+        self.depth_roles = {hand.rig.roles[0] for hand in self.hands.values()
+                            if isinstance(hand.rig, AlignedDepth)}
+        self.depth_time = {}
         self.attempt = None
         # One hand cannot borrow the other hand's landmarks in a shared view.
         for role in self.roles:
@@ -161,7 +174,38 @@ class WorkcellStereo:
                     require(not marks.intersection(used), "identity")
                     used.update(marks)
 
+    def _depths(self, row, hashes):
+        inputs = row.pop("depths", {})
+        require(isinstance(inputs, dict) and inputs.keys() == self.depth_roles, "camera")
+        depths = {}
+        for role, item in inputs.items():
+            camera = self.record["observed"]["cameras"][role]
+            w, h = (camera["stream"][k] for k in ("width", "height"))
+            frame = row["frames"][role]
+            at = number(item["at"])
+            require(item["id"] == frame["id"] and item["sensor"] == camera["id"]
+                    and frame.get("depth") is True and abs(at - frame["at"]) <= .01
+                    and self.depth_time.get(role, 0) < at <= time.time(), "camera")
+            encoded = item["z16"]
+            require(isinstance(encoded, str) and len(encoded) == 4*((2*w*h+2)//3), "camera")
+            data = base64.b64decode(encoded, validate=True)
+            digest = hashlib.sha256(data).digest()
+            require(len(data) == 2*w*h and digest not in hashes and
+                    not any(digest in batch for batch in self.recent), "camera")
+            hashes.add(digest)
+            self.depth_time[role] = at
+            depths[role] = np.frombuffer(data, dtype="<u2").reshape(h, w)
+        return depths
+
     def observe(self, row):
+        try:
+            self._observe(row)
+        except Hold:
+            raise
+        except (TypeError, KeyError, ValueError, OverflowError, cv2.error, np.linalg.LinAlgError):
+            raise Hold("camera") from None
+
+    def _observe(self, row):
         from .files import read_json
         require("hands" not in row and "tracking" not in row, "camera")
         images = row.pop("images")
@@ -173,12 +217,13 @@ class WorkcellStereo:
             require(digest not in hashes and not any(digest in batch for batch in self.recent), "camera")
             hashes.add(digest)
             decoded[role] = decode(image)
+        depths = self._depths(row, hashes)
         self.recent.append(hashes)
         drift, row["hands"] = 0, {}
         for key, hand in self.hands.items():
             for role in hand.rig.roles:
                 hand.quality(decoded[role],hand.spec["lenses"][role]["size"])
-            track, change = hand.measure(decoded)
+            track, change = hand.measure(decoded, depths)
             drift = max(drift,change)
             row["hands"][key] = track
         row["drift"] = number(row["drift"],0) + drift
