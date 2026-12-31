@@ -6,7 +6,9 @@ import time
 from unittest.mock import MagicMock, patch
 
 from station import deployments, equipment, hardware, intelligence, manufacturer, open_model, production as engine, workcell
-from station.files import read_json
+from station.files import read_json, write_json, Trouble
+from station import field
+from .test_field import example
 from station.pair import Held, Pair
 from station.yam import Yam
 from . import test_dream_control
@@ -526,7 +528,32 @@ class Station(test_dream_control.Rented):
         self.controller = manufacturer.Controller(self.s.facts["name"], self.p["id"], folder=self.home)
         self.arms = [yam(), yam()]
 
+    def measure_pair(self, revision, asset):
+        now = time.time()
+        record, self.sample = example("tray", now)
+        record["observed"].update(controller=revision, owner=asset,
+                                  job=self.runner.job, rules=field.fingerprint(self.runner.plan))
+        key = self.sample["configuration"] = field.binding(record)
+        for test in record["tested"].values():
+            test.update(configuration=key, expires=now+60)
+        write_json(self.runner.folder / "installation.json",record)
+        return key
+
+    def prepare(self, single=False):
+        self.sample = None
+        if self.runner.profile["driver"] == "i2rt" and self.runner.profile["armCount"] == 2:
+            self.measure_pair("v2", "Workcell-A")
+        super().prepare(single)
+
     def publish(self, phase="ready", attempt=None):
+        if getattr(self, "sample", None):
+            now = time.time()
+            self.sample.update(at=now, robotAt=now)
+            for drive in self.sample["drives"]:
+                drive.update(at=now)
+            for frame in self.sample["frames"].values():
+                frame.update(at=now,id=frame["id"]+1)
+            write_json(self.runner.folder / "field-sample.json", self.sample)
         self.runner.tick(lambda: dict(
             workcell_facts(self.p), phase=phase, attempt=attempt, at=time.time(), simulated=False))
 
@@ -545,7 +572,15 @@ class Station(test_dream_control.Rented):
             self.options.pop(name)
         self.options.update(shared, guard=self.pair, server="wss://model.example", model="pi05/yam-tray",
                             model_version="tray-1", views={"cam_high": "main"}, hz=30, horizon=30, calls=20)
-        return open_model.OpenRun.describe(self.runner, **self.options)
+        # The base fixture exercised the v2 controller. This policy needs its own survey.
+        (self.runner.folder / "installation.json").unlink()
+        with self.assertRaises(engine.MeasurementRequired) as missing:
+            open_model.OpenRun.describe(self.runner, **self.options)
+        key = self.measure_pair(missing.exception.revision, self.options["asset"])
+        profile = open_model.OpenRun.describe(self.runner, **self.options)
+        self.assertEqual(profile["measuredInstallation"],key)
+        self.assertNotEqual(profile["installation"],key)
+        return profile
 
     def test_a_whole_job_with_two_arms(self):
         for again in (True, True, False):
@@ -563,8 +598,8 @@ class Station(test_dream_control.Rented):
         self.assertEqual(profile["intelligence"]["receiver"], "model.example")
         looser = Pair(*map(Yam, self.arms), cameras=self.pair.cameras, interlock=self.pair.interlock, apart=lambda *_: True,
                       home=HOME, rest=2, limits=LIMITS * 2, step=[0.15] * 14, max_age=0.8)
-        other = open_model.OpenRun.describe(self.runner, **{**self.options, "guard": looser})
-        self.assertNotEqual(profile["revision"], other["revision"])
+        with self.assertRaisesRegex(Trouble,"controller"):
+            open_model.OpenRun.describe(self.runner, **{**self.options, "guard": looser})
         self.select(deployments.register(self.s, profile, **self.approvals))
         self.s.memory["shift_end"] = self.policy["end"] / 1000
         plan = path({1: 0.6, 6: 0.0}, {8: 0.6}, {}, step=0.04)

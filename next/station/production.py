@@ -31,7 +31,7 @@ def fingerprint(profile):
 
 def recipe(profile):
     """Digest supplied by the integrator before the physical serial is known."""
-    return digest("approved-recipe-1", {k:v for k,v in profile.items() if k not in ("asset","job","hardware","installation")})
+    return digest("approved-recipe-1", {k:v for k,v in profile.items() if k not in ("asset","job","hardware","installation","measuredInstallation")})
 
 
 def decision(profile, pixels):
@@ -73,6 +73,15 @@ def live(row, profile, connection):
         and row.get("calibrated", True) is True
         and row.get("phase") in ("ready", "running", "completed")
     )
+
+
+class MeasurementRequired(Trouble):
+    """Return the calculated controller revision for commissioning, without creating an executor."""
+
+    def __init__(self, revision):
+        self.revision = revision
+        super().__init__("The two-arm controller needs a measured installation and independent safeguards. "
+                         f"Check the controller revision {revision} with the installer.")
 
 
 class Executor:
@@ -150,7 +159,7 @@ class Executor:
         path = runner.folder / "installation.json"
         pair = runner.profile["driver"] == "i2rt" and runner.profile.get("armCount") == 2
         if pair and not path.exists():
-            raise Trouble("The two-arm controller needs a measured installation and independent safeguards.")
+            raise MeasurementRequired(revision)
         if path.exists():
             if not pair:
                 raise Trouble("The tray record is for the exact two-arm I2RT installation only.")
@@ -160,7 +169,9 @@ class Executor:
                     or observed["controller"] != revision or observed["owner"] != asset
                     or observed["rules"] != field_run.field.fingerprint(runner.plan)):
                 raise Trouble("Check the measured job, controller, asset and rules.")
-            self.profile["installation"] = self.field.key
+            # Intelligence also binds job, equipment and views under "installation".
+            # Keep both identities in the approved execution fingerprint.
+            self.profile["measuredInstallation"] = self.field.key
         self.runner, self.key = runner, fingerprint(self.profile)
         self.protected, self.start, self.renew, self.stop = protected, start, renew, stop
         self.session = secrets.token_hex(16)
