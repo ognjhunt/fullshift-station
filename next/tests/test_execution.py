@@ -3,7 +3,7 @@
 from unittest.mock import patch
 from types import SimpleNamespace
 import time
-from . import test_workcell as fixtures
+from . import field_fixtures, test_workcell as fixtures
 from station import production as engine, hardware
 from station.files import Trouble, read_json, write_json
 
@@ -12,10 +12,13 @@ class Controlled(fixtures.Installation):
     def setUp(self):
         super().setUp()
         self.calls = []
+        self.sample = None
         self.seq = 100
         self.s = self.station
 
     def publish(self, phase="ready", attempt=None):
+        if getattr(self,"sample",None):
+            field_fixtures.refresh(self.runner,self.sample,phase,attempt)
         self.seq += 1
         self.tick(
             SimpleNamespace(receive=lambda: fixtures.packet(timestamp=self.seq)),
@@ -54,6 +57,8 @@ class Controlled(fixtures.Installation):
 
         self.publish()
         hardware.report(self.s)
+        if not getattr(self,"sample",None):
+            self.sample = field_fixtures.commission(self.runner)
         self.engine = engine.Executor(
             self.runner,
             asset="Workcell-A",
@@ -175,3 +180,20 @@ class Controlled(fixtures.Installation):
         self.assertNotIn("production", self.s.memory)
         self.s.memory["execution"]["at"] -= 15
         self.assertFalse(engine.state(self.s)["allowed"])
+
+    def test_missing_drive_power_latches_and_withdraws_the_permit(self):
+        self.start()
+        self.pulse()
+        self.pulse()
+        self.engine.tick()
+        attempt = self.engine.active
+        self.sample["drives"][0]["powered"] = None
+        self.publish("running",attempt)
+        self.engine.tick()
+        self.assertTrue(self.engine.held)
+        self.assertEqual(self.calls[-1],(attempt,))
+        self.sample["drives"][0]["powered"] = True
+        self.publish()
+        self.engine.tick()
+        self.assertTrue((self.home/"cycle.pending").exists())
+        self.assertEqual(len(self.calls),2)

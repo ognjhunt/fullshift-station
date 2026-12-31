@@ -14,6 +14,24 @@ from .files import Trouble, read_json
 CONTRACT = json.loads(Path(__file__).with_name("installation-v1.json").read_text(encoding="utf8"))
 ACTIONS = CONTRACT["actions"]
 VERSION = CONTRACT["version"]
+PROFILES = CONTRACT["profiles"]
+
+
+def profiles(driver, count):
+    """Return possible installations. An ambiguous match needs a local selection."""
+    return [name for name, kit in PROFILES.items()
+            if kit["driver"] == driver and type(count) is int and kit["arms"] == count]
+
+
+def specification(kind):
+    """Reference kits stay exact. Third-party workcells supply their own tool, OS and views."""
+    require(kind in PROFILES, "identity")
+    if kind in ("desk", "tray"):
+        return CONTRACT[kind]
+    profile = PROFILES[kind]
+    return dict(profile, setup=kind, arms=["single"] if profile["arms"] == 1 else ["left", "right"],
+                mode="external" if profile["feedback"] and profile["driver"] in ("ur5e","ur10e","xarm6","anvil","i2rt") else "observe", host=None, tool=None,
+                cameras={"main":"external"}, protection=["guard","stop","cutoff"])
 
 
 def fingerprint(value):
@@ -124,14 +142,16 @@ def named(*values):
 
 def required_tests(kind):
     tests = ["stop", "recovery", "alignment", "travel", "stream", "tool"]
-    if kind == "tray":
-        tests += ["guard", "left", "right", "swept", "startup", "powerLoss"]
+    if kind != "desk":
+        tests += ["guard", "startup", "powerLoss"]
+    if len(specification(kind)["arms"]) == 2:
+        tests += ["left", "right", "swept"]
     return tests
 
 
 def draft(kind, discovered=None):
     """Unapproved installer worksheet. Leave physical facts blank until measured."""
-    kit = CONTRACT[kind]
+    kit = specification(kind)
     actual = (discovered or {}).get("observed", {})
     arms = [dict(model=kit["model"], side=side, tool=kit["tool"], id=None, bus=None, payload=None,
                  firmware=next((a.get("firmware") for a in actual.get("arms",[]) if a["side"]==side),None))
@@ -139,9 +159,12 @@ def draft(kind, discovered=None):
     cameras = {k:dict(id=None, bus=None, external=None, model=None if model=="external" else model,
                       source=actual.get("cameras",{}).get(k,{}).get("source"), stream=kit.get("stream"))
                for k,model in kit["cameras"].items()}
+    if kind not in ("desk", "tray") and actual.get("cameras"):
+        cameras = {k:dict(id=None, bus=None, external=None, model=None, source=c.get("source"), stream=None)
+                   for k,c in actual["cameras"].items()}
     observed = dict(mode=kit["mode"], arms=arms, cameras=cameras, protection={k:None for k in kit["protection"]},
                     workZones=[], limits=dict(temperature=None,reserveBytes=None))
-    for k in ("host","sdk","controller","owner","build","model","verifier","job","rules","alignment"):
+    for k in ("host","sdk","controller","owner","build","model","verifier","job","rules","alignment","hardware"):
         observed[k] = actual.get(k)
     spec = dict(part=[None]*3, opening=None, yaw=None, wear=None, uncertainty=None, engagement=None,
                 trackingTolerance=None, basePlane=None, zones={
@@ -157,18 +180,24 @@ def draft(kind, discovered=None):
 
 def binding(record):
     """The measured identity includes ordering, effective limits, job and the exact survey."""
-    require(record["version"] == VERSION and record["requested"] in ("tray", "desk"), "identity")
-    kit, seen = CONTRACT[record["requested"]], record["observed"]
-    require(seen["mode"] == kit["mode"] and seen["host"] == kit["host"] and
+    require(record["version"] == VERSION, "identity")
+    kit, seen = specification(record["requested"]), record["observed"]
+    custom = record["requested"] not in ("desk","tray")
+    require(seen["mode"] == kit["mode"] and named(seen["host"]) and (custom or seen["host"] == kit["host"]) and
             named(*(seen[k] for k in ("sdk", "controller", "owner", "build", "model", "verifier", "job", "rules"))) and
             seen["model"] != seen["verifier"] and seen["limits"], "identity")
     require([a["side"] for a in seen["arms"]] == kit["arms"], "identity")
     for arm in seen["arms"]:
-        require(arm["model"] == kit["model"] and arm["tool"] == kit["tool"]
+        require(arm["model"] == kit["model"] and named(arm["tool"]) and (custom or arm["tool"] == kit["tool"])
                 and named(arm["firmware"], arm["bus"]) and number(arm["payload"], 0) >= 0, "identity")
-    require(set(seen["cameras"]) == set(kit["cameras"]), "camera")
-    for role, model in kit["cameras"].items():
+    cameras = {role:"external" for role in seen["cameras"]} if custom else kit["cameras"]
+    require(cameras and set(seen["cameras"]) == set(cameras), "camera")
+    for role, model in cameras.items():
         camera = seen["cameras"][role]
+        if custom:
+            stream = camera["stream"]
+            require(named(role,stream["color"]) and all(type(stream[k]) is int and stream[k] > 0
+                    for k in ("width","height","fps")), "camera")
         require(camera.get("external") is True and named(camera["bus"], camera["model"], camera["source"])
                 and (model == "external" or camera["model"] == model)
                 and (not kit.get("stream") or camera["stream"] == kit["stream"]), "camera")
@@ -196,7 +225,7 @@ def inspect(record, sample, now):
         require(sample["configuration"] == key and sample["arms"] == [a["id"] for a in observed["arms"]], "identity")
         require(sample["cameras"] == {k: c["id"] for k, c in observed["cameras"].items()}, "camera")
         require(0 <= now - number(sample["at"]) < 2, "interrupted")
-        if record["requested"] == "tray":
+        if record["requested"] != "desk":
             # The aggregate controller heartbeat cannot stand in for either bus.
             require(len(sample["drives"]) == len(observed["arms"]), "interlock")
             for drive, expected in zip(sample["drives"], observed["arms"]):
@@ -209,7 +238,17 @@ def inspect(record, sample, now):
         require(all(tests[k]["configuration"] == key and tests[k]["physical"] is True
                     and tests[k]["passed"] is True and named(tests[k]["evidence"])
                     and number(tests[k]["at"]) <= now < number(tests[k]["expires"]) for k in required))
-        zones = survey(record["survey"], drift=number(sample["drift"], 0) + number(sample["wear"], 0))
+        drift = number(sample["drift"], 0) + number(sample["wear"], 0)
+        if record["survey"].get("operation") == "process":
+            # Fixed process jobs can use an independent tolerance check instead of a grasp survey.
+            require(record["requested"] not in ("desk","tray"))
+            zones = {}
+            for name, spec in record["survey"]["zones"].items():
+                margin = number(spec["tolerance"], .001) - number(spec["uncertainty"], 0) - drift
+                margin -= number(sample["error"][name], 0)
+                zones[name] = dict(margin=margin,issue="accuracy" if margin <= 0 else None)
+        else:
+            zones = survey(record["survey"], drift=drift)
         for name in observed["workZones"]:
             require(name in zones)
             if zones[name]["issue"]:
@@ -219,7 +258,10 @@ def inspect(record, sample, now):
             ref = record["survey"]["reference"]
             fit_reference(ref["baseline"],sample["reference"],ref["targets"],now,
                           ref["lever"], min(.02, min(zones[z]["margin"] for z in observed["workZones"])/1000))
-        return dict(version=VERSION, configuration=key, stage="supervised", zones=zones)
+        kit = PROFILES[record["requested"]]
+        stage = ("simulated" if not kit["feedback"] else
+                 "supervised" if record["requested"] in ("desk","tray") else "monitoring")
+        return dict(version=VERSION, configuration=key, stage=stage, zones=zones)
     except Hold:
         raise
     except (TypeError, ValueError, KeyError, OverflowError, AttributeError):
@@ -346,14 +388,14 @@ def main():
     import time
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=["draft", "binding", "survey", "inspect", "replay"])
-    parser.add_argument("record", type=Path, help="JSON input, or desk or tray for a blank draft")
+    parser.add_argument("record", type=Path, help="JSON input or a draft profile from " + ", ".join(PROFILES))
     parser.add_argument("--sample", type=Path)
     args = parser.parse_args()
     record = read_json(args.record)
     if args.operation == "draft":
         kind = record.get("requested") if isinstance(record,dict) else str(args.record)
-        if kind not in ("desk","tray"):
-            parser.error("Supply desk, tray or installation-observed.json")
+        if kind not in PROFILES:
+            parser.error("Supply an installation profile or installation-observed.json")
         result = draft(kind, record)
     elif args.operation == "inspect":
         if not args.sample:

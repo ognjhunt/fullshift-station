@@ -70,7 +70,7 @@ def live(row, profile, connection):
         and fresh(row.get("at"), 1.5)
         and row.get("fault") is False
         and row.get("sim") is False
-        and row.get("calibrated", True) is True
+        and row.get("calibrated", profile["driver"] not in workcell.NETWORK) is True
         and row.get("phase") in ("ready", "running", "completed")
     )
 
@@ -80,7 +80,7 @@ class MeasurementRequired(Trouble):
 
     def __init__(self, revision):
         self.revision = revision
-        super().__init__("The two-arm controller needs a measured installation and independent safeguards. "
+        super().__init__("The single or two-arm controller needs a measured installation and independent safeguards. "
                          f"Check the controller revision {revision} with the installer.")
 
 
@@ -155,23 +155,32 @@ class Executor:
         self.read_setup = read_setup
         if read_setup is not None:
             self.profile["qualification"] = qualification.binding(runner.folder, read_setup)
-        self.field = None
+        field = field_run.field
         path = runner.folder / "installation.json"
-        pair = runner.profile["driver"] == "i2rt" and runner.profile.get("armCount") == 2
-        if pair and not path.exists():
+        if not path.exists():
             raise MeasurementRequired(revision)
-        if path.exists():
-            if not pair:
-                raise Trouble("The tray record is for the exact two-arm I2RT installation only.")
-            self.field = field_run.Monitor(runner.folder, read_json(path))
-            observed = self.field.record["observed"]
-            if (self.field.record["requested"] != "tray" or observed["job"] != runner.job
-                    or observed["controller"] != revision or observed["owner"] != asset
-                    or observed["rules"] != field_run.field.fingerprint(runner.plan)):
-                raise Trouble("Check the measured job, controller, asset and rules.")
-            # Intelligence also binds job, equipment and views under "installation".
-            # Keep both identities in the approved execution fingerprint.
-            self.profile["measuredInstallation"] = self.field.key
+        record = read_json(path)
+        if not isinstance(record,dict):
+            raise Trouble("Check the measured installation record.")
+        kind = record.get("requested")
+        driver, count = runner.profile["driver"], runner.profile.get("armCount",1)
+        # A catalogue entry never adds a controller. Only existing workcell programs
+        # can reach start, with the approved driver, surveyed hardware and safety loop.
+        if (driver not in workcell.SUPPORTED or kind not in field.profiles(driver,count)
+                or not field.PROFILES[kind]["feedback"]):
+            raise Trouble("Wrong driver or arm count. I2RT, Anvil and other installations are separate.")
+        self.field = field_run.Monitor(runner.folder, record)
+        observed = record["observed"]
+        if (observed["job"] != runner.job or observed["controller"] != revision
+                or observed["owner"] != asset or observed["rules"] != field.fingerprint(runner.plan)):
+            raise Trouble("Check the measured job, controller, asset and rules.")
+        if kind not in ("tray","desk"):
+            views = read_json(runner.folder / "station.json")["equipment"]["views"]
+            if (observed.get("hardware") != runner.setup or set(observed["cameras"]) != set(views)
+                    or any(arm["tool"] != runner.plan["tool"] for arm in observed["arms"])):
+                raise Trouble("Check the installed tool, hardware and assigned views.")
+        self.profile["measuredInstallation"] = self.field.key
+        self.cycle = field_run.Cycle(runner.folder, self.field.key)
         self.runner, self.key = runner, fingerprint(self.profile)
         self.protected, self.start, self.renew, self.stop = protected, start, renew, stop
         self.session = secrets.token_hex(16)
@@ -197,6 +206,7 @@ class Executor:
                 state="held" if self.held else "running" if self.active else "ready",
                 why=self.why,
                 stopped=self.stopped,
+                inspection=self.field.issue,
             ),
             private=True,
         )
@@ -232,12 +242,9 @@ class Executor:
             row = read_json(self.runner.path)
             if not live(row, self.profile, self.runner.connection):
                 return self.close("not-live")
-            if self.field:
-                try:
-                    self.field.read()
-                except Trouble:
-                    return self.close("changed")
-            elif (self.runner.folder / "installation.json").exists():
+            try:
+                sample, _ = self.field.read()
+            except Trouble:
                 return self.close("changed")
             if self.protected() is not True:
                 return self.close("unprotected")
@@ -271,6 +278,11 @@ class Executor:
                 elif self.edge:
                     if row.get("completed") != self.active:
                         return self.close("unconfirmed")
+                    try:
+                        self.cycle.verify(self.field.record, sample, self.active)
+                    except field_run.Hold as failure:
+                        self.field.issue = failure.code
+                        return self.close("unconfirmed")
                     self.last, self.active = self.active, None
                     self.count += 1
                 if (
@@ -290,6 +302,16 @@ class Executor:
                     or cmd["until"] - time.time() < LEASE
                 ):
                     return self.close("not-ready")
+                try:
+                    self.cycle.begin(cmd["attempt"])
+                    # Syncing the intent can stall on a full or slow disk.
+                    self.field.read()
+                except field_run.Hold as failure:
+                    self.field.issue = failure.code
+                    return self.close("changed")
+                if (self.protected() is not True or cmd["until"] - time.time() < LEASE
+                        or read_json(self.runner.folder / COMMAND) != cmd):
+                    return self.close("permit")
                 self.active, self.edge = cmd["attempt"], False
                 self.deadline = now + self.profile["limit"]
                 if self.start(cmd["action"], self.active, LEASE) is not True:

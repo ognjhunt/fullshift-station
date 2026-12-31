@@ -69,7 +69,9 @@ class Rented(test_execution.Controlled):
 
     def profile(self, **changes):
         options = {k: v for k, v in self.options.items() if k not in ("key", "consent")}
-        return dc.DreamRun.describe(self.runner, **(options | changes))
+        from .field_fixtures import describe
+        profile,self.sample = describe(self.runner,dc.DreamRun,options | changes)
+        return profile
 
     def select(self, key, op="select", generation=None):
         if generation is None:
@@ -156,6 +158,7 @@ class Rented(test_execution.Controlled):
             deployments.register(self.s, self.profile(**change), **self.approvals)
             for change in ({}, {"model_version": "v4"}, {"asset": "another-arm"})
         ]
+        self.profile()  # restore the approved installation for the first controller
         self.select(first)
         with patch.object(dc, "_open", return_value=self.client):
             old = dc.DreamRun(self.runner, **self.options)
@@ -282,6 +285,7 @@ class Rented(test_execution.Controlled):
     def test_inference_and_budget(self):
         self.prepare_cloud()
         self.cloud.pending.result(timeout=20)
+        test_execution.field_fixtures.refresh(self.runner,self.sample)
         self.assertFalse(self.guard.submit.called)
         self.cloud.tick()
         self.access.assert_called_once_with("test-only", "example/model-v3", 20, 5, 0.6)
@@ -307,6 +311,7 @@ class Rented(test_execution.Controlled):
     def test_releases_provider_on_idle_and_does_not_reset_budget(self):
         self.prepare_cloud()
         self.cloud.pending.result(timeout=20)
+        test_execution.field_fixtures.refresh(self.runner,self.sample)
         self.cloud.tick()
         self.guard.needs_chunk.return_value = False
         attempt = self.engine.active
@@ -339,6 +344,7 @@ class Rented(test_execution.Controlled):
     def test_expired(self):
         self.prepare_cloud()
         self.cloud.pending.result(timeout=20)
+        test_execution.field_fixtures.refresh(self.runner,self.sample)
         self.cloud.stamp -= 1
         self.cloud.tick()
         self.assertTrue(self.engine.held)
@@ -369,6 +375,7 @@ class Rented(test_execution.Controlled):
 
         self.prepare_cloud()
         self.cloud.pending.result(timeout=20)
+        test_execution.field_fixtures.refresh(self.runner,self.sample)
         self.cloud.tick()
         attempt = self.engine.active
         self.guard.needs_chunk.return_value = False
@@ -457,6 +464,7 @@ class Rented(test_execution.Controlled):
     def test_completed(self):
         self.prepare_cloud()
         self.cloud.pending.result(timeout=20)
+        test_execution.field_fixtures.refresh(self.runner,self.sample)
         self.cloud.tick()
         attempt = self.engine.active
         self.guard.needs_chunk.return_value = False
@@ -500,9 +508,20 @@ class Rented(test_execution.Controlled):
     def test_cloud_failure_holds(self):
         self.prepare_cloud()
         self.cloud.pending.result(timeout=20)
+        test_execution.field_fixtures.refresh(self.runner,self.sample)
         self.guard.submit.return_value = False
         self.cloud.tick()
         self.assertTrue(self.engine.held)
         self.cloud.tick()
         self.guard.submit.assert_called_once()
+        self.guard.stop.assert_called_once()
+
+    def test_target_changed_before_inference_returned(self):
+        self.prepare_cloud()
+        self.cloud.pending.result(timeout=20)
+        self.sample["scene"] = "different placement"
+        self.publish("running",self.engine.active)
+        self.cloud.tick()
+        self.assertTrue(self.engine.held)
+        self.guard.submit.assert_not_called()
         self.guard.stop.assert_called_once()

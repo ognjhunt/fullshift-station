@@ -17,14 +17,20 @@ class Instrument:
 
     bodies = ("base", "table", "left", "right", "part")
 
-    def __init__(self, record, eyes):
+    def __init__(self, record, eyes, *, instrument=None):
         self.eyes = eyes
         self.devices = record["observed"]["cameras"]
         self.survey = record["survey"]
-        self.spec = spec = self.survey["instrument"]
-        require(record["requested"] == "desk" and spec["kind"] == "stereo-aruco-v1")
+        self.spec = spec = self.survey["instrument"] if instrument is None else instrument
+        require(spec["kind"] == "stereo-aruco-v1")
         self.rig = Stereo(spec, self.bodies)
-        require(self.rig.roles == ("above", "side"), "camera")
+        if instrument is None:
+            require(record["requested"] == "desk" and self.rig.roles == ("above","side"), "camera")
+        else:
+            for role in self.rig.roles:
+                camera = self.devices[role]
+                require(camera["mount"] == "fixed" and
+                        [camera["stream"][k] for k in ("width","height")] == spec["lenses"][role]["size"], "camera")
         self.rotation = r = array(spec["baseRotation"], (3, 3))
         self.origin = array(spec["baseOriginMm"], (3,))
         require(np.allclose(r.T @ r, np.eye(3), atol=1e-5) and abs(np.linalg.det(r)-1) < 1e-5)
@@ -67,6 +73,13 @@ class Instrument:
         return dict(visible=True, opening=opening, tip=tip.tolist(), object=part.tolist(),
                     yaw=yaw, separated=bool(separated)), change
 
+    def quality(self, image, size):
+        require(list(image.shape[::-1]) == size and image.std() >= self.contrast, "camera")
+        # A time overlay alone can make an otherwise washed-out frame vary.
+        counts = cv2.calcHist([image],[0],None,[256],[0,256]).ravel().cumsum()
+        low, high = counts.searchsorted(np.array([.002,.998])*image.size)
+        require(high-low >= self.contrast, "camera")
+
     def current(self):
         """Eyes can rename the readers during discovery. Verify the physical UID every time."""
         with self.eyes.lock:
@@ -103,11 +116,7 @@ class Instrument:
             decoded = {}
             for role, (_, _, jpeg, size) in images.items():
                 image = decode(base64.b64encode(jpeg))
-                require(list(image.shape[::-1]) == size and image.std() >= self.contrast, "camera")
-                # A time overlay alone can make an otherwise washed-out frame vary.
-                counts = cv2.calcHist([image],[0],None,[256],[0,256]).ravel().cumsum()
-                low, high = counts.searchsorted(np.array([.002,.998])*image.size)
-                require(high-low >= self.contrast, "camera")
+                self.quality(image,size)
                 decoded[role] = image
             try:
                 self.tracking, self.drift = self.measure(decoded)
@@ -128,3 +137,78 @@ class Instrument:
             raise
         except (OSError, KeyError, AttributeError, ValueError, TypeError, OverflowError, cv2.error, np.linalg.LinAlgError):
             raise Hold("camera") from None
+
+
+class WorkcellStereo:
+    """Process synchronized JPEGs from the site's existing camera owner. Never read controller goals."""
+    def __init__(self, record, home):
+        self.record, self.home = record, home
+        survey = record["survey"]
+        arms = {a["id"] for a in record["observed"]["arms"]}
+        self.hands = {key:Instrument(record,None,instrument=spec)
+                      for key,spec in survey["instruments"].items()}
+        required = set(survey.get("pickingArms",arms))
+        require(required and required <= arms and self.hands.keys() == required, "identity")
+        self.roles = {role for hand in self.hands.values() for role in hand.rig.roles}
+        self.recent = deque(maxlen=64)
+        self.attempt = None
+        # One hand cannot borrow the other hand's landmarks in a shared view.
+        for role in self.roles:
+            used = set()
+            for hand in self.hands.values():
+                if role in hand.rig.roles:
+                    marks = {hand.spec[k]["marker"] for k in ("left","right","part")}
+                    require(not marks.intersection(used), "identity")
+                    used.update(marks)
+
+    def observe(self, row):
+        from .files import read_json
+        require("hands" not in row and "tracking" not in row, "camera")
+        images = row.pop("images")
+        require(images.keys() == self.roles, "camera")
+        decoded, hashes = {}, set()
+        for role, image in images.items():
+            require(isinstance(image,str) and len(image) <= 3400000, "camera")
+            digest = hashlib.sha256(base64.b64decode(image,validate=True)).digest()
+            require(digest not in hashes and not any(digest in batch for batch in self.recent), "camera")
+            hashes.add(digest)
+            decoded[role] = decode(image)
+        self.recent.append(hashes)
+        drift, row["hands"] = 0, {}
+        for key, hand in self.hands.items():
+            for role in hand.rig.roles:
+                hand.quality(decoded[role],hand.spec["lenses"][role]["size"])
+            track, change = hand.measure(decoded)
+            drift = max(drift,change)
+            row["hands"][key] = track
+        row["drift"] = number(row["drift"],0) + drift
+        steps = row.pop("steps",{})
+        require(isinstance(steps,dict) and set(steps) <= self.hands.keys(), "identity")
+        if not steps and "proof" not in row:
+            return
+        pending = read_json(self.home/"cycle.pending")
+        require(pending and pending["configuration"] == row["configuration"]
+                and pending["attempt"] == row["attempt"] and pending["at"] < row["robotAt"], "interrupted")
+        if self.attempt != pending:
+            self.attempt = pending
+            self.events = {k:[] for k in self.hands}
+            self.grips = {k:field.Grip(self.record["survey"]["trackingTolerance"]) for k in self.hands}
+            self.approach = set()
+        for key,step in steps.items():
+            track = row["hands"][key]
+            action = step["action"]
+            if action == "approach":
+                require(self.grips[key].stage in ("open","stable"),"proof")
+                field.closing_margin(self.record["survey"],dict(row,tracking=track),
+                                     dict(zip("xyz",track["tip"])),self.record["observed"]["workZones"])
+                self.approach.add(key)
+                continue
+            if action == "close":
+                require(key in self.approach,"accuracy")
+                self.approach.remove(key)
+            event = dict(track,action=action,contact=step["contact"],at=row["robotAt"])
+            self.grips[key].observe(event)
+            self.events[key].append(event)
+        if "proof" in row:
+            require("grips" not in row["proof"], "proof")
+            row["proof"]["grips"] = self.events

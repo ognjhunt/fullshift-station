@@ -13,7 +13,7 @@ class Monitor:
         self.home, self.record = folder, record
         self.key = field.binding(record)
         self.previous = self.issue = self.signals = None
-        self.instrument = self.last_robot = None
+        self.instrument = self.last_robot = self.sample = None
         if "instrument" in record["survey"]:
             # The independent path must not fall back to tracking supplied in a file.
             require(eyes is not None, "camera")
@@ -48,6 +48,9 @@ class Monitor:
                         telemetry(self.record, row, now)
                         row = self.instrument.observe(row)
                         now = time.time()
+                    if "instruments" in self.record["survey"]:
+                        require("images" not in row and row["hands"].keys() ==
+                                self.record["survey"]["instruments"].keys(),"camera")
                     result = field.inspect(self.record, row, now)
                     self.signals["freeBytes"] = min(shutil.disk_usage(self.home).free, row["freeBytes"])
                     require(self.signals["freeBytes"] > self.record["observed"]["limits"]["reserveBytes"], "storage")
@@ -55,6 +58,10 @@ class Monitor:
                     require(shots.keys() == row["cameras"].keys(), "camera")
                     field.frames(shots, row["robotAt"], now, depth=self.record["requested"] == "tray")
                     require(self.last_robot is None or row["robotAt"] >= self.last_robot, "interrupted")
+                    if self.sample:
+                        for old,new in zip(self.sample.get("drives",()), row.get("drives",())):
+                            require(new["at"] >= old["at"] and (new["at"] != old["at"] or new == old), "interrupted")
+                    self.sample = row
                     self.last_robot = row["robotAt"]
                     for role, frame in shots.items():
                         prior = self.observed.get(role)
@@ -214,6 +221,77 @@ class Run:
         write_json(self.folder / "field.json", dict(issue=self.grip.first, quality="clear"), private=True)
 
 
+
+def cycle_proof(record, sample, attempt, started, now):
+    """Re-evaluate the independent inspector's attempt, never the controller's completion bit."""
+    try:
+        proof = sample["proof"]
+        require(proof["attempt"] == attempt and proof["independent"] is True and proof["agrees"] is True
+                and proof["stable"] is True and started < field.number(proof["at"]) <= sample["at"] <= now
+                and now - proof["at"] < 2, "proof")
+        if record["survey"].get("operation") == "process":
+            return {}
+        grips = proof["grips"]
+        arms = {a["id"] for a in record["observed"]["arms"]}
+        # Only hands participating in the commissioned manipulation require a pick.
+        required = set(record["survey"].get("pickingArms", arms))
+        require(required and required <= arms and set(grips) == required, "proof")
+        results = {}
+        for key, events in grips.items():
+            grip = field.Grip(record["survey"]["trackingTolerance"])
+            for event in events:
+                require(started < field.number(event["at"]) <= proof["at"], "proof")
+                grip.observe(event)
+            require(grip.stage == "stable" and grip.picks > 0, "proof")
+            results[key] = grip.picks
+        return results
+    except Hold:
+        raise
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        raise Hold("proof") from None
+
+
+class Cycle:
+    """Durable intent before a controller start. Only a verified completion retires it."""
+    def __init__(self, home, key):
+        self.path, self.key = home / "cycle.pending", key
+        self.start = self.record = None
+        try:
+            self.path.lstat()
+        except FileNotFoundError:
+            return
+        except OSError:
+            pass
+        raise Hold("interrupted")
+
+    def begin(self, attempt):
+        import json
+        import os
+        self.start = time.time()
+        self.record = dict(attempt=attempt, configuration=self.key, at=self.start)
+        try:
+            with open(self.path, "x", encoding="utf8", opener=lambda path, flags: os.open(path,flags,0o600)) as out:
+                json.dump(self.record,out)
+                out.flush()
+                os.fsync(out.fileno())
+            if os.name == "posix":
+                fd = os.open(self.path.parent, os.O_RDONLY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+        except OSError:
+            raise Hold("interrupted") from None
+
+    def verify(self, record, sample, attempt):
+        require(self.record and read_json(self.path) == self.record and self.record["attempt"] == attempt, "interrupted")
+        picks = cycle_proof(record,sample,attempt,self.start,time.time())
+        add_line(self.path.parent / "cycle-evidence.jsonl", dict(self.record, picks=picks,
+                 proof=sample["proof"], frames=sample["frames"], robotAt=sample["robotAt"]))
+        self.path.unlink()
+        self.record = None
+
+
 def diagnosis(home):
     """Read-only summary. Do not let a replacement inherit a travel or calibration test."""
     record = read_json(home / "installation.json")
@@ -233,7 +311,9 @@ def diagnosis(home):
                                  and field.named(check.get("evidence"))
                                  and check["at"] <= time.time() < check["expires"])
         monitor.read()
-        summary["readyForReview"] = True
+        Cycle(home,monitor.key)
+        summary["stage"] = "monitoring" if field.PROFILES[record["requested"]]["feedback"] else "simulated"
+        summary["readyForReview"] = summary["stage"] == "monitoring"
     except (TypeError, KeyError, ValueError, AttributeError, OverflowError, OSError) as exc:
         code = exc.code if isinstance(exc, Hold) else "survey"
         summary.update(issue=code, next=field.ACTIONS[code])
@@ -266,6 +346,11 @@ def capture(home, stream):
     previous = robot_at = None
     try:
         field.binding(record)
+        reader = None
+        if "instruments" in record["survey"]:
+            require("instrument" not in record["survey"])
+            from .field_sensor import WorkcellStereo
+            reader = WorkcellStereo(record,home)
         for line in stream:
             row = load(line)
             now = time.time()
@@ -275,6 +360,9 @@ def capture(home, stream):
             if "instrument" in record["survey"]:
                 telemetry(record, row, now)
             else:
+                if reader:
+                    reader.observe(row)
+                    now = time.time()
                 field.inspect(record, row, now)
                 require(row["frames"].keys() == row["cameras"].keys(), "camera")
                 field.frames(row["frames"], row["robotAt"], now, previous, depth=record["requested"] == "tray")

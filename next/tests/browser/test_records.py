@@ -171,7 +171,8 @@ class Records(Browser):
         )
         keys = []
         for version in ("v1", "v2"):
-            profile = dream_control.DreamRun.describe(runner, model_version=version, **options)
+            from tests.field_fixtures import describe
+            profile,_ = describe(runner,dream_control.DreamRun,dict(options,model_version=version))
             keys.append(
                 deployments.register(
                     self.station,

@@ -186,11 +186,13 @@ def _identity(station, facts, report):
 
 def capabilities(driver, arms=1):
     """Describe available integrations independently of any permit for the installed unit."""
-    readers = {*workcell.SUPPORTED, "fr3", "so101", "piper", "lite6"}
-    simulators = {"ur5e", "i2rt", "anvil", "nexarm", "piper", "fr3", "so101", "lite6", "arx", "aloha"}
-    profile = "desk" if driver == "nexarm" and arms == 1 else "tray" if driver == "i2rt" and arms == 2 else None
-    return dict(recognized=driver in readers | simulators, feedback=driver in readers,
-                simulation=driver in simulators, requested=profile, supervisedBench=profile=="desk")
+    field = field_run.field
+    candidates = field.profiles(driver, arms)
+    kinds = [field.PROFILES[k] for k in candidates]
+    reference = "desk" if "desk" in candidates else "tray" if "tray" in candidates else None
+    return dict(recognized=bool(kinds), feedback=any(k["feedback"] for k in kinds),
+                simulation=any(k["simulation"] for k in kinds), profiles=candidates,
+                requested=reference, supervisedBench=reference=="desk")
 
 
 def snapshot(station):

@@ -547,13 +547,9 @@ class Station(test_dream_control.Rented):
 
     def publish(self, phase="ready", attempt=None):
         if getattr(self, "sample", None):
-            now = time.time()
-            self.sample.update(at=now, robotAt=now)
-            for drive in self.sample["drives"]:
-                drive.update(at=now)
-            for frame in self.sample["frames"].values():
-                frame.update(at=now,id=frame["id"]+1)
-            write_json(self.runner.folder / "field-sample.json", self.sample)
+            from .field_fixtures import refresh
+            self.sample["scene"] = "target-1"
+            refresh(self.runner,self.sample,phase,attempt)
         self.runner.tick(lambda: dict(
             workcell_facts(self.p), phase=phase, attempt=attempt, at=time.time(), simulated=False))
 
