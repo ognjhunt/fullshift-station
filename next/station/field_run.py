@@ -12,7 +12,7 @@ class Monitor:
     def __init__(self, folder, record):
         self.home, self.record = folder, record
         self.key = field.binding(record)
-        self.previous = self.issue = None
+        self.previous = self.issue = self.signals = None
         self.observed = {}
         self.lock = threading.Lock()
 
@@ -22,11 +22,17 @@ class Monitor:
         try:
             while True:
                 with self.lock:
+                    if self.issue:
+                        raise Hold(self.issue)
                     row = read_json(self.home / "field-sample.json")
+                    if isinstance(row, dict):
+                        self.signals = {k: row[k] for k in ("connected", "responsive", "powered", "protected", "fault",
+                                                           "temperature", "freeBytes") if type(row.get(k)) in (int, float, bool)}
                     now = time.time()
                     require(read_json(self.home / "installation.json") == self.record, "identity")
                     result = field.inspect(self.record, row, now)
-                    require(shutil.disk_usage(self.home).free > self.record["observed"]["limits"]["reserveBytes"], "storage")
+                    self.signals["freeBytes"] = min(shutil.disk_usage(self.home).free, row["freeBytes"])
+                    require(self.signals["freeBytes"] > self.record["observed"]["limits"]["reserveBytes"], "storage")
                     shots = row["frames"]
                     require(shots.keys() == row["cameras"].keys(), "camera")
                     field.frames(shots, row["robotAt"], now, depth=self.record["requested"] == "tray")
@@ -71,8 +77,15 @@ class Run:
         self.monitor.issue = self.issue
         self.stop.set()
         self.save("hold", code=code)
+        self.archive()
         write_json(self.folder / "field.json", dict(issue=self.issue, quality="uncertain"), private=True)
         raise Hold(code)
+
+    def archive(self):
+        if self.monitor.signals:
+            self.replay.update(signals=self.monitor.signals, limits={
+                k:self.monitor.record["observed"]["limits"][k] for k in ("temperature","reserveBytes")})
+        write_json(self.folder / "replay.json", self.replay, private=True)
 
     def proposal(self, eyes):
         """Reobserve after inference. Reject even a small local change, including at a wrist."""
@@ -83,17 +96,20 @@ class Run:
         self.save("proposal", wait=time.monotonic()-self.last)
         eyes.look()
         require(not eyes.old and before.keys() == eyes.kept.keys(), "camera")
+        change = 0
         for role, (then, old, *_) in before.items():
             at, new = eyes.kept[role][:2]
             require(then < at and old.shape == new.shape, "camera")
             # Compare local patches, not image means that hide a moved cube.
             delta = cv2.absdiff(old, new).max(axis=2).astype(np.float32)
-            if cv2.blur(delta, (8, 8)).max() > 24:
-                self.save("discard", code="stale", age=at-then)
-                self.misses += 1
-                if self.misses >= 2:
-                    self.failed("stale")
-                return False
+            change = max(change, float(cv2.blur(delta, (8, 8)).max()))
+        self.replay.setdefault("change", []).append(change)
+        if change > 24:
+            self.save("discard", code="stale", age=at-then)
+            self.misses += 1
+            if self.misses >= 2:
+                self.failed("stale")
+            return False
         self.misses = 0
         return True
 
@@ -112,6 +128,10 @@ class Run:
                 self.action = "release"
                 require(self.grip.stage == "retained", "proof")
         # Low approaches and closes must lie inside a measured, usable region.
+        if self.action == "close":
+            require(self.grip.stage in ("open","stable"), "proof")
+        if self.grip.stage == "released":
+            require(self.action == "travel" and "claw" not in goal, "release")
         if self.grip.stage == "contact":
             require(self.action == "travel" and goal.get("z",0) > self.arm.robot.target["z"]
                     and all(goal.get(k,v) == v for k,v in self.arm.robot.target.items() if k != "z"), "lift")
@@ -130,7 +150,7 @@ class Run:
                   volts=self.arm.robot.last_volts, pose=self.arm.read())
         if ended == "stopped":
             self.failed("interrupted")
-        if ended == "blocked":
+        if ended in ("blocked", "near"):
             self.failed("play")
         row, _ = self.monitor.read(after=settled, stop=self.stop)
         self.save("measurement", frames=row["frames"], robotAt=row["robotAt"])
@@ -142,7 +162,7 @@ class Run:
                      visible=observed.get("visible") is True, separated=observed.get("separated") is True,
                      object=field.point(observed["object"]), tip=field.point(observed["tip"]))
         self.replay["events"].append(event)
-        write_json(self.folder / "replay.json", self.replay, private=True)
+        self.archive()
         stage = self.grip.observe(event)
         self.save("grasp", stage=stage)
         if stage == "lifted":
@@ -162,6 +182,8 @@ class Run:
 
     def verdict(self, agreed):
         self.save("independent", agrees=agreed)
+        self.replay["agreement"] = agreed is True
+        self.archive()
         if agreed is not True:
             self.failed("proof")
         write_json(self.folder / "field.json", dict(issue=self.grip.first, quality="clear"), private=True)

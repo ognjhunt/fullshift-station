@@ -61,7 +61,7 @@ def survey(spec, *, drift=0):
         require(len(bounds) == 3 and all(number(a) < number(b) for a,b in bounds))
         # Reference Z is the surveyed center between fingertips at engagement.
         table = number(group["table"])
-        require(abs(table - number(spec["basePlane"])) < vertical, "accuracy")
+        offset = abs(table - number(spec["basePlane"]))
         xy = z = 0
         errors, seen = [], set()
         for sample in group["checks"]:
@@ -76,11 +76,12 @@ def survey(spec, *, drift=0):
         require({(t, d) for t in ("cold", "warm") for d in ("forward", "reverse")} <= seen)
         play = max(math.dist(a, b) for a in errors for b in errors)
         bias = [sum(col) / len(errors) for col in zip(*errors)]
-        margin = min(clearance - xy, vertical - z) - use
+        margin = min(clearance - xy, vertical - z - offset) - use
         cause = "play" if play >= min(clearance, vertical) else "bias" if math.hypot(*bias[:2]) >= clearance else "accuracy"
         result[zone] = dict(clearance=clearance, lateral=xy, vertical=z, play=play, bias=bias,
                             margin=margin, issue=None if margin > 0 else cause)
     require("center" in result and len(result) > 1)
+    require(0 < number(spec["trackingTolerance"]) < min(clearance, vertical), "accuracy")
     return result
 
 
@@ -119,8 +120,18 @@ def binding(record):
                 and (not kit.get("stream") or camera["stream"] == kit["stream"]), "camera")
     ids = [a["id"] for a in seen["arms"]] + [c["id"] for c in seen["cameras"].values()]
     require(named(*ids) and len(ids) == len(set(ids)), "identity")
+    sources = [c["source"] for c in seen["cameras"].values()]
+    require(len(set(sources)) == len(sources), "camera")
     require(all(named(seen["protection"].get(p)) for p in kit["protection"]), "interlock")
     return fingerprint([VERSION, kit, seen, record["survey"]])
+
+
+def signals(sample, limits):
+    require(sample.get("connected") is True and sample.get("responsive") is True, "interrupted")
+    require(sample.get("powered") is True, "power")
+    require(sample.get("protected") is True and sample.get("fault") is False, "interlock")
+    require(number(sample["temperature"]) < number(limits["temperature"]), "heat")
+    require(number(sample["freeBytes"], 0) > number(limits["reserveBytes"], 1), "storage")
 
 
 def inspect(record, sample, now):
@@ -138,9 +149,7 @@ def inspect(record, sample, now):
                 require(drive["id"] == expected["id"] and drive["side"] == expected["side"], "identity")
                 require(0 <= now - number(drive["at"]) < .25 and drive["healthy"] is True
                         and drive["powered"] is True and drive["following"] is True, "interlock")
-        require(sample["connected"] is True and sample["responsive"] is True, "interrupted")
-        require(sample["powered"] is True, "power")
-        require(sample["protected"] is True and sample["fault"] is False, "interlock")
+        signals(sample, observed["limits"])
         tests = record["tested"]
         required = ["stop", "recovery", "alignment", "travel", "stream", "tool"]
         if record["requested"] == "tray":
@@ -148,9 +157,6 @@ def inspect(record, sample, now):
         require(all(tests[k]["configuration"] == key and tests[k]["physical"] is True
                     and tests[k]["passed"] is True and named(tests[k]["evidence"])
                     and number(tests[k]["at"]) <= now < number(tests[k]["expires"]) for k in required))
-        limits = observed["limits"]
-        require(number(sample["temperature"]) < number(limits["temperature"]), "heat")
-        require(number(sample["freeBytes"], 0) > number(limits["reserveBytes"], 1), "storage")
         zones = survey(record["survey"], drift=number(sample["drift"], 0) + number(sample["wear"], 0))
         for name in observed["workZones"]:
             require(name in zones)
@@ -171,6 +177,7 @@ def inspect(record, sample, now):
 def frames(shots, robot_at, now, previous=None, *, depth=False, skew=.25):
     """Use a single clock domain. Arrival time is explicitly separate from exposure."""
     require(shots and (not previous or shots.keys() == previous.keys()), "camera")
+    require(type(robot_at) in (float, int), "camera")
     times = [robot_at]
     for role, frame in shots.items():
         at = frame.get("at")
@@ -246,7 +253,7 @@ class Grip:
             else:
                 self.stage = "retained"
         elif self.stage == "released":
-            if (row.get("contact") is not False or math.dist(obj, self.placed) >= tol
+            if (row["action"] != "travel" or row.get("contact") is not False or math.dist(obj, self.placed) >= tol
                     or row.get("separated") is not True):
                 return self.fail("release")
             self.stage = "stable"
@@ -265,6 +272,23 @@ def replay(events, tolerance):
     return dict(events=outcomes, first=grip.first, hold=grip.hold, picks=grip.picks)
 
 
+def regress(data):
+    """Replay only observations. No device, network, credentials or current clock."""
+    result = replay(data["events"], data["tolerance"])
+    if result["hold"]:
+        return result
+    try:
+        if "signals" in data:
+            signals(data["signals"], data["limits"])
+        if "agreement" in data:
+            require(data["agreement"] is True and result["picks"], "proof")
+        if "change" in data:
+            require(not all(n > 24 for n in data["change"][-2:]) or len(data["change"]) < 2, "stale")
+    except Hold as fault:
+        result["hold"] = fault.code
+    return result
+
+
 def main():
     import argparse
     import time
@@ -277,9 +301,13 @@ def main():
     if args.operation == "inspect":
         if not args.sample:
             parser.error("Supply --sample with the current inspection")
-        result = inspect(record, read_json(args.sample), time.time())
+        row = read_json(args.sample)
+        now = time.time()
+        result = inspect(record, row, now)
+        require(row["frames"].keys() == row["cameras"].keys(), "camera")
+        frames(row["frames"], row["robotAt"], now, depth=record["requested"] == "tray")
     elif args.operation == "replay":
-        result = replay(record["events"], record["tolerance"])
+        result = regress(record)
     elif args.operation == "survey":
         result = survey(record["survey"])
     else:

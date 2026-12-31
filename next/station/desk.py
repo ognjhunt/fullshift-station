@@ -604,6 +604,8 @@ class Desk(Robot):
         folder, begun = self.home / "tries" / name, time.monotonic()
         before = self._pictures()
         self._keep_all(folder, "before", before)
+        if stopped.is_set() or not self._awake():
+            raise Held("This try was stopped.")
         self.arm.take()
         with contextlib.suppress(OSError, ImportError, TypeError):
             self.film = film.Film(folder / "film.mp4", self.eyes.frames, self._caption)

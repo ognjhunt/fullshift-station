@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from station import field, field_run, setups
-from station.files import write_json
+from station.files import read_json, write_json
 
 
 def example(kind="desk", now=100):
@@ -138,10 +138,59 @@ class Field(unittest.TestCase):
             with self.assertRaises(field.Hold):
                 monitor.read()
             write_json(file, row)
+            with self.assertRaises(field.Hold):
+                monitor.read()
+            monitor = field_run.Monitor(Path(home),record)
             monitor.read()
             write_json(file,dict(row, powered=False,drift=20))
             with self.assertRaisesRegex(field.Hold, "power"):
                 monitor.read()
+
+    def test_steps_are_verified_in_order_and_the_checker_can_still_veto(self):
+        record, row = example(now=time.time())
+        with tempfile.TemporaryDirectory() as home:
+            home = Path(home)
+            monitor = field_run.Monitor(home,record)
+            samples = iter(pick())
+            robot = SimpleNamespace(target=dict(x=200,y=0,z=20,claw=-50),last_volts=12)
+            arm = SimpleNamespace(robot=robot, read=lambda:dict(open=50-robot.target["claw"]))
+            def read(after=None,stop=None):
+                if after is not None:
+                    event = next(samples)
+                    row.update(robotAt=event["at"], tracking=event)
+                return row, dict(zones=field.survey(record["survey"]))
+            arm.holds = lambda: row["tracking"]["contact"]
+            monitor.read = read
+            run = field_run.Run(monitor,home,threading.Event(),arm)
+            for goal in (dict(claw=10),dict(z=40),dict(z=20),dict(claw=-50),dict(z=40)):
+                run.before(goal)
+                robot.target.update(goal)
+                run.after("there")
+            run.finish(True)
+            self.assertEqual(run.grip.picks,1)
+            self.assertEqual(run.grip.stage,"stable")
+            with self.assertRaisesRegex(field.Hold, "independent"):
+                run.verdict(False)
+            replay = field.regress(read_json(home/"replay.json"))
+            self.assertEqual((replay["picks"],replay["hold"]),(1,"proof"))
+            self.assertTrue(run.stop.is_set())
+
+    def test_redacted_outage_includes_no_serials_or_media(self):
+        with tempfile.TemporaryDirectory() as home:
+            home = Path(home)
+            record, row = example(now=time.time())
+            monitor = field_run.Monitor(home,record)
+            write_json(home/"installation.json",record)
+            write_json(home/"field-sample.json", dict(row,powered=False, text="private", frames={}))
+            run = field_run.Run(monitor, home,threading.Event(),None)
+            with self.assertRaisesRegex(field.Hold,"power"):
+                monitor.read()
+            with self.assertRaises(field.Hold):
+                run.failed(monitor.issue)
+            data = read_json(home/"replay.json")
+            self.assertNotIn("private",str(data))
+            self.assertNotIn("configuration",str(data))
+            self.assertEqual(field.regress(data)["hold"],"power")
 
     def test_moved_object(self):
         import numpy as np
@@ -157,6 +206,7 @@ class Field(unittest.TestCase):
             with self.assertRaises(field.Hold):
                 run.proposal(eyes)
             self.assertTrue(run.stop.is_set())
+            self.assertEqual(field.regress(read_json(Path(home)/"replay.json"))["hold"], "stale")
 
     def test_local_summary_and_redacted_shift(self):
         from station.usage import review
