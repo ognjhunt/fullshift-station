@@ -121,18 +121,29 @@ class Field(unittest.TestCase):
         from station.production import Executor
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
-            write_json(home/"station.json",dict(equipment=dict(views=["main"])))
-            runner = SimpleNamespace(job="test",setup="two-yams",folder=home,profile=dict(driver="i2rt",armCount=2),plan={})
+            plan = dict(tool="linear_4310")
+            assigned = dict(id="HW-000000000001", driver="i2rt", armCount=2,
+                            views=["above","robot","wrist2"], workcell=plan)
+            write_json(home/"station.json", dict(name="test", equipment=assigned))
+            runner = SimpleNamespace(job="test", setup=assigned["id"], folder=home,
+                                     profile=dict(driver="i2rt",armCount=2), plan=plan)
             def make():
-                return Executor(runner, asset="unit", revision="v1", camera="main",crop=[0,0,1,1],
+                return Executor(runner, asset="unit", revision="v1", camera="above",crop=[0,0,1,1],
                                 classes=dict(idle=[0,0,0],red=[255,0,0]),margin=10,tolerance=15,
                                 start=None,stop=None,renew=None,protected=None)
             with self.assertRaisesRegex(ValueError,"two-arm"):
                 make()
-            config,row = example("tray")
-            config["observed"].update(rules=field.fingerprint({}),controller="v1",owner="unit")
+            config, _ = example("tray")
+            config["observed"].update(rules=field.fingerprint(plan), controller="v1", owner="unit",
+                                      hardware=runner.setup)
             write_json(home/"installation.json",config)
             self.assertEqual(make().field.key,field.binding(config))
+            for change in (dict(views=["above"]), dict(id="HW-000000000002"),
+                           dict(workcell=dict(tool="other"))):
+                write_json(home/"station.json", dict(name="test", equipment=dict(assigned, **change)))
+                with self.assertRaisesRegex(ValueError, "assigned views"):
+                    make()
+            write_json(home/"station.json", dict(name="test", equipment=assigned))
             for driver in ("anvil","ur5e","xarm6","nexarm"):
                 runner.profile["driver"]=driver
                 with self.assertRaisesRegex(ValueError,"I2RT"):
