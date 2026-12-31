@@ -1,5 +1,6 @@
 """Simulate only. No camera, arms, service install or network."""
-from pathlib import Path
+from contextlib import ExitStack
+from pathlib import Path, PurePosixPath
 from threading import Event
 from types import SimpleNamespace as NS
 import tempfile
@@ -25,10 +26,12 @@ class SiteTest(unittest.TestCase):
         self.site.current = Mock(return_value=dict(id='site', key='secret'))
         self.site.poll()
         self.job = dict(id='job-' + 'a'*16, version=1, changed=False)
-        self.assignment = self.enterContext(patch.object(site.approved, '_now', return_value=self.job))
-        self.ask = self.enterContext(patch.object(site.fullshift, 'ask'))
-        self.button = self.enterContext(patch.object(site, 'button'))
-        self.permit = self.enterContext(patch.object(site.approved, 'permit'))
+        mocks = ExitStack()
+        self.addCleanup(mocks.close)
+        self.assignment = mocks.enter_context(patch.object(site.approved, '_now', return_value=self.job))
+        self.ask = mocks.enter_context(patch.object(site.fullshift, 'ask'))
+        self.button = mocks.enter_context(patch.object(site, 'button'))
+        self.permit = mocks.enter_context(patch.object(site.approved, 'permit'))
         self.action = dict(op='start', id='b'*32)
 
     def poll(self, **fields):
@@ -40,6 +43,7 @@ class SiteTest(unittest.TestCase):
         self.button.side_effect = [False, True]
         self.poll(request=self.action)
 
+    @patch.object(site, 'Path', PurePosixPath)
     def test_background_uses_only_installed_path_and_never_opens_browser(self):
         unit = site.unit(['/tmp/Fullshift Station'], '')
         self.assertIn('ExecStart=:"/tmp/Fullshift Station" "--serve" "--background"', unit)

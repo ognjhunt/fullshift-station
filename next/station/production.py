@@ -11,7 +11,7 @@ import secrets
 import threading
 import time
 
-from . import api, fullshift, hardware, runs, workcell, qualification
+from . import api, fullshift, hardware, runs, workcell, qualification, field_run
 from .files import read_json, write_json, Trouble
 from .timing import digest
 
@@ -31,7 +31,7 @@ def fingerprint(profile):
 
 def recipe(profile):
     """Digest supplied by the integrator before the physical serial is known."""
-    return digest("approved-recipe-1", {k:v for k,v in profile.items() if k not in ("asset","job","hardware","installation")})
+    return digest("approved-recipe-1", {k:v for k,v in profile.items() if k not in ("asset","job","hardware","installation","measuredInstallation")})
 
 
 def decision(profile, pixels):
@@ -70,9 +70,18 @@ def live(row, profile, connection):
         and fresh(row.get("at"), 1.5)
         and row.get("fault") is False
         and row.get("sim") is False
-        and row.get("calibrated", True) is True
+        and row.get("calibrated", profile["driver"] not in workcell.NETWORK) is True
         and row.get("phase") in ("ready", "running", "completed")
     )
+
+
+class MeasurementRequired(Trouble):
+    """Return the calculated controller revision for commissioning, without creating an executor."""
+
+    def __init__(self, revision):
+        self.revision = revision
+        super().__init__("The single or two-arm controller needs a measured installation and independent safeguards. "
+                         f"Check the controller revision {revision} with the installer.")
 
 
 class Executor:
@@ -146,6 +155,33 @@ class Executor:
         self.read_setup = read_setup
         if read_setup is not None:
             self.profile["qualification"] = qualification.binding(runner.folder, read_setup)
+        field = field_run.field
+        path = runner.folder / "installation.json"
+        if not path.exists():
+            raise MeasurementRequired(revision)
+        record = read_json(path)
+        if not isinstance(record,dict):
+            raise Trouble("Check the measured installation record.")
+        kind = record.get("requested")
+        driver, count = runner.profile["driver"], runner.profile.get("armCount",1)
+        # A catalogue entry never adds a controller. Only existing workcell programs
+        # can reach start, with the approved driver, surveyed hardware and safety loop.
+        if (driver not in workcell.SUPPORTED or kind not in field.profiles(driver,count)
+                or not field.PROFILES[kind]["feedback"]):
+            raise Trouble("Wrong driver or arm count. I2RT, Anvil and other installations are separate.")
+        self.field = field_run.Monitor(runner.folder, record)
+        observed = record["observed"]
+        if (observed["job"] != runner.job or observed["controller"] != revision
+                or observed["owner"] != asset or observed["rules"] != field.fingerprint(runner.plan)):
+            raise Trouble("Check the measured job, controller, asset and rules.")
+        # Station calls the first wrist view "robot". The reference kits use "wrist".
+        self.roles = {"robot" if kind in ("tray", "desk") and role == "wrist" else role
+                      for role in observed["cameras"]}
+        if (observed.get("hardware") != runner.setup or not self._assigned(runner)
+                or any(arm["tool"] != runner.plan["tool"] for arm in observed["arms"])):
+            raise Trouble("Check the installed tool, hardware and assigned views.")
+        self.profile["measuredInstallation"] = self.field.key
+        self.cycle = field_run.Cycle(runner.folder, self.field.key)
         self.runner, self.key = runner, fingerprint(self.profile)
         self.protected, self.start, self.renew, self.stop = protected, start, renew, stop
         self.session = secrets.token_hex(16)
@@ -171,6 +207,7 @@ class Executor:
                 state="held" if self.held else "running" if self.active else "ready",
                 why=self.why,
                 stopped=self.stopped,
+                inspection=self.field.issue,
             ),
             private=True,
         )
@@ -192,6 +229,15 @@ class Executor:
         finally:
             self._report()
 
+    def _assigned(self, runner):
+        current = read_json(runner.folder / "station.json")
+        equipment = current.get("equipment") if isinstance(current, dict) else None
+        return (isinstance(equipment, dict) and current.get("name") == runner.job
+                and equipment.get("id") == runner.setup and equipment.get("workcell") == runner.plan
+                and equipment.get("driver") == runner.profile["driver"]
+                and equipment.get("armCount", 1) == runner.profile.get("armCount", 1)
+                and sorted(equipment.get("views", [])) == sorted(self.roles))
+
     def tick(self):
         """After each fresh Runner.tick, at least four times per second. A fault latches, and is then only told."""
         if self.held:
@@ -206,6 +252,13 @@ class Executor:
             row = read_json(self.runner.path)
             if not live(row, self.profile, self.runner.connection):
                 return self.close("not-live")
+            if not self._assigned(self.runner):
+                self.field.issue = "identity"
+                return self.close("changed")
+            try:
+                sample, _ = self.field.read()
+            except Trouble:
+                return self.close("changed")
             if self.protected() is not True:
                 return self.close("unprotected")
             if (
@@ -238,6 +291,11 @@ class Executor:
                 elif self.edge:
                     if row.get("completed") != self.active:
                         return self.close("unconfirmed")
+                    try:
+                        self.cycle.verify(self.field.record, sample, self.active)
+                    except field_run.Hold as failure:
+                        self.field.issue = failure.code
+                        return self.close("unconfirmed")
                     self.last, self.active = self.active, None
                     self.count += 1
                 if (
@@ -257,6 +315,16 @@ class Executor:
                     or cmd["until"] - time.time() < LEASE
                 ):
                     return self.close("not-ready")
+                try:
+                    self.cycle.begin(cmd["attempt"])
+                    # Syncing the intent can stall on a full or slow disk.
+                    self.field.read()
+                except field_run.Hold as failure:
+                    self.field.issue = failure.code
+                    return self.close("changed")
+                if (self.protected() is not True or cmd["until"] - time.time() < LEASE
+                        or not self._assigned(self.runner) or read_json(self.runner.folder / COMMAND) != cmd):
+                    return self.close("permit")
                 self.active, self.edge = cmd["attempt"], False
                 self.deadline = now + self.profile["limit"]
                 if self.start(cmd["action"], self.active, LEASE) is not True:
@@ -314,7 +382,11 @@ def stopped(station):
     kit, profile = station.memory.get("kit") or {}, r.get("profile") or {}
     if not kit.get("id") or profile.get("hardware") != kit["id"] or not re.fullmatch("[a-z][a-z-]{1,30}", str(r.get("why"))):
         return None
-    return {"code": r["why"], "at": round(r["stopped"], 1)}
+    result = {"code": r["why"], "at": round(r["stopped"], 1)}
+    issue = r.get("inspection")
+    if isinstance(issue,str) and issue in field_run.field.ACTIONS:
+        result["inspection"] = issue
+    return result
 
 
 def setup_current(station):

@@ -16,6 +16,7 @@ import os
 
 from .arms import ARMS, YAM, YAMBOX
 from .eyes import find, plug
+from .field import CONTRACT
 
 ANY = "realsense", "usb"  # as a source: some camera of this kind that is plugged in. Which one it is, the program finds out
 HANDS = {"wrist": {"source": "realsense", "on": "left"}, "wrist2": {"source": "realsense", "on": "right"}}
@@ -39,7 +40,8 @@ def _simulated(arm, title, **more):
 
 USB = {"above": {"source": "/dev/video0"}, "wrist": {"source": "/dev/video1", "on": "left"}, "wrist2": {"source": "/dev/video2", "on": "right"}}
 SETUPS = {
-    "two-yams": dict(TWO_YAMS, title="Two I2RT YAM arms on a table", tried="simulated"),
+    "two-yams": dict(TWO_YAMS, title="Two I2RT YAM arms on a table", tried="simulated",
+                     cameras={"above": {"source": "realsense"}, **HANDS}),
     # Its post stands behind the arms and is a metre high. These sizes are guessed from the maker's pictures, and no page asks for them:
     # somebody from Fullshift has to measure one real box before its arms move.
     "abc-box": dict(TWO_YAMS, title="I2RT ABC Box", tried="simulated", cameras={"above": {"source": "realsense"}, **HANDS},
@@ -177,6 +179,12 @@ def find_cameras(cell):
     from .knowing import name
 
     cameras = cell["cameras"]
+    if cell.get("setup") == CONTRACT["tray"]["setup"]:
+        # Never fall through to arbitrary UVC or a newly enumerated wrist.
+        import pyrealsense2 as rs
+        devices = [(d.get_info(rs.camera_info.serial_number), d.get_info(rs.camera_info.name))
+                   for d in rs.context().query_devices()]
+        return tray_cameras(cameras, devices)
     there, sources = [], [str(one["source"]) for one in cameras.values()]
     if any(source.startswith("realsense") for source in sources):
         try:
@@ -202,3 +210,29 @@ def find_cameras(cell):
         raise ValueError(f"This robot has {len(cameras)} cameras, and I see {len(cameras) - len(places) + len(free)}. Look at the cable of each camera.")
     return {**{place: one for place, one in cameras.items() if place not in places},
             **{f"unsorted{n}": {"source": source} for n, source in enumerate(free, 1)}}, places
+
+def tray_cameras(cameras, devices):
+    """Only the overhead role is unambiguous on first discovery. Bind both wrists locally."""
+    models = CONTRACT["tray"]["cameras"]
+    if set(cameras) != set(models) or len({s for s, _ in devices if s}) != len(devices):
+        raise ValueError("Confirm three distinct RealSense cameras and their roles.")
+    found, used, places = {}, set(), []
+    for role, model in models.items():
+        source = cameras[role]["source"]
+        if source == "realsense":
+            places.append(role)
+            continue
+        if source in used or not any(source == f"realsense:{s}" and name.split()[-1:] == [model]
+                                     for s, name in devices):
+            raise ValueError(f"Check the {model} on {role}. Rebind a replacement locally and recheck alignment.")
+        found[role] = cameras[role]
+        used.add(source)
+    for model in sorted(set(models.values())):
+        needed = [role for role in places if models[role] == model]
+        free = [f"realsense:{s}" for s, name in devices
+                if name.split()[-1:] == [model] and f"realsense:{s}" not in used]
+        if len(free) != len(needed):
+            raise ValueError(f"Check the number and identity of {model} cameras.")
+        for source in free:
+            found[f"unsorted{len(found)+1}"] = {"source": source}
+    return found, places

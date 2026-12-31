@@ -7,7 +7,7 @@ permit, confirm a calibration or establish that a unit was accepted.
 import re
 import time
 
-from . import timing, workcell
+from . import timing, workcell, field_run
 from .files import read_json
 
 
@@ -184,6 +184,17 @@ def _identity(station, facts, report):
     return public(result)
 
 
+def capabilities(driver, arms=1):
+    """Describe available integrations independently of any permit for the installed unit."""
+    field = field_run.field
+    candidates = field.profiles(driver, arms)
+    kinds = [field.PROFILES[k] for k in candidates]
+    reference = "desk" if "desk" in candidates else "tray" if "tray" in candidates else None
+    return dict(recognized=bool(kinds), feedback=any(k["feedback"] for k in kinds),
+                simulation=any(k["simulation"] for k in kinds), profiles=candidates,
+                requested=reference, supervisedBench=reference=="desk")
+
+
 def snapshot(station):
     facts, mem = station.facts, station.memory
     kit = facts.get("equipment") or {}
@@ -263,8 +274,11 @@ def snapshot(station):
         faults.append("office offline")
     if report and report.get("state") == "held":
         faults.append("control held")
+    power = mem.get("motor_power") if kit and kit == mem.get("kit") and kit.get("driver") == "nexarm" else None
     return dict(
         schema="fullshift.equipment.v1",
+        capabilities=capabilities(kit.get("driver"),kit.get("armCount",1)),
+        **({"installation": field_run.diagnosis(station.home)} if (station.home / "installation.json").exists() else {}),
         configuration=config,
         cameras=cameras,
         controller=dict(
@@ -272,6 +286,7 @@ def snapshot(station):
             observedAt=round(at * 1000) if at is not None else None,
             phase=phase,
             calibrationReported=calibrated,
+            motorPower=power[1] if power and 0 <= time.monotonic() - power[0] < 3 else None,
             execution=report["state"] if report else None,
             cycles=report["cycles"] if report else None,
             cycleLimitSeconds=report["profile"]["limit"] if report else None,

@@ -332,8 +332,14 @@ class PolicyRun:
             if self.pending:
                 if not 0 <= time.monotonic() - self.stamp <= self.age:
                     return self.close("ai-late")
-                if not self.pending.done():
-                    return
+                # Only the independent site reader can say the target is still the same.
+                # Do not compare the moving robot itself against a frozen image.
+                measured = self.engine.field.sample
+                if measured.get("scene") != self.scene:
+                    return self.close("stale")
+                if (not self.pending.done() or measured["robotAt"] <= self.observed_at or
+                        any(frame["at"] <= self.observed_at for frame in measured["frames"].values())):
+                    return  # wait within the original inference deadline for fresh exposures
                 result = self.pending.result()
                 self.pending = None
                 if self.paced:
@@ -377,6 +383,11 @@ class PolicyRun:
                 or self.guard.protected() is not True
             ):
                 return self.close("stale")
+            measured = self.engine.field.sample
+            self.scene = measured.get("scene")
+            if not isinstance(self.scene,str) or not self.scene.strip():
+                return self.close("stale")
+            self.observed_at = time.time()
             self.stamp, self.last_stamp, self.position = stamp, stamp, tuple(position)
             sample = Observation(
                 stamp,

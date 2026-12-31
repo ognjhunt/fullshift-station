@@ -726,3 +726,5 @@ The job, the tools, the limits and the page stay the same. The AI hears where th
   - A wild joint, an open guard, a lost connection and two arms sent into each other, put in at the middle of each run, were stopped every time.
   - An arm was caught at five moments of each run, left and right. In 682 of 750 cases it was then wanted more than 0.2 rad away. All 682 were noticed, half of them within 0.3 seconds and the last after 2.7, at the wrist.
   - The replayed arms read what the real ones read. They cannot show how far an arm goes on before it stops.
+
+[Field measurements and interrupted work](FIELD.md) covers the shared installation record, independent observations and local recovery across controller programs.

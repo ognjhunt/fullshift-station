@@ -7,8 +7,8 @@ span one or two arms. It must never be multiplied by the number of actuators.
 import re
 from collections import defaultdict
 
-from . import runs
-from .files import Trouble
+from . import runs, field
+from .files import Trouble, read_json
 
 VERSION = "fullshift.station-shift.v1"
 
@@ -103,7 +103,35 @@ def summarize(shift, attempts, events, calls):
             shift["meterIssue"] = str(issue)
 
 
-def receipts(report, selected=None):
+def review(home, key, job, configuration, rows):
+    """Local inspection labels only. Do not copy notes, serials, pictures or external lot codes."""
+    if home is None or not re.fullmatch("[0-9a-f]{32}", key):
+        return {}
+    path = home / "shift-reviews" / (key + ".json")
+    if not path.exists():
+        return {}
+    try:
+        data = read_json(path, require_read=True)
+        if (data["shift"] != key or data["job"] != job or data["configuration"] != configuration
+                or type(data["physical"]) is not bool or type(data["expires"]) is not int
+                or not field.named(data["material"], data["unit"]) or not isinstance(data["hazards"], list)
+                or not set(data["hazards"]) <= {"unsafeRestart", "wrongArm", "protectionLoss", "falseCredit"}):
+            raise ValueError()
+        labels = []
+        remaining = {a["id"] for a in rows}
+        for item in data["labels"]:
+            remaining.remove(item["id"])
+            if type(item["deliberate"]) is not bool or item["truth"] not in ("complete","incomplete","unknown"):
+                raise ValueError()
+            labels.append({k:item[k] for k in ("id","deliberate","truth")})
+        return dict(review=dict(version=field.VERSION, configuration=configuration, physical=data["physical"],
+                                expires=data["expires"], hazards=data["hazards"], labels=labels,
+                                material=field.fingerprint([job, data["material"]]), unit=field.fingerprint([job, data["unit"]])))
+    except (OSError, TypeError, ValueError, KeyError):
+        raise Trouble("Reconcile the independent review for this shift.") from None
+
+
+def receipts(report, selected=None, *, home=None):
     """Only timing, identifiers and independent dispositions. No photos or private notes."""
     if report["example"] or report.get("warning") or report["warnings"].get("unreadable"):
         if selected is not None:
@@ -128,8 +156,9 @@ def receipts(report, selected=None):
                 raise
             continue
         yield dict(
-            version=VERSION, id=key, job=report["stationJob"], configuration=s["configuration"],
+            version=VERSION, installationVersion=field.VERSION, id=key, job=report["stationJob"], configuration=s["configuration"],
             kind="production", complete=True, start=s["start"], end=s["end"],
             assistanceMinutes=s["assistanceMinutes"], observedDowntimeMinutes=s["downtimeMinutes"],
             downtime=stops, attempts=rows, unresolvedCalls=0,
+            **review(home,key,report["stationJob"],s["configuration"],rows),
         )

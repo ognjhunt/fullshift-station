@@ -3,7 +3,7 @@
 from unittest.mock import patch
 from types import SimpleNamespace
 import time
-from . import test_workcell as fixtures
+from . import field_fixtures, test_workcell as fixtures
 from station import production as engine, hardware
 from station.files import Trouble, read_json, write_json
 
@@ -12,6 +12,7 @@ class Controlled(fixtures.Installation):
     def setUp(self):
         super().setUp()
         self.calls = []
+        self.sample = None
         self.seq = 100
         self.s = self.station
 
@@ -22,16 +23,19 @@ class Controlled(fixtures.Installation):
             phase=phase,
             attempt=attempt,
         )
+        if getattr(self,"sample",None):
+            field_fixtures.refresh(self.runner,self.sample,phase,attempt)
 
     def prepare(self, single=False):
         if single:
             with self.s.edit() as facts:
                 facts["job"] = {"title": "Stack cubes", "finished": "One tower"}
-        self.cameras("main")
-        self.s.live["main"] = "on"
+        roles = self.p["views"]
+        self.cameras(*roles)
+        self.s.live.update(dict.fromkeys(roles, "on"))
         pos = hardware.positions(self.s)
-        pos["checked"]["main"] = True
-        write_json(self.home / "alignment.json", dict(key=pos["key"], features={"main": {}}))
+        pos["checked"].update(dict.fromkeys(roles, True))
+        write_json(self.home / "alignment.json", dict(key=pos["key"], features={r: {} for r in roles}))
         if not single:
             self.publish("running", "trial")
             self.publish("completed", "trial")
@@ -54,11 +58,13 @@ class Controlled(fixtures.Installation):
 
         self.publish()
         hardware.report(self.s)
+        if not getattr(self,"sample",None):
+            self.sample = field_fixtures.commission(self.runner)
         self.engine = engine.Executor(
             self.runner,
             asset="Workcell-A",
             revision="v2",
-            camera="main",
+            camera=roles[0],
             crop=[0, 0, 1, 1],
             classes={"idle": [0, 0, 0], "red": [240, 10, 2], "blue": [2, 10, 240]},
             margin=30,
@@ -116,6 +122,10 @@ class Controlled(fixtures.Installation):
         self.do(
             "production.pulse", tab="main", token=self.token, ready=True, pixels=list(color) * 256
         )
+        # The simulated inspector, like a real reader, takes another sample
+        # after the UI has processed the request and before a possible start.
+        if not self.engine.active:
+            field_fixtures.refresh(self.runner, self.sample)
 
     def test_one_test_without_staged_examples(self):
         self.prepare(single=True)
@@ -175,3 +185,32 @@ class Controlled(fixtures.Installation):
         self.assertNotIn("production", self.s.memory)
         self.s.memory["execution"]["at"] -= 15
         self.assertFalse(engine.state(self.s)["allowed"])
+
+    def test_reassignment_after_a_pulse_blocks_dispatch(self):
+        self.start()
+        self.pulse()
+        self.pulse()
+        with self.s.edit() as facts:
+            facts["equipment"]["views"] = ["side"]
+        self.engine.tick()
+        self.assertTrue(self.engine.held)
+        self.assertEqual(self.engine.field.issue, "identity")
+        self.assertFalse(self.calls)
+
+    def test_missing_drive_power_latches_and_withdraws_the_permit(self):
+        self.start()
+        self.pulse()
+        self.pulse()
+        self.engine.tick()
+        attempt = self.engine.active
+        self.sample["drives"][0]["powered"] = None
+        self.publish("running",attempt)
+        self.engine.tick()
+        self.assertTrue(self.engine.held)
+        self.assertEqual(self.calls[-1],(attempt,))
+        self.sample["drives"][0]["powered"] = True
+        self.publish()
+        self.engine.tick()
+        self.assertTrue((self.home/"cycle.pending").exists())
+        self.assertEqual(engine.stopped(self.s)["inspection"],"power")
+        self.assertEqual(len(self.calls),2)

@@ -476,7 +476,7 @@ def shift_receipt(station, body):
     report, _ = collect(station)
     if body["scope"] != report["scope"]:
         raise Trouble("The job changed. Refresh Records.")
-    receipt = next(work_time.receipts(report, key), None)
+    receipt = next(work_time.receipts(report, key, home=station.home), None)
     if receipt is None:
         raise Trouble("Choose a shift in this job.")
     return {"receipt": receipt}

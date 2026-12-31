@@ -6,7 +6,9 @@ import time
 from unittest.mock import MagicMock, patch
 
 from station import deployments, equipment, hardware, intelligence, manufacturer, open_model, production as engine, workcell
-from station.files import read_json
+from station.files import read_json, write_json, Trouble
+from station import field
+from .test_field import example
 from station.pair import Held, Pair
 from station.yam import Yam
 from . import test_dream_control
@@ -522,13 +524,36 @@ class Station(test_dream_control.Rented):
 
     def setUp(self):
         super().setUp()
-        self.assign(driver="i2rt", armCount=2)
+        self.single = self.p["workcell"]
+        self.assign(driver="i2rt", armCount=2, views=["above", "robot", "wrist2"],
+                    workcell=dict(self.single, tool="linear_4310"))
         self.controller = manufacturer.Controller(self.s.facts["name"], self.p["id"], folder=self.home)
         self.arms = [yam(), yam()]
+
+    def measure_pair(self, revision, asset):
+        now = time.time()
+        record, self.sample = example("tray", now)
+        record["observed"].update(controller=revision, owner=asset, hardware=self.runner.setup,
+                                  job=self.runner.job, rules=field.fingerprint(self.runner.plan))
+        key = self.sample["configuration"] = field.binding(record)
+        for test in record["tested"].values():
+            test.update(configuration=key, expires=now+60)
+        write_json(self.runner.folder / "installation.json",record)
+        return key
+
+    def prepare(self, single=False):
+        self.sample = None
+        if self.runner.profile["driver"] == "i2rt" and self.runner.profile["armCount"] == 2:
+            self.measure_pair("v2", "Workcell-A")
+        super().prepare(single)
 
     def publish(self, phase="ready", attempt=None):
         self.runner.tick(lambda: dict(
             workcell_facts(self.p), phase=phase, attempt=attempt, at=time.time(), simulated=False))
+        if getattr(self, "sample", None):
+            from .field_fixtures import refresh
+            self.sample["scene"] = "target-1"
+            refresh(self.runner,self.sample,phase,attempt)
 
     def check(self):
         self.do("hardware.check", id=self.p["id"])
@@ -538,14 +563,31 @@ class Station(test_dream_control.Rented):
     def prepare_pair(self):
         self.prepare_policy()
         shared = dict(limits=LIMITS * 2, step=[0.15] * 14, max_age=0.8)
-        self.pair = Pair(*map(Yam, self.arms), cameras=lambda: (time.monotonic(), {"main": picture()}), interlock=lambda: True,
+        self.pair = Pair(*map(Yam, self.arms), cameras=lambda: (time.monotonic(), {"above": picture()}), interlock=lambda: True,
                          apart=lambda *_: True, home=HOME, rest=0.5, **shared).run()
         self.addCleanup(self.pair.close)
         for name in ("key", "consent", "checkpoint", "estimate_micro_usd"):
             self.options.pop(name)
         self.options.update(shared, guard=self.pair, server="wss://model.example", model="pi05/yam-tray",
-                            model_version="tray-1", views={"cam_high": "main"}, hz=30, horizon=30, calls=20)
-        return open_model.OpenRun.describe(self.runner, **self.options)
+                            model_version="tray-1", camera="above", views={"cam_high": "above"}, hz=30, horizon=30, calls=20)
+        # The base fixture exercised the v2 controller. This policy needs its own survey.
+        (self.runner.folder / "installation.json").unlink()
+        with self.assertRaises(engine.MeasurementRequired) as missing:
+            open_model.OpenRun.describe(self.runner, **self.options)
+        key = self.measure_pair(missing.exception.revision, self.options["asset"])
+        profile = open_model.OpenRun.describe(self.runner, **self.options)
+        self.assertEqual(profile["measuredInstallation"],key)
+        self.assertNotEqual(profile["installation"],key)
+        return profile
+
+    def test_tray_assignment_cannot_borrow_another_installations_survey(self):
+        self.prepare_pair()
+        path = self.home / "installation.json"
+        record = read_json(path)
+        record["observed"]["hardware"] = "HW-000000000002"
+        write_json(path, record)
+        with self.assertRaisesRegex(Trouble, "hardware"):
+            open_model.OpenRun.describe(self.runner, **self.options)
 
     def test_a_whole_job_with_two_arms(self):
         for again in (True, True, False):
@@ -563,8 +605,8 @@ class Station(test_dream_control.Rented):
         self.assertEqual(profile["intelligence"]["receiver"], "model.example")
         looser = Pair(*map(Yam, self.arms), cameras=self.pair.cameras, interlock=self.pair.interlock, apart=lambda *_: True,
                       home=HOME, rest=2, limits=LIMITS * 2, step=[0.15] * 14, max_age=0.8)
-        other = open_model.OpenRun.describe(self.runner, **{**self.options, "guard": looser})
-        self.assertNotEqual(profile["revision"], other["revision"])
+        with self.assertRaisesRegex(Trouble,"controller"):
+            open_model.OpenRun.describe(self.runner, **{**self.options, "guard": looser})
         self.select(deployments.register(self.s, profile, **self.approvals))
         self.s.memory["shift_end"] = self.policy["end"] / 1000
         plan = path({1: 0.6, 6: 0.0}, {8: 0.6}, {}, step=0.04)
@@ -649,7 +691,7 @@ class Station(test_dream_control.Rented):
             self.profile()
 
     def test_an_approval_of_one_arm_keeps_its_fingerprint(self):
-        self.assign(driver="ur5e", armCount=1)
+        self.assign(driver="ur5e", armCount=1, views=["main"], workcell=self.single)
         self.publish = lambda *a, **k: test_dream_control.Rented.publish(self, *a, **k)
         self.check = lambda: test_dream_control.Rented.check(self)
         self.prepare_policy()

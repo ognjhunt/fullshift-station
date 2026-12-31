@@ -111,8 +111,8 @@ class Setups(unittest.TestCase):
         # A USB camera above, beside two that also show up as USB cameras, and the computer's own one.
         called = {"/dev/video0": "Intel(R) RealSense(TM) Depth Camera 405", "/dev/video6": "Integrated Webcam", "/dev/video8": "HD USB Camera"}
         with patch("station.whichcam.name", called.get):
-            self.assertEqual(self.look({"setup": "two-yams"}, "111", "222", usb=called),
-                             ({"unsorted1": "realsense:111", "unsorted2": "realsense:222", "unsorted3": "/dev/video8"}, ["above", "wrist", "wrist2"]))
+            with self.assertRaisesRegex(ValueError, "D435"):
+                setups.tray_cameras(setups.full({"setup": "two-yams"})["cameras"], [("111", "D405"), ("222", "D405")])
 
     def test_a_missing_camera_is_said_without_the_name_of_a_file(self):
         for cell, there, why in (({"setup": "abc-box"}, ["111", "222"], "This robot has 3 cameras, and I see 2. Look at the cable"),

@@ -25,6 +25,8 @@ class Qualification(fixtures.Installation):
             "limits": {"controller revision": "A"},
             "settings": {"program": "small tray"},
         }
+        from .field_fixtures import commission
+        commission(self.runner)
         self.device = production.Executor(
             self.runner,
             asset="Workcell-A",

@@ -457,9 +457,13 @@ class Meanwhile(unittest.TestCase):
     def test_stop_holds_the_arms_on_their_way_back_from_a_check(self):
         self.stopped()
         self.until(lambda: self.robot.state()["health"]["lines"], 1)  # nobody waits for the internet to hear this
+        held = self.arms[0].pose[0]
         self.robot.back(True)
         self.assertFalse(self.robot.state()["health"]["busy"])
-        self.answers()
+        # Interrupt after the late network result and the first return steps.
+        # A fixed sleep can miss the entire return on a busy runner.
+        self.online.set()
+        self.until(lambda: len(self.robot.health.lines) == 2 and self.arms[0].pose[0] < held)
         self.assertEqual((self.robot.phase, self.arms[0].pose[0] > 0.02), ("back", True))
         self.robot.stop()
         self.assertIn("pressed Stop", self.robot.pair.fault or "")

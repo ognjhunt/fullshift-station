@@ -585,6 +585,26 @@ class Told(unittest.TestCase):
             with patch.object(bell, "time", SimpleNamespace(time=time.time, monotonic=lambda: time.monotonic() + 301)):
                 self.assertEqual(told(), (None, "nobody"))
 
+    def test_call_for_an_earlier_stop_cannot_appear_on_the_next_hold(self):
+        robot = self.make(listen=0)
+        report = robot.bell
+        report.call = {"called": 1}
+
+        def late_reply(*args):
+            robot.phase = "held"
+            robot.pair = SimpleNamespace(cause={"code": "guard"})
+            self.assertEqual(report.shown()["bell"], {})
+            # The watcher records the new cause before the old check-in returns.
+            report.seen, report.call = robot.pair.cause, {}
+            return {"call": {"called": 2}}
+
+        with patch.object(robot, "fallen", return_value=False), patch.object(brains, "ask_office", side_effect=late_reply):
+            try:
+                report.tell()
+                self.assertEqual(report.shown()["bell"], {})
+            finally:
+                robot.pair, robot.phase = None, "ready"
+
     def test_what_the_office_says_reaches_the_page_and_stays_without_it(self):
         self.office.answer.update(people={"emergency": "112", "site": "Ana · +1 555 0100", "fullshift": "+1 555 0199", "other": "x"}, call={"called": 1798567429, "taken": None})
         self.out()
