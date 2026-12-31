@@ -9,10 +9,21 @@ from .field import Hold, require
 
 
 class Monitor:
-    def __init__(self, folder, record):
+    def __init__(self, folder, record, eyes=None):
         self.home, self.record = folder, record
         self.key = field.binding(record)
         self.previous = self.issue = self.signals = None
+        self.instrument = self.last_robot = None
+        if "instrument" in record["survey"]:
+            # The independent path must not fall back to tracking supplied in a file.
+            require(eyes is not None, "camera")
+            try:
+                from .field_sensor import Instrument
+                self.instrument = Instrument(record, eyes)
+            except Hold:
+                raise
+            except (ImportError, KeyError, ValueError, AttributeError, TypeError, OverflowError, OSError):
+                raise Hold("survey") from None
         self.observed = {}
         self.lock = threading.Lock()
 
@@ -33,12 +44,18 @@ class Monitor:
                                                            "temperature", "freeBytes") if type(row.get(k)) in (int, float, bool)}
                     now = time.time()
                     require(read_json(self.home / "installation.json") == self.record, "identity")
+                    if self.instrument:
+                        telemetry(self.record, row, now)
+                        row = self.instrument.observe(row)
+                        now = time.time()
                     result = field.inspect(self.record, row, now)
                     self.signals["freeBytes"] = min(shutil.disk_usage(self.home).free, row["freeBytes"])
                     require(self.signals["freeBytes"] > self.record["observed"]["limits"]["reserveBytes"], "storage")
                     shots = row["frames"]
                     require(shots.keys() == row["cameras"].keys(), "camera")
                     field.frames(shots, row["robotAt"], now, depth=self.record["requested"] == "tray")
+                    require(self.last_robot is None or row["robotAt"] >= self.last_robot, "interrupted")
+                    self.last_robot = row["robotAt"]
                     for role, frame in shots.items():
                         prior = self.observed.get(role)
                         # Same sample can be polled twice. A new timestamp with an old ID is frozen.
@@ -146,7 +163,7 @@ class Run:
             observed = self.monitor.record["observed"]
             regions = self.monitor.record["survey"]["zones"]
             require(any(all(lo <= predicted[axis] <= hi
-                            for axis, (lo, hi) in zip("xyz", regions[name]["bounds"], strict=True))
+                            for axis, (lo, hi) in zip("xyz", regions[name]["bounds"]))
                         and result["zones"][name]["margin"] > 0 for name in observed["workZones"]), "accuracy")
         require(not self.stop.is_set(), "interrupted")
 
@@ -160,6 +177,8 @@ class Run:
             self.failed("play")
         row, _ = self.monitor.read(after=settled, stop=self.stop)
         self.save("measurement", frames=row["frames"], robotAt=row["robotAt"])
+        if self.monitor.instrument:
+            self.save("instrument", tracking=row["tracking"], drift=row["drift"])
         self.last = time.monotonic()
         if self.action == "travel" and self.grip.stage in ("open", "stable"):
             return
@@ -221,6 +240,18 @@ def diagnosis(home):
     return summary
 
 
+def telemetry(record, row, now):
+    """The native readers add camera identity and geometry, never physical health."""
+    require(isinstance(row, dict) and not {"frames", "cameras", "tracking"}.intersection(row), "camera")
+    require(row["configuration"] == field.binding(record)
+            and row["arms"] == [a["id"] for a in record["observed"]["arms"]], "identity")
+    field.signals(row, record["observed"]["limits"])
+    require(0 <= now-field.number(row["at"]) < 2 and 0 <= now-field.number(row["robotAt"]) < 2
+            and abs(row["at"] - row["robotAt"]) <= .25, "interrupted")
+    field.number(row["drift"], 0)
+    field.number(row["wear"], 0)
+
+
 def capture(home, stream):
     """Accept NDJSON from an independent local inspector. Never open or command a device.
 
@@ -232,7 +263,7 @@ def capture(home, stream):
     stopped = dict(connected=False, responsive=False, powered=None, fault=True)
     write_json(path, stopped, private=True)
     record = read_json(home / "installation.json")
-    previous = None
+    previous = robot_at = None
     try:
         field.binding(record)
         for line in stream:
@@ -241,10 +272,15 @@ def capture(home, stream):
             require(read_json(home / "installation.json") == record, "identity")
             require(isinstance(row, dict), "interrupted")
             row["freeBytes"] = shutil.disk_usage(home).free
-            field.inspect(record, row, now)
-            require(row["frames"].keys() == row["cameras"].keys(), "camera")
-            field.frames(row["frames"], row["robotAt"], now, previous, depth=record["requested"] == "tray")
-            previous = row["frames"]
+            if "instrument" in record["survey"]:
+                telemetry(record, row, now)
+            else:
+                field.inspect(record, row, now)
+                require(row["frames"].keys() == row["cameras"].keys(), "camera")
+                field.frames(row["frames"], row["robotAt"], now, previous, depth=record["requested"] == "tray")
+                previous = row["frames"]
+            require(robot_at is None or row["robotAt"] > robot_at, "interrupted")
+            robot_at = row["robotAt"]
             write_json(path, row, private=True)
     except Hold as failure:
         stopped["issue"] = failure.code

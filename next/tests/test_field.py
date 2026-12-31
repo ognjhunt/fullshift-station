@@ -264,7 +264,11 @@ class Field(unittest.TestCase):
             self.assertEqual(field.regress(data)["hold"],"power")
 
     def test_moved_object(self):
-        import numpy as np
+        try:
+            import numpy as np
+            import cv2
+        except ImportError:
+            self.skipTest("optional camera dependencies")
         before = np.zeros((80,80,3),np.uint8)
         after = before.copy()
         after[30:40,45:55] += 120

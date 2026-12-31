@@ -13,18 +13,21 @@
         "next/station/usage.py",
         "next/station/performance.py",
         "next/station/portable.py",
-        "next/station/hardware.py"
+        "next/station/hardware.py",
+        "next/station/field_sensor.py",
+        "next/station/stereo.py"
       ],
       "tests": [
         "next/tests/test_field.py",
-        "next/tests/test_metrology.py"
+        "next/tests/test_metrology.py",
+        "next/tests/test_field_sensor.py"
       ],
       "upstream": "https://docs.opencv.org/4.x/d5/d1f/calib3d_solvePnP.html",
       "revision": "OpenCV 4.14.0.94 and NumPy 2.2.6",
       "compatibility": "Undistorted stationary images with surveyed marks, or measured 3D correspondences.",
       "license": "OpenCV Apache-2.0, NumPy BSD. Retain original notices.",
-      "gap": "Reuse OpenCV and NumPy via Station metrology. A board fit or MoveIt scene does not measure held-out fingertip residuals, pad wear, object retention, camera identity or permission for this job. Dual I2RT 1.4.11 stays inhibited. No new controller or hardware clearance.",
-      "verification": "Offline held-out reference, geometry, compound drift, sensor loss, shift and independent evidence cases. Exact stream profiles and recovery need separate local physical verification.",
+      "gap": "Reuse OpenCV and NumPy via Station metrology. A board fit or MoveIt scene does not measure held-out fingertip residuals, pad wear, object retention, camera identity or permission for this job. Dual I2RT 1.4.11 stays inhibited. No new controller or hardware clearance. The NexArm controller has no independent part or pad pose. Use the existing Stereo instrument, OpenCV ArUco and calibrated triangulation for a surveyed single marked part. ROS 2 joint feedback cannot prove retention.",
+      "verification": "Offline held-out reference, geometry, compound drift, sensor loss, shift and independent evidence cases. Exact stream profiles and recovery need separate local physical verification. Verify projected raw images, missing or duplicated tags, reference shifts, frozen exposures and switched sensors offline. Plate offsets, clocks, CPU latency and visibility during motion remain unverified.",
       "retireWhen": "Reassess on firmware, tool, OS or SDK change. Replace checks with qualified equivalent vendor evidence once it passes the same independent regressions. Roll back by revision, never by bypassing an inhibit."
     }
   ]

@@ -51,7 +51,7 @@ def angle(rotation):
 
 
 class Stereo:
-    def __init__(self, spec):
+    def __init__(self, spec, bodies=("base", "tool")):
         self.roles = tuple(spec["roles"])
         expect(len(self.roles) == 2 and len(set(self.roles)) == 2
                and all(isinstance(k, str) and k for k in self.roles))
@@ -73,7 +73,7 @@ class Stereo:
         self.r, self.t = r, t
         self.matrices = (np.eye(3, 4), np.column_stack((r, t)))
         self.models = {}
-        for name in ("base", "tool"):
+        for name in bodies:
             points = spec[name]["pointsMm"]
             expect(4 <= len(points) <= 64)
             model = array(points, (len(points), 3))
@@ -117,16 +117,20 @@ class Stereo:
 
     def markers(self, images):
         """In this adapter each plate has four surveyed corners in printed marker order."""
-        ids = {n:self.spec[n]["marker"] for n in ("base","tool")}
+        return self.pose(self.landmarks({role: decode(images[role]) for role in self.roles}))
+
+    def landmarks(self, frames):
+        """One detection pass per native monochrome image for all surveyed bodies."""
+        ids = {n:self.spec[n]["marker"] for n in self.models}
         expect(all(type(v) is int and 0 <= v < 50 for v in ids.values())
-               and len(set(ids.values())) == 2 and all(len(v)==4 for v in self.models.values()))
+               and len(set(ids.values())) == len(ids) and all(len(v)==4 for v in self.models.values()))
         dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
         settings = cv2.aruco.DetectorParameters()
         settings.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
         detector = cv2.aruco.ArucoDetector(dictionary, settings)
         tracked = {name:{} for name in ids}
         for role in self.roles:
-            frame = decode(images[role])
+            frame = frames[role]
             expect(frame.shape[::-1] == self.lenses[role][0])
             corners, found, _ = detector.detectMarkers(frame)
             expect(found is not None)
@@ -136,7 +140,7 @@ class Stereo:
                 xy = corners[indexes[0]].reshape(4,2)
                 expect(cv2.contourArea(xy) > 900)
                 tracked[name][role] = xy
-        return self.pose(tracked)
+        return tracked
 
     @staticmethod
     def travel(first, last):
