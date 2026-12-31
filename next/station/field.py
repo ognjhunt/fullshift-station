@@ -230,8 +230,9 @@ def inspect(record, sample, now):
             require(len(sample["drives"]) == len(observed["arms"]), "interlock")
             for drive, expected in zip(sample["drives"], observed["arms"]):
                 require(drive["id"] == expected["id"] and drive["side"] == expected["side"], "identity")
-                require(0 <= now - number(drive["at"]) < .25 and drive["healthy"] is True
-                        and drive["powered"] is True and drive["following"] is True, "interlock")
+                require(0 <= now - number(drive["at"]) < .25 and drive["healthy"] is True, "interlock")
+                require(drive.get("powered") is True, "power")
+                require(drive.get("following") is True, "interlock")
         signals(sample, observed["limits"])
         tests = record["tested"]
         required = required_tests(record["requested"])

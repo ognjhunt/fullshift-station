@@ -196,4 +196,5 @@ class Controlled(fixtures.Installation):
         self.publish()
         self.engine.tick()
         self.assertTrue((self.home/"cycle.pending").exists())
+        self.assertEqual(engine.stopped(self.s)["inspection"],"power")
         self.assertEqual(len(self.calls),2)

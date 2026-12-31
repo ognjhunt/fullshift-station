@@ -369,7 +369,11 @@ def stopped(station):
     kit, profile = station.memory.get("kit") or {}, r.get("profile") or {}
     if not kit.get("id") or profile.get("hardware") != kit["id"] or not re.fullmatch("[a-z][a-z-]{1,30}", str(r.get("why"))):
         return None
-    return {"code": r["why"], "at": round(r["stopped"], 1)}
+    result = {"code": r["why"], "at": round(r["stopped"], 1)}
+    issue = r.get("inspection")
+    if isinstance(issue,str) and issue in field_run.field.ACTIONS:
+        result["inspection"] = issue
+    return result
 
 
 def setup_current(station):
