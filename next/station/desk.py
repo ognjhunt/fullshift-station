@@ -501,7 +501,7 @@ class Desk(Robot):
             self.phase = "ready" if rests and not self.arm.fault else "held"
             self.trouble = self.arm.fault or self.trouble or (None if rests else "The arm is not in its rest pose.")
 
-    def _plug(self, stands):
+    def _plug(self, stands, stopped):
         """An arm that failed on its way is told nothing more. If it still answers, one of its motors has given up, or the full disk of this
         computer took no word of the movement. When it stops answering then, somebody has pulled out its plug. If it does not answer at all,
         nobody can stop it any more. Nobody is asked to hold an arm that still moves: its last movement may go on for some seconds."""
@@ -512,15 +512,22 @@ class Desk(Robot):
         except OSError as problem:
             why = "disk" if plain.full(problem) else "motor"
         at = None
-        while not self.over.is_set():
+        while not self.over.is_set() and stopped is self.stopped:
             try:
                 now = self.arm.read()
             except OSError:
-                self.broken = "unplugged" if self.broken else "lost"
+                with self.lock:
+                    if stopped is self.stopped and self.arm.fault:
+                        self.broken = "unplugged" if self.broken else "lost"
                 return
             stands = stands or at and all(abs(now[k] - at[k]) < STILL for k in "xyz")
-            if stands or why == "disk":
-                self.broken = why
+            with self.lock:
+                # A slow diagnostic read from an older attempt must never
+                # relabel a newer fault or overwrite its recovery instructions.
+                if stopped is not self.stopped or not self.arm.fault:
+                    return
+                if stands or why == "disk":
+                    self.broken = why
             at = now
             self.over.wait(1 if self.broken else 0.3)
 
@@ -567,7 +574,7 @@ class Desk(Robot):
                     self.phase, self.trouble = "held", self.arm.fault or (stopped.is_set() and self.trouble) or why
                     self.ready()
                 if self.arm.fault and not self.broken:
-                    threading.Thread(target=self._plug, args=(stands,), name="plug", daemon=True).start()
+                    threading.Thread(target=self._plug, args=(stands, stopped), name="plug", daemon=True).start()
         threading.Thread(target=watch, daemon=True).start()
         threading.Thread(target=go, name=phase, daemon=True).start()
 

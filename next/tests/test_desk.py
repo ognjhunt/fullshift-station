@@ -362,6 +362,17 @@ class OnTheDesk(unittest.TestCase):
         with self.assertRaisesRegex(Trouble, "does not answer"):
             self.desk.back(True)
 
+    def test_an_old_diagnostic_cannot_relabel_a_later_fault(self):
+        prior = self.desk.stopped
+        def late_read():
+            self.desk.stopped = threading.Event()
+            self.desk.broken = "disk"
+            return dict(REST)
+        self.arm.fault = "Unconfirmed"
+        with patch.object(self.arm, "read", side_effect=late_read):
+            self.desk._plug(True, prior)
+        self.assertEqual(self.desk.broken,"disk")
+
     def test_a_full_disk_is_no_motor_that_has_given_up(self):
         """`arm.py` writes down each movement before it sends it, and sends nothing more when it cannot."""
         full = OSError(28, "No space left on device")
