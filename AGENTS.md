@@ -1,8 +1,20 @@
-Read `SKILL.md` in this folder and follow it. It is the whole of Fullshift Station: how to set up and watch over this station, check an attempt against a job, and record an honest answer.
+# Fullshift pillars · 2026-12-31
 
-To know where things stand and what comes next, run `./fullshift next` (Windows: `python fullshift next`).
+**Main value prop:** Fullshift makes AI-powered physical labor accessible to any business, without needing an in-house robotics team. You own the robot. We make it productive.
 
-If you are here to change this code, not to run a station: the site owns the robot and Fullshift manages it (29 December 2026). Nobody is paid per unit here, and there is no separate robot owner. Older pages that speak of paid units, a fleet or a deployment company's job describe the earlier model, so add nothing new to it. There are two Stations: this folder, and the managed one in `next/`, which is the one Fullshift's office installs. If it is not clear which one a change belongs to, ask. The app that people open on a Mac, on Windows and on Linux is `next/app.py` (see "The app" in `next/README.md`).
+**Elevator pitch:** “We help businesses put robots to work. You tell us what you need done, and we handle everything from picking the right robot to keeping it working.”
+
+**Your 6–18 month thesis:** AI is about to do for robotics what it did for coding. Off-the-shelf robot arms will become capable of nearly any repetitive task that doesn't require fine finger movements. Accuracy comes first, then speed, then affordability. Hardware could become scarce.
+
+**Fullshift's bet is that businesses will be able to buy a robot once and benefit from every subsequent breakthrough in AI through us.**
+
+Apply these pillars when planning and reviewing changes. Start with a business buying its first robot. Make the job easier to explain, the setup easier to run or the results easier to verify. Test improvements on the customer's equipment before making performance claims. The thesis is a forecast. It grants no permission to move a robot or promise savings.
+
+## Station
+
+- **Managed job** — Start with [the assigned job](next/README.md) and [production records](next/RECORDS.md). The app is `next/app.py`. V2 holds the assignment and approvals. Keep the site's local controls, independent outcome checks and existing physical startup blocks intact. Never use a standalone procedure to bypass managed setup, permission or acceptance.
+- **Standalone station** — For operator assistance read and follow [SKILL.md](SKILL.md). Run `./fullshift next` (Windows `python fullshift next`) for the next step. A readiness check or observation never gives permission for motion.
+- **Engineering** — Match the task to the right implementation. Clarify genuine ambiguity before changing control behavior. Keep older reporting and counting compatible. A unit count describes output. Use the agreed service terms for billing.
 
 ## Reuse existing software first
 

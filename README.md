@@ -1,10 +1,12 @@
 # Fullshift Station
 
-Your robot works. Station makes sure that you, the site and Fullshift can trust what it does, also when nobody is standing there.
+You own the robot. Fullshift helps keep it productive. Station runs beside the robot and records what happened on each shift. Start with [your assigned job](next/README.md) if Fullshift manages this installation. Contributors should read the [Fullshift pillars](AGENTS.md).
+
+## Standalone Station
 
 It runs on the computer next to your robot, with **any robot, any robot software, any AI agent and any set of cameras**, also with none. It never moves, stops or starts the robot.
 
-- **Set up in a day.** It names the one next thing to do, from the list at home to the first paid unit.
+- **Set up in a day.** It names the one next thing to do, from preparation to the first verified result.
 - **[Keeps watch](WATCH.md).** Every shift it checks that everything is still in place, notices when something goes wrong, and calls the person who can do something about it.
 - **Says when it is over.** "It is fixed" counts only once new pictures, the controller or a good unit show it. Work made in doubt is held, not lost.
 - **Checks the work.** Each unit is delivered, not delivered, or cannot tell, with the pictures beside it.
@@ -49,7 +51,7 @@ You are done when the station page says **Ready for work**.
 - [Camera review](CAMERAS.md), a stricter way for integrators who export measured camera poses.
 - [What your agent reads](SKILL.md).
 - [What has been tried, and what has not](TRIED.md). This is early: one real bench, recordings of other real robots and simulated stations, with agents from two makers.
-- [The next Station](next/README.md), a smaller one we are trying out. It does not work with the public website yet.
+- [Managed Station](next/README.md) pairs with V2 for an assigned job.
 
 ## Unpaid setup test for managed Fullshift V2 jobs
 
