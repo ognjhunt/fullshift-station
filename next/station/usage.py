@@ -7,7 +7,7 @@ span one or two arms. It must never be multiplied by the number of actuators.
 import re
 from collections import defaultdict
 
-from . import runs
+from . import runs, field
 from .files import Trouble
 
 VERSION = "fullshift.station-shift.v1"
@@ -128,7 +128,7 @@ def receipts(report, selected=None):
                 raise
             continue
         yield dict(
-            version=VERSION, id=key, job=report["stationJob"], configuration=s["configuration"],
+            version=VERSION, installationVersion=field.VERSION, id=key, job=report["stationJob"], configuration=s["configuration"],
             kind="production", complete=True, start=s["start"], end=s["end"],
             assistanceMinutes=s["assistanceMinutes"], observedDowntimeMinutes=s["downtimeMinutes"],
             downtime=stops, attempts=rows, unresolvedCalls=0,

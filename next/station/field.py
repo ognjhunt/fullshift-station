@@ -1,0 +1,266 @@
+"""Passive field measurements. No commands, network access or authority to approve work.
+
+Local installer and independent inspection records are inputs, never controller text.
+Distances are mm unless metrology explicitly takes metres. Times are Unix seconds.
+"""
+import hashlib
+import json
+import math
+from pathlib import Path
+
+from . import metrology
+from .files import Trouble, read_json
+
+CONTRACT = json.loads(Path(__file__).with_name("installation-v1.json").read_text(encoding="utf8"))
+ACTIONS = CONTRACT["actions"]
+VERSION = CONTRACT["version"]
+
+
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False, separators=(",", ":")).encode()).hexdigest()
+
+
+class Reobserve(ValueError):
+    """A measured empty close. No following step in this proposal is valid."""
+
+
+class Hold(Trouble):
+    def __init__(self, code):
+        self.code = code
+        super().__init__(ACTIONS[code])
+
+
+def require(test, code="survey"):
+    if not test:
+        raise Hold(code)
+
+
+def number(value, low=-math.inf, high=math.inf):
+    require(type(value) in (int, float) and math.isfinite(value) and low <= value <= high)
+    return value
+
+
+def point(row):
+    require(isinstance(row, (tuple, list)) and len(row) == 3)
+    return [number(x) for x in row]
+
+
+def survey(spec, *, drift=0):
+    """Worst held-out errors per zone. Never subtract errors of opposite signs."""
+    width, length, height = [number(x, .01) for x in point(spec["part"])]
+    opening = number(spec["opening"], .01)
+    use = number(spec["wear"], 0) + number(spec["uncertainty"], 0) + number(drift, 0)
+    angle = math.radians(number(spec["yaw"]))
+    projected = width * abs(math.cos(angle)) + length * abs(math.sin(angle))
+    clearance = (opening - projected) / 2
+    depth = number(spec["engagement"], .01, height)
+    vertical = min(depth, height - depth)
+    result = {}
+    for zone, group in spec["zones"].items():
+        # Reference Z is the surveyed center between fingertips at engagement.
+        table = number(group["table"])
+        require(abs(table - number(spec["basePlane"])) < vertical, "accuracy")
+        xy = z = 0
+        errors, seen = [], set()
+        for sample in group["checks"]:
+            require(sample.get("heldOut") is True)
+            ref, predicted, tips = (point(sample[k]) for k in ("target", "predicted", "fingertips"))
+            require(abs(ref[2] - (table + height - depth)) <= spec["uncertainty"], "accuracy")
+            seen.add((sample["temperature"], sample["direction"]))
+            xy = max(xy, math.dist(ref[:2], predicted[:2]) + math.dist(predicted[:2], tips[:2]))
+            z = max(z, abs(ref[2] - predicted[2]) + abs(predicted[2] - tips[2]))
+            errors.append([a - b for a, b in zip(tips, ref)])
+        require({(t, d) for t in ("cold", "warm") for d in ("forward", "reverse")} <= seen)
+        play = max(math.dist(a, b) for a in errors for b in errors)
+        bias = [sum(col) / len(errors) for col in zip(*errors)]
+        margin = min(clearance - xy, vertical - z) - use
+        cause = "play" if play >= min(clearance, vertical) else "bias" if math.hypot(*bias[:2]) >= clearance else "accuracy"
+        result[zone] = dict(clearance=clearance, lateral=xy, vertical=z, play=play, bias=bias,
+                            margin=margin, issue=None if margin > 0 else cause)
+    require("center" in result and len(result) > 1)
+    return result
+
+
+def fit_reference(baseline, latest, targets, now, lever_m, tolerance_m):
+    """Compare independent surveys against the original mount, never yesterday's correction."""
+    try:
+        initial = metrology.assign(baseline, targets, baseline[0]["time"], tolerance_m)
+        current = metrology.assign(latest, targets, now, tolerance_m)
+        require(metrology.unchanged(initial, current, lever_m, tolerance_m), "camera")
+        return {role: row[3] * 1000 for role, row in current.items()}
+    except (KeyError, ValueError, IndexError, TypeError):
+        raise Hold("camera") from None
+
+
+def named(*values):
+    return all(isinstance(v, str) and v.strip() and v.strip().lower() not in ("unknown", "none", "unbound")
+               for v in values)
+
+
+def binding(record):
+    """The measured identity includes ordering, effective limits, job and the exact survey."""
+    require(record["version"] == VERSION and record["requested"] in ("tray", "desk"), "identity")
+    kit, seen = CONTRACT[record["requested"]], record["observed"]
+    require(seen["mode"] == kit["mode"] and seen["host"] == kit["host"] and
+            named(*(seen[k] for k in ("sdk", "controller", "owner", "build", "model", "verifier", "job", "rules"))) and
+            seen["model"] != seen["verifier"] and seen["limits"], "identity")
+    require([a["side"] for a in seen["arms"]] == kit["arms"], "identity")
+    for arm in seen["arms"]:
+        require(arm["model"] == kit["model"] and arm["tool"] == kit["tool"]
+                and named(arm["firmware"], arm["bus"]) and number(arm["payload"], 0) >= 0, "identity")
+    require(set(seen["cameras"]) == set(kit["cameras"]), "camera")
+    for role, model in kit["cameras"].items():
+        camera = seen["cameras"][role]
+        require(camera.get("external") is True and named(camera["bus"], camera["model"], camera["source"])
+                and (model == "external" or camera["model"] == model)
+                and (not kit.get("stream") or camera["stream"] == kit["stream"]), "camera")
+    ids = [a["id"] for a in seen["arms"]] + [c["id"] for c in seen["cameras"].values()]
+    require(named(*ids) and len(ids) == len(set(ids)), "identity")
+    require(all(named(seen["protection"].get(p)) for p in kit["protection"]), "interlock")
+    return fingerprint([VERSION, kit, seen, record["survey"]])
+
+
+def inspect(record, sample, now):
+    """A mismatched, expired or missing local sample cannot renew evidence."""
+    try:
+        key = binding(record)
+        observed = record["observed"]
+        require(sample["configuration"] == key and sample["arms"] == [a["id"] for a in observed["arms"]], "identity")
+        require(sample["cameras"] == {k: c["id"] for k, c in observed["cameras"].items()}, "camera")
+        require(0 <= now - number(sample["at"]) < 2, "interrupted")
+        require(sample["connected"] is True and sample["responsive"] is True, "interrupted")
+        require(sample["powered"] is True, "power")
+        require(sample["protected"] is True and sample["fault"] is False, "interlock")
+        tests = record["tested"]
+        required = ["stop", "recovery", "alignment", "travel", "stream", "tool"]
+        if record["requested"] == "tray":
+            required += ["guard", "left", "right", "swept", "startup", "powerLoss"]
+        require(all(tests[k]["configuration"] == key and tests[k]["physical"] is True
+                    and tests[k]["passed"] is True and named(tests[k]["evidence"])
+                    and number(tests[k]["at"]) <= now < number(tests[k]["expires"]) for k in required))
+        limits = observed["limits"]
+        require(number(sample["temperature"]) < number(limits["temperature"]), "heat")
+        require(number(sample["freeBytes"], 0) > number(limits["reserveBytes"], 1), "storage")
+        zones = survey(record["survey"], drift=number(sample["drift"], 0) + number(sample["wear"], 0))
+        for name in observed["workZones"]:
+            require(name in zones)
+            if zones[name]["issue"]:
+                raise Hold(zones[name]["issue"])
+        require(observed["workZones"])
+        return dict(version=VERSION, configuration=key, stage="supervised", zones=zones)
+    except Hold:
+        raise
+    except (TypeError, ValueError, KeyError, OverflowError, AttributeError):
+        raise Hold("survey") from None
+
+
+def frames(shots, robot_at, now, previous=None, *, depth=False, skew=.25):
+    """Use a single clock domain. Arrival time is explicitly separate from exposure."""
+    require(shots and (not previous or shots.keys() == previous.keys()), "camera")
+    times = [robot_at]
+    for role, frame in shots.items():
+        at = frame.get("at")
+        require(type(at) in (float, int) and 0 <= now - at < 2 and frame.get("clock") == "station"
+                and frame.get("clear") is True and frame.get("id") is not None
+                and (not depth or frame.get("depth") is True), "camera")
+        if previous:
+            require(at > previous[role]["at"] and frame["id"] != previous[role]["id"], "camera")
+        times.append(at)
+    require(0 <= now - robot_at < 2 and max(times) - min(times) <= skew, "camera")
+
+
+class Grip:
+    """Independent object and tool coordinates, sampled after each action in one base frame."""
+
+    def __init__(self, tolerance):
+        self.tolerance = number(tolerance, .01)
+        self.stage = "open"
+        self.anchor = self.origin = self.placed = None
+        self.last = -math.inf
+        self.failures = {}
+        self.first = self.hold = None
+        self.picks = 0
+
+    def fail(self, code, uncertain=True):
+        self.first = self.first or code
+        self.failures[code] = self.failures.get(code, 0) + 1
+        if uncertain or self.failures[code] >= 2:
+            self.hold = code
+            raise Hold(code)
+        return code
+
+    def observe(self, row):
+        if self.hold:
+            raise Hold(self.hold)
+        if row.get("visible") is not True or number(row["at"]) <= self.last:
+            return self.fail("proof")
+        self.last = row["at"]
+        obj, tip = point(row["object"]), point(row["tip"])
+        gap = [a-b for a, b in zip(obj, tip)]
+        tol = self.tolerance
+        if row["action"] == "close":
+            if self.stage not in ("open", "stable"):
+                return self.fail("proof")
+            if row.get("contact") is False:
+                self.stage = "open"
+                return self.fail("empty", uncertain=False)
+            if row.get("contact") is not True or math.hypot(*gap[:2]) >= tol:
+                return self.fail("lift")
+            self.anchor, self.origin, self.stage = gap, obj, "contact"
+        elif self.stage in ("contact", "lifted", "retained"):
+            if row["action"] == "release":
+                if self.stage == "contact" or row.get("contact") is not False:
+                    return self.fail("release")
+                self.stage, self.placed = "released", obj
+            elif row.get("contact") is not True or math.dist(gap, self.anchor) >= tol:
+                return self.fail("lift" if self.stage == "contact" else "slip")
+            elif self.stage == "contact":
+                if obj[2] - self.origin[2] <= tol:
+                    return self.fail("lift")
+                self.stage = "lifted"
+            else:
+                self.stage = "retained"
+        elif self.stage == "released":
+            if (row.get("contact") is not False or math.dist(obj, self.placed) >= tol
+                    or row.get("separated") is not True):
+                return self.fail("release")
+            self.stage = "stable"
+            self.picks += 1
+        return self.stage
+
+
+def replay(events, tolerance):
+    grip = Grip(tolerance)
+    outcomes = []
+    try:
+        for row in events:
+            outcomes.append(grip.observe(row))
+    except Hold as issue:
+        outcomes.append(issue.code)
+    return dict(events=outcomes, first=grip.first, hold=grip.hold, picks=grip.picks)
+
+
+def main():
+    import argparse
+    import time
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("operation", choices=["binding", "survey", "inspect", "replay"])
+    parser.add_argument("record", type=Path)
+    parser.add_argument("--sample", type=Path)
+    args = parser.parse_args()
+    record = read_json(args.record)
+    if args.operation == "inspect":
+        if not args.sample:
+            parser.error("Supply --sample with the current inspection")
+        result = inspect(record, read_json(args.sample), time.time())
+    elif args.operation == "replay":
+        result = replay(record["events"], record["tolerance"])
+    elif args.operation == "survey":
+        result = survey(record["survey"])
+    else:
+        result = binding(record)
+    print(json.dumps(result, indent=2, allow_nan=False))
+
+
+if __name__ == "__main__":
+    main()

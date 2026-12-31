@@ -1,0 +1,153 @@
+"""Local independent metrology channel. A measurement can only veto a proposed step."""
+import shutil
+import time
+
+from . import field
+from .files import add_line, read_json, write_json
+from .field import Hold, require
+
+
+class Monitor:
+    def __init__(self, folder, record):
+        self.home, self.record = folder, record
+        self.key = field.binding(record)
+        self.previous = self.issue = None
+
+    def read(self, *, after=None, stop=None):
+        """Wait only for a newer capture after settling. Never wait for a fault to clear."""
+        deadline = time.monotonic() + 2
+        try:
+            while True:
+                row = read_json(self.home / "field-sample.json")
+                now = time.time()
+                require(read_json(self.home / "installation.json") == self.record, "identity")
+                result = field.inspect(self.record, row, now)
+                require(shutil.disk_usage(self.home).free > self.record["observed"]["limits"]["reserveBytes"], "storage")
+                shots = row["frames"]
+                require(shots.keys() == row["cameras"].keys(), "camera")
+                field.frames(shots, row["robotAt"], now, depth=self.record["requested"] == "tray")
+                if after is None or min([row["robotAt"], *(s["at"] for s in shots.values())]) > after:
+                    break
+                require(time.monotonic() < deadline and stop is not None and not stop.wait(.04), "camera")
+            if after is not None:
+                field.frames(shots, row["robotAt"], now, self.previous)
+                self.previous = shots
+            return row, result
+        except Hold as why:
+            self.issue = why.code
+            raise
+        except (KeyError, TypeError, ValueError, AttributeError, OSError, OverflowError):
+            self.issue = "interrupted"
+            raise Hold(self.issue) from None
+
+
+class Run:
+    """One local attempt. The replay contains only geometry and fixed labels."""
+    def __init__(self, monitor, folder, stop, arm):
+        self.monitor, self.folder, self.stop, self.arm = monitor, folder, stop, arm
+        self.grip = field.Grip(monitor.record["survey"]["trackingTolerance"])
+        self.replay = dict(events=[], tolerance=self.grip.tolerance)
+        self.last = time.monotonic()
+        self.turn = 0
+        self.issue = None
+        self.misses = 0
+        self.save("start", configuration=monitor.key)
+
+    def save(self, kind, **fields):
+        add_line(self.folder / "timeline.jsonl", dict(kind=kind, at=time.time(), turn=self.turn, **fields))
+
+    def failed(self, code):
+        self.issue = self.issue or code
+        self.monitor.issue = self.issue
+        self.stop.set()
+        self.save("hold", code=code)
+        write_json(self.folder / "field.json", dict(issue=self.issue, quality="uncertain"), private=True)
+        raise Hold(code)
+
+    def proposal(self, eyes):
+        """Reobserve after inference. Reject even a small local change, including at a wrist."""
+        import cv2
+        import numpy as np
+        self.turn += 1
+        before = eyes.kept
+        self.save("proposal", wait=time.monotonic()-self.last)
+        eyes.look()
+        require(not eyes.old and before.keys() == eyes.kept.keys(), "camera")
+        for role, (then, old, *_) in before.items():
+            at, new = eyes.kept[role][:2]
+            require(then < at and old.shape == new.shape, "camera")
+            # Compare local patches, not image means that hide a moved cube.
+            delta = cv2.absdiff(old, new).max(axis=2).astype(np.float32)
+            if cv2.blur(delta, (8, 8)).max() > 24:
+                self.save("discard", code="stale", age=at-then)
+                self.misses += 1
+                if self.misses >= 2:
+                    self.failed("stale")
+                return False
+        self.misses = 0
+        return True
+
+    def before(self, goal):
+        row, result = self.monitor.read()
+        self.save("proposed", target=dict(goal), frames=row["frames"], robotAt=row["robotAt"])
+        self.start = time.time()
+        self.opening = self.arm.read()["open"]
+        self.action = "travel"
+        if "claw" in goal:
+            target = 50 - goal["claw"]
+            if target < self.opening and target < 90:
+                self.action = "close"
+            elif target > self.opening and self.grip.stage in ("contact", "lifted", "retained"):
+                self.action = "release"
+                require(self.grip.stage == "retained", "proof")
+        # Low approaches and closes must lie inside a measured, usable region.
+        if self.action == "close" or "z" in goal or "x" in goal or "y" in goal:
+            predicted = {**self.arm.robot.target, **goal}
+            observed = self.monitor.record["observed"]
+            regions = self.monitor.record["survey"]["zones"]
+            require(any(all(lo <= predicted[axis] <= hi
+                            for axis, (lo, hi) in zip("xyz", regions[name]["bounds"], strict=True))
+                        and result["zones"][name]["margin"] > 0 for name in observed["workZones"]), "accuracy")
+        require(not self.stop.is_set(), "interrupted")
+
+    def after(self, ended):
+        settled = time.time()
+        self.save("disposition", ended=ended, elapsed=settled-self.start,
+                  volts=self.arm.robot.last_volts, pose=self.arm.read())
+        if ended == "stopped":
+            self.failed("interrupted")
+        if ended == "blocked":
+            self.failed("play")
+        row, _ = self.monitor.read(after=settled, stop=self.stop)
+        self.save("measurement", frames=row["frames"], robotAt=row["robotAt"])
+        self.last = time.monotonic()
+        if self.action == "travel" and self.grip.stage in ("open", "stable"):
+            return
+        observed = row["tracking"]
+        event = dict(action=self.action, at=row["robotAt"], contact=self.arm.holds(),
+                     visible=observed.get("visible") is True, separated=observed.get("separated") is True,
+                     object=field.point(observed["object"]), tip=field.point(observed["tip"]))
+        self.replay["events"].append(event)
+        write_json(self.folder / "replay.json", self.replay, private=True)
+        stage = self.grip.observe(event)
+        self.save("grasp", stage=stage)
+        if stage == "lifted":
+            # A second independent sample while stationary checks retention even
+            # on a single pick with no intervening lateral transfer.
+            require(not self.stop.wait(.25), "interrupted")
+            self.action = "travel"
+            self.after("retention")
+        if stage == "empty":
+            write_json(self.folder / "field.json", dict(issue=stage, quality="uncertain"), private=True)
+            raise field.Reobserve(field.ACTIONS[stage] + " Reobserve and correct the approach before trying again.")
+
+    def finish(self, done):
+        if self.grip.stage not in ("open", "stable") or done and not self.grip.picks:
+            self.failed("proof")
+        self.monitor.read()
+
+    def verdict(self, agreed):
+        self.save("independent", agrees=agreed)
+        if agreed is not True:
+            self.failed("proof")
+        write_json(self.folder / "field.json", dict(issue=self.grip.first, quality="clear"), private=True)

@@ -1,0 +1,24 @@
+{
+  "decisions": [
+    {
+      "strategy": "extend",
+      "capability": "Job-specific grasp metrology, installation and evidence gates",
+      "paths": [
+        "next/station/field.py",
+        "next/station/desk.py",
+        "next/station/setups.py"
+      ],
+      "tests": [
+        "next/tests/test_field.py",
+        "next/tests/test_metrology.py"
+      ],
+      "upstream": "https://docs.opencv.org/4.x/d5/d1f/calib3d_solvePnP.html",
+      "revision": "OpenCV 4.14.0.94 and NumPy 2.2.6",
+      "compatibility": "Undistorted stationary images with surveyed marks, or measured 3D correspondences.",
+      "license": "OpenCV Apache-2.0, NumPy BSD. Retain original notices.",
+      "gap": "Reuse OpenCV and NumPy via Station metrology. A board fit or MoveIt scene does not measure held-out fingertip residuals, pad wear, object retention, camera identity or permission for this job. Dual I2RT 1.4.11 stays inhibited. No new controller or hardware clearance.",
+      "verification": "Offline held-out reference, geometry, compound drift, sensor loss, shift and independent evidence cases. Exact stream profiles and recovery need separate local physical verification.",
+      "retireWhen": "Reassess on firmware, tool, OS or SDK change. Replace checks with qualified equivalent vendor evidence once it passes the same independent regressions. Roll back by revision, never by bypassing an inhibit."
+    }
+  ]
+}

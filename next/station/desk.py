@@ -38,7 +38,7 @@ import webbrowser
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import agent, along, brains, decide, fill, film, front, plain, whichcam
+from . import agent, along, brains, decide, field, fill, film, front, plain, whichcam
 from .eyes import Eyes, _and
 from .files import Trouble, read_json, slug, write_bytes, write_json
 from .front import SLEPT
@@ -169,6 +169,7 @@ class DeskEyes(Eyes):
 class DeskHands(agent.Hands):
     """The tools of one job for an arm on a desk."""
 
+    field_run = None
     patience = None  # nothing here moves without a press, so an arm that has asked something waits for the answer
 
     def __init__(self, arm, eyes, attempt, job, stop, *, note=lambda **event: None, judge=None, person=True, awake=lambda: True):
@@ -203,6 +204,19 @@ class DeskHands(agent.Hands):
     def _noticed(self):
         return []  # what is wrong on a desk is found in `_able`
 
+    def _inspect(self, method, *args):
+        try:
+            return getattr(self.field_run, method)(*args)
+        except (ValueError, OSError, KeyError, TypeError, AttributeError, OverflowError) as error:
+            if isinstance(error, field.Reobserve):
+                raise
+            code = error.code if isinstance(error, field.Hold) else "interrupted"
+            self.stop.set()
+            if not self.field_run.issue:
+                with contextlib.suppress(OSError, field.Hold):
+                    self.field_run.failed(code)
+            raise Held(field.ACTIONS[code]) from None
+
     def _move(self, steps, slow=False):
         if not isinstance(steps, list) or not 1 <= len(steps) <= agent.STEPS:
             raise ValueError(f"Give 1 to {agent.STEPS} steps.")
@@ -220,6 +234,8 @@ class DeskHands(agent.Hands):
         blind = self._blind()
         if blind:
             return [blind, *self._look()]
+        if self.field_run and not self._inspect("proposal", self.eyes):
+            return [field.ACTIONS["stale"], *self._look()]
         notes, done, plan = [], 0, self.arm.plan(self._gripped(steps))
         for n, goal in plan:
             if not self.said.empty():
@@ -230,7 +246,12 @@ class DeskHands(agent.Hands):
                 break
             try:
                 self._able()
+                if self.field_run:
+                    self._inspect("before", goal)
+                    self._able()
                 ended, remark = self.arm.go(goal, slow, self.stop)
+                if self.field_run:
+                    self._inspect("after", ended)
             except ValueError as problem:
                 if not done:
                     raise
@@ -271,7 +292,7 @@ class DeskHands(agent.Hands):
             raise Held(str(problem)) from None
         self.held = [""] if self.arm.holds() else []
         self.words = "hand: x {x:.3f}, y {y:.3f}, z {z:.3f}, down {down:.0f}, turn {turn:.0f}, open {open:.0f}".format(**at) + (
-            ": it holds something" if self.held else ": it holds nothing" if at["open"] < 90 else "")
+            ": jaw resistance, check the object independently" if self.held and self.field_run else ": it holds something" if self.held else ": it holds nothing" if at["open"] < 90 else "")
         return self.words
 
     def _look(self):
@@ -289,6 +310,8 @@ class DeskHands(agent.Hands):
         blind = self._blind()
         if blind:
             raise ValueError(blind)
+        if self.field_run:
+            self._inspect("finish", done)
         if not self.arm.rest(self.stop):
             self._able()
             raise ValueError("The arm did not get back to its rest pose. Move the hand up and try again.")
@@ -300,6 +323,8 @@ class DeskHands(agent.Hands):
                 raise ValueError(answer[0] + " Then finish again.")
             seen = self.judge(self.seen) if self.judge else dict(agrees=None, say="Nobody looked a second time.")
             self.note(kind="second", **seen)
+            if self.field_run:
+                self._inspect("verdict", seen["agrees"])
             if seen["agrees"] is False and self.doubts < DOUBTS:
                 self.doubts, self.result = self.doubts + 1, None
                 raise ValueError("You say that it is done, but a second look does not agree. " + seen["say"] + " The arm is back in its rest pose. Look "

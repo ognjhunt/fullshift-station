@@ -1,0 +1,45 @@
+{
+  "version": "fullshift.installation.v1",
+  "stages": ["detected", "monitoring", "simulated", "supervised", "accepted"],
+  "tray": {
+    "job": "setup-clear-table-to-tray",
+    "setup": "two-yams",
+    "mode": "stream",
+    "arms": ["left", "right"],
+    "model": "I2RT YAM",
+    "tool": "linear_4310",
+    "host": "Ubuntu x86_64",
+    "protection": ["guard", "lock", "stop", "cutoff"],
+    "cameras": {"above": "D435", "wrist": "D405", "wrist2": "D405"},
+    "stream": {"width": 640, "height": 480, "fps": 15, "color": "rgb8", "depth": "z16"}
+  },
+  "desk": {
+    "setup": "nexarm-desk-1",
+    "mode": "point",
+    "arms": ["single"],
+    "model": "Hiwonder NexArm ESP32",
+    "tool": "stock",
+    "host": "Darwin arm64",
+    "protection": ["supervisor", "stop", "cutoff"],
+    "cameras": {"above": "external", "side": "external", "wrist": "external"}
+  },
+  "actions": {
+    "power": "Motor power could not be verified. Stay clear and use the physical cutoff.",
+    "identity": "Installer, confirm device identities and camera roles locally.",
+    "camera": "Camera changed or frames are unreliable. Recheck alignment, lighting and USB connections.",
+    "survey": "Installer, measure the table, fingertips and parts against the workspace reference.",
+    "accuracy": "Grasp clearance is too small. Check the table height, tool center and camera alignment.",
+    "bias": "Check the base mount, camera crop and fingertip offset against the reference.",
+    "play": "Inspect joint play, sag and mounting flex at the affected reach and load.",
+    "empty": "The fingers closed empty. Check the part height and fingertip position.",
+    "lift": "Contact did not confirm a lift. Inspect the pads and check for an obstruction.",
+    "slip": "The object slipped. Check the pad wear, friction and load.",
+    "release": "Release is uncertain. Check for an obstruction and inspect the placement.",
+    "proof": "Review the before and after views and the independent result.",
+    "stale": "The scene changed. Take new views before proposing another move.",
+    "heat": "Pause work. Have the installer check temperature and drive accuracy.",
+    "storage": "Preserve unsent evidence and free space on the Station computer.",
+    "interlock": "Stay clear. Have the installer check the guard, stop and both drives.",
+    "interrupted": "Check the last attempt locally before starting again."
+  }
+}
