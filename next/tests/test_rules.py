@@ -660,8 +660,16 @@ class Tries(unittest.TestCase):
             return {"tool_calls": [{"id": "1", "function": {"name": name, "arguments": json.dumps(given)}}]}, (1, 1)
         brain._ask = ask
         last = toy.run(self.make(None, brain=brain, house=[LEAVE], job=[FIRST]))
-        self.until(lambda: "look" in self.robot.tries()[-1])
-        self.assertEqual((last["done"], last["ended"], self.robot.tries()[-1]["look"]["job"]), (True, "finished", "right"))
+        # A concurrent replacement of try.json can make the reader return
+        # no rows on Windows. Assert on the exact snapshot we waited for.
+        def judged():
+            nonlocal rows
+            rows = self.robot.tries()
+            return rows and rows[-1]["id"] == last["id"] and "look" in rows[-1]
+
+        rows = []
+        self.until(judged)
+        self.assertEqual((last["done"], last["ended"], rows[-1]["look"]["job"]), (True, "finished", "right"))
         self.assertEqual(seen[0][1], ["job", "look", "where", "move", "ask", "finish", "trouble", "settle"])
         self.assertIn("TROUBLE 1: Strange. A phone The rule here: Leave it.", seen[2][0])
         self.assertNotIn("pick it up first", seen[4][0].lower())
