@@ -667,7 +667,9 @@ class Site(Case):
             self.until(lambda: self.app.robot)
             self.assertEqual(self.app.state()["choices"], [])
             self.app.post("other", {})
-            self.until(lambda: not self.app.robot)
+            # _close clears the robot before the app finishes releasing its lock
+            # and publishing which arm was put aside.
+            self.until(lambda: not self.app.robot and not self.app.other)
             self.assertEqual([one["name"] for one in self.app.state()["choices"]], ["two"])
 
     def test_every_page_that_says_call_says_the_number(self):
