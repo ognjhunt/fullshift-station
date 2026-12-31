@@ -205,6 +205,13 @@ def run(robot, seconds=30):
         if time.monotonic() > end:
             raise AssertionError((robot.phase, robot.pair.fault, robot.events[-3:]))
         time.sleep(0.02)
-    if getattr(robot.fixed, "wrong", None):
-        raise robot.fixed.wrong
-    return robot.tries()[-1]
+    # Robot._try updates phase before publishing the stop and final record.
+    # Join that critical section before any test inspects the outcome.
+    if not robot.lock.acquire(timeout=max(0, end - time.monotonic())):
+        raise AssertionError("The robot did not finish recording the attempt.")
+    try:
+        if getattr(robot.fixed, "wrong", None):
+            raise robot.fixed.wrong
+        return robot.tries()[-1]
+    finally:
+        robot.lock.release()
