@@ -7,7 +7,7 @@ permit, confirm a calibration or establish that a unit was accepted.
 import re
 import time
 
-from . import timing, workcell
+from . import timing, workcell, field_run
 from .files import read_json
 
 
@@ -263,8 +263,10 @@ def snapshot(station):
         faults.append("office offline")
     if report and report.get("state") == "held":
         faults.append("control held")
+    power = mem.get("motor_power") if kit and kit == mem.get("kit") and kit.get("driver") == "nexarm" else None
     return dict(
         schema="fullshift.equipment.v1",
+        **({"installation": field_run.diagnosis(station.home)} if (station.home / "installation.json").exists() else {}),
         configuration=config,
         cameras=cameras,
         controller=dict(
@@ -272,6 +274,7 @@ def snapshot(station):
             observedAt=round(at * 1000) if at is not None else None,
             phase=phase,
             calibrationReported=calibrated,
+            motorPower=power[1] if power and 0 <= time.monotonic() - power[0] < 3 else None,
             execution=report["state"] if report else None,
             cycles=report["cycles"] if report else None,
             cycleLimitSeconds=report["profile"]["limit"] if report else None,

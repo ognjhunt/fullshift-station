@@ -263,7 +263,7 @@ def bundle(station, body):
             archive.writestr("production.json", _json(report))
             # A partial shift can still be exported for corrections and training.
             # Reconciliation is required only for dedicated Office receipts.
-            for receipt in usage.receipts(report) if mode == "records" else ():
+            for receipt in usage.receipts(report, home=station.home) if mode == "records" else ():
                 if (shift is None or shift == receipt["id"]) and re.fullmatch("[a-f0-9]{32}", receipt["id"]):
                     archive.writestr("office/" + receipt["id"] + ".json", _json(receipt))
             archive.writestr(

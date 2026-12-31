@@ -1,5 +1,6 @@
 """Local independent metrology channel. A measurement can only veto a proposed step."""
 import shutil
+import threading
 import time
 
 from . import field
@@ -12,20 +13,29 @@ class Monitor:
         self.home, self.record = folder, record
         self.key = field.binding(record)
         self.previous = self.issue = None
+        self.observed = {}
+        self.lock = threading.Lock()
 
     def read(self, *, after=None, stop=None):
         """Wait only for a newer capture after settling. Never wait for a fault to clear."""
         deadline = time.monotonic() + 2
         try:
             while True:
-                row = read_json(self.home / "field-sample.json")
-                now = time.time()
-                require(read_json(self.home / "installation.json") == self.record, "identity")
-                result = field.inspect(self.record, row, now)
-                require(shutil.disk_usage(self.home).free > self.record["observed"]["limits"]["reserveBytes"], "storage")
-                shots = row["frames"]
-                require(shots.keys() == row["cameras"].keys(), "camera")
-                field.frames(shots, row["robotAt"], now, depth=self.record["requested"] == "tray")
+                with self.lock:
+                    row = read_json(self.home / "field-sample.json")
+                    now = time.time()
+                    require(read_json(self.home / "installation.json") == self.record, "identity")
+                    result = field.inspect(self.record, row, now)
+                    require(shutil.disk_usage(self.home).free > self.record["observed"]["limits"]["reserveBytes"], "storage")
+                    shots = row["frames"]
+                    require(shots.keys() == row["cameras"].keys(), "camera")
+                    field.frames(shots, row["robotAt"], now, depth=self.record["requested"] == "tray")
+                    for role, frame in shots.items():
+                        prior = self.observed.get(role)
+                        # Same sample can be polled twice. A new timestamp with an old ID is frozen.
+                        require(not prior or frame == prior or
+                                frame["at"] > prior["at"] and frame["id"] != prior["id"], "camera")
+                    self.observed = shots
                 if after is None or min([row["robotAt"], *(s["at"] for s in shots.values())]) > after:
                     break
                 require(time.monotonic() < deadline and stop is not None and not stop.wait(.04), "camera")
@@ -91,6 +101,7 @@ class Run:
         row, result = self.monitor.read()
         self.save("proposed", target=dict(goal), frames=row["frames"], robotAt=row["robotAt"])
         self.start = time.time()
+        self.monitor.previous = row["frames"]
         self.opening = self.arm.read()["open"]
         self.action = "travel"
         if "claw" in goal:
@@ -101,6 +112,9 @@ class Run:
                 self.action = "release"
                 require(self.grip.stage == "retained", "proof")
         # Low approaches and closes must lie inside a measured, usable region.
+        if self.grip.stage == "contact":
+            require(self.action == "travel" and goal.get("z",0) > self.arm.robot.target["z"]
+                    and all(goal.get(k,v) == v for k,v in self.arm.robot.target.items() if k != "z"), "lift")
         if self.action == "close" or "z" in goal or "x" in goal or "y" in goal:
             predicted = {**self.arm.robot.target, **goal}
             observed = self.monitor.record["observed"]
@@ -151,3 +165,29 @@ class Run:
         if agreed is not True:
             self.failed("proof")
         write_json(self.folder / "field.json", dict(issue=self.grip.first, quality="clear"), private=True)
+
+
+def diagnosis(home):
+    """Read-only summary. Do not let a replacement inherit a travel or calibration test."""
+    record = read_json(home / "installation.json")
+    row = read_json(home / "field-sample.json")
+    if not isinstance(row, dict) or not 0 <= time.time() - (row.get("at") if type(row.get("at")) in (int, float) else 0) < 2:
+        row = {}
+    summary = {k: row.get(k) if type(row.get(k)) is bool else None for k in ("connected","powered","responsive")}
+    summary.update(version=field.VERSION, calibrated=False, travelTested=False, readyForReview=False)
+    try:
+        monitor = Monitor(home, record)
+        summary.update(requested=record["requested"], configuration=monitor.key)
+        tests = record["tested"]
+        for name, test in (("calibrated","alignment"),("travelTested","travel")):
+            check = tests.get(test) or {}
+            summary[name] = bool(row.get("configuration") == monitor.key == check.get("configuration")
+                                 and check.get("physical") is True and check.get("passed") is True
+                                 and field.named(check.get("evidence"))
+                                 and check["at"] <= time.time() < check["expires"])
+        monitor.read()
+        summary["readyForReview"] = True
+    except (TypeError, KeyError, ValueError, AttributeError, OverflowError, OSError) as exc:
+        code = exc.code if isinstance(exc, Hold) else "survey"
+        summary.update(issue=code, next=field.ACTIONS[code])
+    return summary

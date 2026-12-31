@@ -35,6 +35,7 @@ def example(kind="desk", now=100):
     sample = dict(at=now, configuration=key, arms=kit["arms"], cameras={k:k for k in cameras},
                   connected=True, responsive=True, powered=True, protected=True, fault=False, freeBytes=1000,
                   temperature=39, drift=.2, wear=.01, robotAt=now,
+                  drives=[dict(id=k,side=k,at=now,healthy=True,powered=True,following=True) for k in kit["arms"]],
                   frames={k:dict(at=now, clock="station", clear=True, id=1, depth=True) for k in cameras})
     return record, sample
 
@@ -72,6 +73,11 @@ class Field(unittest.TestCase):
         self.assertEqual(field.inspect(config, sample, 100)["stage"], "supervised")
         with self.assertRaises(field.Hold):
             field.inspect(config, dict(sample, arms=["right","left"], protected=False), 100)
+        for change in [dict(at=99), dict(following=False),dict(powered=False)]:
+            lost = copy.deepcopy(sample)
+            lost["drives"][1].update(change)
+            with self.assertRaises(field.Hold):
+                field.inspect(config,lost,100)
         for k in ("left","right","swept","guard","startup","powerLoss"):
             copy_ = copy.deepcopy(config)
             copy_["tested"][k]["passed"] = False
@@ -151,3 +157,52 @@ class Field(unittest.TestCase):
             with self.assertRaises(field.Hold):
                 run.proposal(eyes)
             self.assertTrue(run.stop.is_set())
+
+    def test_local_summary_and_redacted_shift(self):
+        from station.usage import review
+        with tempfile.TemporaryDirectory() as home:
+            home = Path(home)
+            record,row = example(now=time.time())
+            write_json(home/"installation.json",record)
+            write_json(home/"field-sample.json",row)
+            self.assertTrue(field_run.diagnosis(home)["travelTested"])
+            write_json(home/"field-sample.json",dict(row,powered=False))
+            summary = field_run.diagnosis(home)
+            self.assertTrue(summary["responsive"])
+            self.assertFalse(summary["powered"] or summary["readyForReview"])
+            key = "a"*32
+            label = dict(id="abc",truth="incomplete",deliberate=True,note="private")
+            data = dict(job="job",shift=key,configuration=row["configuration"],physical=True,expires=10000,
+                        unit="private",material="private",labels=[label],hazards=["unsafeRestart"])
+            path = home/"shift-reviews"/(key+".json")
+            write_json(path,data)
+            compact = review(home,key,"job",row["configuration"],[{"id":"abc"}])
+            self.assertNotIn("private",str(compact))
+            self.assertEqual(compact["review"]["hazards"],["unsafeRestart"])
+            write_json(path,dict(data,labels=[label,label]))
+            with self.assertRaises(ValueError):
+                review(home,key,"job",row["configuration"],[{"id":"abc"}])
+
+    def test_compound_shift_and_camera_faults(self):
+        from station.usage import elapsed
+        # Eight virtual hours, including intervals with no active robot time.
+        config,sample = example("tray")
+        for test in config["tested"].values():
+            test["expires"] = 9*3600
+        for minute in range(8*60):
+            at = 100+minute*60
+            for row in sample["drives"]:
+                row.update(at=at)
+            field.inspect(config,dict(sample,at=at,temperature=35+minute/40),at)
+        self.assertEqual(elapsed([(0,600),(700,800)],[(50,100)]),650)
+        with tempfile.TemporaryDirectory() as home:
+            home = Path(home)
+            record,row = example(now=time.time())
+            write_json(home/"installation.json",record)
+            write_json(home/"field-sample.json",row)
+            monitor = field_run.Monitor(home,record)
+            monitor.read()
+            row["frames"]["above"]["at"] = time.time()
+            write_json(home/"field-sample.json",row)
+            with self.assertRaises(field.Hold):
+                monitor.read()

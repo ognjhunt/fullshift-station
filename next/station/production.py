@@ -11,7 +11,7 @@ import secrets
 import threading
 import time
 
-from . import api, fullshift, hardware, runs, workcell, qualification
+from . import api, fullshift, hardware, runs, workcell, qualification, field_run
 from .files import read_json, write_json, Trouble
 from .timing import digest
 
@@ -146,6 +146,16 @@ class Executor:
         self.read_setup = read_setup
         if read_setup is not None:
             self.profile["qualification"] = qualification.binding(runner.folder, read_setup)
+        self.field = None
+        path = runner.folder / "installation.json"
+        if path.exists():
+            self.field = field_run.Monitor(runner.folder, read_json(path))
+            observed = self.field.record["observed"]
+            if (self.field.record["requested"] != "tray" or observed["job"] != runner.job
+                    or observed["controller"] != revision or observed["owner"] != asset
+                    or observed["rules"] != field_run.field.fingerprint(runner.plan)):
+                raise Trouble("Check the measured job, controller, asset and rules.")
+            self.profile["installation"] = self.field.key
         self.runner, self.key = runner, fingerprint(self.profile)
         self.protected, self.start, self.renew, self.stop = protected, start, renew, stop
         self.session = secrets.token_hex(16)
@@ -206,6 +216,13 @@ class Executor:
             row = read_json(self.runner.path)
             if not live(row, self.profile, self.runner.connection):
                 return self.close("not-live")
+            if self.field:
+                try:
+                    self.field.read()
+                except Trouble:
+                    return self.close("changed")
+            elif (self.runner.folder / "installation.json").exists():
+                return self.close("changed")
             if self.protected() is not True:
                 return self.close("unprotected")
             if (

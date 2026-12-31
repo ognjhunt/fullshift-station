@@ -318,6 +318,17 @@ def reading(station, driver, sample=None):
         observe_timing(station, data)
         mem = station.memory
         mem.pop("tool_reading", None)
+        power = data.get("arm") or {}
+        mem.pop("motor_power", None)
+        if "powered" in power:
+            age = power.get("power_age_s")
+            if (type(power["powered"]) is bool and hiwonder.number(age) and 0 <= age < 3):
+                mem["motor_power"] = (time.monotonic()-age, power["powered"])
+            if (mem.get("motor_power") or (None,None))[1] is not True and not power.get("motion_fault"):
+                hiwonder.forget(mem)
+                clear_motion(mem)
+                mem["nexarm"] = dict(stage="power")
+                return "check"
         connection, measured = feedback(data)
         pose = hiwonder.pose(data) if connection and measured is not None else None
         if pose:

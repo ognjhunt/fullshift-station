@@ -57,6 +57,8 @@ def survey(spec, *, drift=0):
     vertical = min(depth, height - depth)
     result = {}
     for zone, group in spec["zones"].items():
+        bounds = group["bounds"]
+        require(len(bounds) == 3 and all(number(a) < number(b) for a,b in bounds))
         # Reference Z is the surveyed center between fingertips at engagement.
         table = number(group["table"])
         require(abs(table - number(spec["basePlane"])) < vertical, "accuracy")
@@ -65,6 +67,7 @@ def survey(spec, *, drift=0):
         for sample in group["checks"]:
             require(sample.get("heldOut") is True)
             ref, predicted, tips = (point(sample[k]) for k in ("target", "predicted", "fingertips"))
+            require(all(a <= x <= b for x,(a,b) in zip(ref,bounds)))
             require(abs(ref[2] - (table + height - depth)) <= spec["uncertainty"], "accuracy")
             seen.add((sample["temperature"], sample["direction"]))
             xy = max(xy, math.dist(ref[:2], predicted[:2]) + math.dist(predicted[:2], tips[:2]))
@@ -128,6 +131,13 @@ def inspect(record, sample, now):
         require(sample["configuration"] == key and sample["arms"] == [a["id"] for a in observed["arms"]], "identity")
         require(sample["cameras"] == {k: c["id"] for k, c in observed["cameras"].items()}, "camera")
         require(0 <= now - number(sample["at"]) < 2, "interrupted")
+        if record["requested"] == "tray":
+            # The aggregate controller heartbeat cannot stand in for either bus.
+            require(len(sample["drives"]) == len(observed["arms"]), "interlock")
+            for drive, expected in zip(sample["drives"], observed["arms"]):
+                require(drive["id"] == expected["id"] and drive["side"] == expected["side"], "identity")
+                require(0 <= now - number(drive["at"]) < .25 and drive["healthy"] is True
+                        and drive["powered"] is True and drive["following"] is True, "interlock")
         require(sample["connected"] is True and sample["responsive"] is True, "interrupted")
         require(sample["powered"] is True, "power")
         require(sample["protected"] is True and sample["fault"] is False, "interlock")
@@ -146,7 +156,11 @@ def inspect(record, sample, now):
             require(name in zones)
             if zones[name]["issue"]:
                 raise Hold(zones[name]["issue"])
-        require(observed["workZones"])
+        require(isinstance(observed["workZones"], list) and observed["workZones"])
+        if "reference" in record["survey"]:
+            ref = record["survey"]["reference"]
+            fit_reference(ref["baseline"],sample["reference"],ref["targets"],now,
+                          ref["lever"], min(.02, min(zones[z]["margin"] for z in observed["workZones"])/1000))
         return dict(version=VERSION, configuration=key, stage="supervised", zones=zones)
     except Hold:
         raise
@@ -160,6 +174,7 @@ def frames(shots, robot_at, now, previous=None, *, depth=False, skew=.25):
     times = [robot_at]
     for role, frame in shots.items():
         at = frame.get("at")
+        require(type(frame.get("id")) in (int,str) and bool(str(frame["id"]).strip()), "camera")
         require(type(at) in (float, int) and 0 <= now - at < 2 and frame.get("clock") == "station"
                 and frame.get("clear") is True and frame.get("id") is not None
                 and (not depth or frame.get("depth") is True), "camera")
@@ -190,9 +205,19 @@ class Grip:
         return code
 
     def observe(self, row):
+        try:
+            return self._observe(row)
+        except Hold as exc:
+            if self.hold:
+                raise
+            return self.fail("proof")
+        except (KeyError, TypeError, ValueError, OverflowError, AttributeError):
+            return self.fail("proof")
+
+    def _observe(self, row):
         if self.hold:
             raise Hold(self.hold)
-        if row.get("visible") is not True or number(row["at"]) <= self.last:
+        if row.get("action") not in ("close","travel","release") or row.get("visible") is not True or number(row["at"]) <= self.last:
             return self.fail("proof")
         self.last = row["at"]
         obj, tip = point(row["object"]), point(row["tip"])
@@ -209,7 +234,7 @@ class Grip:
             self.anchor, self.origin, self.stage = gap, obj, "contact"
         elif self.stage in ("contact", "lifted", "retained"):
             if row["action"] == "release":
-                if self.stage == "contact" or row.get("contact") is not False:
+                if self.stage != "retained" or row.get("contact") is not False:
                     return self.fail("release")
                 self.stage, self.placed = "released", obj
             elif row.get("contact") is not True or math.dist(gap, self.anchor) >= tol:

@@ -6,7 +6,14 @@
       "paths": [
         "next/station/field.py",
         "next/station/desk.py",
-        "next/station/setups.py"
+        "next/station/setups.py",
+        "next/station/equipment.py",
+        "next/station/field_run.py",
+        "next/station/production.py",
+        "next/station/usage.py",
+        "next/station/performance.py",
+        "next/station/portable.py",
+        "next/station/hardware.py"
       ],
       "tests": [
         "next/tests/test_field.py",
