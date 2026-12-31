@@ -26,6 +26,9 @@ class Monitor:
                         raise Hold(self.issue)
                     row = read_json(self.home / "field-sample.json")
                     if isinstance(row, dict):
+                        if row.get("connected") is False:
+                            code = row.get("issue")
+                            raise Hold(code if isinstance(code,str) and code in field.ACTIONS else "interrupted")
                         self.signals = {k: row[k] for k in ("connected", "responsive", "powered", "protected", "fault",
                                                            "temperature", "freeBytes") if type(row.get(k)) in (int, float, bool)}
                     now = time.time()
@@ -130,6 +133,9 @@ class Run:
         # Low approaches and closes must lie inside a measured, usable region.
         if self.action == "close":
             require(self.grip.stage in ("open","stable"), "proof")
+            record = self.monitor.record
+            margin = field.closing_margin(record["survey"], row, self.arm.robot.target, record["observed"]["workZones"])
+            self.save("clearance", margin=margin, yaw=row["tracking"]["yaw"], opening=row["tracking"]["opening"])
         if self.grip.stage == "released":
             require(self.action == "travel" and "claw" not in goal, "release")
         if self.grip.stage == "contact":
@@ -213,3 +219,49 @@ def diagnosis(home):
         code = exc.code if isinstance(exc, Hold) else "survey"
         summary.update(issue=code, next=field.ACTIONS[code])
     return summary
+
+
+def capture(home, stream):
+    """Accept NDJSON from an independent local inspector. Never open or command a device.
+
+    No receipt timestamp substitutes for exposure. An invalid sample, stream closure
+    or reader error invalidates the file immediately. A killed process ages out.
+    """
+    from .files import load
+    path = home / "field-sample.json"
+    stopped = dict(connected=False, responsive=False, powered=None, fault=True)
+    write_json(path, stopped, private=True)
+    record = read_json(home / "installation.json")
+    previous = None
+    try:
+        field.binding(record)
+        for line in stream:
+            row = load(line)
+            now = time.time()
+            require(read_json(home / "installation.json") == record, "identity")
+            require(isinstance(row, dict), "interrupted")
+            row["freeBytes"] = shutil.disk_usage(home).free
+            field.inspect(record, row, now)
+            require(row["frames"].keys() == row["cameras"].keys(), "camera")
+            field.frames(row["frames"], row["robotAt"], now, previous, depth=record["requested"] == "tray")
+            previous = row["frames"]
+            write_json(path, row, private=True)
+    except Hold as failure:
+        stopped["issue"] = failure.code
+        raise
+    except (KeyError, TypeError, ValueError, OSError, AttributeError, OverflowError):
+        raise Hold("interrupted") from None
+    finally:
+        write_json(path, stopped, private=True)
+
+
+if __name__ == "__main__":
+    import argparse
+    import sys
+    from pathlib import Path
+    parser = argparse.ArgumentParser(description=capture.__doc__)
+    parser.add_argument("home", type=Path, help="Local job directory containing installation.json")
+    try:
+        capture(parser.parse_args().home, sys.stdin)
+    except Hold as error:
+        sys.exit(str(error))

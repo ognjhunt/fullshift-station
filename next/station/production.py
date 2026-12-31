@@ -148,7 +148,12 @@ class Executor:
             self.profile["qualification"] = qualification.binding(runner.folder, read_setup)
         self.field = None
         path = runner.folder / "installation.json"
+        pair = runner.profile["driver"] == "i2rt" and runner.profile.get("armCount") == 2
+        if pair and not path.exists():
+            raise Trouble("The two-arm controller needs a measured installation and independent safeguards.")
         if path.exists():
+            if not pair:
+                raise Trouble("The tray record is for the exact two-arm I2RT installation only.")
             self.field = field_run.Monitor(runner.folder, read_json(path))
             observed = self.field.record["observed"]
             if (self.field.record["requested"] != "tray" or observed["job"] != runner.job

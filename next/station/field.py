@@ -55,7 +55,7 @@ def survey(spec, *, drift=0):
     clearance = (opening - projected) / 2
     depth = number(spec["engagement"], .01, height)
     vertical = min(depth, height - depth)
-    result = {}
+    result, locations = {}, set()
     for zone, group in spec["zones"].items():
         bounds = group["bounds"]
         require(len(bounds) == 3 and all(number(a) < number(b) for a,b in bounds))
@@ -68,6 +68,7 @@ def survey(spec, *, drift=0):
             require(sample.get("heldOut") is True)
             ref, predicted, tips = (point(sample[k]) for k in ("target", "predicted", "fingertips"))
             require(all(a <= x <= b for x,(a,b) in zip(ref,bounds)))
+            locations.add(tuple(ref[:2]))
             require(abs(ref[2] - (table + height - depth)) <= spec["uncertainty"], "accuracy")
             seen.add((sample["temperature"], sample["direction"]))
             xy = max(xy, math.dist(ref[:2], predicted[:2]) + math.dist(predicted[:2], tips[:2]))
@@ -80,9 +81,29 @@ def survey(spec, *, drift=0):
         cause = "play" if play >= min(clearance, vertical) else "bias" if math.hypot(*bias[:2]) >= clearance else "accuracy"
         result[zone] = dict(clearance=clearance, lateral=xy, vertical=z, play=play, bias=bias,
                             margin=margin, issue=None if margin > 0 else cause)
-    require("center" in result and len(result) > 1)
+    require("center" in result and len(result) > 1 and len(locations) > 1)
     require(0 < number(spec["trackingTolerance"]) < min(clearance, vertical), "accuracy")
     return result
+
+
+def closing_margin(spec, sample, target, names):
+    """Check the actual angle relative to the jaws and observed fingertip center at closure."""
+    tracking = sample.get("tracking")
+    require(isinstance(tracking, dict) and tracking.get("visible") is True, "proof")
+    obj, tip = point(tracking["object"]), point(tracking["tip"])
+    live = dict(spec, yaw=number(tracking["yaw"]),
+                opening=min(number(tracking["opening"], .01), spec["opening"]))
+    zones = survey(live, drift=number(sample["drift"],0)+number(sample["wear"],0))
+    remaining = []
+    for name in names:
+        group = spec["zones"][name]
+        if all(lo <= target[k] <= hi and lo <= p <= hi for k,p,(lo,hi) in zip("xyz",tip,group["bounds"])):
+            center = group["table"] + spec["part"][2] / 2
+            engage = group["table"] + spec["part"][2] - spec["engagement"]
+            error = max(math.dist(tip[:2],obj[:2]), abs(tip[2]-engage), abs(obj[2]-center))
+            remaining.append(zones[name]["margin"] - error)
+    require(remaining and min(remaining)>0, "accuracy")
+    return min(remaining)
 
 
 def fit_reference(baseline, latest, targets, now, lever_m, tolerance_m):
@@ -99,6 +120,39 @@ def fit_reference(baseline, latest, targets, now, lever_m, tolerance_m):
 def named(*values):
     return all(isinstance(v, str) and v.strip() and v.strip().lower() not in ("unknown", "none", "unbound")
                for v in values)
+
+
+def required_tests(kind):
+    tests = ["stop", "recovery", "alignment", "travel", "stream", "tool"]
+    if kind == "tray":
+        tests += ["guard", "left", "right", "swept", "startup", "powerLoss"]
+    return tests
+
+
+def draft(kind, discovered=None):
+    """Unapproved installer worksheet. Leave physical facts blank until measured."""
+    kit = CONTRACT[kind]
+    actual = (discovered or {}).get("observed", {})
+    arms = [dict(model=kit["model"], side=side, tool=kit["tool"], id=None, bus=None, payload=None,
+                 firmware=next((a.get("firmware") for a in actual.get("arms",[]) if a["side"]==side),None))
+            for side in kit["arms"]]
+    cameras = {k:dict(id=None, bus=None, external=None, model=None if model=="external" else model,
+                      source=actual.get("cameras",{}).get(k,{}).get("source"), stream=kit.get("stream"))
+               for k,model in kit["cameras"].items()}
+    observed = dict(mode=kit["mode"], arms=arms, cameras=cameras, protection={k:None for k in kit["protection"]},
+                    workZones=[], limits=dict(temperature=None,reserveBytes=None))
+    for k in ("host","sdk","controller","owner","build","model","verifier","job","rules","alignment"):
+        observed[k] = actual.get(k)
+    spec = dict(part=[None]*3, opening=None, yaw=None, wear=None, uncertainty=None, engagement=None,
+                trackingTolerance=None, basePlane=None, zones={
+                    name:dict(table=None, bounds=[[None,None] for _ in "xyz"], checks=[
+                        dict(temperature=t, direction=d, heldOut=False, target=[None]*3,
+                             predicted=[None]*3, fingertips=[None]*3)
+                        for t in ("cold","warm") for d in ("forward","reverse")])
+                    for name in ("center","edge")})
+    return dict(version=VERSION,requested=kind,observed=observed,survey=spec,
+                tested={name:dict(configuration=None,physical=False,passed=False,evidence=None,at=None,expires=None)
+                        for name in required_tests(kind)})
 
 
 def binding(record):
@@ -151,9 +205,7 @@ def inspect(record, sample, now):
                         and drive["powered"] is True and drive["following"] is True, "interlock")
         signals(sample, observed["limits"])
         tests = record["tested"]
-        required = ["stop", "recovery", "alignment", "travel", "stream", "tool"]
-        if record["requested"] == "tray":
-            required += ["guard", "left", "right", "swept", "startup", "powerLoss"]
+        required = required_tests(record["requested"])
         require(all(tests[k]["configuration"] == key and tests[k]["physical"] is True
                     and tests[k]["passed"] is True and named(tests[k]["evidence"])
                     and number(tests[k]["at"]) <= now < number(tests[k]["expires"]) for k in required))
@@ -293,12 +345,17 @@ def main():
     import argparse
     import time
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=["binding", "survey", "inspect", "replay"])
-    parser.add_argument("record", type=Path)
+    parser.add_argument("operation", choices=["draft", "binding", "survey", "inspect", "replay"])
+    parser.add_argument("record", type=Path, help="JSON input, or desk or tray for a blank draft")
     parser.add_argument("--sample", type=Path)
     args = parser.parse_args()
     record = read_json(args.record)
-    if args.operation == "inspect":
+    if args.operation == "draft":
+        kind = record.get("requested") if isinstance(record,dict) else str(args.record)
+        if kind not in ("desk","tray"):
+            parser.error("Supply desk, tray or installation-observed.json")
+        result = draft(kind, record)
+    elif args.operation == "inspect":
         if not args.sample:
             parser.error("Supply --sample with the current inspection")
         row = read_json(args.sample)
@@ -316,4 +373,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Hold as failure:
+        raise SystemExit(str(failure)) from None
+    except (KeyError, AttributeError, TypeError, ValueError, OverflowError, OSError):
+        raise SystemExit(ACTIONS["survey"]) from None

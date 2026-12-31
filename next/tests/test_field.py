@@ -1,5 +1,6 @@
 """Synthetic measurement producer. No transport, real serial, valid job or physical approval."""
 import copy
+import json
 import math
 import tempfile
 import threading
@@ -28,6 +29,9 @@ def example(kind="desk", now=100):
              fingertips=[202,0,20]) for t in ("cold","warm") for d in ("forward","reverse")])
     survey = dict(part=[30,30,30], opening=50, yaw=0, wear=.25, uncertainty=.5, engagement=10,
                   basePlane=0, trackingTolerance=3, zones=dict(center=group, edge=copy.deepcopy(group)))
+    for check in survey["zones"]["edge"]["checks"]:
+        for name in ("predicted","fingertips","target"):
+            check[name][0] += 80
     record = dict(version=field.VERSION, requested=kind, observed=seen, survey=survey)
     key = field.binding(record)
     record["tested"] = {k: dict(configuration=key, physical=True, passed=True, evidence="fixture", at=now-10,
@@ -47,6 +51,20 @@ def pick():
 
 
 class Field(unittest.TestCase):
+    def test_discovery_does_not_grant_physical_permission(self):
+        from station.equipment import capabilities
+        self.assertFalse(capabilities("ur10e")["simulation"])
+        self.assertFalse(capabilities("xarm6")["simulation"])
+        self.assertTrue(capabilities("xarm6")["feedback"])
+        self.assertFalse(capabilities("arx")["feedback"])
+        self.assertFalse(capabilities("anvil",2)["requested"])
+        self.assertEqual(capabilities("i2rt",2)["requested"],"tray")
+        for kind in ("desk","tray"):
+            record=field.draft(kind)
+            self.assertTrue(all(t["passed"] is False for t in record["tested"].values()))
+            with self.assertRaises(ValueError):
+                field.binding(record)
+
     def test_budget(self):
         spec = example()[0]["survey"]
         self.assertEqual(field.survey(spec)["center"]["clearance"], 10)
@@ -56,6 +74,18 @@ class Field(unittest.TestCase):
         spec["zones"]["center"]["table"] = -20
         with self.assertRaises(field.Hold):
             field.survey(spec)
+
+    def test_current_rotation_and_actual_fingertips_consume_clearance(self):
+        config, row = example()
+        row["tracking"] = dict(yaw=0,opening=50,visible=True,object=[200,0,15],tip=[202,0,20])
+        check = lambda: field.closing_margin(config["survey"], row, dict(x=200,y=0,z=20),["center"])
+        self.assertGreater(check(),0)
+        row["tracking"]["yaw"]=45
+        with self.assertRaisesRegex(field.Hold, "clearance"):
+            check()
+        row["tracking"].update(yaw=0,tip=[200,0,31])
+        with self.assertRaises(field.Hold):
+            check()
 
     def test_held_out(self):
         spec = example()[0]["survey"]
@@ -67,6 +97,46 @@ class Field(unittest.TestCase):
         group["checks"].pop()
         with self.assertRaises(field.Hold):
             field.survey(spec)
+
+    def test_capture_latches_early_disconnect_and_bad_samples(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            config, row = example(now=time.time())
+            write_json(home/"installation.json",config)
+            path = home/"field-sample.json"
+            def stream():
+                yield json.dumps(row)
+                self.assertTrue(field_run.diagnosis(home)["readyForReview"])
+                self.assertEqual(read_json(path)["robotAt"],row["robotAt"])
+            field_run.capture(home,stream())
+            self.assertFalse(read_json(path)["connected"])
+            with self.assertRaisesRegex(field.Hold, "power"):
+                field_run.capture(home,[json.dumps(dict(row,powered=False))])
+            self.assertEqual(field_run.diagnosis(home)["issue"],"power")
+            with self.assertRaisesRegex(field.Hold,"Camera"):
+                field_run.capture(home,[json.dumps(row)]*2)
+            self.assertFalse(field_run.diagnosis(home)["readyForReview"])
+
+    def test_other_arms_cannot_borrow_the_tray_record(self):
+        from station.production import Executor
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            write_json(home/"station.json",dict(equipment=dict(views=["main"])))
+            runner = SimpleNamespace(job="test",setup="two-yams",folder=home,profile=dict(driver="i2rt",armCount=2),plan={})
+            def make():
+                return Executor(runner, asset="unit", revision="v1", camera="main",crop=[0,0,1,1],
+                                classes=dict(idle=[0,0,0],red=[255,0,0]),margin=10,tolerance=15,
+                                start=None,stop=None,renew=None,protected=None)
+            with self.assertRaisesRegex(ValueError,"two-arm"):
+                make()
+            config,row = example("tray")
+            config["observed"].update(rules=field.fingerprint({}),controller="v1",owner="unit")
+            write_json(home/"installation.json",config)
+            self.assertEqual(make().field.key,field.binding(config))
+            for driver in ("anvil","ur5e","xarm6","nexarm"):
+                runner.profile["driver"]=driver
+                with self.assertRaisesRegex(ValueError,"I2RT"):
+                    make()
 
     def test_pairing(self):
         config, sample = example("tray")
@@ -152,6 +222,7 @@ class Field(unittest.TestCase):
             home = Path(home)
             monitor = field_run.Monitor(home,record)
             samples = iter(pick())
+            row["tracking"]=dict(yaw=0,opening=50,visible=True,object=[200,0,15],tip=[200,0,20])
             robot = SimpleNamespace(target=dict(x=200,y=0,z=20,claw=-50),last_volts=12)
             arm = SimpleNamespace(robot=robot, read=lambda:dict(open=50-robot.target["claw"]))
             def read(after=None,stop=None):

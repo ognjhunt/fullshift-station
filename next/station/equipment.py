@@ -184,6 +184,15 @@ def _identity(station, facts, report):
     return public(result)
 
 
+def capabilities(driver, arms=1):
+    """Describe available integrations independently of any permit for the installed unit."""
+    readers = {*workcell.SUPPORTED, "fr3", "so101", "piper", "lite6"}
+    simulators = {"ur5e", "i2rt", "anvil", "nexarm", "piper", "fr3", "so101", "lite6", "arx", "aloha"}
+    profile = "desk" if driver == "nexarm" and arms == 1 else "tray" if driver == "i2rt" and arms == 2 else None
+    return dict(recognized=driver in readers | simulators, feedback=driver in readers,
+                simulation=driver in simulators, requested=profile, supervisedBench=profile=="desk")
+
+
 def snapshot(station):
     facts, mem = station.facts, station.memory
     kit = facts.get("equipment") or {}
@@ -266,6 +275,7 @@ def snapshot(station):
     power = mem.get("motor_power") if kit and kit == mem.get("kit") and kit.get("driver") == "nexarm" else None
     return dict(
         schema="fullshift.equipment.v1",
+        capabilities=capabilities(kit.get("driver"),kit.get("armCount",1)),
         **({"installation": field_run.diagnosis(station.home)} if (station.home / "installation.json").exists() else {}),
         configuration=config,
         cameras=cameras,
