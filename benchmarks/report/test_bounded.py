@@ -49,6 +49,16 @@ class InspectorTests(unittest.TestCase):
                 self.assertLess(calls.index(control), calls.index("Page.navigate"))
                 self.tab.send.assert_any_call(control, rate=factor)
 
+    def test_local_http_errors_name_only_the_request_type(self):
+        for path, kind in (("/open?k=secret", "entry"), ("/api/state?details=secret", "API"),
+                           ("/files/secret/id/private.jpg", "picture"), ("/favicon.ico", "favicon"),
+                           ("/?info=secret", "page"), ("/private/secret.js", "resource")):
+            self.packet("Network.responseReceived", response={"status": 404, "url": self.tab.base+path})
+            self.assertEqual(self.tab.failures.pop(), "HTTP 404 ("+kind+")")
+        self.packet("Network.responseReceived", response={"status": 401, "url": self.tab.base+"0/open?k=secret"})
+        self.assertEqual(self.tab.failures, ["HTTP 401"])
+        self.assertEqual(self.tab.answers, {})
+
     def test_capture_failures_without_storing_bodies(self):
         self.packet("Network.responseReceived", session="other", response={"status": 500})
         self.packet("Network.responseReceived", response={"status": 200})

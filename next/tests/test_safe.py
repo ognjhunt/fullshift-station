@@ -132,6 +132,80 @@ class OtherPrograms(Served):
         self.assertEqual(self.ask(root+one["withheld"][0]["file"])[0], 404)
         self.assertEqual(self.ask(root+one["photos"][0]["file"])[0], 200)
 
+    def test_windows_can_serve_a_picture_after_a_brief_file_lock(self):
+        self.ready()
+        name = self.run_once("work")
+        self.send()
+        app, base = self.serve()
+        token = server.word(app.key, "files", app.run, int(base.rsplit(":", 1)[1]))
+        url = f"{base}/files/{token}/runs/{name}/after-side.jpg"
+        folder = self.station.home / "runs" / name
+        expected = self.ask(url)
+        self.assertEqual(expected[0], 200)
+
+        for target in ("run.json", "after-side.jpg"):
+            calls = []
+
+            def wrap(original):
+                def read(path, *args, **kwargs):
+                    if not isinstance(path, int) and Path(path) == folder / target:
+                        calls.append(target)
+                        if len(calls) == 1:
+                            error = PermissionError(errno.EACCES, "Being replaced")
+                            error.winerror = 32
+                            raise error
+                    return original(path, *args, **kwargs)
+                return read
+
+            with mock.patch.object(server, "sys", platform="win32"), \
+                    mock.patch("builtins.open", wrap(open)), mock.patch.object(Path, "read_bytes", wrap(Path.read_bytes)):
+                self.assertEqual(self.ask(url), expected, target)
+            self.assertEqual(calls, [target, target])
+
+    def test_a_picture_retry_checks_holds_again_and_stops_on_a_persistent_lock(self):
+        from station import runs
+        self.ready()
+        name = self.run_once("work")
+        self.send()
+        app, base = self.serve()
+        token = server.word(app.key, "files", app.run, int(base.rsplit(":", 1)[1]))
+        url = f"{base}/files/{token}/runs/{name}/after-side.jpg"
+        folder = self.station.home / "runs" / name
+        read = Path.read_bytes
+
+        def busy(path):
+            if path != folder / "after-side.jpg":
+                return read(path)
+
+            def hold(run):
+                shot = next(p for p in run["photos"] if p["file"] == path.name)
+                run["photos"].remove(shot)
+                run["withheld"] = [shot]
+
+            runs.edit(self.station, name, hold)
+            raise PermissionError(errno.EACCES, "In use")
+
+        with mock.patch.object(server, "sys", platform="win32"):
+            original, reads = open, []
+
+            def locked(path, *args, **kwargs):
+                if not isinstance(path, int) and Path(path) == folder / "run.json":
+                    reads.append(path)
+                    failure = PermissionError(errno.EACCES, "Still in use")
+                    failure.winerror = code
+                    raise failure
+                return original(path, *args, **kwargs)
+
+            for code, attempts in ((None, 2), (33, 2), (5, 1)):
+                reads.clear()
+                with mock.patch("builtins.open", locked):
+                    self.assertEqual(self.ask(url)[0], 404)
+                    self.assertEqual(len(reads), attempts)
+            self.assertEqual(self.ask(url)[0], 200)
+            with mock.patch.object(Path, "read_bytes", busy):
+                self.assertEqual(self.ask(url)[0], 404)
+            self.assertEqual(self.ask(url)[0], 404)
+
     def test_the_words_the_browser_gets_are_not_the_key(self):
         app, base = self.serve()
         said = self.ask(server.address(base))[1].decode()

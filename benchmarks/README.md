@@ -149,6 +149,18 @@ python -B benchmarks/report/capacity.py tk-run --package ../standalone --revisio
 
 These use the build folders from `benchmarks/build.py`. Each combination runs sequentially. Use `--heights` and `--views` to select fewer. Include a slower rate when the first rate fails. Try a faster one when every rate passes. The output keeps every trial with its timing and count, including failures. The shortest verified period stops at the first miss or unknown, including an inconclusive repeat. A short screen cannot establish throughput. The analysis allows 1% timer overhead for the last sample and shows the observed rate. Camera resets count as events and are excluded from the job rate. Rates include the simulated generator and local service. Only the separate eight-hour runs test a full shift.
 
+## Running the standalone tests locally
+
+For a faster local check on a machine with two spare cores, run this from the repository root.
+
+```sh
+python -B benchmarks/report/root_tests.py --workers 2 --output ../standalone-tests
+```
+
+Both processes discover the full root suite. Each runs a different group of whole modules in a separate temporary home. The command verifies that every discovered test ran once. A failed case, a worker that stops early or mismatched discovery fails the command. Choose a new output folder outside the checkout. It contains the test logs and case identifiers, including skips. Delete the folder when you no longer need those results.
+
+Use `--workers 1` with a different output folder to compare time and resource use under the same conditions. On a memory-constrained machine the serial run may be faster. Keep the regular CI run and the separate managed, desktop and browser suites. This command covers root discovery only.
+
 ## Reading results
 
 ```sh
@@ -161,7 +173,7 @@ If a browser trial must be stopped early, interrupt the Python driver. It checks
 
 For long runs, `verify.py` includes `measurements.half_hours` with private memory, handle, thread and process counts. Read the full 30-minute windows in order, ending at the last steady-memory window. Each counter has its own sample count. Compare that count with `surveys` or, for memory, `private_surveys`. Missing browser or process data cannot establish a flat trend. Inspect sustained increases even when first and last medians meet the memory limit. The receiver is excluded.
 
-Keep JSON files next to their compressed sample streams and logs. The progress tool reads partial checkpoints without counting a response as a reconciled attempt. Inspect the final failures even when a stage exited normally. Leave missing counters, short samples and interrupted runs unverified. Check receiver and source timestamps, unknown work, delayed observations, memory trend, and descriptor and thread counts as well as the latency table.
+Keep JSON files next to their compressed sample streams and logs. The progress tool reads partial checkpoints without counting a response as a reconciled attempt. The browser records successful finish replies in `save_at_ms` and rejected replies in `failed_finish_at_ms`. Both contribute to response latency. In older results without `failed_finishes_in_window`, the save response count includes HTTP errors. When jobs are missing or extra, receipt numbers can shift. Check starts and photo identities before interpreting those per-job latencies. Inspect the final failures even when a stage exited normally. Leave missing counters, short samples and interrupted runs unverified. Check receiver and source timestamps, unknown work, delayed observations, memory trend, and descriptor and thread counts as well as the latency table.
 
 The comparison includes sample counts, first, median, median absolute deviation, nearest-rank p95 and p99, worst, per-pair changes and comparison issues. The direction label requires three or more paired changes all beyond 5% in the same direction and a median change larger than twice their median absolute deviation. Treat this as a noise screen. An interrupted or mismatched trial makes all direction labels inconclusive. Complete samples preceding a damaged gzip tail remain available to investigate the failure. Require at least 100 observations for each frequent latency on each side and ten independent launches for a startup claim. Keep the first observation and the warm distribution separate.
 

@@ -162,7 +162,9 @@ def start(station, body):
     views = station.views(facts)
     if "views" in body and body["views"] != views:
         raise Trouble("The selected cameras changed. Wait for the new views and start again.")
-    value = {**retention.policy(facts), "kind": kind, "state": "running", "started": now(), "job": facts["job"], "views": views, "tab": body.get("tab"), "photos": []}
+    # A tray change and the next camera start can be in the same second.
+    started = datetime.now().astimezone().isoformat(timespec="milliseconds") if kind == "work" and station.memory.get("kit") else now()
+    value = {**retention.policy(facts), "kind": kind, "state": "running", "started": started, "job": facts["job"], "views": views, "tab": body.get("tab"), "photos": []}
     # The camera detector can see movement while the last idle report
     # expires. Only allow its short local buffer, never a robot timestamp.
     movement = body.get("movement")
@@ -237,7 +239,11 @@ def _check_window(one, ready, following):
     valid, invalid = [], set()
     for shot in one["photos"]:
         at = moment(shot["at"])
-        if shot["when"] == "before":
+        if one["timing"]["source"] == "camera":
+            # A camera determines its own movement times. Only the tray
+            # boundaries are known, so never infer a matching robot job.
+            belongs = (ready is None or at >= ready/1000) and (following is None or at < following/1000)
+        elif shot["when"] == "before":
             belongs = at <= start and (ready is None or at >= ready/1000)
         elif shot["when"] == "after":
             belongs = at >= end and (following is None or at < following/1000)
@@ -277,6 +283,10 @@ def finish(station, body):
                 raise Trouble("This example stopped or missed a camera view. Try the practice run again.")
         else:
             one["timing"] = {"source": "camera"}
+            if one["kind"] == "work" and one["photos"] and station.memory.get("kit"):
+                ready, following = timing.camera_window(station, round(moment(one["started"])*1000))
+                if ready is not None or following is not None:
+                    _check_window(one, ready, following)
         if body.get("unseen"):
             one["unseen"] = [camera for camera in one["views"] if camera in body["unseen"] or camera in one.get("unseen", [])]
         if one["kind"] == "practice":              # how long this robot stands still in the middle of a job

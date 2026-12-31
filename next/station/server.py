@@ -258,6 +258,13 @@ def word(key, *what):
     return hmac.new(key.encode(), " ".join(map(str, what)).encode(), "sha256").hexdigest()
 
 
+def _sharing_error(error):
+    # Python's file object can report a Windows sharing violation as EACCES
+    # without the native error number. A second open still requires permission.
+    return (sys.platform == "win32" and isinstance(error, PermissionError)
+            and getattr(error, "winerror", None) in (None, 32, 33))
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     # Headers and body are separate writes. A small reply on a reused
@@ -381,16 +388,33 @@ class Handler(BaseHTTPRequestHandler):
         if not hmac.compare_digest(said.encode(), self.word("files", self.app.run).encode()):
             return self.refuse(401, "Open Station again from its icon.")
         station = self.app.station
-        file = station and inside(station.home, unquote(name))
+        try:
+            data = self._picture(station, name, first=True)
+        except PermissionError as error:
+            if not _sharing_error(error):
+                raise
+            # A writer can briefly hold either the photo or its record.
+            # Check the station, path and retention again before reading.
+            time.sleep(0.02)
+            data = self._picture(station, name, first=False)
+        self.send(200, data, TYPES[".jpg"])
+
+    def _picture(self, station, name, *, first):
+        file = station and station is self.app.station and inside(station.home, unquote(name))
         if not file or file.suffix != ".jpg" or not file.is_file():
             raise Trouble("That picture is not here.")
         if file.relative_to(station.home).parts[0] in ("runs", "older"):
-            run = read_json(file.parent / "run.json")
+            try:
+                run = read_json(file.parent / "run.json", require_read=first)
+            except OSError as error:
+                if _sharing_error(error):
+                    raise
+                run = None
             if (not isinstance(run, dict) or retention.due(run)
                     or not isinstance(run.get("withheld", []), list)
                     or any(not isinstance(p, dict) or p.get("file") == file.name for p in run.get("withheld", ()))):
                 raise Trouble("That picture is not here.")
-        self.send(200, file.read_bytes(), TYPES[".jpg"])
+        return file.read_bytes()
 
     def gone(self):
         """Whether the browser hung up while it waited."""
@@ -495,8 +519,36 @@ def running():
     return next((base for port in dict.fromkeys([known.get("port") if isinstance(known, dict) else None, PORT]) if isinstance(port, int) for base in [_there(port)] if base), None)
 
 
+def _unused_port(port):
+    """On Windows, a refused loopback connection can consume the entire startup probe timeout."""
+    try:
+        import ctypes
+        word32 = ctypes.c_uint32
+
+        class Row(ctypes.Structure):  # Windows MIB_TCPROW
+            _fields_ = [(name, word32) for name in ("state", "local", "local_port", "remote", "remote_port")]
+
+        class Table(ctypes.Structure):
+            _fields_ = [("count", word32), ("rows", Row * 512)]
+
+        # TCP_TABLE_BASIC_LISTENER (0), IPv4 only. Never reserve the port
+        # being opened by a simultaneous launch. No process details or logs.
+        table = Table()
+        length = word32(ctypes.sizeof(table))
+        api = ctypes.WinDLL("iphlpapi.dll", winmode=0x800)  # System32
+        status = api.GetExtendedTcpTable(ctypes.byref(table), ctypes.byref(length), 0, socket.AF_INET, 0, 0)
+        used = Table.rows.offset + ctypes.sizeof(Row) * table.count
+        if status or not used <= length.value <= ctypes.sizeof(table):
+            return False
+        return all(socket.ntohs(table.rows[i].local_port & 0xffff) != port for i in range(table.count))
+    except (AttributeError, ImportError, OSError):
+        return False
+
+
 def _there(port):
     """The address with this port when Station really is there, or None."""
+    if sys.platform == "win32" and _unused_port(port):
+        return None
     client, once = HTTPConnection("127.0.0.1", port, timeout=1.5), secrets.token_hex(16)
     try:
         client.request("GET", "/alive?n=" + once)  # another program can have that port by now: it gets no pass until it has shown that it is Station

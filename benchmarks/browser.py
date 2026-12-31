@@ -15,8 +15,9 @@ from urllib.parse import urlsplit
 import psutil
 from playwright.sync_api import TimeoutError as BrowserTimeout, sync_playwright
 
+from bounded import http_failure
 from receiver import JOB, KIT, roles
-from run import HERE, MIB, ROOT, SEED, defer_interrupt, exited, room, stats
+from run import HERE, MIB, ROOT, SEED, defer_interrupt, exited, room, server_diagnostics, stats
 from telemetry import MacWebKit, Meter
 
 clock = time.monotonic
@@ -141,7 +142,7 @@ def open_page(browser, base, args, row, failures, start, ticket=None, metric="sc
         context.add_init_script(script=scripts(args) + ("\nbench.allowed='denied'; bench.plugged.clear();" if args.workload == "idle" else ""))
         page = context.new_page()
         page.on("pageerror", lambda exc: failures.append(str(exc)[:250]))
-        page.on("response", lambda r: failures.append(f"HTTP {r.status}") if r.status >= 400 else None)
+        page.on("response", lambda r: failures.append(http_failure(base, r.status, r.url)) if r.status >= 400 else None)
         created = clock()
         address = ticket() if ticket else server.address(base)
         navigating = clock()
@@ -525,6 +526,7 @@ def monitor(args, home, page, bench, report, row, save, roots, check):
         batch(i)
         print(f"{i}/{args.attempts} elapsed={clock()-started:.2f}s saved={len(samples['save_at_ms'])}", flush=True)
     row["saved_in_window"] = len(samples["save_at_ms"])
+    row["failed_finishes_in_window"] = len(samples["failed_finish_at_ms"])
     row["wall_seconds"] = time.time()-wall
     row["timer_seconds"] = clock()-started
     row["resources"] = meter.finish()
@@ -693,7 +695,9 @@ def reconcile(args, home, station, page, report, row, samples):
             record_failure(f"Attempt {n} failed checks for {', '.join(sorted(set(trouble)))}")
     if len(samples["save_at_ms"]) != args.attempts:
         record_failure("Wrong number of saved responses")
-    if (station.parent.parent / "app" / "station.log").exists():
+    diagnostics = server_diagnostics(station.parent.parent / "app" / "station.log")
+    if diagnostics:
+        row["server_diagnostics"] = diagnostics
         issues.append("Server wrote a diagnostic log")
     row["operator"] = page.evaluate("""async () => {
       const {page} = await import('/page.js');

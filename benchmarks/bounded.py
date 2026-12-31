@@ -9,8 +9,21 @@ import time
 from urllib.parse import urlsplit
 
 
-
 LIMITS = dict(maxTotalBufferSize=1024*1024, maxResourceBufferSize=65536, maxPostDataSize=0)
+
+
+def http_failure(base, status, url):
+    """Name a local request class without retaining tickets, file paths or query strings."""
+    message = f"HTTP {status}"
+    if not url.startswith(base + "/"):
+        return message
+    path = urlsplit(url).path
+    kind = {"/open": "entry", "/": "page", "/favicon.ico": "favicon", "/mark.svg": "favicon"}.get(path, "resource")
+    if path.startswith("/files/"):
+        kind = "picture"
+    elif path.startswith("/api/"):
+        kind = "API"
+    return f"{message} ({kind})"
 
 
 class Target:
@@ -57,7 +70,8 @@ class Target:
                 self.failures.append("Unexpected external request")
                 self.post("Fetch.failRequest", dict(word, errorReason="BlockedByClient"), wait=False)
         elif name == "Network.responseReceived" and data["response"]["status"] >= 400:
-            self.failures.append("HTTP " + str(data["response"]["status"]))
+            response = data["response"]
+            self.failures.append(http_failure(self.base, response["status"], response.get("url", "")))
         elif name == "Runtime.exceptionThrown":
             self.failures.append("Page exception")
         elif packet.get("error"):

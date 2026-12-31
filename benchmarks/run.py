@@ -25,6 +25,21 @@ SEED = 7255362
 MIB = 1024 ** 2
 
 
+def server_diagnostics(path):
+    """Classify the test server's errors without copying its log, messages or paths into results."""
+    kinds = {"page", "PermissionError", "FileNotFoundError", "FileExistsError", "OSError", "TimeoutError",
+             "ConnectionResetError", "ConnectionAbortedError", "BrokenPipeError", "ValueError", "KeyError",
+             "RuntimeError", "TypeError", "AttributeError", "JSONDecodeError", "AssertionError", "Trouble"}
+    try:
+        with path.open("rb") as log:
+            lines = log.read(2 * MIB).decode("utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        return []
+    except OSError:
+        return ["unreadable"]
+    return sorted(kinds.intersection(line.partition(":")[0] for line in lines)) or ["unknown"]
+
+
 @contextlib.contextmanager
 def defer_interrupt():
     """Let the synchronous browser driver return from its event loop before unwinding."""

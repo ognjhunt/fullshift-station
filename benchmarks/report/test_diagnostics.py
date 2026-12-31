@@ -18,6 +18,22 @@ class DiagnosticOptions(unittest.TestCase):
             with patch.object(sys, "argv", command), patch.object(sys, "stderr", io.StringIO()):
                 return parse()
 
+    def test_server_log_reports_only_fixed_categories(self):
+        from run import server_diagnostics
+        with tempfile.TemporaryDirectory() as home:
+            path = Path(home) / "station.log"
+            self.assertEqual(server_diagnostics(path), [])
+            path.write_text("page: private URL and password\n"
+                            '  File "private/station/server.py", line 341, in do_GET\n'
+                            "PermissionError: secret folder\nValueError: private value\n"
+                            "PermissionError: repeated\n", encoding="utf-8")
+            self.assertEqual(server_diagnostics(path), ["PermissionError", "ValueError", "page"])
+            path.write_bytes(b"private name and path\xff")
+            self.assertEqual(server_diagnostics(path), ["unknown"])
+            path.unlink()
+            path.mkdir()
+            self.assertEqual(server_diagnostics(path), ["unreadable"])
+
     def test_native_browser_home_starts_with_private_scratch_directories(self):
         from run import native_home
         with tempfile.TemporaryDirectory() as directory:

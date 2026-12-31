@@ -10,7 +10,6 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 
-
 def viewer(home, environ, *, python=False):
     """Install a per-process BROWSER handler. Never change an OS association."""
     shim = home / ("test-viewer.py" if python else "test-viewer")
@@ -44,10 +43,35 @@ def viewer(home, environ, *, python=False):
     return shim, ticket, env
 
 
+def stop_server(server, package, since, row, failures):
+    """Stop this test's server and allow a Windows one-file launcher to clean up."""
+    import psutil
+    from run import exited
+
+    before = time.monotonic()
+    wrapper = None
+    if sys.platform == "win32":
+        # The PID in app.json is the Python child. Its PyInstaller parent
+        # retains the working directory until it finishes removing its files.
+        with contextlib.suppress(psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+            parent = server.parent()
+            if (parent and parent.create_time() >= since-1 and os.path.samefile(parent.exe(), package)
+                    and "--serve" in parent.cmdline()):
+                wrapper = parent
+    with contextlib.suppress(psutil.NoSuchProcess):
+        server.terminate()
+        if not exited(server, 6, failures, "packaged server", psutil.TimeoutExpired):
+            server.kill()
+            server.wait(timeout=5)
+    if wrapper:
+        with contextlib.suppress(psutil.NoSuchProcess):
+            exited(wrapper, 6, failures, "packaged server launcher", psutil.TimeoutExpired)
+    row.setdefault("terminate_ms", []).append((time.monotonic()-before)*1000)
+
+
 @contextlib.contextmanager
 def entry(package, src, env, config, row, failures):
     import psutil
-    from run import exited
     from station import files, server
     if sys.platform not in ("darwin", "linux", "win32") or not package:
         raise ValueError("The isolated icon fixture needs a packaged launcher")
@@ -97,12 +121,6 @@ def entry(package, src, env, config, row, failures):
         yield child, base, start, open_view
     finally:
         if pid:
-            before = time.monotonic()
-            with contextlib.suppress(psutil.NoSuchProcess):
-                pid.terminate()
-                if not exited(pid, 6, failures, "packaged server", psutil.TimeoutExpired):
-                    pid.kill()
-                    pid.wait(timeout=5)
-            row.setdefault("terminate_ms", []).append((time.monotonic()-before)*1000)
+            stop_server(pid, package, since, row, failures)
         shim.unlink(missing_ok=True)
         ticket.unlink(missing_ok=True)

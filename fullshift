@@ -527,6 +527,26 @@ def record_names():
         return []
 
 
+BYTE_RECORDS = os.name == "nt"
+
+
+def byte_record(path):
+    """A creation date cannot prove a record is unchanged. Key the complete contents."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    except (FileNotFoundError, NotADirectoryError):
+        return None, None
+    try:
+        raw = os.read(fd, 16384)
+        more = os.read(fd, 16384)
+        if more:
+            with open(fd, "rb", buffering=0, closefd=False) as rest:
+                raw = b"".join((raw, more, rest.read()))
+    finally:
+        os.close(fd)
+    return hashlib.sha256(raw).hexdigest(), raw
+
+
 def record_mark(path, stat, *, recent=False, previous=None):
     # Even a precise ctime can repeat within a single kernel tick. A snapshot
     # made then needs another byte check, however late that check happens.
@@ -585,12 +605,16 @@ def same_records(versions):
             for name in names:
                 filename = "station.json" if name.startswith("station-") else "record.json"
                 path = f"{name}/{filename}" if directory is not None else f"{RECORDS}/{name}/{filename}"
-                try:
-                    info = os.stat(path, dir_fd=directory)
-                except (FileNotFoundError, NotADirectoryError):
-                    continue
-                # Byte checks on coarse filesystems still need a full path.
-                stamp = view_stamp(info) if fine_clock(info) else record_mark(f"{RECORDS}/{name}/{filename}", info)[0]
+                if BYTE_RECORDS and filename == "record.json":
+                    stamp = byte_record(f"{RECORDS}/{name}/{filename}")[0]
+                    if stamp is None:
+                        continue
+                else:
+                    try:
+                        info = os.stat(path, dir_fd=directory)
+                    except (FileNotFoundError, NotADirectoryError):
+                        continue
+                    stamp = view_stamp(info) if fine_clock(info) else record_mark(f"{RECORDS}/{name}/{filename}", info)[0]
                 if versions.get(name) != stamp:
                     return False
                 seen += 1
@@ -651,31 +675,39 @@ def read_answers(directory, entries, since, details, briefs, versions):
             retain_from = len(names) - RECENT_DETAILS
             for i, name in enumerate(names):
                 source = f"{name}/record.json"
-                try:
-                    stat = os.stat(root + source) if directory is None else os.stat(source, dir_fd=directory)
-                except (FileNotFoundError, NotADirectoryError):  # unfinished folder or unrelated file, never swallow I/O errors
-                    continue
+                if BYTE_RECORDS:
+                    mark, raw = byte_record(root + source)
+                    if mark is None:
+                        continue
+                    size, stat = len(raw), None
+                else:
+                    try:
+                        stat = os.stat(root + source) if directory is None else os.stat(source, dir_fd=directory)
+                    except (FileNotFoundError, NotADirectoryError):  # unfinished folder or unrelated file, never swallow I/O errors
+                        continue
+                    size = stat.st_size
                 # Copy/replace can preserve both byte count and modified time. Older
                 # briefs lack file identity and must be rebuilt before counting.
                 prior = details.get(name) if details else None
                 one = kept.get(name)
                 previous = one.get("checked", one["mark"]) if one else (prior[0] if prior else None)
-                recent_write = stat.st_ctime_ns >= settled
-                mark, raw = record_mark(root + source, stat, recent=recent_write and (over or details is not None),
-                                        previous=previous)
+                recent_write = stat is not None and stat.st_ctime_ns >= settled
+                if stat is not None:
+                    mark, raw = record_mark(root + source, stat, recent=recent_write and (over or details is not None),
+                                            previous=previous)
                 # A settled day already has the complete brief. When counting
                 # it directly, no monitor caches or detail records need updating.
-                if one and previous == mark and raw is None and versions is None:
+                if one and previous == mark and (raw is None or stat is None) and versions is None:
                     found[name] = one
                     continue
-                reliable = fine_clock(stat)
+                reliable = stat is not None and fine_clock(stat)
                 if versions is not None:
                     # Never extend a just-written timestamp to the next refresh.
                     versions[name] = view_stamp(stat, settled) if reliable else mark
                 # Only the open monitor keeps a small set from the current shift.
                 # Recheck every file, including its bytes on coarse volumes.
                 reuse = (briefs is not None and not over and not SHARED and i >= retain_from
-                         and stat.st_size <= 8192 and (not reliable or stat.st_ctime_ns < settled))
+                         and size <= 8192 and (not reliable or not recent_write))
                 if reuse:
                     one = briefs.get(name)
                 if one and one["mark"] == mark and reliable and raw is not None and not recent_write:
@@ -686,7 +718,7 @@ def read_answers(directory, entries, since, details, briefs, versions):
                     # A record command already checked recent answers for duplicate photos.
                     one = prior[1] if prior and prior[0] == mark else read(RECORDS / name / "record.json", raw)
                     # Keep this invocation's recent small records, never the pictures.
-                    if details is not None and i >= retain_from and one and stat.st_size <= 32768 and reliable:
+                    if details is not None and i >= retain_from and one and size <= 32768 and (reliable or stat is None):
                         details[name] = (mark, one)
                         if len(details) > RECENT_DETAILS:
                             details.popitem(last=False)
@@ -727,7 +759,7 @@ def whole(one, details=None):
     elif details and one["id"] in details:
         before, full = details[one["id"]]
         with contextlib.suppress(OSError):
-            mark, raw = record_mark(path, path.stat(), previous=before)
+            mark, raw = byte_record(path) if BYTE_RECORDS else record_mark(path, path.stat(), previous=before)
             if mark == before:
                 return {**full, "decision": one.get("decision")}
     return {**(read(path, raw) or one), "decision": one.get("decision")}

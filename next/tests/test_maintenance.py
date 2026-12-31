@@ -239,6 +239,9 @@ class Maintenance(Bench):
         self.assertEqual(archive.catalog(self.station), {})
         self.assertNotIn("archives", self.station.memory)
 
+    # Keep all 128 signatures recent so every fallback must recheck the bytes.
+    # Otherwise records can cross the one-second threshold between scans.
+    @patch.object(time, "time_ns", lambda: 0)
     def test_rechecking_a_large_archive_needs_no_spare_handle(self):
         path = self.archive_one()
         top = path.parent.parent

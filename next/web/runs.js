@@ -93,11 +93,14 @@ export function strip(list, el = newStrip()) {
       button.setAttribute("aria-label", `${saidOf(run)}, ${clock(run.started, formats)}`);
       button.lastChild.replaceChildren(markFor(run.answer));
     }
-    button.onclick = () => openRun(run);        // A later correction can change only the explanation.
+    // Keep just this run. A nested handler could keep the map of removed
+    // buttons and their handlers from every earlier refresh.
+    button.onclick = openRun.bind(null, run);   // A correction may change only the explanation.
     if (el.children[index] !== button) el.insertBefore(button, el.children[index] || null);
   });
   for (const button of saved.values()) {
     el.nearby?.unobserve(button.firstElementChild);
+    button.onclick = null;
     button.remove();
   }
   if (focused && !el.contains(document.activeElement)) el.firstElementChild?.focus({ preventScroll: true });

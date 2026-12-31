@@ -5,6 +5,7 @@ invalidates the file signatures. Directory metadata detects added and removed
 folders. A rolling check catches writes inside old folders without a notice.
 """
 import errno
+import hashlib
 import os
 import threading
 import time
@@ -12,7 +13,9 @@ from bisect import bisect_left, bisect_right, insort
 from collections import Counter, defaultdict
 from typing import NamedTuple
 
-from .files import Revision, load_for_page, metadata, snapshot
+from .files import Revision, load_for_page, metadata, read_bytes, snapshot
+
+BYTE_CHECKS = os.name == "nt"
 
 
 class _Settled(NamedTuple):
@@ -43,6 +46,18 @@ def read_record(path):
         os.close(fd)
 
 
+def same_bytes(path, previous):
+    """A Windows creation time never ages into proof that a file is unchanged."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    except (FileNotFoundError, NotADirectoryError):
+        return False  # Check the path again while holding the index lock.
+    try:
+        return hashlib.sha256(read_bytes(fd, previous.stamp[4])).digest() == previous.digest
+    finally:
+        os.close(fd)
+
+
 class Index:
     def __init__(self, home):
         self.top = home / "runs"
@@ -51,7 +66,7 @@ class Index:
         self.names = {}
         self.order = []
         self.directory = self.changed = self.zone = None
-        self.dirty, self.written = set(), set()
+        self.dirty, self.must_read = set(), set()
         self.version = self.cursor = self.sweeps = 0
         self.rebuild = True
         self._clear()
@@ -70,7 +85,7 @@ class Index:
         # Even if touching the notice fails we must not keep the old entry.
         with self.guard:
             if name is not None:
-                self.written.add(name)
+                self.must_read.add(name)
             if name is None or stamp(self.notice) != self.changed:
                 self.rebuild = True
             self.notice.touch()
@@ -140,7 +155,7 @@ class Index:
     def _read(self, name, valid, answer, rebuild, verify):
         path = self.names.get(name)
         known = self.entries.get(name)
-        if path and known and known[1] is not None and name not in self.written and not rebuild:
+        if path and known and known[1] is not None and name not in self.must_read and not rebuild:
             # Do not turn an unchanged page poll into a full scan. Recheck ambiguous
             # files on the rolling sweep, before a reservation and on every setup use.
             if (not verify and known[1][2]["kind"] == "work") or known[0].settled:
@@ -219,30 +234,42 @@ class Index:
                 # A folder can move, or the extra handle may leave none for an unsettled file.
         return self._unchanged(entries, paths)
 
-    @staticmethod
-    def _unchanged(entries, paths, directory=None):
+    def _unchanged(self, entries, paths, directory=None):
         unchanged = {}
         for name, entry in entries.items():
             signature, row = entry
             path = paths.get(name)
             if row is None or not path:
                 continue
-            if not signature.settled:
-                # A file can age out of the ambiguous time window. Only
-                # reuse the row after checking both the stamp and the bytes.
-                current = read_record(path)[0]
-                if current and current.stamp == signature.stamp and current.digest == signature.digest:
-                    unchanged[name] = _Settled(entry, current) if current.settled else entry
-                continue
-            if directory is None:
-                same = signature.stamp == stamp(path)
-            else:
-                try:
-                    same = signature.stamp == metadata(os.stat(name + "/run.json", dir_fd=directory))
-                except (FileNotFoundError, NotADirectoryError):
-                    continue  # Recheck the absolute path under the lock.
-            if same:
-                unchanged[name] = entry
+            try:
+                if BYTE_CHECKS and not signature.settled:
+                    # The correction can have exactly the same dates and size.
+                    # Always check all bytes. Keep the old stamp with that row.
+                    if same_bytes(path, signature):
+                        unchanged[name] = entry
+                    continue
+                if not signature.settled:
+                    # A file can age out of the ambiguous time window. Only
+                    # reuse the row after checking both the stamp and the bytes.
+                    current = read_record(path)[0]
+                    if current and current.stamp == signature.stamp and current.digest == signature.digest:
+                        unchanged[name] = _Settled(entry, current) if current.settled else entry
+                    continue
+                if directory is None:
+                    same = signature.stamp == stamp(path)
+                else:
+                    try:
+                        same = signature.stamp == metadata(os.stat(name + "/run.json", dir_fd=directory))
+                    except (FileNotFoundError, NotADirectoryError):
+                        continue  # Recheck the absolute path under the lock.
+                if same:
+                    unchanged[name] = entry
+            except OSError:
+                # Even an old file outside the visible page must be opened
+                # again before we can say the history is available.
+                with self.guard:
+                    self.must_read.add(name)
+                raise
         return unchanged
 
     def read(self, valid, answer, select, check=None):
@@ -266,7 +293,7 @@ class Index:
             inventory = check == "all" or (check == "sweep" and self.sweeps % 10 == 0)
             # A new local folder and its neighbour can share a directory timestamp.
             # Discover the name from the directory even on coarse file systems.
-            if rebuild or inventory or directory != self.directory or any(name not in self.names for name in self.written):
+            if rebuild or inventory or directory != self.directory or any(name not in self.names for name in self.must_read):
                 # An interrupted forced refresh must also retry files whose
                 # metadata could not distinguish two different contents.
                 self.rebuild = rebuild
@@ -286,19 +313,23 @@ class Index:
                 self.dirty.update(self.names)
             elif callable(check):
                 self.dirty.update(row[1] for row in check(self))
-            self.dirty.update(self.written)
+            self.dirty.update(self.must_read)
             # Run names begin with the timestamp. Sequential reads let a
             # cold index append almost every row instead of shifting lists.
             for name in sorted(self.dirty) if rebuild else self.dirty:
-                if verified and name in verified and name not in self.written:
+                if verified and name in verified and name not in self.must_read:
                     match, known = verified[name], self.entries.get(name)
                     if match is known:
                         continue
                     if isinstance(match, _Settled) and match.original is known:
                         self.entries[name] = match.revision, known[1]
                         continue
-                self._read(name, valid, answer, rebuild, verify)
+                try:
+                    self._read(name, valid, answer, rebuild, verify)
+                except OSError:
+                    self.must_read.add(name)
+                    raise
             self.rebuild = False
             self.dirty.clear()
-            self.written.clear()
+            self.must_read.clear()
             return select(self)

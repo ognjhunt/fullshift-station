@@ -560,6 +560,30 @@ class Shift(Browser):
         }""")
         self.assertTrue(fallback)
 
+    def test_retired_jobs_release_their_buttons_and_only_current_jobs_can_open(self):
+        page = self.open()
+        page.locator(".screen.shift").wait_for()
+        state = page.evaluate("""async () => {
+          const { strip } = await import("/runs.js");
+          const jobs = [], line = strip(jobs), retired = [];
+          document.body.append(line);
+          for (let i = 0; i < 120; i++) {
+            jobs.unshift({ run: String(i), answer: "finished", started: new Date().toISOString(),
+                           because: "Job " + i, photos: [] });
+            if (jobs.length > 40) { jobs.pop(); retired.push(line.lastElementChild); }
+            strip(jobs, line);
+          }
+          const state = { visible: line.children.length,
+                          retained: retired.filter(el => el.onclick !== null).length };
+          retired[0].click();
+          state.stale = !!document.querySelector("dialog[open]");
+          if (!state.stale) line.firstElementChild.click();
+          return state;
+        }""")
+        self.assertEqual(state, {"visible": 40, "retained": 0, "stale": False})
+        page.locator("dialog[open]", has_text="Job 119").wait_for()
+        page.keyboard.press("Escape")
+
     def test_thumbnail_survives_correction_but_not_expiry(self):
         page = self.start()
         self.work()
@@ -1176,6 +1200,39 @@ class Shift(Browser):
           }
         }""")
         self.assertEqual(result, [["start", 3900, "robot"], ["start", 4390, "camera"]])
+
+    def test_missing_update_in_the_window_cannot_count_the_next_tray(self):
+        from station.timing import Program
+        with self.station.edit() as facts:
+            facts["name"] = "FS-0123456789AB"
+            facts["equipment"] = dict(name="Test", id="HW-0123456789AB", driver="vendor",
+                                      alignment="scene", views=["above", "side"])
+        # Only the page misses the feed. The station still has the local program's clock.
+        missing = mock.patch.dict(api.PIECES, timing=lambda station: None)
+        missing.start()
+        self.addCleanup(missing.stop)
+        self.serve(self.station.home)
+        self.station.memory.update(kit=self.station.facts["equipment"], shift_end=time.time()+300)
+        source = Program(self.station.facts["name"], self.station.facts["equipment"]["id"], folder=self.station.home)
+        page = self.start()
+        page.get_by_text("Starting views captured.", exact=False).wait_for()
+        source.tick("running", "first", at=time.time(), simulated=False)
+        self.work("one left")
+        self.reads("A job is going on", "h2")
+        source.tick("completed", "first", at=time.time(), simulated=False)
+        page.wait_for_timeout(500)
+        source.tick("ready", None, at=time.time(), simulated=False)
+        # The next tray looks successful. The camera pause is still in progress.
+        self.bench("bench.scene = 'done';")
+        def received():
+            source.tick("ready", None, at=time.time(), simulated=False)
+            return self.look("recent")
+        self.until(lambda: received() and self.look("recent")[0]["answer"] != "waiting")
+        self.assertEqual([row["answer"] for row in self.look("recent")], ["can't tell"])
+        saved, = runs.work(self.station)
+        self.assertEqual(saved["timing"], {"source": "camera"})
+        self.assertEqual({p["camera"] for p in saved["withheld"] if p["when"] == "after"}, {"above", "side"})
+        self.assertFalse(any(p["when"] == "after" for p in saved["photos"]))
 
     def test_robot_timing_pauses_close_jobs_and_camera_fallback(self):
         # Use the real page, local receiver, signal writer and drawn work cameras.
@@ -2013,7 +2070,7 @@ class Closed(Browser):
         self.assertEqual(self.bench("return ['dev-a', 'dev-b'].map(bench.live).join();"), "0,0")
         away.rename(home)
         self.troubles.clear()                                  # a browser notes every picture that is not there any more
-        page.get_by_role("link", name="Shift").click()
+        page.get_by_role("link", name="Shift", exact=True).click()
         self.reads("Waiting for the next job", "h2")
         self.until(lambda: self.bench("return ['dev-a', 'dev-b'].map(bench.live).join();") == "1,1")
 

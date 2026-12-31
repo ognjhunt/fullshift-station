@@ -106,7 +106,7 @@
       record(name+"_response_ms", start()-t);
       record(name+"_bytes", Number(result.headers.get("Content-Length") || 0));
       if (!result.ok) record("http_error", result.status);
-      if (path === "/api/run.finish") record("save_at_ms", Date.now());
+      if (path === "/api/run.finish") record(result.ok ? "save_at_ms" : "failed_finish_at_ms", Date.now());
     }
     return result;
   };
