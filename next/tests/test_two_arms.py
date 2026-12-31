@@ -524,14 +524,16 @@ class Station(test_dream_control.Rented):
 
     def setUp(self):
         super().setUp()
-        self.assign(driver="i2rt", armCount=2)
+        self.single = self.p["workcell"]
+        self.assign(driver="i2rt", armCount=2, views=["above", "robot", "wrist2"],
+                    workcell=dict(self.single, tool="linear_4310"))
         self.controller = manufacturer.Controller(self.s.facts["name"], self.p["id"], folder=self.home)
         self.arms = [yam(), yam()]
 
     def measure_pair(self, revision, asset):
         now = time.time()
         record, self.sample = example("tray", now)
-        record["observed"].update(controller=revision, owner=asset,
+        record["observed"].update(controller=revision, owner=asset, hardware=self.runner.setup,
                                   job=self.runner.job, rules=field.fingerprint(self.runner.plan))
         key = self.sample["configuration"] = field.binding(record)
         for test in record["tested"].values():
@@ -561,13 +563,13 @@ class Station(test_dream_control.Rented):
     def prepare_pair(self):
         self.prepare_policy()
         shared = dict(limits=LIMITS * 2, step=[0.15] * 14, max_age=0.8)
-        self.pair = Pair(*map(Yam, self.arms), cameras=lambda: (time.monotonic(), {"main": picture()}), interlock=lambda: True,
+        self.pair = Pair(*map(Yam, self.arms), cameras=lambda: (time.monotonic(), {"above": picture()}), interlock=lambda: True,
                          apart=lambda *_: True, home=HOME, rest=0.5, **shared).run()
         self.addCleanup(self.pair.close)
         for name in ("key", "consent", "checkpoint", "estimate_micro_usd"):
             self.options.pop(name)
         self.options.update(shared, guard=self.pair, server="wss://model.example", model="pi05/yam-tray",
-                            model_version="tray-1", views={"cam_high": "main"}, hz=30, horizon=30, calls=20)
+                            model_version="tray-1", camera="above", views={"cam_high": "above"}, hz=30, horizon=30, calls=20)
         # The base fixture exercised the v2 controller. This policy needs its own survey.
         (self.runner.folder / "installation.json").unlink()
         with self.assertRaises(engine.MeasurementRequired) as missing:
@@ -577,6 +579,15 @@ class Station(test_dream_control.Rented):
         self.assertEqual(profile["measuredInstallation"],key)
         self.assertNotEqual(profile["installation"],key)
         return profile
+
+    def test_tray_assignment_cannot_borrow_another_installations_survey(self):
+        self.prepare_pair()
+        path = self.home / "installation.json"
+        record = read_json(path)
+        record["observed"]["hardware"] = "HW-000000000002"
+        write_json(path, record)
+        with self.assertRaisesRegex(Trouble, "hardware"):
+            open_model.OpenRun.describe(self.runner, **self.options)
 
     def test_a_whole_job_with_two_arms(self):
         for again in (True, True, False):
@@ -680,7 +691,7 @@ class Station(test_dream_control.Rented):
             self.profile()
 
     def test_an_approval_of_one_arm_keeps_its_fingerprint(self):
-        self.assign(driver="ur5e", armCount=1)
+        self.assign(driver="ur5e", armCount=1, views=["main"], workcell=self.single)
         self.publish = lambda *a, **k: test_dream_control.Rented.publish(self, *a, **k)
         self.check = lambda: test_dream_control.Rented.check(self)
         self.prepare_policy()

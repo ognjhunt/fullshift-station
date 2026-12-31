@@ -24,7 +24,7 @@ class Rented(test_execution.Controlled):
         self.s.memory.pop("shift_end")
         self.s.memory.pop("execution")
         jobs.save(self.s, {"words": "Sort the red piece"})
-        write_json(self.home / qualification.VIEWS, {"features": {"main": {"a": 123}}})
+        write_json(self.home / qualification.VIEWS, {"features": {k: {"a": 123} for k in self.p["views"]}})
         self.measured = dict(parts={"tool": "Grip-A"}, settings={"mode": "position"}, limits={"speed": 5})
         self.scope = ledger.scope(self.s.facts)
         self.approvals = dict(

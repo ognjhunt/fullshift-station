@@ -30,11 +30,12 @@ class Controlled(fixtures.Installation):
         if single:
             with self.s.edit() as facts:
                 facts["job"] = {"title": "Stack cubes", "finished": "One tower"}
-        self.cameras("main")
-        self.s.live["main"] = "on"
+        roles = self.p["views"]
+        self.cameras(*roles)
+        self.s.live.update(dict.fromkeys(roles, "on"))
         pos = hardware.positions(self.s)
-        pos["checked"]["main"] = True
-        write_json(self.home / "alignment.json", dict(key=pos["key"], features={"main": {}}))
+        pos["checked"].update(dict.fromkeys(roles, True))
+        write_json(self.home / "alignment.json", dict(key=pos["key"], features={r: {} for r in roles}))
         if not single:
             self.publish("running", "trial")
             self.publish("completed", "trial")
@@ -63,7 +64,7 @@ class Controlled(fixtures.Installation):
             self.runner,
             asset="Workcell-A",
             revision="v2",
-            camera="main",
+            camera=roles[0],
             crop=[0, 0, 1, 1],
             classes={"idle": [0, 0, 0], "red": [240, 10, 2], "blue": [2, 10, 240]},
             margin=30,
@@ -180,6 +181,17 @@ class Controlled(fixtures.Installation):
         self.assertNotIn("production", self.s.memory)
         self.s.memory["execution"]["at"] -= 15
         self.assertFalse(engine.state(self.s)["allowed"])
+
+    def test_reassignment_after_a_pulse_blocks_dispatch(self):
+        self.start()
+        self.pulse()
+        self.pulse()
+        with self.s.edit() as facts:
+            facts["equipment"]["views"] = ["side"]
+        self.engine.tick()
+        self.assertTrue(self.engine.held)
+        self.assertEqual(self.engine.field.issue, "identity")
+        self.assertFalse(self.calls)
 
     def test_missing_drive_power_latches_and_withdraws_the_permit(self):
         self.start()

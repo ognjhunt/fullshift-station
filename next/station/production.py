@@ -174,11 +174,12 @@ class Executor:
         if (observed["job"] != runner.job or observed["controller"] != revision
                 or observed["owner"] != asset or observed["rules"] != field.fingerprint(runner.plan)):
             raise Trouble("Check the measured job, controller, asset and rules.")
-        if kind not in ("tray","desk"):
-            views = read_json(runner.folder / "station.json")["equipment"]["views"]
-            if (observed.get("hardware") != runner.setup or set(observed["cameras"]) != set(views)
-                    or any(arm["tool"] != runner.plan["tool"] for arm in observed["arms"])):
-                raise Trouble("Check the installed tool, hardware and assigned views.")
+        # Station calls the first wrist view "robot". The reference kits use "wrist".
+        self.roles = {"robot" if kind in ("tray", "desk") and role == "wrist" else role
+                      for role in observed["cameras"]}
+        if (observed.get("hardware") != runner.setup or not self._assigned(runner)
+                or any(arm["tool"] != runner.plan["tool"] for arm in observed["arms"])):
+            raise Trouble("Check the installed tool, hardware and assigned views.")
         self.profile["measuredInstallation"] = self.field.key
         self.cycle = field_run.Cycle(runner.folder, self.field.key)
         self.runner, self.key = runner, fingerprint(self.profile)
@@ -228,6 +229,15 @@ class Executor:
         finally:
             self._report()
 
+    def _assigned(self, runner):
+        current = read_json(runner.folder / "station.json")
+        equipment = current.get("equipment") if isinstance(current, dict) else None
+        return (isinstance(equipment, dict) and current.get("name") == runner.job
+                and equipment.get("id") == runner.setup and equipment.get("workcell") == runner.plan
+                and equipment.get("driver") == runner.profile["driver"]
+                and equipment.get("armCount", 1) == runner.profile.get("armCount", 1)
+                and sorted(equipment.get("views", [])) == sorted(self.roles))
+
     def tick(self):
         """After each fresh Runner.tick, at least four times per second. A fault latches, and is then only told."""
         if self.held:
@@ -242,6 +252,9 @@ class Executor:
             row = read_json(self.runner.path)
             if not live(row, self.profile, self.runner.connection):
                 return self.close("not-live")
+            if not self._assigned(self.runner):
+                self.field.issue = "identity"
+                return self.close("changed")
             try:
                 sample, _ = self.field.read()
             except Trouble:
@@ -310,7 +323,7 @@ class Executor:
                     self.field.issue = failure.code
                     return self.close("changed")
                 if (self.protected() is not True or cmd["until"] - time.time() < LEASE
-                        or read_json(self.runner.folder / COMMAND) != cmd):
+                        or not self._assigned(self.runner) or read_json(self.runner.folder / COMMAND) != cmd):
                     return self.close("permit")
                 self.active, self.edge = cmd["attempt"], False
                 self.deadline = now + self.profile["limit"]
