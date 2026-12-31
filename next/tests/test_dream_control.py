@@ -110,6 +110,7 @@ class Rented(test_execution.Controlled):
         self.token = self.do("production.start", tab="main", confirm=True)["token"]
         self.pulse()
         self.pulse()
+        self.publish()  # The live runner samples both drives again before dispatch.
         self.cloud.tick()
 
     def test_consent_cannot_replace_the_three_approvals(self):

@@ -233,6 +233,8 @@ class Bell:
     def tell(self, phase=None):
         """One check-in. Whether the Office has now heard of everything."""
         more, events = {}, {}
+        with self.lock:
+            cause = self.seen
         if self.old and time.monotonic() - self.old > LATER:
             self.old = False
         if not self.old:
@@ -264,7 +266,10 @@ class Bell:
             if alarm and self.alarm and all(self.alarm.get(key) == alarm.get(key) for key in ("id", "kind", "over")):
                 self.alarm["told"], keep = True, True
                 done = None if self._danger() else self.alarm
-            self.call = {key: call[key] for key in ("called", "taken") if type(call.get(key)) in (int, float)} if isinstance(call, dict) else {}
+            # A reply already in flight when a different stop occurred cannot
+            # establish that help was called for the new stop.
+            if cause is self.seen:
+                self.call = {key: call[key] for key in ("called", "taken") if type(call.get(key)) in (int, float)} if isinstance(call, dict) else {}
         if keep:
             self._keep()
         with self.lock:
@@ -338,11 +343,14 @@ class Bell:
         robot, people, cell, fallen = self.robot, brains.people(self.robot.home), self.robot.cell or {}, self.robot.fallen()
         with self.lock:
             hot = robot.phase == "held" and self.heats.get("now", 0) >= WARM
+            # The pair can be held before the watcher has recorded its cause.
+            pair = robot.pair
+            call = self.call if not pair or pair.cause is self.seen else {}
             return dict(
-                alarm={**{key: self.alarm.get(key) for key in ("at", "kind", "told")}, "called": bool(self.alarm.get("told") and self.call.get("called"))}
+                alarm={**{key: self.alarm.get(key) for key in ("at", "kind", "told")}, "called": bool(self.alarm.get("told") and call.get("called"))}
                 if self._danger() else None,
                 help={**people, "emergency": str(cell.get("emergency") or people.get("emergency") or "911")},
-                bell={**self.call, **(dict(heat=int(self.heats["now"]), minutes=self._pace()) if hot else {})} if robot.phase in ("held", "hands") else {},
+                bell={**call, **(dict(heat=int(self.heats["now"]), minutes=self._pace()) if hot else {})} if robot.phase in ("held", "hands") else {},
                 fallen=fallen, byhand=bool(robot.practice) or fallen or cell.get("hands") == "tried")
 
 
